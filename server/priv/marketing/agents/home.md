@@ -19,7 +19,7 @@ For a team-level evaluation of migration, capacity, security, or commercial fit,
 
 ## Sandboxes for coding agents
 
-[Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) are persistent Linux and macOS virtual machines for coding agents, currently **invite-only**. [Request access](mailto:contact@tuist.dev), then follow the [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or CLI setup in the sandbox guide. Each session keeps its checkout, installed tools, and build products across pause and resume.
+[Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) are persistent Linux and macOS virtual machines for coding agents, available to every Tuist account. Follow the [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or CLI setup in the sandbox guide. Each session keeps its checkout, installed tools, and build products across pause and resume.
 
 For Apple-platform work, choose a macOS sandbox with the project's Xcode version. [Ready Macs](/en/docs-markdown/guides/features/sandboxes#ready-macs) can start from a repository snapshot containing dependencies and build products prepared by your prebuild script. The first Mac without a matching snapshot prepares the project itself; snapshot preparation also uses billed compute. Keep secrets out of snapshots and use the boot script for session-specific credentials.
 

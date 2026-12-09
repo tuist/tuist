@@ -4,6 +4,8 @@ Tuist Runners are managed M5 Pro Mac mini and Linux runners for GitHub Actions. 
 
 Tuist Runners run GitHub Actions jobs on Tuist's fleet of Apple silicon Mac minis and x86-64 Linux machines, billed per minute, with no runner agent to install. Your workflows and triggers stay on GitHub. Runners only run jobs from repositories owned by a GitHub organization, not a personal account.
 
+Tuist has runner capacity in Europe: macOS in Berlin, Germany, and Linux in Gravelines, France. These locations describe where jobs run and do not guarantee data residency.
+
 ## Switch a job with one line
 
 Connect your GitHub organization to Tuist, then point `runs-on` at a Tuist [profile](/en/docs-markdown/guides/features/runners/profiles):

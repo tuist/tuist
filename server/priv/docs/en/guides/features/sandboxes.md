@@ -2,7 +2,7 @@
 {
   "title": "Sandboxes",
   "titleTemplate": ":title · Features · Guides · Tuist",
-  "description": "Invite-only Linux and macOS virtual machines for coding agents. Tuist Sandboxes pause when idle and resume with their files, build products and tools intact."
+  "description": "Linux and macOS virtual machines for coding agents. Tuist Sandboxes pause when idle and resume with their files, build products and tools intact."
 }
 ---
 # Sandboxes {#sandboxes}
@@ -11,7 +11,7 @@ A sandbox is a virtual machine where a coding agent runs its commands and edits 
 
 Sandboxes run on the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, next to your team's <.localized_link href="/guides/features/cache">cache</.localized_link>, so an agent's builds can use the same cached artifacts as your CI and local machines.
 
-You can use sandboxes from:
+Linux and macOS sandboxes are available to every Tuist account. You can use them from:
 
 - **<.localized_link href="/guides/features/sandboxes/amp">Amp</.localized_link>**: run your Amp workspace's orbs on Tuist, or give any Amp thread a Mac for Xcode builds with the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link>.
 - **<.localized_link href="/guides/features/sandboxes/claude">Claude</.localized_link>**: run Claude Managed Agents sessions and Claude Code cloud sessions (claude.ai, the desktop and mobile apps, and `claude --cloud`) on Tuist.

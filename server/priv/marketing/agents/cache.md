@@ -37,7 +37,7 @@ Keep the cache integration and evaluate [Tuist Runners](/marketing-markdown/runn
 
 For help evaluating a team-wide move to compute, [talk to us](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-cache). This is optional; cache setup and runner adoption do not require a sales call.
 
-For coding-agent environments, [Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) provide persistent Linux and macOS machines and access to compatible cached outputs. Sandboxes are invite-only, unlike runners; compare [readiness and preparation costs](/en/docs-markdown/guides/features/sandboxes#measure-value) before expanding into that workflow.
+For coding-agent environments, [Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) provide persistent Linux and macOS machines and access to compatible cached outputs. Compare [readiness and preparation costs](/en/docs-markdown/guides/features/sandboxes#measure-value) before expanding into that workflow.
 
 ## Questions before you start
 
