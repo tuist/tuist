@@ -1,0 +1,100 @@
+<.link_frame
+  title={dgettext("dashboard_auth", "Confirm it's you")}
+  subtitle={
+    if @mfa_only?,
+      do: dgettext("dashboard_auth", "Use your passkey to continue as %{email}.", email: @email),
+      else:
+        dgettext(
+          "dashboard_auth",
+          "To protect your account, confirm it's you before changing security settings."
+        )
+  }
+  show_terms={false}
+>
+  <.alert
+    :if={Phoenix.Flash.get(@flash, :info)}
+    type="secondary"
+    status="information"
+    size="small"
+    title={Phoenix.Flash.get(@flash, :info)}
+  />
+  <.alert :if={@error} type="secondary" status="error" size="small" title={@error} />
+  <div :if={@passkeys?} data-part="passkey">
+    <.button
+      id="reauthenticate-passkey"
+      type="button"
+      variant={if @password?, do: "secondary", else: "primary"}
+      size="large"
+      label={dgettext("dashboard_auth", "Use a passkey")}
+      data-passkey-ceremony="authenticate"
+      data-options-url={~p"/users/reauthenticate/passkey/options"}
+      data-action-url={Authentication.reauthentication_path(@return_to, mfa: @mfa_only?)}
+      data-status="reauthenticate-passkey-status"
+    >
+      <:icon_left>
+        <.lock_password />
+      </:icon_left>
+    </.button>
+    <span
+      id="reauthenticate-passkey-status"
+      data-part="passkey-status"
+      role="status"
+      data-cancelled={dgettext("dashboard_auth", "Passkey verification was cancelled.")}
+      data-failed={dgettext("dashboard_auth", "The passkey could not be used. Try again.")}
+      data-unsupported={dgettext("dashboard_auth", "This browser does not support passkeys.")}
+    ></span>
+  </div>
+  <form
+    :if={@password?}
+    id="reauthenticate-password"
+    method="post"
+    action={Authentication.reauthentication_path(@return_to)}
+    data-part="form"
+  >
+    <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
+    <input type="email" name="email" value={@email} autocomplete="username" hidden readonly />
+    <.text_input
+      id="reauthenticate-password-input"
+      name="password"
+      type="password"
+      input_type="password"
+      value=""
+      label={dgettext("dashboard_auth", "Password")}
+      show_prefix={false}
+      autocomplete="current-password"
+      required
+      autofocus={not @passkeys?}
+    />
+    <.text_input
+      :if={@mfa_code?}
+      id="reauthenticate-mfa-code"
+      name="mfa_code"
+      value=""
+      label={dgettext("dashboard_auth", "Authentication or recovery code")}
+      show_prefix={false}
+      autocomplete="one-time-code"
+      required
+    />
+    <.button
+      variant="primary"
+      size="large"
+      type="submit"
+      label={dgettext("dashboard_auth", "Confirm")}
+    />
+  </form>
+  <.form
+    for={%{}}
+    action={
+      ~p"/users/log_out?#{%{return_to: Authentication.login_path(~p"/users/log_in", @return_to)}}"
+    }
+    method="delete"
+    data-part="form"
+  >
+    <.button
+      type="submit"
+      variant="secondary"
+      size="large"
+      label={dgettext("dashboard_auth", "Sign out and sign in again")}
+    />
+  </.form>
+</.link_frame>

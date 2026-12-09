@@ -27,6 +27,8 @@ defmodule Tuist.Accounts.UserToken do
     field :auth_provider, :string
     field :auth_provider_organization_id, :string
     field :mfa_verified_at, :utc_datetime
+    # See `Tuist.Accounts.UserMFA.reauthenticate/3`.
+    field :reauthenticated_at, :utc_datetime
     belongs_to :auth_organization, Tuist.Accounts.Organization
     belongs_to :user, Tuist.Accounts.User
 

@@ -1822,6 +1822,9 @@ defmodule TuistWeb.Router do
     get "/users/settings/passkeys/:id/delete", UserPasskeyController, :confirm_delete
     post "/users/settings/passkeys/:id/rename", UserPasskeyController, :rename
     post "/users/settings/passkeys/:id/delete", UserPasskeyController, :delete
+    get "/users/reauthenticate", UserReauthenticationController, :show
+    post "/users/reauthenticate", UserReauthenticationController, :create
+    post "/users/reauthenticate/passkey/options", UserReauthenticationController, :passkey_options
 
     live_session :require_authenticated_user,
       session: {TuistWeb.RemoteIp, :live_session, []},
@@ -1841,6 +1844,7 @@ defmodule TuistWeb.Router do
     get "/users/mfa", UserMFAController, :challenge
     post "/users/mfa", UserMFAController, :verify
     post "/users/mfa/passkey/options", UserMFAController, :passkey_options
+    post "/users/mfa/skip", UserMFAController, :skip
     delete "/users/log_out", UserSessionController, :delete
 
     live_session :current_user,

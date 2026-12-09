@@ -14,6 +14,7 @@ defmodule Tuist.Accounts.UserPasskey do
 
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
+  alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
   alias Tuist.Environment
   alias Tuist.Repo
@@ -123,6 +124,18 @@ defmodule Tuist.Accounts.UserPasskey do
         |> Repo.insert()
         |> case do
           {:ok, passkey} ->
+            # The new passkey just verified the user in this session, which
+            # therefore passed a second factor, as confirming an authenticator
+            # app's enrollment does. Without it, a user's first passkey would
+            # lock this session out of the settings it was added from
+            # (`UserMFA.fresh_session?/2`).
+            Repo.update_all(
+              from(token in UserToken,
+                where: token.token == ^session.token and token.context == "session" and is_nil(token.mfa_verified_at)
+              ),
+              set: [mfa_verified_at: now()]
+            )
+
             SecurityNotificationWorker.enqueue(user, :passkey_added)
             {:ok, passkey}
 

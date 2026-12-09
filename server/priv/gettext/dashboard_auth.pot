@@ -215,6 +215,7 @@ msgstr ""
 msgid "OR"
 msgstr ""
 
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:62
 #: lib/tuist_web/live/user_login_live.ex:207
 #: lib/tuist_web/live/user_registration_live.ex:192
 #, elixir-autogen, elixir-format
@@ -771,13 +772,14 @@ msgstr ""
 
 #: lib/tuist_web/components/user_security.ex:281
 #: lib/tuist_web/components/user_security.ex:334
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:42
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:54
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:73
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Authentication or recovery code"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:59
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Back to sign in"
 msgstr ""
@@ -799,7 +801,7 @@ msgstr ""
 msgid "Enable two-factor authentication"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:4
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Enter a code from your authenticator app or an unused recovery code."
 msgstr ""
@@ -827,7 +829,8 @@ msgstr ""
 msgid "Set up authenticator app"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:201
+#: lib/tuist_web/controllers/user_mfa_controller.ex:231
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:131
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr ""
@@ -839,12 +842,12 @@ msgstr ""
 msgid "Two-factor authentication"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:191
+#: lib/tuist_web/controllers/user_mfa_controller.ex:221
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:52
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Verify"
 msgstr ""
@@ -864,9 +867,10 @@ msgstr ""
 msgid "Remove a passkey before adding another one."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:197
+#: lib/tuist_web/controllers/user_mfa_controller.ex:227
 #: lib/tuist_web/controllers/user_passkey_controller.ex:147
 #: lib/tuist_web/controllers/user_passkey_controller.ex:184
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:127
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr ""
@@ -878,7 +882,7 @@ msgstr ""
 msgid "This passkey is already registered."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:904
+#: lib/tuist_web/authentication.ex:905
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr ""
@@ -909,7 +913,8 @@ msgstr ""
 msgid "Passkey sign-in was cancelled."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:31
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:37
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Passkey verification was cancelled."
 msgstr ""
@@ -931,20 +936,23 @@ msgstr ""
 msgid "The passkey could not be added. Try again."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:32
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:38
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:43
 #: lib/tuist_web/live/user_login_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be used. Try again."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:33
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39
 #: lib/tuist_web/live/authentication_settings_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:17
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:23
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Use a passkey"
 msgstr ""
@@ -1252,24 +1260,14 @@ msgstr ""
 msgid "Your old codes will stop working and other sessions will be signed out."
 msgstr ""
 
-#: lib/tuist_web/controllers/sso_link_html.ex:82
-#, elixir-autogen, elixir-format
-msgid "Sign in again"
-msgstr ""
-
 #: lib/tuist_web/controllers/user_passkey_controller.ex:178
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:195
+#: lib/tuist_web/controllers/user_mfa_controller.ex:225
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
-msgstr ""
-
-#: lib/tuist_web/controllers/sso_link_html.ex:67
-#, elixir-autogen, elixir-format
-msgid "To protect your account, confirm your identity before changing security settings. You'll return here after signing in."
 msgstr ""
 
 #: lib/tuist_web/live/user_security_settings_live.html.heex:71
@@ -1429,11 +1427,6 @@ msgstr ""
 #: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
-msgstr ""
-
-#: lib/tuist_web/authentication.ex:926
-#, elixir-autogen, elixir-format
-msgid "%{organization} requires two-factor authentication. Set up an authenticator app, or sign in again with a passkey, to continue."
 msgstr ""
 
 #: lib/tuist_web/live/connect_live.ex:239
@@ -1636,4 +1629,70 @@ msgstr ""
 #: lib/tuist_web/controllers/github_connect_controller.ex:150
 #, elixir-autogen, elixir-format
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
+msgstr ""
+
+#: lib/tuist_web/authentication.ex:958
+#, elixir-autogen, elixir-format
+msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
+msgstr ""
+
+#: lib/tuist_web/authentication.ex:927
+#, elixir-autogen, elixir-format
+msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "Confirm"
+msgstr ""
+
+#: lib/tuist_web/controllers/sso_link_html.ex:77
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:2
+#, elixir-autogen, elixir-format
+msgid "Confirm it's you"
+msgstr ""
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:112
+#, elixir-autogen, elixir-format
+msgid "Confirm it's you · Tuist"
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:79
+#, elixir-autogen, elixir-format
+msgid "I can't use my passkey"
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:97
+#, elixir-autogen, elixir-format
+msgid "Sign out and sign in again"
+msgstr ""
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:119
+#, elixir-autogen, elixir-format
+msgid "The password is incorrect."
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:7
+#, elixir-autogen, elixir-format
+msgid "To protect your account, confirm it's you before changing security settings."
+msgstr ""
+
+#: lib/tuist_web/controllers/sso_link_html.ex:67
+#, elixir-autogen, elixir-format
+msgid "To protect your account, confirm it's you before changing security settings. You'll return here afterwards."
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to continue as %{email}."
+msgstr ""
+
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:11
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to finish signing in as %{email}."
+msgstr ""
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:124
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to continue."
 msgstr ""

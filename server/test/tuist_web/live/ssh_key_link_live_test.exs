@@ -45,7 +45,7 @@ defmodule TuistWeb.SSHKeyLinkLiveTest do
 
     {:ok, view, _} = live(conn, ~p"/auth/ssh/#{code}")
     refute has_element?(view, "#ssh-key-link-form")
-    assert has_element?(view, "form[action^='/users/log_out?return_to=%2Fauth%2Fssh%2F#{code}']")
+    assert has_element?(view, "a[href^='/users/reauthenticate?return_to=%2Fauth%2Fssh%2F#{code}']")
 
     {:ok, _view, html} = live(conn, ~p"/auth/ssh/BBBBBBBB")
     assert html =~ "This link has expired"

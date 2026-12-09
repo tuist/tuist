@@ -5,6 +5,8 @@ defmodule TuistWeb.UserMFAHTML do
 
   import TuistWeb.SSOLinkHTML, only: [link_frame: 1, security_settings_frame: 1, reauthentication_notice: 1]
 
+  alias TuistWeb.Authentication
+
   embed_templates "user_mfa_html/*"
 
   def enrollment_qr(secret, email) do

@@ -12,6 +12,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
   alias Tuist.Repo
   alias Tuist.Time
+  alias TuistWeb.RateLimit.Auth
 
   # authenticatorData flags (WebAuthn §6.1)
   @user_present 0x01
@@ -23,7 +24,8 @@ defmodule TuistWeb.UserPasskeyControllerTest do
   setup do
     current = DateTime.truncate(DateTime.utc_now(), :second)
     stub(Time, :utc_now, fn -> current end)
-    stub(TuistWeb.RateLimit.Auth, :hit, fn _ -> {:allow, 1} end)
+    stub(Auth, :hit, fn _ -> {:allow, 1} end)
+    stub(Auth, :hit_user, fn _ -> {:allow, 1} end)
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
@@ -296,10 +298,10 @@ defmodule TuistWeb.UserPasskeyControllerTest do
           ~p"/users/settings/passkeys/#{passkey.id}/delete"
         ] do
       document = current |> recycle() |> get(path) |> html_response(200) |> Floki.parse_document!()
-      assert Floki.text(document) =~ "Sign in again"
+      assert Floki.text(document) =~ "Confirm it's you"
       assert Floki.find(document, "[data-part='terms-notice']") == []
       assert Floki.find(document, "#passkey-add, #confirm-passkey-removal, form[action$='/rename']") == []
-      assert Floki.attribute(document, "form", "action") == ["/users/log_out?" <> URI.encode_query(%{return_to: path})]
+      assert Floki.find(document, "a[href='#{~p"/users/reauthenticate?#{%{return_to: path}}"}']") != []
       assert UserPasskey.list(user) == [passkey]
     end
   end
@@ -391,6 +393,159 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     }
 
     refute build_conn() |> post(~p"/users/log_in/passkey", assertion) |> get_session(:user_token)
+  end
+
+  describe "when an organization requires two-factor authentication" do
+    setup %{user: user} do
+      organization = organization_fixture(creator: user, preload: [:account])
+      {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, ~U[2020-01-01 00:00:00Z])
+      %{organization: organization}
+    end
+
+    test "a password sign-in asks for the passkey instead of an authenticator app", %{
+      user: user,
+      organization: organization
+    } do
+      authenticator = authenticator()
+      user |> login() |> register(authenticator, "MacBook")
+
+      pending = login(user)
+      assert redirected_to(pending) == ~p"/users/mfa"
+      refute get_session(pending, :user_token)
+
+      page = pending |> recycle() |> get(~p"/users/mfa") |> html_response(200)
+      assert page =~ "Use your passkey to finish signing in"
+      assert page =~ "mfa-passkey"
+      refute page =~ "mfa-code"
+
+      {conn, options} = authentication_options(pending, ~p"/users/mfa/passkey/options")
+      verified = conn |> recycle() |> post(~p"/users/mfa", sign_assertion(authenticator, options, user_handle(user)))
+      session = Accounts.get_user_session(get_session(verified, :user_token))
+      assert session.mfa_verified_at
+
+      assert verified |> recycle() |> get(~p"/#{organization.account.name}/projects") |> html_response(200)
+    end
+
+    test "someone who can't use their passkey signs in without a second factor", %{user: user} do
+      user |> login() |> register(authenticator(), "MacBook")
+
+      skipped = user |> login() |> recycle() |> post(~p"/users/mfa/skip")
+      session = Accounts.get_user_session(get_session(skipped, :user_token))
+      assert session.user_id == user.id
+      refute session.mfa_verified_at
+    end
+
+    test "the passkey can't be skipped once an authenticator app is enrolled", %{user: user, now: now} do
+      user |> login() |> register(authenticator(), "MacBook")
+      enable_mfa(user, now)
+
+      pending = login(user)
+      refused = pending |> recycle() |> post(~p"/users/mfa/skip")
+      assert html_response(refused, 401)
+      refute get_session(refused, :user_token)
+      assert UserMFA.get_challenge(get_session(pending, :pending_mfa))
+    end
+
+    test "a password alone can't change a passkey user's factors to satisfy the organization", %{
+      user: user,
+      organization: organization
+    } do
+      authenticator = authenticator()
+      user |> login() |> register(authenticator, "MacBook")
+      [passkey] = UserPasskey.list(user)
+
+      # Someone who knows only the password signs in and skips the passkey.
+      password_only = user |> login() |> recycle() |> post(~p"/users/mfa/skip")
+      assert get_session(password_only, :user_token)
+
+      assert password_only |> recycle() |> post(~p"/users/settings/mfa/enroll") |> html_response(403)
+      refute Repo.get_by(UserMFA, user_id: user.id)
+      assert password_only |> recycle() |> post(~p"/users/settings/passkeys/options") |> json_response(403)
+
+      password_only
+      |> recycle()
+      |> post(~p"/users/settings/passkeys/#{passkey.id}/delete", %{"confirm" => "true"})
+
+      assert UserPasskey.list(user) == [passkey]
+
+      # Confirming with the password doesn't help, and the page doesn't offer it.
+      confirm = password_only |> recycle() |> get(~p"/users/reauthenticate") |> html_response(200)
+      refute confirm =~ "reauthenticate-password"
+      assert confirm =~ "reauthenticate-passkey"
+
+      refused = password_only |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+      assert html_response(refused, 401) =~ "Use your passkey to continue."
+
+      assert password_only |> recycle() |> get(~p"/#{organization.account.name}/projects") |> redirected_to() =~
+               "/users/reauthenticate"
+
+      # Confirming with the passkey makes the session able to set up an app.
+      {conn, options} = authentication_options(password_only, ~p"/users/reauthenticate/passkey/options")
+
+      confirmed =
+        conn |> recycle() |> post(~p"/users/reauthenticate", sign_assertion(authenticator, options, user_handle(user)))
+
+      assert confirmed |> recycle() |> post(~p"/users/settings/mfa/enroll") |> html_response(200) =~ "mfa-setup-key"
+    end
+
+    test "a sign-in through the provider of an organization that enforces SSO isn't asked for the passkey", %{
+      user: user,
+      organization: organization
+    } do
+      user |> login() |> register(authenticator(), "MacBook")
+
+      organization
+      |> Ecto.Changeset.change(sso_enforced: true, sso_provider: :google, sso_organization_id: "passkeys.example")
+      |> Repo.update!()
+
+      refute UserMFA.challenge_required?(user, %{auth_method: :google, provider_organization_id: "passkeys.example"})
+      assert UserMFA.challenge_required?(user, %{auth_method: :google, provider_organization_id: "other.example"})
+      assert UserMFA.challenge_required?(user, %{})
+    end
+
+    test "a session that passed no second factor confirms it with the passkey in place", %{
+      user: user,
+      organization: organization
+    } do
+      authenticator = authenticator()
+      user |> login() |> register(authenticator, "MacBook")
+      path = ~p"/#{organization.account.name}/projects"
+
+      # A session that skipped the passkey at sign-in.
+      blocked = user |> login() |> recycle() |> post(~p"/users/mfa/skip") |> recycle() |> get(path)
+      confirm_path = ~p"/users/reauthenticate?#{%{return_to: path, mfa: "true"}}"
+      assert redirected_to(blocked) == confirm_path
+
+      page = blocked |> recycle() |> get(confirm_path) |> html_response(200)
+      assert page =~ "reauthenticate-passkey"
+      refute page =~ "reauthenticate-password"
+
+      # A password can't stand in for the second factor, and a ceremony token
+      # issued for passwordless sign-in can't confirm this session.
+      password = blocked |> recycle() |> post(confirm_path, %{"password" => valid_user_password()})
+      assert html_response(password, 401)
+
+      {_signed_out, sign_in_options} = authentication_options(build_conn(), ~p"/users/log_in/passkey/options")
+      wrong_ceremony = sign_assertion(authenticator, sign_in_options, user_handle(user))
+      assert blocked |> recycle() |> post(confirm_path, wrong_ceremony) |> html_response(401)
+
+      # Nor can one issued to confirm another session of the same user.
+      other_browser = user |> login() |> recycle() |> post(~p"/users/mfa/skip")
+      {_other, other_options} = authentication_options(other_browser, ~p"/users/reauthenticate/passkey/options")
+      other_session = sign_assertion(authenticator, other_options, user_handle(user))
+      assert blocked |> recycle() |> post(confirm_path, other_session) |> html_response(401)
+
+      {conn, options} = authentication_options(blocked, ~p"/users/reauthenticate/passkey/options")
+      confirmed = conn |> recycle() |> post(confirm_path, sign_assertion(authenticator, options, user_handle(user)))
+      assert redirected_to(confirmed) == path
+      assert Accounts.get_user_session(get_session(confirmed, :user_token)).mfa_verified_at
+      assert confirmed |> recycle() |> get(path) |> html_response(200)
+    end
+  end
+
+  test "a password sign-in by a passkey user isn't challenged when no organization requires it", %{user: user} do
+    user |> login() |> register(authenticator(), "MacBook")
+    assert user |> login() |> get_session(:user_token)
   end
 
   defp login(user) do

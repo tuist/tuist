@@ -16,6 +16,7 @@ defmodule TuistWeb.Authentication do
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
+  alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserToken
   alias Tuist.Analytics
   alias Tuist.Authorization
@@ -233,7 +234,7 @@ defmodule TuistWeb.Authentication do
     # UserMFA under the user lock and bound by log_in_user_session/3.
     {current_token, conn} = ensure_user_token(conn)
 
-    with true <- UserMFA.enabled?(user),
+    with true <- UserMFA.challenge_required?(user, params),
          %UserToken{} = session <- UserMFA.continue_verified_session(user, current_token, params) do
       log_in_user_session(conn, session, params)
     else
@@ -910,8 +911,8 @@ defmodule TuistWeb.Authentication do
   end
 
   # Enrolling a factor replaces the session with one that passed it. A member
-  # who already has a passkey signs in again with it instead, and the stored
-  # return path brings them back to the page they asked for.
+  # who already has a passkey confirms it's them with it instead, on a page
+  # that returns to the one they asked for.
   defp redirect_to_mfa_enrollment(conn, %Organization{} = organization) do
     handle =
       case Accounts.get_account_from_organization(organization) do
@@ -919,13 +920,44 @@ defmodule TuistWeb.Authentication do
         nil -> nil
       end
 
+    if TuistWeb.UserPasskeyController.enabled?() and UserPasskey.list(current_user(conn)) != [] do
+      conn
+      |> put_flash(
+        :info,
+        dgettext("dashboard_auth", "%{organization} requires two-factor authentication. Use your passkey to continue.",
+          organization: handle
+        )
+      )
+      |> redirect(to: reauthentication_path(current_path(conn), mfa: true))
+      |> halt()
+    else
+      redirect_to_authenticator_enrollment(conn, handle)
+    end
+  end
+
+  @doc """
+  The page where a signed-in user confirms it's them before a sensitive
+  change, returning to `return_to` afterwards. With `mfa: true` it only offers
+  a second factor, for an organization that requires one.
+  """
+  def reauthentication_path(return_to, opts \\ []) do
+    query =
+      Enum.reject(
+        [return_to: session_return_to(return_to), mfa: if(opts[:mfa], do: "true")],
+        fn {_key, value} -> is_nil(value) end
+      )
+
+    ~p"/users/reauthenticate?#{query}"
+  end
+
+  defp redirect_to_authenticator_enrollment(conn, handle) do
     conn
     |> put_return_to(:user_return_to, current_path(conn))
     |> put_flash(
       :error,
       dgettext(
         "dashboard_auth",
-        "%{organization} requires two-factor authentication. Set up an authenticator app, or sign in again with a passkey, to continue.",
+        "%{organization} requires two-factor authentication. Set up an authenticator app to continue.",
         organization: handle
       )
     )

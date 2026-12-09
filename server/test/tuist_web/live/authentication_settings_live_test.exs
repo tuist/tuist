@@ -247,7 +247,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     stub(Tuist.Time, :utc_now, fn -> now end)
     {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
     assert view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form") == []
-    assert has_element?(view, "#ssh-keys-settings form[action^='/users/log_out?return_to=']")
+    assert has_element?(view, "#ssh-keys-settings a[href^='/users/reauthenticate?return_to=']")
 
     fresh =
       post(build_conn(), ~p"/users/log_in", %{
@@ -311,7 +311,19 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
       })
 
+    # A password alone can't change a passkey user's settings.
     {:ok, view, _html} = conn |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#passkey-actions-#{passkey.id}")
+    assert has_element?(view, "#passkeys-settings a[href^='/users/reauthenticate?return_to=']")
+
+    token =
+      Accounts.generate_user_session_token(user, %{
+        auth_method: :passkey,
+        mfa_verified_at: DateTime.truncate(DateTime.utc_now(), :second)
+      })
+
+    {:ok, view, _html} =
+      build_conn() |> init_test_session(%{user_token: token}) |> live(~p"/#{user.account.name}/settings/authentication")
 
     assert has_element?(view, "#passkey-actions-#{passkey.id}[aria-label='Actions']")
 
@@ -334,7 +346,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#passkey-add")
     assert has_element?(view, "#passkeys-settings", "Add passkey")
     assert has_element?(view, "#two-factor-settings", "Enable 2FA")
-    assert has_element?(view, "#two-factor-settings form[action^='/users/log_out?return_to=']")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']")
     refute has_element?(view, "#setup-authenticator-modal")
     refute UserMFA.get_pending_enrollment(user, Accounts.get_user_session(get_session(stale, :user_token)))
 
@@ -391,7 +403,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     {:ok, view, _html} = live(stale, ~p"/#{user.account.name}/settings/authentication")
 
-    assert has_element?(view, "#two-factor-settings button", "Manage 2FA")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']", "Manage 2FA")
     refute has_element?(view, "#two-factor-settings button", "Sign in again")
     refute has_element?(view, "#two-factor-settings", "Enable 2FA")
   end
