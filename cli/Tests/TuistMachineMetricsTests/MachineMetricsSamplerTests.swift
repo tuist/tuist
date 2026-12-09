@@ -22,15 +22,7 @@
             let metricsPath = try metricsFilePath()
             let sampler = MachineMetricsSampler(metricsFilePath: metricsPath, interval: .milliseconds(100))
 
-            let task = Task {
-                try await sampler.run()
-            }
-
-            try await Task.sleep(for: .milliseconds(350))
-            task.cancel()
-
-            let content = try String(contentsOfFile: metricsPath.pathString, encoding: .utf8)
-            let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
+            let lines = try await run(sampler, at: metricsPath, untilLines: 2)
             #expect(lines.count >= 2)
 
             let decoder = JSONDecoder()
@@ -58,15 +50,7 @@
             let metricsPath = try metricsFilePath()
             let sampler = MachineMetricsSampler(metricsFilePath: metricsPath, interval: .milliseconds(100))
 
-            let task = Task {
-                try await sampler.run()
-            }
-
-            try await Task.sleep(for: .milliseconds(350))
-            task.cancel()
-
-            let content = try String(contentsOfFile: metricsPath.pathString, encoding: .utf8)
-            let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
+            let lines = try await run(sampler, at: metricsPath, untilLines: 2)
             #expect(lines.count >= 2)
 
             let decoder = JSONDecoder()
@@ -85,15 +69,7 @@
             let metricsPath = try metricsFilePath()
             let sampler = MachineMetricsSampler(metricsFilePath: metricsPath, interval: .milliseconds(100))
 
-            let task = Task {
-                try await sampler.run()
-            }
-
-            try await Task.sleep(for: .milliseconds(350))
-            task.cancel()
-
-            let content = try String(contentsOfFile: metricsPath.pathString, encoding: .utf8)
-            let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
+            let lines = try await run(sampler, at: metricsPath, untilLines: 2)
 
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -116,12 +92,7 @@
 
             #expect(try await !fileSystem.exists(metricsPath))
 
-            let task = Task {
-                try await sampler.run()
-            }
-
-            try await Task.sleep(for: .milliseconds(250))
-            task.cancel()
+            _ = try await run(sampler, at: metricsPath, untilLines: 1)
 
             #expect(try await fileSystem.exists(metricsPath))
         }
@@ -148,21 +119,40 @@
             try await fileSystem.makeDirectory(at: metricsPath.parentDirectory)
             try await fileSystem.writeText(existingLine.appending("\n"), at: metricsPath)
 
-            let task = Task {
-                try await sampler.run()
-            }
-
-            try await Task.sleep(for: .milliseconds(250))
-            task.cancel()
-
-            let content = try String(contentsOfFile: metricsPath.pathString, encoding: .utf8)
-            let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
+            let lines = try await run(sampler, at: metricsPath, untilLines: 2)
             #expect(lines.count >= 2)
 
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let firstSample = try decoder.decode(MachineMetricSample.self, from: Data(lines.first!.utf8))
             #expect(firstSample.timestamp == 1000)
+        }
+
+        /// Runs the sampler until the file holds `count` lines, rather than for a fixed time: each
+        /// sample waits out the interval first, so on a loaded machine a fixed sleep can end before
+        /// the second sample, or the first. The sampler is stopped and awaited before the file is
+        /// read, so no write is in flight while the test reads it.
+        private func run(
+            _ sampler: MachineMetricsSampler,
+            at metricsPath: Path.AbsolutePath,
+            untilLines count: Int
+        ) async throws -> [Substring] {
+            let task = Task { try await sampler.run() }
+            let deadline = ContinuousClock.now + .seconds(30)
+            while ContinuousClock.now < deadline,
+                  lines(at: metricsPath).count < count,
+                  !task.isCancelled
+            {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            task.cancel()
+            _ = await task.result
+            return lines(at: metricsPath)
+        }
+
+        private func lines(at path: Path.AbsolutePath) -> [Substring] {
+            guard let content = try? String(contentsOfFile: path.pathString, encoding: .utf8) else { return [] }
+            return content.split(separator: "\n", omittingEmptySubsequences: true)
         }
 
         private func metricsFilePath() throws -> Path.AbsolutePath {
