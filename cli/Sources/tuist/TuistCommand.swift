@@ -31,6 +31,10 @@ import TuistSupport
 import TuistTestCommand
 import TuistVersionCommand
 
+#if !os(macOS)
+    import TuistDumpCommand
+#endif
+
 #if os(macOS)
     import TuistCore
     import TuistHAR
@@ -114,6 +118,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                     CargoCommand.self,
                     BuildCommand.self,
                     CacheCommand.self,
+                    DumpCommand.self,
                     GenerateCommand.self,
                     RunCommand.self,
                     RunnerCommand.self,
