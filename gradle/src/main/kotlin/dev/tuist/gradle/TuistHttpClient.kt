@@ -1,9 +1,11 @@
 package dev.tuist.gradle
 
 import com.google.gson.Gson
+import okhttp3.OkHttpClient
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 
@@ -57,6 +59,27 @@ class TuistHttpClient(
         if (config.token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer ${config.token}")
         return connection
     }
+
+    private val authenticatedCacheClient by lazy { cacheClient(followRedirects = true) }
+    private val anonymousCacheClient by lazy { cacheClient(followRedirects = false) }
+
+    /**
+     * The client for cache uploads. Unlike [HttpURLConnection], OkHttp streams the body instead of
+     * buffering it in the heap, and reads a response the server sends before the body is complete:
+     * a cache answers an entry over its size limit from the Content-Length and closes the connection
+     * without reading the body. [TuistRetry] owns retries, so OkHttp's own are off.
+     */
+    internal fun cacheClient(config: CacheConfiguration): OkHttpClient =
+        if (config.token.isEmpty()) anonymousCacheClient else authenticatedCacheClient
+
+    private fun cacheClient(followRedirects: Boolean): OkHttpClient =
+        httpClients.okHttp.newBuilder()
+            .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .writeTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .followRedirects(followRedirects)
+            .retryOnConnectionFailure(false)
+            .build()
 
     /** Runs one request with [TuistRetry]; see there for what [replaySafe] allows. */
     internal fun <T> retrying(description: String, replaySafe: Boolean, attempt: () -> T): T =

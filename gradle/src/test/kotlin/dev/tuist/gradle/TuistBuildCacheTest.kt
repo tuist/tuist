@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.gradle.caching.BuildCacheEntryReader
+import org.gradle.caching.BuildCacheEntryWriter
 import org.gradle.caching.BuildCacheException
 import org.gradle.caching.BuildCacheKey
 import org.junit.jupiter.api.AfterEach
@@ -17,6 +18,8 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.EOFException
 import java.io.InputStream
+import java.io.OutputStream
+import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipException
@@ -24,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.concurrent.thread
 
 class TuistBuildCacheTest {
 
@@ -562,6 +566,58 @@ class TuistBuildCacheTest {
         assertEquals(listOf("PUT", "GET"), requests.map { it.method })
         assertTrue(requests[0].path!!.contains("/refused"))
         assertTrue(requests[1].path!!.contains("/still-loads"))
+    }
+
+    @Test
+    fun `store skips an entry the server refuses as too large and keeps storing and loading`() {
+        mockServer.enqueue(MockResponse().setResponseCode(413).setBody("Request body exceeded allowed size"))
+        mockServer.enqueue(MockResponse().setResponseCode(201))
+        mockServer.enqueue(MockResponse().setBody("cached-build-output").setResponseCode(200))
+
+        val service = createService(isPushEnabled = true)
+
+        service.store(TestBuildCacheKey("too-large"), TestBuildCacheEntryWriter("payload"))
+        service.store(TestBuildCacheKey("as-large"), TestBuildCacheEntryWriter("PAYLOAD"))
+        service.store(TestBuildCacheKey("next"), TestBuildCacheEntryWriter("small"))
+        val reader = TestBuildCacheEntryReader()
+        val loaded = service.load(TestBuildCacheKey("still-loads"), reader)
+
+        assertTrue(loaded)
+        assertEquals("cached-build-output", reader.content)
+        val requests = List(mockServer.requestCount) { mockServer.takeRequest() }
+        assertEquals(listOf("PUT", "PUT", "GET"), requests.map { it.method })
+        assertTrue(requests[1].path!!.contains("/next"))
+    }
+
+    // Kura refuses an entry over its limit from the Content-Length: it answers 413 and closes the
+    // connection without reading the body, so the client's write fails before the body is sent.
+    @Test
+    fun `store reads a 413 the server sends before the body is complete`() {
+        ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                while (!server.isClosed) runCatching { server.accept() }.getOrNull()?.use { socket ->
+                    val headers = socket.getInputStream().bufferedReader()
+                    while (headers.readLine().orEmpty().isNotEmpty()) Unit
+                    val body = "Request body exceeded allowed size"
+                    socket.getOutputStream().write(
+                        "HTTP/1.1 413 Payload Too Large\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n$body"
+                            .toByteArray()
+                    )
+                    socket.getOutputStream().flush()
+                }
+            }
+            val config = createConfig().copy(url = "http://127.0.0.1:${server.localPort}")
+            val oversized = object : BuildCacheEntryWriter {
+                override fun writeTo(output: OutputStream) {
+                    val chunk = ByteArray(1024 * 1024)
+                    repeat(64) { output.write(chunk) }
+                }
+                override fun getInputStream(): InputStream = throw UnsupportedOperationException()
+                override fun getSize(): Long = 64L * 1024 * 1024
+            }
+
+            createService(isPushEnabled = true) { config }.store(TestBuildCacheKey("oversized"), oversized)
+        }
     }
 
     @Test
