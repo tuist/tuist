@@ -90,7 +90,7 @@ defmodule Tuist.Automations.ActionExecutorTest do
   test "dispatches send_slack to SendSlackAction" do
     entity = %{type: :test_case, id: Ecto.UUID.generate()}
 
-    expect(SendSlackAction, :execute, fn _automation, ^entity, %{"type" => "send_slack"} -> :ok end)
+    expect(SendSlackAction, :execute, fn _automation, ^entity, %{"type" => "send_slack"}, :triggered -> :ok end)
 
     assert :ok =
              ActionExecutor.execute_actions(
@@ -190,7 +190,7 @@ defmodule Tuist.Automations.ActionExecutorTest do
     entity = %{type: :test_case, id: test_case.id}
     test_pid = self()
 
-    expect(SendSlackAction, :execute, fn _automation, ^entity, %{"type" => "send_slack"} ->
+    expect(SendSlackAction, :execute, fn _automation, ^entity, %{"type" => "send_slack"}, :triggered ->
       assert {:ok, %{is_flaky: true, state: "muted"}} = Tests.get_test_case_by_id(test_case.id)
       send(test_pid, :slack_called)
       :ok

@@ -94,6 +94,12 @@ To create one, go to your project's **Settings → Automations**, click **Add au
 
 Durations are computed the same way as in the Test Cases table, over CI and local runs on every branch. A test case needs at least five runs in the window before it's measured. Each test case triggers once when it crosses the threshold; with **Recovery** enabled, the automation re-arms (and runs its recovery actions) once the test is back under the threshold for the recovery window.
 
+### Daily digest {#daily-digest}
+
+By default, an automation's **Send Slack notification** action posts one message per test case as soon as it matches. When many tests match at once, for example several flaky tests in the same module, set the action's **Delivery** to **Daily digest** instead.
+
+Tuist then sends one message a day at 09:00, in the timezone of the project's [Slack reports](#project-reports), or UTC if the project doesn't have one. Automations that send a digest to the same channel share one message, with a section per automation, such as flaky, quarantined, or slow tests. Each section groups its test cases by module and links to each one. A digest leaves out the action's message template, and a day without matches sends no message.
+
 ## Disconnecting the integration {#disconnect}
 
 To stop a notification, remove the configured Slack channel from the report, alert rule, or automation action in your Tuist dashboard. To revoke Tuist's access entirely, remove the webhook integration from inside Slack via **Settings & administration → Manage apps**.

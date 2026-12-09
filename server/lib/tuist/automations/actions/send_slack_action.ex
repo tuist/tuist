@@ -1,5 +1,6 @@
 defmodule Tuist.Automations.Actions.SendSlackAction do
   @moduledoc false
+  alias Tuist.Automations.SlackDigestEntry
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Environment
   alias Tuist.Projects
@@ -8,7 +9,38 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
 
   require Logger
 
-  def execute(automation, %{type: :test_case, id: test_case_id}, action) do
+  @doc """
+  Sends the Slack message for `test_case`, or, for an action whose `delivery`
+  is `"daily_digest"`, records the test case for `SlackDigestWorker`.
+  `phase` is `:triggered` or `:recovered`.
+  """
+  def execute(automation, entity, action, phase \\ :triggered)
+
+  def execute(automation, %{type: :test_case, id: test_case_id}, %{"delivery" => "daily_digest"} = action, phase) do
+    case Tests.get_test_case_by_id(test_case_id) do
+      {:ok, test_case} ->
+        %SlackDigestEntry{
+          alert_id: automation.id,
+          channel: action["channel"],
+          phase: Atom.to_string(phase),
+          test_case_id: test_case.id,
+          test_case_name: test_case.name,
+          module_name: test_case.module_name,
+          suite_name: test_case.suite_name
+        }
+        |> Repo.insert()
+        |> case do
+          {:ok, _entry} -> :ok
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, :not_found} ->
+        Logger.warning("Automation #{automation.id} send_slack skipped: test case #{test_case_id} not found")
+        :ok
+    end
+  end
+
+  def execute(automation, %{type: :test_case, id: test_case_id}, action, _phase) do
     with {:ok, test_case} <- Tests.get_test_case_by_id(test_case_id),
          project = Projects.get_project_by_id(automation.project_id),
          false <- is_nil(project) do
@@ -50,9 +82,10 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   # names, module names, and automation names can't break out of the message
   # envelope or inject <@channel>-style mentions.
   # https://api.slack.com/reference/surfaces/formatting#escaping
-  defp escape_mrkdwn(nil), do: ""
+  @doc false
+  def escape_mrkdwn(nil), do: ""
 
-  defp escape_mrkdwn(value) when is_binary(value) do
+  def escape_mrkdwn(value) when is_binary(value) do
     value
     |> String.replace("&", "&amp;")
     |> String.replace("<", "&lt;")

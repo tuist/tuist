@@ -794,6 +794,20 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert changeset.valid?
     end
 
+    test "accepts immediate and daily digest delivery for send_slack actions and rejects others" do
+      project = ProjectsFixtures.project_fixture()
+
+      valid? = fn delivery ->
+        action = %{"type" => "send_slack", "channel" => "C123", "message" => "hi", "delivery" => delivery}
+        Alert.changeset(%Alert{}, valid_attrs(project, %{"trigger_actions" => [action]})).valid?
+      end
+
+      assert valid?.("immediate")
+      assert valid?.("daily_digest")
+      refute valid?.("weekly_digest")
+      refute valid?.(nil)
+    end
+
     test "rejects send_slack action with empty channel" do
       project = ProjectsFixtures.project_fixture()
 

@@ -3,6 +3,7 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
   use Mimic
 
   alias Tuist.Automations.Actions.SendSlackAction
+  alias Tuist.Automations.SlackDigestEntry
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Projects
   alias Tuist.Slack
@@ -40,6 +41,33 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
            )
 
     refute JSON.encode!(job.args) =~ "https://hooks.slack.com"
+  end
+
+  test "daily digest actions queue the test case for the digest instead of a message" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    id = Ecto.UUID.generate()
+    action = %{"type" => "send_slack", "channel" => "C123", "message" => "unused", "delivery" => "daily_digest"}
+
+    expect(Tests, :get_test_case_by_id, fn ^id ->
+      {:ok, %{id: id, name: "testPay", module_name: "WalletTests", suite_name: "PaySuite", project_id: alert.project_id}}
+    end)
+
+    assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, action, :recovered)
+    assert all_enqueued(worker: SlackNotificationWorker) == []
+
+    assert [entry] = Repo.all(SlackDigestEntry)
+
+    assert %{
+             alert_id: alert_id,
+             channel: "C123",
+             phase: "recovered",
+             test_case_id: ^id,
+             test_case_name: "testPay",
+             module_name: "WalletTests",
+             suite_name: "PaySuite"
+           } = entry
+
+    assert alert_id == alert.id
   end
 
   test "does not enqueue when the test case is missing" do

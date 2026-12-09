@@ -86,8 +86,8 @@ defmodule Tuist.Automations.ActionExecutor do
     end)
   end
 
-  defp execute_action(%{"type" => "send_slack"} = action, automation, entity, _phase) do
-    SendSlackAction.execute(automation, entity, action)
+  defp execute_action(%{"type" => "send_slack"} = action, automation, entity, phase) do
+    SendSlackAction.execute(automation, entity, action, phase)
   end
 
   defp execute_action(%{"type" => "send_webhook"} = action, automation, entity, phase) do

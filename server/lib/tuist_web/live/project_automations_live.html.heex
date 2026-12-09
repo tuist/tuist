@@ -595,7 +595,35 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="slack-message-row">
+                              <div data-part="slack-delivery-row">
+                                <div data-part="slack-message-label">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Delivery")}
+                                  </span>
+                                  <span data-part="sublabel">
+                                    {slack_delivery_hint(action["delivery"])}
+                                  </span>
+                                </div>
+                                <.dropdown
+                                  id={"create-automation-trigger-action-delivery-#{index}"}
+                                  label={slack_delivery_label(action["delivery"])}
+                                >
+                                  <.menu_item
+                                    :for={delivery <- ["immediate", "daily_digest"]}
+                                    value={delivery}
+                                    label={slack_delivery_label(delivery)}
+                                    on_click="update_create_automation_form_action_delivery"
+                                    phx-value-data={delivery}
+                                    phx-value-index={index}
+                                    phx-value-context="trigger"
+                                    selected={(action["delivery"] || "immediate") == delivery}
+                                  />
+                                </.dropdown>
+                              </div>
+                              <div
+                                :if={action["delivery"] != "daily_digest"}
+                                data-part="slack-message-row"
+                              >
                                 <div data-part="slack-message-label">
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Message template")}
@@ -1052,7 +1080,35 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="slack-message-row">
+                              <div data-part="slack-delivery-row">
+                                <div data-part="slack-message-label">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Delivery")}
+                                  </span>
+                                  <span data-part="sublabel">
+                                    {slack_delivery_hint(action["delivery"])}
+                                  </span>
+                                </div>
+                                <.dropdown
+                                  id={"create-automation-recovery-action-delivery-#{index}"}
+                                  label={slack_delivery_label(action["delivery"])}
+                                >
+                                  <.menu_item
+                                    :for={delivery <- ["immediate", "daily_digest"]}
+                                    value={delivery}
+                                    label={slack_delivery_label(delivery)}
+                                    on_click="update_create_automation_form_action_delivery"
+                                    phx-value-data={delivery}
+                                    phx-value-index={index}
+                                    phx-value-context="recovery"
+                                    selected={(action["delivery"] || "immediate") == delivery}
+                                  />
+                                </.dropdown>
+                              </div>
+                              <div
+                                :if={action["delivery"] != "daily_digest"}
+                                data-part="slack-message-row"
+                              >
                                 <div data-part="slack-message-label">
                                   <span data-part="label">
                                     {dgettext("dashboard_projects", "Message template")}
