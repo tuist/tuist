@@ -10,7 +10,7 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
 
   require Logger
 
-  @default_digest_message "<{{test_case.url}}|{{test_case.name}}>"
+  @default_digest_message "*<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}"
 
   @doc """
   The template a grouped message uses for each test's line when the action has

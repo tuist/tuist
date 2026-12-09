@@ -52,7 +52,7 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
       digest_message: %Schema{
         type: :string,
         description:
-          "For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to a link to the test case."
+          "For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}."
       }
     },
     required: [:type]

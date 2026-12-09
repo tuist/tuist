@@ -71,7 +71,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
 
     assert [wallet, shipping] = texts(modules)
     assert wallet =~ ~r/\A\*WalletTests\*\n• .*testPay>.*\n• .*testRefund>/
-    assert shipping =~ ~r/\A\*ShippingTests\*\n• .*testAddress> · detected as flaky\z/
+    assert shipping =~ ~r/\A\*ShippingTests\*\n• \*<[^|]+\|testAddress>\*  has been detected as flaky\z/
 
     text = Enum.join([wallet, shipping], "\n")
     assert length(Regex.scan(~r/testPay/, text)) == 1
@@ -105,8 +105,8 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     text = job.args["blocks"] |> texts() |> Enum.join("\n")
 
     refute text =~ "3 tests"
-    assert text =~ ~r/testPay\(\)> · marked flaky/
-    assert text =~ ~r/testLabel\(\)> · muted/
+    assert text =~ ~r/\|testPay\(\)>\*  has been marked flaky\n/
+    assert text =~ ~r/\|testLabel\(\)>\*  has been muted\z/
   end
 
   test "puts recovered tests in their own section" do
