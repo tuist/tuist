@@ -621,6 +621,53 @@
                                 </.dropdown>
                               </div>
                               <div
+                                :if={action["delivery"] == "daily_digest"}
+                                data-part="slack-message-row"
+                              >
+                                <div data-part="slack-message-label">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Test line template")}
+                                  </span>
+                                  <span data-part="sublabel">
+                                    {dgettext(
+                                      "dashboard_projects",
+                                      "Each test in the digest is one line under its module. Supports Slack"
+                                    )}
+                                    <a
+                                      href="https://api.slack.com/reference/surfaces/formatting"
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      markdown
+                                    </a>
+                                    {dgettext("dashboard_projects", "formatting.")}
+                                  </span>
+                                </div>
+                                <.text_area
+                                  id={"create-automation-trigger-action-digest-message-#{index}"}
+                                  name="digest_message"
+                                  value={action["digest_message"] || default_digest_message()}
+                                  rows={2}
+                                  max_length={2000}
+                                  show_character_count={false}
+                                  phx-keyup="update_create_automation_form_action_digest_message"
+                                  phx-value-index={index}
+                                  phx-value-context="trigger"
+                                  phx-debounce="300"
+                                />
+                                <div data-part="variables-hint">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Available variables:")}
+                                  </span>
+                                  <code>{"{{test_case.name}}"}</code>
+                                  <code>{"{{test_case.module_name}}"}</code>
+                                  <code>{"{{test_case.suite_name}}"}</code>
+                                  <code>{"{{test_case.url}}"}</code>
+                                  <code>{"{{automation.name}}"}</code>
+                                  <code>{"{{event}}"}</code>
+                                </div>
+                              </div>
+                              <div
                                 :if={action["delivery"] != "daily_digest"}
                                 data-part="slack-message-row"
                               >
@@ -1104,6 +1151,53 @@
                                     selected={(action["delivery"] || "immediate") == delivery}
                                   />
                                 </.dropdown>
+                              </div>
+                              <div
+                                :if={action["delivery"] == "daily_digest"}
+                                data-part="slack-message-row"
+                              >
+                                <div data-part="slack-message-label">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Test line template")}
+                                  </span>
+                                  <span data-part="sublabel">
+                                    {dgettext(
+                                      "dashboard_projects",
+                                      "Each test in the digest is one line under its module. Supports Slack"
+                                    )}
+                                    <a
+                                      href="https://api.slack.com/reference/surfaces/formatting"
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      markdown
+                                    </a>
+                                    {dgettext("dashboard_projects", "formatting.")}
+                                  </span>
+                                </div>
+                                <.text_area
+                                  id={"create-automation-recovery-action-digest-message-#{index}"}
+                                  name="digest_message"
+                                  value={action["digest_message"] || default_digest_message()}
+                                  rows={2}
+                                  max_length={2000}
+                                  show_character_count={false}
+                                  phx-keyup="update_create_automation_form_action_digest_message"
+                                  phx-value-index={index}
+                                  phx-value-context="recovery"
+                                  phx-debounce="300"
+                                />
+                                <div data-part="variables-hint">
+                                  <span data-part="label">
+                                    {dgettext("dashboard_projects", "Available variables:")}
+                                  </span>
+                                  <code>{"{{test_case.name}}"}</code>
+                                  <code>{"{{test_case.module_name}}"}</code>
+                                  <code>{"{{test_case.suite_name}}"}</code>
+                                  <code>{"{{test_case.url}}"}</code>
+                                  <code>{"{{automation.name}}"}</code>
+                                  <code>{"{{event}}"}</code>
+                                </div>
                               </div>
                               <div
                                 :if={action["delivery"] != "daily_digest"}

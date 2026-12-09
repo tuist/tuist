@@ -806,6 +806,11 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert valid?.("daily_digest")
       refute valid?.("weekly_digest")
       refute valid?.(nil)
+
+      digest = %{"type" => "send_slack", "channel" => "C1", "message" => "hi", "delivery" => "daily_digest"}
+      changeset = fn action -> Alert.changeset(%Alert{}, valid_attrs(project, %{"trigger_actions" => [action]})) end
+      assert changeset.(Map.put(digest, "digest_message", "{{test_case.name}} {{event}}")).valid?
+      refute changeset.(Map.put(digest, "digest_message", 42)).valid?
     end
 
     test "rejects send_slack action with empty channel" do

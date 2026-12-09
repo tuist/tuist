@@ -597,7 +597,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
              ] = automation.trigger_actions
     end
 
-    test "switches a Slack action to the daily digest and hides its message template", %{
+    test "switches a Slack action to the daily digest and edits its digest template", %{
       conn: conn,
       organization: organization,
       project: project
@@ -623,11 +623,26 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
       assert html =~ "grouped by module"
       refute html =~ "create-automation-trigger-action-message-0"
+      assert html =~ "create-automation-trigger-action-digest-message-0"
+
+      render_hook(lv, "update_create_automation_form_action_digest_message", %{
+        "value" => "{{test_case.name}} · {{event}}",
+        "index" => "0",
+        "context" => "trigger"
+      })
 
       render_hook(lv, "save_automation", %{})
 
-      assert {:ok, %{trigger_actions: [%{"delivery" => "daily_digest", "channel" => "C123"}]}} =
-               Automations.get_alert(alert.id)
+      assert {:ok,
+              %{
+                trigger_actions: [
+                  %{
+                    "delivery" => "daily_digest",
+                    "channel" => "C123",
+                    "digest_message" => "{{test_case.name}} · {{event}}"
+                  }
+                ]
+              }} = Automations.get_alert(alert.id)
     end
 
     test "deleting all trigger actions does not save (validation rejects empty list)", %{

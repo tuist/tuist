@@ -9,6 +9,14 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
 
   require Logger
 
+  @default_digest_message "<{{test_case.url}}|{{test_case.name}}>"
+
+  @doc """
+  The template a daily digest uses for each test's line when the action has
+  no `digest_message`.
+  """
+  def default_digest_message, do: @default_digest_message
+
   @doc """
   Sends the Slack message for `test_case`, or, for an action whose `delivery`
   is `"daily_digest"`, records the test case for `SlackDigestWorker`.
@@ -65,7 +73,12 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
     end
   end
 
-  defp interpolate(template, automation, project, test_case) do
+  @doc """
+  Fills a message template's `{{test_case.*}}` and `{{automation.name}}`
+  variables, escaping their values for Slack mrkdwn. `test_case` needs `id`,
+  `name`, `module_name` and `suite_name`; `project` needs its account loaded.
+  """
+  def interpolate(template, automation, project, test_case) do
     base_url = Environment.app_url()
     account_name = project.account.name
     project_name = project.name

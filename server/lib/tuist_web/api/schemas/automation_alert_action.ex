@@ -12,7 +12,8 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
     * `add_label` / `remove_label` — requires `label`.
     * `send_slack` — requires `channel` and `message`. An optional `delivery`
       of `daily_digest` batches the tests into one daily message per channel
-      instead of sending `message` for each test.
+      instead of sending `message` for each test. `digest_message` optionally
+      sets the template of each test's line in the digest.
     * `send_webhook` — requires `webhook_endpoint_id`, an endpoint of the
       project's account subscribed to `automation.triggered` (trigger
       actions) or `automation.recovered` (recovery actions).
@@ -47,6 +48,11 @@ defmodule TuistWeb.API.Schemas.AutomationAlertAction do
         enum: ["immediate", "daily_digest"],
         description:
           "For send_slack actions. immediate (the default) sends message for each test; daily_digest sends one message a day at 09:00 in the project's Slack report timezone (UTC when unset), listing the tests grouped by module."
+      },
+      digest_message: %Schema{
+        type: :string,
+        description:
+          "For send_slack actions with daily_digest delivery. Template of each test's line in the digest, with the message variables plus {{event}} (what happened to the test). Defaults to a link to the test case."
       }
     },
     required: [:type]

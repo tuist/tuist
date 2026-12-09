@@ -241,7 +241,8 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message} = action)
        when is_binary(channel) and channel != "" and is_binary(message) and message != "",
-       do: Map.get(action, "delivery", "immediate") in @slack_deliveries
+       do:
+         Map.get(action, "delivery", "immediate") in @slack_deliveries and valid_digest_message?(action["digest_message"])
 
   defp valid_action?(%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}) when is_binary(endpoint_id),
     do: match?({:ok, _}, Ecto.UUID.cast(endpoint_id))
@@ -250,6 +251,8 @@ defmodule Tuist.Automations.Alerts.Alert do
   defp valid_action?(%{"type" => "remove_label", "label" => label}) when is_binary(label) and label != "", do: true
 
   defp valid_action?(_), do: false
+
+  defp valid_digest_message?(message), do: is_nil(message) or is_binary(message)
 
   # A send_webhook action must target an endpoint of the project's own account.
   # Delivery checks this again, since endpoints can be deleted after saving.

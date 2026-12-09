@@ -7,6 +7,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   alias Tuist.Authorization
   alias Tuist.Automations
+  alias Tuist.Automations.Actions.SendSlackAction
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Environment
   alias Tuist.Slack
@@ -572,6 +573,18 @@ defmodule TuistWeb.ProjectAutomationsLive do
       when context in ["trigger", "recovery"] and delivery in ["immediate", "daily_digest"] do
     key = String.to_existing_atom("create_automation_form_#{context}_actions")
     actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "delivery", delivery))
+
+    {:noreply, assign(socket, key, actions)}
+  end
+
+  def handle_event(
+        "update_create_automation_form_action_digest_message",
+        %{"value" => message, "index" => index, "context" => context},
+        socket
+      )
+      when context in ["trigger", "recovery"] do
+    key = String.to_existing_atom("create_automation_form_#{context}_actions")
+    actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "digest_message", message))
 
     {:noreply, assign(socket, key, actions)}
   end
@@ -1182,6 +1195,8 @@ defmodule TuistWeb.ProjectAutomationsLive do
     do: dgettext("dashboard_projects", "Remove label: %{label}", label: label)
 
   def action_row_summary(_), do: ""
+
+  def default_digest_message, do: SendSlackAction.default_digest_message()
 
   def slack_delivery_label("daily_digest"), do: dgettext("dashboard_projects", "Daily digest")
   def slack_delivery_label(_immediate), do: dgettext("dashboard_projects", "Immediately")

@@ -123,6 +123,40 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     refute text =~ ~r/testBalance\(\)> · /
   end
 
+  test "renders each test with the action's digest template" do
+    project = ProjectsFixtures.project_fixture()
+
+    action =
+      Map.put(
+        digest_action("C1"),
+        "digest_message",
+        "{{test_case.suite_name}}.{{test_case.name}} in {{test_case.module_name}}: {{event}} (<{{test_case.url}}|open>, {{automation.name}})"
+      )
+
+    alert =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        name: "Test changes",
+        monitor_type: "test_updated",
+        trigger_config: %{"events" => ["marked_flaky", "state_changed_to_muted"]},
+        trigger_actions: [action]
+      )
+
+    pay = entry(alert, "C1", "WalletTests", "testPay<1>()", event: "marked_flaky")
+    entry(alert, "C1", "ShippingTests", "testLabel()", event: "state_changed_to_muted")
+
+    assert :ok = run(@nine_utc)
+
+    assert [job] = all_enqueued(worker: SlackNotificationWorker)
+    text = job.args["blocks"] |> texts() |> Enum.join("\n")
+
+    assert text =~
+             "• Suite.testPay&lt;1&gt;() in WalletTests: marked flaky (<#{Tuist.Environment.app_url()}/#{project.account.name}/#{project.name}/tests/test-cases/#{pay.test_case_id}|open>, Test changes)"
+
+    assert text =~ "• Suite.testLabel() in ShippingTests: muted ("
+    refute text =~ "Test changes) · "
+  end
+
   test "waits for 09:00 in the project's report timezone" do
     project = ProjectsFixtures.project_fixture()
     project |> Ecto.Changeset.change(report_timezone: "Europe/Vilnius") |> Repo.update!()

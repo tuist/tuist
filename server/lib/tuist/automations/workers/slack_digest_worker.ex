@@ -57,7 +57,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
       end)
       |> Enum.group_by(fn {entry, _action} -> entry.channel end)
       |> Enum.each(fn {_channel, [{%{alert: alert}, action} | _] = deliverable} ->
-        blocks = build_blocks(project, Enum.map(deliverable, &elem(&1, 0)))
+        blocks = build_blocks(project, deliverable)
         Oban.insert!(SlackNotificationWorker.new(%{alert_id: alert.id, action: action, blocks: blocks}))
       end)
 
@@ -79,16 +79,16 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     Enum.find(actions, &match?(%{"type" => "send_slack", "delivery" => "daily_digest", "channel" => ^channel}, &1))
   end
 
-  defp build_blocks(project, entries) do
+  defp build_blocks(project, deliverable) do
     project_url = "#{Environment.app_url()}/#{project.account.name}/#{project.name}"
 
     sections =
-      entries
+      deliverable
       # Sorted by automation, with its triggered tests before its recovered ones.
-      |> Enum.group_by(&{&1.alert.name, &1.alert.id, &1.phase == "recovered"})
-      |> Enum.sort_by(fn {key, _entries} -> key end)
-      |> Enum.flat_map(fn {{_name, _id, recovered?}, [%{alert: alert} | _] = section_entries} ->
-        section_blocks(alert, recovered?, section_entries, project_url)
+      |> Enum.group_by(fn {entry, _action} -> {entry.alert.name, entry.alert.id, entry.phase == "recovered"} end)
+      |> Enum.sort_by(fn {key, _deliverable} -> key end)
+      |> Enum.flat_map(fn {{_name, _id, recovered?}, [{%{alert: alert}, action} | _] = section} ->
+        section_blocks(alert, action, recovered?, Enum.map(section, &elem(&1, 0)), project)
       end)
 
     header = [
@@ -103,7 +103,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     fit_blocks(header ++ sections, project_url)
   end
 
-  defp section_blocks(alert, recovered?, entries, project_url) do
+  defp section_blocks(alert, action, recovered?, entries, project) do
     # One row per test, with every event it went through in order.
     tests =
       entries
@@ -121,7 +121,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
       |> Enum.group_by(fn {test, _events} -> test.module_name end)
       |> Enum.sort_by(fn {module_name, module_tests} -> {-length(module_tests), module_name} end)
       |> Enum.map(fn {module_name, module_tests} ->
-        {:module, module_block(module_name, module_tests, mixed?, project_url)}
+        {:module, module_block(module_name, module_tests, line_renderer(alert, action, project, mixed?))}
       end)
 
     title = "*#{escape(alert.name)}* · #{tests_label(length(tests))}"
@@ -134,18 +134,45 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     ]
   end
 
-  defp module_block(module_name, tests, mixed?, project_url) do
+  defp module_block(module_name, tests, render_line) do
     heading = "*#{escape(module_name)}* · #{tests_label(length(tests))}"
 
     lines =
       tests
       |> Enum.sort_by(fn {test, _events} -> test.test_case_name end)
-      |> Enum.map(fn {test, events} ->
-        link = "• <#{project_url}/tests/test-cases/#{test.test_case_id}|#{escape(test.test_case_name)}>"
-        if mixed?, do: link <> " · " <> Enum.join(events, ", "), else: link
-      end)
+      |> Enum.map(fn {test, events} -> "• " <> render_line.(test, events) end)
 
     mrkdwn_section(fit_lines(heading, lines))
+  end
+
+  # Renders a test's line from the action's `digest_message` template, which
+  # takes the immediate message's variables plus `{{event}}`. When a section
+  # mixes events and the template leaves `{{event}}` out, the line ends with
+  # the test's events.
+  defp line_renderer(alert, action, project, mixed?) do
+    template =
+      case action["digest_message"] do
+        message when is_binary(message) and message != "" -> message
+        _ -> SendSlackAction.default_digest_message()
+      end
+
+    append_events? = mixed? and not String.contains?(template, "{{event}}")
+
+    fn test, events ->
+      test_case = %{
+        id: test.test_case_id,
+        name: test.test_case_name,
+        module_name: test.module_name,
+        suite_name: test.suite_name
+      }
+
+      line =
+        template
+        |> SendSlackAction.interpolate(alert, project, test_case)
+        |> String.replace("{{event}}", Enum.join(events, ", "))
+
+      if append_events?, do: line <> " · " <> Enum.join(events, ", "), else: line
+    end
   end
 
   # "Detected as flaky" when every test went through the same event, and
