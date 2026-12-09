@@ -16,7 +16,20 @@ case "$gradle_home" in
   *) gradle_home="$PWD/$gradle_home" ;;
 esac
 
-arguments=(--key tuist-gradle --path "$gradle_home/caches" --path "$gradle_home/wrapper")
+volume_key=tuist-gradle
+key=${TUIST_GRADLE_CACHE_KEY:-}
+if [ -n "$key" ]; then
+  # Listed rather than ranged: a range can match other letters in some locales.
+  case "$key" in
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) ;;
+    *) if [ "${#key}" -le 64 ]; then volume_key="tuist-gradle-$key"; fi ;;
+  esac
+  if [ "$volume_key" = tuist-gradle ]; then
+    echo "::warning::The key input takes up to 64 letters, digits, '.', '_' or '-'; the Gradle cache uses the shared volume."
+  fi
+fi
+
+arguments=(--key "$volume_key" --path "$gradle_home/caches" --path "$gradle_home/wrapper")
 size=${TUIST_GRADLE_CACHE_SIZE:-}
 if [ -n "$size" ]; then
   case "$("$client" -h 2>&1 || true)" in
@@ -49,15 +62,24 @@ if [ "${used:-0}" -ge 75 ]; then
 fi
 
 mkdir -p "$gradle_home/init.d"
+: >"$gradle_home/tuist-gradle-cleanup"
 cat >"$gradle_home/init.d/tuist-gradle-cache.gradle" <<'GROOVY'
 // Written by Tuist's Gradle cache step. Gradle cleans its user home only when
 // the daemon stops, which a CI job rarely reaches, so the persisted cache would
-// grow until it fills its volume. Clean after every build instead, and drop
-// entries unused for seven days. Gradle versions without this API keep their
-// own settings.
+// grow until it fills its volume. The job's first build cleans instead and drops
+// entries unused for seven days; the step leaves a marker that the first build
+// deletes. Later builds skip the cleanup, which walks the whole cache and would
+// only find what the first one left. Gradle versions without this API keep
+// their own settings.
 beforeSettings { settings ->
     try {
-        def cleanup = Class.forName('org.gradle.api.cache.Cleanup', true, Settings.classLoader).getField('ALWAYS').get(null)
+        if (settings.gradle.parent != null) {
+            return
+        }
+        // Look the API up first, so a Gradle without it leaves the marker to a later build.
+        def cleanupType = Class.forName('org.gradle.api.cache.Cleanup', true, Settings.classLoader)
+        def first = new File(settings.gradle.gradleUserHomeDir, 'tuist-gradle-cleanup').delete()
+        def cleanup = cleanupType.getField(first ? 'ALWAYS' : 'DISABLED').get(null)
         settings.caches { caches ->
             caches.cleanup.set(cleanup)
             [caches.releasedWrappers, caches.snapshotWrappers, caches.downloadedResources, caches.createdResources, caches.buildCache].each {

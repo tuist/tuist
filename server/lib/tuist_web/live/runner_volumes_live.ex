@@ -522,6 +522,10 @@ defmodule TuistWeb.RunnerVolumesLive do
     do: dgettext("dashboard_runners", "Module cache (%{name})", name: name)
 
   def display_name(%{key: "tuist-gradle"}), do: dgettext("dashboard_runners", "Gradle cache")
+
+  def display_name(%{key: "tuist-gradle-" <> name}),
+    do: dgettext("dashboard_runners", "Gradle cache (%{name})", name: name)
+
   def display_name(%{key: "docker"}), do: dgettext("dashboard_runners", "Image cache")
   def display_name(%{key: key}), do: key
 

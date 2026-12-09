@@ -215,6 +215,11 @@ test:
 <!-- -->
 :::
 
+The Gradle cache takes a `key` too (`TUIST_GRADLE_CACHE_KEY` in GitLab CI), so
+projects of one repository keep separate caches (`tuist-gradle-<key>`). Gradle
+cleans its user home only when its daemon stops, so the step has the job's
+first build clean instead and leaves later builds alone.
+
 ## Custom volumes {#custom-volumes}
 
 Choose a stable `key` and a `path`, then attach the volume before installing
@@ -457,7 +462,7 @@ one place.
 All of them expire after **7 days without a job mount**, and the next job
 starts with an empty volume after expiry. Tuist prunes the Xcode and module
 caches to fit their capacity, and the Gradle cache step has Gradle remove
-entries unused for seven days after every build.
+entries unused for seven days after each job's first build.
 
 Custom volumes do not prune old dependencies: use your tool's cleanup settings
 to keep them small. Writes to a full volume can fail the job. When saved

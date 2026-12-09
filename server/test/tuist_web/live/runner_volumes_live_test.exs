@@ -663,6 +663,7 @@ defmodule TuistWeb.RunnerVolumesLiveTest do
     assert RunnerVolumesLive.display_name(%Volume{key: "tuist-module"}) == "Module cache"
     assert RunnerVolumesLive.display_name(%Volume{key: "tuist-xcode-rider"}) == "Xcode cache (rider)"
     assert RunnerVolumesLive.display_name(%Volume{key: "tuist-module-driver"}) == "Module cache (driver)"
+    assert RunnerVolumesLive.display_name(%Volume{key: "tuist-gradle-app"}) == "Gradle cache (app)"
     assert RunnerVolumesLive.display_name(%Volume{key: "tuist-gradle"}) == "Gradle cache"
     assert RunnerVolumesLive.display_name(%Volume{key: "npm"}) == "npm"
   end
