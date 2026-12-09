@@ -38,7 +38,8 @@ struct MultipartUploadArtifactServiceTests {
         #expect(parts.map(\.partNumber) == [1, 2])
         #expect(parts.map(\.etag) == ["etag-1", "etag-2"])
 
-        let generatedParts = await partRecorder.parts
+        // Parts upload concurrently, so their URLs are requested in no particular order.
+        let generatedParts = await partRecorder.parts.sorted(by: { $0.number < $1.number })
         #expect(generatedParts.map(\.number) == [1, 2])
         #expect(generatedParts.map(\.contentLength) == [partSize, 7])
 
