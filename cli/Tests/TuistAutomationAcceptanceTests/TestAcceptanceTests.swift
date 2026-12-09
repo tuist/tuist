@@ -499,7 +499,15 @@ struct TestAcceptanceTestShardSplitTargetSelectiveTesting {
             }
         }
 
-        try #require(try await buildShards(attempt: 1) == 2, "The server didn't plan the two shards this test is about")
+        // The history run's suites reach the server's analytics store through a buffer that flushes
+        // every few seconds, and a plan created before they land has no suites to split.
+        let inventoryDeadline = ContinuousClock.now + .seconds(120)
+        var firstAttemptShards = try await buildShards(attempt: 1)
+        while firstAttemptShards != 2, ContinuousClock.now < inventoryDeadline {
+            try await Task.sleep(for: .seconds(5))
+            firstAttemptShards = try await buildShards(attempt: 1)
+        }
+        try #require(firstAttemptShards == 2, "The server didn't plan the two shards this test is about")
         let firstAttempt = [await runShard(0), await runShard(1)]
         try #require(firstAttempt.filter { $0 }.count == 1, "Exactly one shard should hold the failing suite")
 
