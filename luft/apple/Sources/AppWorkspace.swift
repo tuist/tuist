@@ -109,6 +109,7 @@ struct AppWorkspace: View {
             }
         }
         // Deep links, notification taps and profile switches change the tab in the core.
+        // Settings opens the same way as its toolbar button: a window on the Mac, a sheet on iOS.
         .onChange(of: client.view.navigation.tab, initial: true) { _, coreTab in
             #if os(macOS)
                 if coreTab == .profile {
@@ -118,7 +119,11 @@ struct AppWorkspace: View {
                     tab = coreTab
                 }
             #else
-                tab = coreTab
+                if coreTab == .profile {
+                    showingProfile = true
+                } else {
+                    tab = coreTab
+                }
             #endif
         }
         // Deep links, notification taps and Back change the open conversations in the core too.
@@ -134,7 +139,11 @@ struct AppWorkspace: View {
                     tab = selected
                 }
             #else
-                tab = selected
+                if selected == .profile {
+                    showingProfile = true
+                } else {
+                    tab = selected
+                }
             #endif
         })
         .focusedSceneValue(\.commandPalette, client.view.active == nil ? nil : CommandPaletteAction {
@@ -251,25 +260,34 @@ struct AppWorkspace: View {
                         }
                 }
                 .sheet(isPresented: $addingProfile) { addProfileSheet }
+                // iOS presents alerts from the frontmost sheet, which a link to Settings opens first.
+                .modifier(ConnectGitHubPrompt(client: client))
+                .modifier(ErrorAlert(client: client))
+            }
+            // Leave the core's Settings route as soon as the sheet starts closing, so a link
+            // that arrives during the animation opens it again instead of being lost.
+            .onChange(of: showingProfile) { _, shown in
+                if !shown, client.view.navigation.tab == .profile {
+                    Task { await client.perform("select_tab", ["tab": tab.rawValue]) }
+                }
             }
         #endif
             .onChange(of: client.view.generation) { _, _ in
                 addingProfile = false
-                showingProfile = false
+                #if os(iOS)
+                    // A sign-in or account switch can land on Settings in the same update.
+                    showingProfile = client.view.navigation.tab == .profile
+                #else
+                    showingProfile = false
+                #endif
             }
             .onChange(of: client.view.navigation.revision) { _, _ in
                 addingProfile = false
             }
-            .alert("Something went wrong", isPresented: Binding(
-                get: { client.error != nil }, set: {
-                    if !$0 {
-                        client.error = nil
-                    }
-                }
-            )) {
-                Button("OK") { client.error = nil }
-            } message: { Text(verbatim: client.error ?? "") }
+            .modifier(ErrorAlert(client: client, hidden: showingProfile))
+        #if os(macOS)
             .modifier(ConnectGitHubPrompt(client: client))
+        #endif
             // A newer preview found at launch or on returning: suggest it once; Profile keeps the Update row.
             .alert("New version available", isPresented: $updater.suggesting) {
                 Button("Update") { Task { await updater.install() } }
@@ -409,7 +427,8 @@ struct AppWorkspace: View {
                         .overlay {
                             Color.black.opacity(0.08 * progress).ignoresSafeArea().allowsHitTesting(false)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 28 * progress))
+                        // A mask that ignores the safe area keeps backgrounds under the status bar and home indicator.
+                        .mask { RoundedRectangle(cornerRadius: 28 * progress).ignoresSafeArea() }
                         .shadow(color: .black.opacity(0.16 * progress), radius: 16)
                         .offset(x: offset * direction)
                 }
@@ -567,12 +586,8 @@ struct AppWorkspace: View {
         case let .thread(id): ConversationView(client: client, id: id).id(id)
         case let .lounge(id):
             LoungeConversationView(client: client, id: id, listedTitle: listedLoungeTitle(id)).id(id)
-        case .list(.profile):
-            #if os(iOS)
-                IOSSettingsView(client: client, updater: updater, addingProfile: $addingProfile)
-            #else
-                ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
-            #endif
+        // iOS shows Settings as a sheet instead.
+        case .list(.profile): ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
         case .list(.ops): OpsView(client: client)
         case .list(.home): HomeView(client: client)
         case let .list(tab): LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
@@ -1145,6 +1160,25 @@ private struct ConnectGitHubPrompt: ViewModifier {
         } message: {
             Text("Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.")
         }
+    }
+}
+
+/// The core's last error. `hidden` defers it while another presentation shows it instead.
+private struct ErrorAlert: ViewModifier {
+    let client: AppClient
+    var hidden = false
+
+    func body(content: Content) -> some View {
+        content.alert("Something went wrong", isPresented: Binding(
+            get: { client.error != nil && !hidden }, set: {
+                // Hiding it hands the error to the other presentation instead of dropping it.
+                if !$0, !hidden {
+                    client.error = nil
+                }
+            }
+        )) {
+            Button("OK") { client.error = nil }
+        } message: { Text(verbatim: client.error ?? "") }
     }
 }
 
