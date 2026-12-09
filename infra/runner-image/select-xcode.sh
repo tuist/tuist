@@ -22,6 +22,22 @@
 #     each extra warmed Xcode keeps about 360 MB of clean file cache. Stops
 #     before the next Xcode once XCODE_WARM_STOP_FILE exists (the claim).
 #
+#   select-xcode.sh trim-runtimes <catalog-version>
+#     Unregisters the simulator runtimes the selected Xcode did not install,
+#     in an image that lists them per Xcode (SIMULATOR_RUNTIMES_FILE, only
+#     bundle-26's today): removes their entries from CoreSimulator's
+#     images.plist and moves their disk images aside. CoreSimulator's first
+#     call on a VM mounts and walks every registered runtime, which took 51 to
+#     54 s for bundle-26's 16 and 11 to 13 s for one Xcode's 4, against
+#     xcodebuild's 60 s destination timeout. dispatch-poll.sh runs it on the
+#     claim, after `select`; it must run before anything starts CoreSimulator,
+#     because a running simdiskimaged never picks up the change. Does nothing
+#     in an image without the list.
+#
+#   select-xcode.sh check-runtimes
+#     For the image build: fails unless the runtimes the list names are
+#     exactly the registered ones and it lists every installed Xcode.
+#
 # `DEVELOPER_DIR` is deliberately not set for the job: it overrides
 # `xcode-select`, so a workflow that switches Xcode the GitHub-hosted way
 # (`sudo xcode-select -s`, setup-xcode, fastlane) would silently keep ours.
@@ -37,6 +53,10 @@ XCODE_APPS_DIR="${XCODE_APPS_DIR:-/Applications}"
 XCODE_WARM_ALL_MAX="${XCODE_WARM_ALL_MAX:-3}"
 XCODE_WARM_STOP_FILE="${XCODE_WARM_STOP_FILE:-}"
 XCODE_SELECTION_REPORT="${XCODE_SELECTION_REPORT:-}"
+SIMULATOR_RUNTIMES_FILE="${SIMULATOR_RUNTIMES_FILE:-/opt/tuist/simulator-runtimes.txt}"
+SIMULATOR_IMAGES_PLIST="${SIMULATOR_IMAGES_PLIST:-/Library/Developer/CoreSimulator/Images/images.plist}"
+SIMULATOR_TRIMMED_DIR="${SIMULATOR_TRIMMED_DIR:-/var/tmp/simulator-runtimes-trimmed}"
+RUNTIME_ID_PREFIX=com.apple.CoreSimulator.SimRuntime.
 
 xcode_log() { echo "$(date -u +%FT%TZ) select-xcode: $*"; }
 
@@ -151,12 +171,117 @@ ${apps}
 EOF
 }
 
+# listed_runtimes prints the runtimes SIMULATOR_RUNTIMES_FILE lists for a
+# catalog version, one per line, or fails when it lists none.
+listed_runtimes() {
+  awk -v v="$1" '$1 == v { for (i = 2; i <= NF; i++) print $i; found = 1 } END { exit !found }' \
+    "${SIMULATOR_RUNTIMES_FILE}"
+}
+
+# registered_runtimes prints `<index> <runtime> <disk image>` for each entry of
+# an images.plist copy, the runtime without its identifier prefix.
+registered_runtimes() {
+  local plist=$1 count i id path
+  count=$(plutil -extract images raw -o - "${plist}" 2>/dev/null) || return 1
+  case "${count}" in "" | *[!0-9]*) return 1 ;; esac
+  for ((i = 0; i < count; i++)); do
+    id=$(plutil -extract "images.${i}.runtimeInfo.bundleIdentifier" raw -o - "${plist}" 2>/dev/null)
+    path=$(plutil -extract "images.${i}.path.relative" raw -o - "${plist}" 2>/dev/null)
+    path=${path#file://}
+    printf '%s\t%s\t%b\n' "${i}" "${id#"${RUNTIME_ID_PREFIX}"}" "${path//%/\\x}"
+  done
+}
+
+trim_runtimes() {
+  local version=$1 keep copy entries i id image kept=0 removed=0 images=()
+  [ -f "${SIMULATOR_RUNTIMES_FILE}" ] || return 0
+  if ! keep=$(listed_runtimes "${version}"); then
+    xcode_log "WARNING no simulator runtimes listed for Xcode ${version}; keeping every runtime"
+    return 1
+  fi
+  if pgrep -x simdiskimaged >/dev/null 2>&1; then
+    xcode_log "WARNING simdiskimaged is already running; keeping every simulator runtime"
+    return 1
+  fi
+  copy=$(mktemp) || return 1
+  if ! sudo -n cat "${SIMULATOR_IMAGES_PLIST}" >"${copy}" || ! entries=$(registered_runtimes "${copy}"); then
+    xcode_log "WARNING could not read ${SIMULATOR_IMAGES_PLIST}; keeping every simulator runtime"
+    rm -f "${copy}"
+    return 1
+  fi
+  # Highest index first, so a removal leaves the indexes still to visit alone.
+  while IFS=$'\t' read -r i id image; do
+    [ -n "${i}" ] || continue
+    if printf '%s\n' "${keep}" | grep -qxF "${id}"; then
+      kept=$((kept + 1))
+      continue
+    fi
+    plutil -remove "images.${i}" "${copy}" >/dev/null || {
+      xcode_log "WARNING could not unregister ${id}; keeping every simulator runtime"
+      rm -f "${copy}"
+      return 1
+    }
+    images+=("${id}"$'\t'"${image}")
+    removed=$((removed + 1))
+  done < <(printf '%s\n' "${entries}" | sort -t $'\t' -k1,1nr)
+  if [ "${kept}" -eq 0 ]; then
+    xcode_log "WARNING none of Xcode ${version}'s simulator runtimes is registered; keeping every runtime"
+    rm -f "${copy}"
+    return 1
+  fi
+  # The registry first: a disk image moved while still registered would leave
+  # CoreSimulator a runtime it cannot mount. `cp` onto the file keeps its owner
+  # and mode.
+  if ! sudo -n cp "${copy}" "${SIMULATOR_IMAGES_PLIST}"; then
+    xcode_log "WARNING could not write ${SIMULATOR_IMAGES_PLIST}; keeping every simulator runtime"
+    rm -f "${copy}"
+    return 1
+  fi
+  rm -f "${copy}"
+  # Moved aside too, so nothing rediscovers them. A rename on the same volume.
+  # (The `+` form: bash 3.2 calls an empty array unbound under `set -u`.)
+  for i in ${images[@]+"${images[@]}"}; do
+    id=${i%%$'\t'*}
+    image=${i#*$'\t'}
+    [ -f "${image}" ] || continue
+    sudo -n mkdir -p "${SIMULATOR_TRIMMED_DIR}" &&
+      sudo -n mv "${image}" "${SIMULATOR_TRIMMED_DIR}/${id}-$(basename "${image}")" ||
+      xcode_log "WARNING could not move ${image} aside"
+  done
+  xcode_log "kept Xcode ${version}'s ${kept} simulator runtimes, unregistered ${removed}"
+}
+
+check_runtimes() {
+  local copy listed registered app version missing=0
+  copy=$(mktemp) || return 1
+  sudo -n cat "${SIMULATOR_IMAGES_PLIST}" >"${copy}" || return 1
+  registered=$(registered_runtimes "${copy}" | cut -f2 | sort -u)
+  rm -f "${copy}"
+  listed=$(awk '!/^#/ && NF > 1 { for (i = 2; i <= NF; i++) print $i }' "${SIMULATOR_RUNTIMES_FILE}" | sort -u)
+  if [ "${listed}" != "${registered}" ]; then
+    echo "simulator runtimes listed in ${SIMULATOR_RUNTIMES_FILE} and registered differ:" >&2
+    diff <(printf '%s\n' "${listed}") <(printf '%s\n' "${registered}") >&2
+    return 1
+  fi
+  while IFS= read -r app; do
+    version=$(basename "${app}" .app)
+    version=${version#Xcode_}
+    if ! listed_runtimes "${version}" >/dev/null; then
+      echo "${SIMULATOR_RUNTIMES_FILE} lists no simulator runtimes for Xcode ${version}" >&2
+      missing=1
+    fi
+  done < <(installed_xcodes)
+  return "${missing}"
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     select) select_xcode "${2:-}" ;;
     warm) warm_xcodes "${2:-}" ;;
+    trim-runtimes) trim_runtimes "${2:-}" ;;
+    check-runtimes) check_runtimes ;;
     *)
-      echo "usage: $0 select <version> | warm [<preferred-version>]" >&2
+      echo "usage: $0 select <version> | warm [<preferred-version>] | trim-runtimes <version> | check-runtimes" >&2
       exit 64
       ;;
   esac

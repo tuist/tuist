@@ -21,33 +21,55 @@ xcodes() {
 }
 
 PREBOOTED=/opt/tuist/prebooted-simulators.json
+RUNTIMES_LIST=/opt/tuist/simulator-runtimes.txt
+
+# Prints, as a JSON object of runtime name to Xcode versions
+# (`{"iOS 26.3": ["26.3"]}`), which Xcode's jobs see each runtime in an image
+# whose claims unregister the runtimes the job's Xcode did not install
+# (select-xcode.sh trim-runtimes, bundle-26), and `{}` in any other image.
+runtime_xcodes() {
+  [ -f "$RUNTIMES_LIST" ] || { echo '{}'; return; }
+  awk '!/^#/ && NF > 1 { for (i = 2; i <= NF; i++) print $1 "\t" $i }' "$RUNTIMES_LIST" |
+    jq -Rnc --argjson runtimes "$(xcrun simctl list -j runtimes)" '
+      ($runtimes.runtimes | map({(.identifier): .name}) | add // {}) as $names
+      | reduce (inputs | split("\t")) as [$xcode, $rt] ({};
+          .[$names["com.apple.CoreSimulator.SimRuntime." + $rt] // $rt] += [$xcode])'
+}
 
 # Prints, as a JSON array of {runtime, name}, the simulators in this user's
 # device set that the image build booted once (warm-simulators.sh in
 # infra/macos-xcode-image): their data is about 2 GB, a never-booted device's
-# about 18 MB. The runner image release publishes it (build-manifest.json), and
-# the docs render it from there ("Pre-booted simulators").
+# about 18 MB. In an image whose claims trim runtimes, each also carries
+# `xcodes`, the Xcodes whose jobs see it. The runner image release publishes it
+# (build-manifest.json), and the docs render it from there ("Pre-booted
+# simulators").
 prebooted() {
   local devices="$HOME/Library/Developer/CoreSimulator/Devices" dir warm
   warm=$(for dir in "$devices"/*/; do
     [ -d "$dir/data" ] || continue
     if [ "$(du -sk "$dir/data" | cut -f1)" -gt 512000 ]; then basename "$dir"; fi
   done | jq -R . | jq -sc .)
-  jq -nc --argjson warm "$warm" \
+  jq -nc --argjson warm "$warm" --argjson xcodes "$(runtime_xcodes)" \
     --argjson runtimes "$(xcrun simctl list -j runtimes)" \
     --argjson devices "$(xcrun simctl list -j devices available)" '
     ($runtimes.runtimes | map({(.identifier): .name}) | add // {}) as $names
     | [$devices.devices | to_entries[] | .key as $rt | .value[]
-       | select(.udid | IN($warm[])) | {runtime: ($names[$rt] // $rt), name}]
+       | select(.udid | IN($warm[])) | ($names[$rt] // $rt) as $runtime
+       | {runtime: $runtime, name} + (if $xcodes[$runtime] then {xcodes: $xcodes[$runtime]} else {} end)]
     | unique'
 }
 
 simulators() {
-  local warm=""
+  local warm="" xcodes
   [ -f "$PREBOOTED" ] && warm=$(jq -r '.[] | "\(.runtime)|\(.name)"' "$PREBOOTED")
+  xcodes=$(runtime_xcodes | jq -r 'to_entries[] | "\(.key)|\(.value | join(", "))"')
   # `-- iOS 26.5 --` headers, then one device per line; keep names only.
-  xcrun simctl list devices available | WARM="$warm" awk '
-    BEGIN { m = split(ENVIRON["WARM"], w, "\n"); for (i = 1; i <= m; i++) prebooted[w[i]] = 1 }
+  xcrun simctl list devices available | WARM="$warm" XCODES="$xcodes" awk '
+    BEGIN {
+      m = split(ENVIRON["WARM"], w, "\n"); for (i = 1; i <= m; i++) prebooted[w[i]] = 1
+      m = split(ENVIRON["XCODES"], x, "\n")
+      for (i = 1; i <= m; i++) { j = index(x[i], "|"); jobs[substr(x[i], 1, j - 1)] = substr(x[i], j + 1) }
+    }
     /^-- / { sub(/^-- /, ""); sub(/ --$/, ""); runtime = $0; next }
     /^    / && runtime != "" {
       name = $0; sub(/^ +/, "", name); sub(/ \([0-9A-F]+-[0-9A-F-]+\) \([^()]*\) *$/, "", name)
@@ -55,7 +77,25 @@ simulators() {
       devices[runtime] = devices[runtime] (devices[runtime] == "" ? "" : ", ") name
       if (!(runtime in seen)) { seen[runtime] = 1; order[++n] = runtime }
     }
-    END { for (i = 1; i <= n; i++) printf "- %s: %s\n", order[i], devices[order[i]] }'
+    END {
+      for (i = 1; i <= n; i++) {
+        r = order[i]
+        printf "- %s%s: %s\n", r, (r in jobs ? " (CI jobs on Xcode " jobs[r] ")" : ""), devices[r]
+      }
+    }'
+}
+
+# Says which runtimes a CI job sees, in an image whose claims trim them.
+trimmed_runtimes_note() {
+  [ -f "$RUNTIMES_LIST" ] || return 0
+  cat <<'NOTE'
+
+A CI job on this image sees only the simulator runtimes its runner profile's
+Xcode installed, as the list above marks: the others are unregistered when the
+job starts, and switching Xcode inside the job does not bring them back. To
+test on another runtime, use a runner profile with the Xcode that ships it. A
+sandbox keeps every runtime.
+NOTE
 }
 
 tools() {
@@ -87,6 +127,7 @@ Simulators, by runtime (\`xcrun simctl list devices available\`; boot one with
 the image was built, so their first boot skips a new simulator's one-time setup:
 
 $(simulators)
+$(trimmed_runtimes_note)
 
 Other tools: $(tools).
 

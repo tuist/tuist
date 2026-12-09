@@ -291,6 +291,12 @@ variable "stacked" {
   default = false
 }
 
+variable "profile" {
+  type        = string
+  default     = ""
+  description = "The profiles.json entry being built (`bundle-26`). A profile with a list in simulator-runtimes/ gets it as /opt/tuist/simulator-runtimes.txt, and its claims unregister the runtimes the job's Xcode did not install (select-xcode.sh trim-runtimes)."
+}
+
 source "tart-cli" "runner" {
   vm_base_name = var.base_image
   vm_name      = var.output_image
@@ -1246,6 +1252,23 @@ build {
       "sudo install -m 0755 -o root -g wheel /tmp/tuist-cli.sh /opt/tuist/cli/bin/tuist",
       "rm -f /tmp/tuist-cli.sh",
       "[ \"$(sudo -u runner -H /bin/sh -c 'cd /tmp && PATH=$HOME/.local/share/mise/shims:$PATH:/opt/tuist/cli/bin tuist version' | tail -1)\" = '${var.tuist_version}' ] || { echo 'sanity check: the preinstalled Tuist does not run without a pin' >&2; exit 1; }"
+    ]
+  }
+
+  # Each Xcode's simulator runtimes, for a profile that lists them, checked
+  # against the runtimes the image registers now that re-registration and the
+  # final reboot are done. See "Simulator runtimes per Xcode" in AGENTS.md.
+  provisioner "file" {
+    source      = "${path.root}/simulator-runtimes"
+    destination = "/tmp"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "LIST=/tmp/simulator-runtimes/${var.profile}.txt",
+      "if [ -n '${var.profile}' ] && [ -f \"$LIST\" ]; then sudo install -m 0644 -o root -g wheel \"$LIST\" /opt/tuist/simulator-runtimes.txt; /opt/tuist/select-xcode.sh check-runtimes; echo \"Claims keep only the job Xcode's simulator runtimes:\"; grep -v '^#' /opt/tuist/simulator-runtimes.txt; fi",
+      "rm -rf /tmp/simulator-runtimes"
     ]
   }
 

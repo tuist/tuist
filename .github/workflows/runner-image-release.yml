@@ -225,6 +225,7 @@ jobs:
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
+            -var "profile=${XCODE}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
@@ -353,6 +354,7 @@ jobs:
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
+            -var "profile=${XCODE}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             -var "stacked=true" \
             -var "prebooted_simulators_path=${RUNNER_TEMP}/prebooted-simulators.json" \

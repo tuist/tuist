@@ -207,6 +207,44 @@ clean file cache per extra Xcode). macOS sandboxes
 select theirs the same way at claim (`infra/tart-kubelet/macos-sandboxes.md`).
 Run `bash infra/runner-image/select-xcode_test.sh`.
 
+### Simulator runtimes per Xcode
+
+A VM's first CoreSimulator call (the first `simctl` or `xcodebuild` destination
+lookup) waits for simdiskimaged's full scan, which mounts every registered
+runtime and walks its files: about 5 s per iOS runtime. bundle-26 registers 16
+(each of its Xcodes installed its own 4), so the first call took 45 to 55 s,
+inside `xcodebuild`'s 60 s destination timeout, and sharded
+`test-without-building` jobs failed with "Unable to find a device matching the
+provided destination specifier". bundle-27's newer CoreSimulator does not walk
+(2 to 3 s for 10 runtimes). Warming at boot or at image build does not help:
+claims land on VMs up 30 s, and the scan's state does not survive the image.
+
+So a profile can list each Xcode's runtimes in
+`simulator-runtimes/<profile>.txt` (only `bundle-26.txt` today). The build
+installs the list as `/opt/tuist/simulator-runtimes.txt` and fails when it and
+the registered runtimes or installed Xcodes disagree (`select-xcode.sh
+check-runtimes`), so an Xcode added to the bundle needs its line. On the claim,
+right after `select`, `dispatch-poll.sh` runs `select-xcode.sh trim-runtimes`,
+which removes the other runtimes' entries from `images.plist` and moves their
+disk images to `/var/tmp/simulator-runtimes-trimmed` (about 0.4 s). Measured on
+bundle-26 runners on 2026-12-09: the destination lookup took 10 to 11 s and the
+first `simctl` call 13 s, against 45 to 55 s untrimmed.
+
+The cost: a job sees only its profile's Xcode's runtimes, as on the
+single-Xcode images before bundle-26, so testing an older OS than that Xcode
+ships (Xcode 26.6 with `OS=26.3`) or switching to another bundled Xcode inside
+the job finds no runtime for it. Nothing in a job can undo the trim: restored
+entries never appear without restarting CoreSimulator, and after a restart
+iOS 26.3 took over two minutes to return and an `OS=26.3` test still timed
+out. The trim does nothing when simdiskimaged is already running, the image
+has no list, or the list does not name the Xcode.
+
+Since the image build sees every runtime, `agent-guide.sh` reads the same list:
+the agent guide marks which Xcode's CI jobs see each runtime, and each
+pre-booted simulator in `prebooted-simulators.json` carries `xcodes`, from
+which the docs give each set of Xcodes its own row ("Pre-booted simulators").
+Sandboxes are not trimmed.
+
 Run `bash infra/runner-image/tcc-report_test.sh` from the checkout. It also
 covers `tcc-approvals.sh`. Tests use synthetic JSON and temporary
 SQLite/processes, never host privacy APIs. The existing release workflow

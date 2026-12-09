@@ -1175,6 +1175,10 @@ while true; do
         selection_report=""
         [ -d "${STATUS_SHARE:-}" ] && selection_report="${STATUS_SHARE}/xcode-selection"
         XCODE_SELECTION_REPORT="${selection_report}" "${XCODE_TOOL}" select "${xcode_version}" || true
+        # Unregisters the simulator runtimes that Xcode did not install, in an
+        # image that lists them (bundle-26), so the job's first CoreSimulator
+        # call mounts 4 runtimes instead of 16; see select-xcode.sh.
+        "${XCODE_TOOL}" trim-runtimes "${xcode_version}" || true
       fi
       # Optional: route the job's Tuist cache at the account's private
       # runner-cache Kura node (in-cluster, near this runner) when the

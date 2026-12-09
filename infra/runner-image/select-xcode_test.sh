@@ -203,6 +203,101 @@ test_a_select_without_a_report_path_writes_nothing() {
   [ ! -e "${work}/report" ] || fail "wrote a report without a path"
 }
 
+# Simulator runtimes. The stand-in images.plist holds one entry per line,
+# `<runtime identifier> <disk image URL>`, and `plutil` reads and edits it the
+# way the trim uses the real one.
+plutil() {
+  local file=${*: -1} line
+  case "$1 $2" in
+    "-extract images") grep -c . "${file}" ;;
+    -extract*)
+      line=$(sed -n "$(($(cut -d. -f2 <<<"$2") + 1))p" "${file}")
+      case "$2" in
+        *bundleIdentifier) cut -f1 <<<"${line}" ;;
+        *path.relative) cut -f2 <<<"${line}" ;;
+      esac
+      ;;
+    "-remove images."*) sed -i.bak "$(($(cut -d. -f2 <<<"$2") + 1))d" "${file}" && rm -f "${file}.bak" ;;
+  esac
+}
+pgrep() { [ -n "${SIMDISKIMAGED_RUNNING:-}" ]; }
+
+setup_runtimes() {
+  setup
+  SIMULATOR_RUNTIMES_FILE="${work}/simulator-runtimes.txt"
+  SIMULATOR_IMAGES_PLIST="${work}/images.plist"
+  SIMULATOR_TRIMMED_DIR="${work}/trimmed"
+  SIMDISKIMAGED_RUNNING=
+  cat >"${SIMULATOR_RUNTIMES_FILE}" <<'EOF'
+# comment
+26.3 iOS-26-3 tvOS-26-2
+26.6 iOS-26-5 tvOS-26-5
+EOF
+  : >"${SIMULATOR_IMAGES_PLIST}"
+  # tvOS 26.5 sits between two runtimes the trim drops, so a removal that
+  # shifted the indexes it still has to visit would drop the wrong one.
+  for rt in iOS-26-3 tvOS-26-5 tvOS-26-2 iOS-26-5; do
+    mkdir -p "${work}/assets/${rt} x"
+    : >"${work}/assets/${rt} x/${rt}.dmg"
+    printf 'com.apple.CoreSimulator.SimRuntime.%s\tfile://%s/assets/%s%%20x/%s.dmg\n' \
+      "${rt}" "${work}" "${rt}" "${rt}" >>"${SIMULATOR_IMAGES_PLIST}"
+  done
+}
+
+registered() { cut -f1 "${SIMULATOR_IMAGES_PLIST}" | sed 's/.*SimRuntime\.//' | tr '\n' ' '; }
+
+test_a_trim_keeps_only_the_xcodes_runtimes() {
+  setup_runtimes
+  out=$(trim_runtimes 26.6) || fail "trim failed: ${out}"
+  eq "tvOS-26-5 iOS-26-5 " "$(registered)"
+  for rt in iOS-26-3 tvOS-26-2; do
+    [ ! -e "${work}/assets/${rt} x/${rt}.dmg" ] || fail "left ${rt}'s disk image in place"
+    [ -e "${SIMULATOR_TRIMMED_DIR}/${rt}-${rt}.dmg" ] || fail "did not move ${rt}'s disk image aside"
+  done
+  [ -e "${work}/assets/iOS-26-5 x/iOS-26-5.dmg" ] || fail "moved a kept runtime's disk image"
+  [[ "${out}" == *"kept Xcode 26.6's 2 simulator runtimes, unregistered 2"* ]] || fail "unexpected output: ${out}"
+}
+
+test_a_trim_without_a_list_changes_nothing() {
+  setup_runtimes
+  rm "${SIMULATOR_RUNTIMES_FILE}"
+  before=$(cat "${SIMULATOR_IMAGES_PLIST}")
+  trim_runtimes 26.6 >/dev/null || fail "trim failed"
+  eq "${before}" "$(cat "${SIMULATOR_IMAGES_PLIST}")"
+}
+
+test_a_trim_keeps_every_runtime_when_it_cannot_apply() {
+  setup_runtimes
+  before=$(cat "${SIMULATOR_IMAGES_PLIST}")
+  # An Xcode the list does not name.
+  out=$(trim_runtimes 26.5) && fail "trimmed for an unlisted Xcode"
+  [[ "${out}" == *"no simulator runtimes listed for Xcode 26.5"* ]] || fail "unexpected output: ${out}"
+  # CoreSimulator already running would never see the change.
+  SIMDISKIMAGED_RUNNING=1
+  trim_runtimes 26.6 >/dev/null && fail "trimmed with simdiskimaged running"
+  SIMDISKIMAGED_RUNNING=
+  # None of the Xcode's runtimes registered: dropping the rest would leave none.
+  printf '26.6 iOS-27-0\n' >"${SIMULATOR_RUNTIMES_FILE}"
+  trim_runtimes 26.6 >/dev/null && fail "trimmed every runtime"
+  eq "${before}" "$(cat "${SIMULATOR_IMAGES_PLIST}")"
+  [ ! -e "${SIMULATOR_TRIMMED_DIR}" ] || fail "moved disk images aside"
+}
+
+test_the_runtime_check_matches_the_list_against_the_image() {
+  setup_runtimes
+  install_xcode 26.3
+  install_xcode 26.6
+  check_runtimes 2>/dev/null || fail "check failed on a matching image"
+  # A runtime the image registers but the list does not name.
+  printf 'com.apple.CoreSimulator.SimRuntime.watchOS-26-5\tfile:///w.dmg\n' >>"${SIMULATOR_IMAGES_PLIST}"
+  check_runtimes 2>/dev/null && fail "passed with an unlisted runtime"
+  sed -i.bak '$d' "${SIMULATOR_IMAGES_PLIST}" && rm -f "${SIMULATOR_IMAGES_PLIST}.bak"
+  # An installed Xcode the list does not name.
+  install_xcode 26.5
+  check_runtimes 2>/dev/null && fail "passed with an unlisted Xcode"
+  true
+}
+
 for test in $(declare -F | awk '{print $3}' | grep '^test_'); do
   "$test"
   echo "ok: $test"
