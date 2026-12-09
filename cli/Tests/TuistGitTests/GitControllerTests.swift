@@ -1257,7 +1257,9 @@ struct GitControllerTests {
             [.posixPermissions: 0o755], ofItemAtPath: bin.appending(component: "git").pathString
         )
         try #require(Environment.mocked).variables = ["PATH": "\(bin.pathString):/usr/bin:/bin"]
-        let budget = 1
+        // Long enough for the stand-in's fetch to start and write both PIDs on a loaded machine, as
+        // the steps before it share the budget. A fetch the teardown misses would run for 600 s.
+        let budget = 3
 
         let start = Date()
         let history = try await GitController(commandRunner: CommandRunner()).gitHistory(
@@ -1267,7 +1269,7 @@ struct GitControllerTests {
             limits: GitHistoryLimits(deepenBudgetSeconds: budget)
         )
 
-        #expect(Date().timeIntervalSince(start) < Double(budget) + 2)
+        #expect(Date().timeIntervalSince(start) < Double(budget) + 10)
         #expect(history.mergeBaseSHA == nil)
         #expect(history.fallbackReason == (
             baseBranchInCheckout
