@@ -33,7 +33,7 @@ import (
 const (
 	// The official nginx image ships the stream module + ngx_stream_ssl_preread_module,
 	// which the demux needs to route by SNI without terminating TLS.
-	defaultPeerDemuxImage         = "nginx:1.27.3-alpine"
+	defaultPeerDemuxImage         = "nginx:1.30.7-alpine"
 	peerDemuxConfigHashAnnotation = "tuist.dev/peer-demux-config-hash"
 	peerDemuxPort                 = 7443
 	peerDemuxMapHashBucketSize    = 512
