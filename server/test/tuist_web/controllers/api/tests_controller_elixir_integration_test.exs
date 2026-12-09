@@ -4,21 +4,27 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
   # controller (no Mimic on Tuist.Tests), and asserts that ClickHouse
   # ends up with granular test_case_run rows.
   use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
 
   import Ecto.Query
   import Phoenix.ConnTest
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Shards.ShardRun
+  alias Tuist.Storage
   alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.TestCaseRunByTestRun
+  alias Tuist.Tests.Workers.IngestTestReportWorker
   alias TuistEx.Analytics.ExUnitFormatter
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Authentication
 
   @endpoint TuistWeb.Endpoint
 
   setup %{conn: conn} do
+    objects = TestReports.stub_storage()
     user = AccountsFixtures.user_fixture(preload: [:account])
     project = ProjectsFixtures.project_fixture(account_id: user.account.id)
 
@@ -27,7 +33,7 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
       |> Authentication.put_current_user(user)
       |> put_req_header("content-type", "application/json")
 
-    %{conn: conn, user: user, project: project}
+    %{conn: conn, user: user, project: project, objects: objects}
   end
 
   defp new_test(overrides) do
@@ -130,6 +136,7 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
     Enum.each(events, &GenServer.cast(pid, &1))
     :ok = GenServer.stop(pid)
     assert %{status: 200} = post_report(conn, user, project)
+    TestReports.write_all()
 
     # Query ClickHouse for the test_case_runs written by the run. The exact
     # test_run_id is opaque here (the formatter generated it), so we look up
@@ -214,6 +221,7 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
 
       :ok = GenServer.stop(pid)
       assert %{status: 200} = post_report(conn, user, project)
+      TestReports.write_all()
     end
 
     runs = fn ->
@@ -267,10 +275,11 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
 
     assert %{status: 200} = report.(0, "AccountsTest", "success")
     assert %{status: 200} = report.(1, "OrdersTest", "failure")
+    TestReports.write_all()
 
     shard_runs =
       ClickHouseRepo.all(
-        from(r in Tuist.Shards.ShardRun,
+        from(r in ShardRun,
           where: r.shard_plan_id == ^plan.id,
           select: {r.shard_index, r.test_run_id}
         )
@@ -284,5 +293,173 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
              from(r in TestCaseRun, where: r.project_id == ^project.id, select: r.module_name, distinct: true)
              |> ClickHouseRepo.all()
              |> Enum.sort()
+  end
+
+  describe "a Mix report" do
+    defp post_async(conn, user, project, payload),
+      do: post(conn, "/api/projects/#{user.account.name}/#{project.name}/tests", payload)
+
+    test "is answered before the run is written, which the job then writes", %{
+      conn: conn,
+      user: user,
+      project: project,
+      objects: objects
+    } do
+      {:ok, pid} = GenServer.start_link(ExUnitFormatter, submit: report_to(self()), environment: &environment/1)
+
+      for event <- [
+            {:suite_started, [max_cases: 8]},
+            {:test_finished, new_test(name: :"test greets", module: AsyncGreeterTest)},
+            {:test_finished, new_test(name: :"test waves", module: AsyncGreeterTest)},
+            {:suite_finished, %{run: 2_000, load: 100}}
+          ],
+          do: GenServer.cast(pid, event)
+
+      :ok = GenServer.stop(pid)
+      assert_receive {:report, payload}, 5_000
+
+      conn = post_async(conn, user, project, payload)
+
+      # The same `Test` body a written run is answered with, as Xcode remote
+      # mode's processing reports get: the report's duration and no test case runs.
+      assert %{
+               "type" => "test",
+               "id" => id,
+               "url" => url,
+               "project_id" => project_id,
+               "duration" => duration,
+               "actor" => %{"name" => _},
+               "test_case_runs" => []
+             } = json_response(conn, :ok)
+
+      assert id == payload.id
+      assert project_id == project.id
+      assert duration == payload.duration
+      assert url =~ "/tests/test-runs/#{id}"
+
+      # Nothing of the run is written yet, only the report is stored.
+      assert {:error, :not_found} = Tuist.Tests.get_test(id)
+      assert map_size(Agent.get(objects, & &1)) == 1
+
+      TestReports.write_all()
+
+      assert {:ok, run} = Tuist.Tests.get_test(id, preload: [:test_case_runs])
+      assert run.build_system == "mix"
+      assert run.account_id == user.account.id
+      assert run.test_case_runs |> Enum.map(& &1.name) |> Enum.sort() == ["greets", "waves"]
+      assert Agent.get(objects, & &1) == %{}
+    end
+
+    test "a retry of the same report is answered again without a second job", %{
+      conn: conn,
+      user: user,
+      project: project,
+      objects: objects
+    } do
+      payload = mix_report(UUIDv7.generate(), "RetriedTest")
+
+      assert %{"id" => id} = conn |> post_async(user, project, payload) |> json_response(:ok)
+      assert %{"id" => ^id} = conn |> post_async(user, project, payload) |> json_response(:ok)
+      assert [_job] = all_enqueued(worker: IngestTestReportWorker)
+
+      TestReports.write_all()
+      assert Agent.get(objects, & &1) == %{}
+
+      # Once the run is stored, a retry that outlived the request's claim is
+      # answered from it, without storing the report again.
+      Tuist.Repo.delete_all(Tuist.IdempotentRequests.Claim)
+      assert %{"id" => ^id} = conn |> post_async(user, project, payload) |> json_response(:ok)
+      assert Agent.get(objects, & &1) == %{}
+    end
+
+    test "is refused before anything is stored when its evidence key isn't the run's own", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      reject(&Storage.put_object/3)
+
+      payload =
+        UUIDv7.generate()
+        |> mix_report("RefusedTest")
+        |> Map.put(:coverage_evidence, %{storage_key: "other/project/runs/x/coverage_evidence.ndjson.deflate"})
+
+      assert conn |> post_async(user, project, payload) |> json_response(:bad_request)
+      assert all_enqueued(worker: IngestTestReportWorker) == []
+    end
+
+    test "asks to be retried, storing nothing, while its shard plan isn't visible", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      reject(&Storage.put_object/3)
+      payload = UUIDv7.generate() |> mix_report("EarlyShardTest") |> Map.put(:shard_plan_id, UUIDv7.generate())
+
+      conn = post_async(conn, user, project, payload)
+
+      assert json_response(conn, :service_unavailable)
+      assert get_resp_header(conn, "retry-after") == ["1"]
+      assert all_enqueued(worker: IngestTestReportWorker) == []
+    end
+
+    test "merges shards whose jobs run in any order into one run", %{conn: conn, user: user, project: project} do
+      %{plan: plan, shard_count: 2} =
+        Tuist.Shards.create_shard_plan(project, %{
+          reference: "mix-async-shards-#{System.unique_integer([:positive])}",
+          modules: ["AsyncAccountsTest", "AsyncOrdersTest"],
+          shard_total: 2
+        })
+
+      for {module, index} <- [{"AsyncAccountsTest", 0}, {"AsyncOrdersTest", 1}] do
+        payload =
+          UUIDv7.generate() |> mix_report(module) |> Map.merge(%{shard_plan_id: plan.id, shard_index: index})
+
+        assert conn |> post_async(user, project, payload) |> json_response(:ok)
+      end
+
+      TestReports.write_all(&Enum.reverse/1)
+
+      assert [_one_run] =
+               from(r in ShardRun, where: r.shard_plan_id == ^plan.id, select: r.test_run_id)
+               |> ClickHouseRepo.all()
+               |> Enum.uniq()
+
+      assert ["AsyncAccountsTest", "AsyncOrdersTest"] =
+               from(r in TestCaseRun, where: r.project_id == ^project.id, select: r.module_name, distinct: true)
+               |> ClickHouseRepo.all()
+               |> Enum.sort()
+    end
+
+    test "an Xcode report is still answered with its written test case runs", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      payload = UUIDv7.generate() |> mix_report("XcodeTests") |> Map.put(:build_system, "xcode")
+
+      assert %{"test_case_runs" => [%{"id" => _, "name" => "works"}]} =
+               conn |> post_async(user, project, payload) |> json_response(:ok)
+
+      assert all_enqueued(worker: IngestTestReportWorker) == []
+    end
+  end
+
+  defp mix_report(id, module) do
+    %{
+      id: id,
+      build_system: "mix",
+      duration: 100,
+      is_ci: true,
+      status: "success",
+      test_modules: [
+        %{
+          name: module,
+          status: "success",
+          duration: 100,
+          test_cases: [%{name: "works", status: "success", duration: 100}]
+        }
+      ]
+    }
   end
 end

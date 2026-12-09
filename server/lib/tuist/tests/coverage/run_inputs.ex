@@ -65,6 +65,28 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   end
 
   @doc """
+  Holds the commit's fold for a report accepted to be written later
+  (`Tuist.Tests.Workers.IngestTestReportWorker`), whose run doesn't exist yet
+  to `declare/3` its rows. Recorded under the report's id in `test_reports`
+  when the report carries coverage for a commit, and cleared with
+  `report_written/3` once the job wrote the run, which declared its rows
+  before. Returns the commit the fold waits under, nil when none does.
+  """
+  def declare_report(project_id, sha, report_id, coverage, submission_auth) do
+    if not is_nil(coverage) and is_binary(sha) and sha != "" and submission_auth != "network_trusted" and
+         Coverage.enabled_for_project?(project_id) and
+         record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha) == :ok do
+      sha
+    end
+  end
+
+  @doc "Clears what `declare_report/5` declared: there is nothing left to find under it."
+  def report_written(_project_id, nil, _report_id), do: :ok
+
+  def report_written(project_id, sha, report_id),
+    do: record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha, rows: 0)
+
+  @doc """
   Records that the declared rows of `table` were written: `rows` of them,
   with `inserted_at` at or after `inserted_at` (`test_runs`: that version, or
   a later shard's).

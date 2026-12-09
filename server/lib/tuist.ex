@@ -182,6 +182,7 @@ defmodule Tuist do
       Tests.Analytics,
       Tests.XcresultProcessing,
       Tests.Workers.ProcessXcresultWorker,
+      Tests.Workers.IngestTestReportWorker,
       Tests.StressNewTests,
       Tests.LegacySuiteIdentity,
       Tests.Coverage,

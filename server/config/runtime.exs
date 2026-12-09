@@ -909,6 +909,11 @@ base_queues = [
   # Copies ClickHouse's selection diffs into PostgreSQL once per release that
   # moves them; servers on the release before don't run it.
   test_impact_backfill: 1,
+  # Writes the test runs whose reports were answered before being written
+  # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
+  # of large runs doesn't hold `default`'s slots, and servers still on the
+  # release before it never claim a job they have no worker for.
+  test_reports: 5,
   sandbox_archives: 2,
   sandbox_snapshot_copies: 1
 ]

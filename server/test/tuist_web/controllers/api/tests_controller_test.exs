@@ -20,6 +20,7 @@ defmodule TuistWeb.API.TestsControllerTest do
   alias TuistTestSupport.Fixtures.ShardsFixtures
   alias TuistTestSupport.Fixtures.TestSelectionFixtures
   alias TuistTestSupport.Fixtures.XcodeFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Authentication
 
   describe "GET /api/projects/:account_handle/:project_handle/tests" do
@@ -1518,6 +1519,7 @@ defmodule TuistWeb.API.TestsControllerTest do
 
     test "passes a Mix run's coverage on", %{conn: conn, user: user, project: project} do
       conn = Authentication.put_current_user(conn, user)
+      TestReports.stub_storage()
 
       expect(Tests, :create_test, fn attrs ->
         assert %{
@@ -1572,7 +1574,9 @@ defmodule TuistWeb.API.TestsControllerTest do
           }
         )
 
-      assert json_response(conn, 200)
+      assert json_response(conn, :ok)
+      # The run is written by the report's job, which passes the coverage on.
+      TestReports.write_all()
     end
 
     test "a temporarily invisible shard plan is retryable for legacy and immutable reports", %{
