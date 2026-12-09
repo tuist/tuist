@@ -91,19 +91,6 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   defp build_blocks(%{project: project} = alert, deliverable) do
     project_url = "#{Environment.app_url()}/#{project.account.name}/#{project.name}"
 
-    sections =
-      deliverable
-      # Triggered tests before recovered ones.
-      |> Enum.group_by(fn {entry, _action} -> entry.phase == "recovered" end)
-      |> Enum.sort_by(fn {recovered?, _deliverable} -> recovered? end)
-      |> Enum.flat_map(fn {recovered?, [{_entry, action} | _] = section} ->
-        modules = module_blocks(alert, action, Enum.map(section, &elem(&1, 0)), project)
-
-        if recovered?,
-          do: [{:title, %{type: "divider"}}, {:title, mrkdwn_section("*Recovered*")} | modules],
-          else: modules
-      end)
-
     header = [
       {:header, %{type: "header", text: %{type: "plain_text", text: "Automation: #{alert.name}"}}},
       {:header,
@@ -115,34 +102,42 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
        }}
     ]
 
-    fit_blocks(header ++ sections, project_url)
+    fit_blocks(header ++ module_blocks(alert, deliverable, project), project_url)
   end
 
-  defp module_blocks(alert, action, entries, project) do
-    # One row per test, with every event it went through in order.
+  # Triggered and recovered tests share the module groups. Each test is one
+  # line with every event it went through in order, rendered with the
+  # template of the action (trigger or recovery) of its latest event.
+  defp module_blocks(alert, deliverable, project) do
     tests =
-      entries
-      |> Enum.group_by(& &1.test_case_id)
-      |> Enum.map(fn {_id, [first | _] = test_entries} ->
-        events = test_entries |> Enum.map(&event_phrase(&1.event || "triggered", alert.monitor_type)) |> Enum.uniq()
-        {first, events}
+      deliverable
+      |> Enum.group_by(fn {entry, _action} -> entry.test_case_id end)
+      |> Enum.map(fn {_id, [{first, _action} | _] = test_deliverable} ->
+        {_latest, action} = List.last(test_deliverable)
+
+        events =
+          test_deliverable
+          |> Enum.map(fn {entry, _action} -> event_phrase(entry.event || entry.phase, alert.monitor_type) end)
+          |> Enum.uniq()
+
+        {first, action, events}
       end)
 
-    render_line = line_renderer(alert, action, project)
-
     tests
-    |> Enum.group_by(fn {test, _events} -> test.module_name end)
+    |> Enum.group_by(fn {test, _action, _events} -> test.module_name end)
     |> Enum.sort_by(fn {module_name, module_tests} -> {-length(module_tests), module_name} end)
-    |> Enum.map(fn {module_name, module_tests} -> {:module, module_block(module_name, module_tests, render_line)} end)
+    |> Enum.map(fn {module_name, module_tests} ->
+      {:module, module_block(module_name, module_tests, alert, project)}
+    end)
   end
 
-  defp module_block(module_name, tests, render_line) do
+  defp module_block(module_name, tests, alert, project) do
     heading = "*#{escape(module_name)}*"
 
     lines =
       tests
-      |> Enum.sort_by(fn {test, _events} -> test.test_case_name end)
-      |> Enum.map(fn {test, events} -> "• " <> render_line.(test, events) end)
+      |> Enum.sort_by(fn {test, _action, _events} -> test.test_case_name end)
+      |> Enum.map(fn {test, action, events} -> "• " <> render_line(alert, action, project, test, events) end)
 
     mrkdwn_section(fit_lines(heading, lines))
   end
@@ -150,30 +145,26 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   # Renders a test's line from the action's `digest_message` template, which
   # takes the immediate message's variables plus `{{event}}`. When the
   # template leaves `{{event}}` out, the line ends with the test's events.
-  defp line_renderer(alert, action, project) do
+  defp render_line(alert, action, project, test, events) do
     template =
       case action["digest_message"] do
         message when is_binary(message) and message != "" -> message
         _ -> SendSlackAction.default_digest_message()
       end
 
-    append_events? = not String.contains?(template, "{{event}}")
+    test_case = %{
+      id: test.test_case_id,
+      name: test.test_case_name,
+      module_name: test.module_name,
+      suite_name: test.suite_name
+    }
 
-    fn test, events ->
-      test_case = %{
-        id: test.test_case_id,
-        name: test.test_case_name,
-        module_name: test.module_name,
-        suite_name: test.suite_name
-      }
+    line =
+      template
+      |> SendSlackAction.interpolate(alert, project, test_case)
+      |> String.replace("{{event}}", Enum.join(events, ", "))
 
-      line =
-        template
-        |> SendSlackAction.interpolate(alert, project, test_case)
-        |> String.replace("{{event}}", Enum.join(events, ", "))
-
-      if append_events?, do: line <> " · " <> Enum.join(events, ", "), else: line
-    end
+    if String.contains?(template, "{{event}}"), do: line, else: line <> " · " <> Enum.join(events, ", ")
   end
 
   defp event_phrase("triggered", monitor_type) when monitor_type in ["flaky_run_count", "flakiness_rate"],

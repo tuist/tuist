@@ -109,7 +109,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert text =~ ~r/\|testLabel\(\)>\*  has been muted\z/
   end
 
-  test "puts recovered tests in their own section" do
+  test "lists recovered tests with the others under their module, using the recovery action's template" do
     project = ProjectsFixtures.project_fixture()
 
     alert =
@@ -118,21 +118,29 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
         trigger_actions: [grouped_action("C1")],
         recovery_enabled: true,
         recovery_config: %{"window_type" => "last_days", "window" => "14d"},
-        recovery_actions: [%{"type" => "remove_label", "label" => "flaky"}, grouped_action("C1")]
+        recovery_actions: [
+          %{"type" => "remove_label", "label" => "flaky"},
+          Map.put(grouped_action("C1"), "digest_message", "{{test_case.name}} is back ({{event}})")
+        ]
       )
 
     entry(alert, "C1", "WalletTests", "testPay()")
     entry(alert, "C1", "WalletTests", "testBalance()", phase: "recovered", event: "recovered")
+    entry(alert, "C1", "ShippingTests", "testLabel()", phase: "recovered", event: "recovered")
 
     assert :ok = run(alert, "C1")
 
     assert [job] = all_enqueued(worker: SlackNotificationWorker)
-    text = job.args["blocks"] |> texts() |> Enum.join("\n")
+    assert [_header, _project | modules] = job.args["blocks"]
+    refute Enum.any?(modules, &(&1["type"] == "divider"))
 
-    [triggered, recovered] = String.split(text, "*Recovered*", parts: 2)
-    assert triggered =~ "testPay()"
-    refute triggered =~ "testBalance()"
-    assert recovered =~ "testBalance()"
+    assert [wallet, shipping] = texts(modules)
+
+    assert wallet =~
+             ~r/\A\*WalletTests\*\n• testBalance\(\) is back \(recovered\)\n• .*testPay\(\)>\*  has been detected as flaky\z/
+
+    assert shipping == "*ShippingTests*\n• testLabel() is back (recovered)"
+    refute Enum.join([wallet, shipping]) =~ "Recovered"
   end
 
   test "renders each test with the action's line template" do
