@@ -431,7 +431,9 @@ extension CargoReporting {
                 }
             }
         #endif
-        let arguments = [executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path].map { strdup($0) }
+        // Typed, so Xcode 26's Foundation does not take `file.path` for `path(percentEncoded:)`.
+        let command: [String] = [executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path]
+        let arguments = command.map { strdup($0) }
         let variables = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
         defer { (arguments + variables).forEach { free($0) } }
         var identifier: pid_t = 0
