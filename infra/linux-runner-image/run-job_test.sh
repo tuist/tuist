@@ -118,9 +118,9 @@ echo "ok: macOS Buildkite jobs restore the guest PEM store and disable fallback 
 
 # Run the production launch command with an agent stub. The standalone binary
 # has no packaged config to supply a plugin checkout directory.
-awk '/^  exec "\$\{AGENT_BIN\}\/buildkite-agent" start/ {
+awk '/^  run_executor "\$\{AGENT_BIN\}\/buildkite-agent" start/ {
        copying = 1
-       sub(/"\$\{AGENT_BIN\}\/buildkite-agent"/, "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
+       sub(/run_executor "\$\{AGENT_BIN\}\/buildkite-agent"/, "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
      }
      copying { print }
      copying && /--disconnect-after-job$/ { exit }' run-job.sh > "${fixtures}/launch-buildkite.sh"
@@ -199,3 +199,222 @@ rm -f /tmp/tuist-runner-job-started /tmp/tuist-runner-job-started-hook.sh /tmp/t
 test "$(cat "${fixtures}/relocated/result")" = "${agent}/actions-runner|--jitconfig relocated-jit --disableupdate|${agent}/bin"
 test -f "${agent}/actions-runner/.setup_info"
 echo "ok: a relocated agent root runs the runner from the agent bundle"
+
+# Every provider's executor runs as a child, so the job's caches are handed
+# back after it exits, with its exit code kept. The client stub records whether
+# the executor had already finished when each teardown step ran.
+teardown="${fixtures}/teardown"
+mkdir -p "${teardown}/bin" "${teardown}/jit"
+cat > "${teardown}/bin/tuist-cache-volume" <<'CLIENT'
+#!/usr/bin/env bash
+if [ -e "${EXECUTOR_DONE}" ]; then state=after; else state=during; fi
+printf '%s %s\n' "$1" "${state}" >> "${TEARDOWN_CALLS}"
+CLIENT
+cat > "${teardown}/executor" <<'EXECUTOR'
+#!/usr/bin/env bash
+if [ -n "${EXECUTOR_STRAGGLER:-}" ]; then
+  # Exits at once, leaving a process that stops only when told and one that
+  # ignores SIGTERM and has to be killed; with "setsid", in their own sessions.
+  launch=()
+  [ "${EXECUTOR_STRAGGLER}" = setsid ] && launch=(setsid)
+  "${launch[@]}" bash -c 'trap "sleep 0.5; touch \"${EXECUTOR_DONE}\"; exit 0" TERM; sleep 30 & wait' &
+  "${launch[@]}" bash -c 'trap "" TERM; sleep 30' &
+  sleep 0.2
+  exit 7
+fi
+if [ -n "${EXECUTOR_READY:-}" ]; then
+  # Cancelling takes a moment and ends with the executor's own code, not 143.
+  # The signal that started it is recorded.
+  cancel() { echo "$1" > "${EXECUTOR_DONE}.signal"; sleep 1; touch "${EXECUTOR_DONE}"; exit 42; }
+  trap 'cancel TERM' TERM
+  trap 'cancel QUIT' QUIT
+  touch "${EXECUTOR_READY}"
+  sleep 30 &
+  wait
+fi
+touch "${EXECUTOR_DONE}"
+exit "${EXECUTOR_EXIT:-0}"
+EXECUTOR
+chmod +x "${teardown}/bin/tuist-cache-volume" "${teardown}/executor"
+for name in tuist-job-runner tuist-gitlab-runner buildkite-agent bitrise-den-agent; do
+  ln -sf ../executor "${teardown}/bin/${name}"
+done
+mkdir -p "${teardown}/state"
+printf '{}\n' > "${teardown}/state/.tuist-checkout.json"
+
+run_provider() { # staged-file contents...
+  rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done"
+  "$@"
+  set +e
+  (cd / && env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+    TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_RUNNER_STATE_DIR="${teardown}/bk" \
+    TUIST_RUNNER_SHELL_WORKDIR="${teardown}/work" TMPDIR="${teardown}" \
+    TUIST_DOCKER_CACHE=1 TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" \
+    EXECUTOR_EXIT=7 bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+  provider_rc=$?
+  set -e
+}
+stage_api() { echo '{}' > "${teardown}/jit/jit.api-job.json"; }
+stage_gitlab() { echo '{}' > "${teardown}/jit/jit.gitlab.json"; }
+stage_buildkite() { printf 'BUILDKITE_AGENT_TOKEN=t\nBUILDKITE_AGENT_ACQUIRE_JOB=j\n' > "${teardown}/jit/jit.buildkite-env"; }
+stage_bitrise() { printf 'BITRISE_DEN_AGENT_INTRO_SECRET=s\n' > "${teardown}/jit/jit.bitrise-env"; }
+for provider in api gitlab buildkite bitrise; do
+  run_provider "stage_${provider}"
+  test "${provider_rc}" = 7
+  printf -- '--docker-teardown after\n' | cmp - "${teardown}/calls"
+done
+echo "ok: API, GitLab, Buildkite and Bitrise jobs hand back their Docker cache after the executor, keeping its exit code, and export no checkout"
+
+# Pod deletion's SIGTERM reaches the executor, the teardown waits for it to
+# finish cancelling instead of racing it, and its own exit code is kept.
+for provider in api gitlab buildkite bitrise; do
+  rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done" "${teardown}/ready"
+  "stage_${provider}"
+  (cd / && exec env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+    TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_RUNNER_STATE_DIR="${teardown}/bk" \
+    TUIST_RUNNER_SHELL_WORKDIR="${teardown}/work" TMPDIR="${teardown}" TUIST_DOCKER_CACHE=1 \
+    TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" \
+    EXECUTOR_READY="${teardown}/ready" bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1) &
+  job_pid=$!
+  for _ in $(seq 1 100); do [ -e "${teardown}/ready" ] && break; sleep 0.1; done
+  test -e "${teardown}/ready"
+  kill -TERM "${job_pid}"
+  set +e
+  wait "${job_pid}"
+  provider_rc=$?
+  set -e
+  test "${provider_rc}" = 42
+  printf -- '--docker-teardown after\n' | cmp - "${teardown}/calls"
+  # buildkite-agent only finishes the job on SIGTERM; SIGQUIT cancels it.
+  expected=TERM
+  [ "${provider}" = buildkite ] && expected=QUIT
+  test "$(cat "${teardown}/done.signal")" = "${expected}"
+done
+rm -f /tmp/tuist-bitrise-agent.log /tmp/tuist-runner-job-started /tmp/tuist-runner-watchdog.pid
+echo "ok: pod deletion cancels every provider's job (Buildkite by SIGQUIT) and the teardown runs once it has exited"
+
+# A SIGTERM during setup, before any executor starts, is held and stops the
+# executor as soon as it starts; the job still hands back its caches. The `id`
+# stub stands in for setup work and announces that setup is under way.
+rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done" "${teardown}/ready"
+cat > "${teardown}/bin/id" <<'ID'
+#!/usr/bin/env bash
+touch "${SETUP_STARTED}"
+sleep 1
+echo 1000
+ID
+chmod +x "${teardown}/bin/id"
+stage_gitlab
+SECONDS=0
+(cd / && exec env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+  TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_DOCKER_CACHE=1 TMPDIR="${teardown}" \
+  TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" \
+  EXECUTOR_READY="${teardown}/ready" SETUP_STARTED="${teardown}/setup" \
+  bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1) &
+job_pid=$!
+for _ in $(seq 1 100); do [ -e "${teardown}/setup" ] && break; sleep 0.1; done
+test -e "${teardown}/setup"
+kill -TERM "${job_pid}"
+set +e
+wait "${job_pid}"
+provider_rc=$?
+set -e
+rm -f "${teardown}/bin/id" "${teardown}/setup"
+# The executor may die before installing its own handler, so either code fits.
+case "${provider_rc}" in 42 | 143) ;; *) false ;; esac
+test "${SECONDS}" -lt 10
+test "$(cut -d' ' -f1 "${teardown}/calls")" = "--docker-teardown"
+echo "ok: a SIGTERM during setup is held, stops the executor at once, and the teardown still runs"
+
+# What a job leaves in its executor's process group is stopped before the
+# teardown, within the sweep's few seconds.
+rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done"
+stage_api
+SECONDS=0
+set +e
+(cd / && exec env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+  TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_DOCKER_CACHE=1 TMPDIR="${teardown}" \
+  TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" EXECUTOR_STRAGGLER=1 \
+  bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+provider_rc=$?
+set -e
+test "${provider_rc}" = 7
+test "${SECONDS}" -lt 5
+printf -- '--docker-teardown after\n' | cmp - "${teardown}/calls"
+echo "ok: processes left in the executor's group are stopped before the teardown"
+
+# In the container, as PID 1, the sweep reaches every leftover process, also
+# ones that started their own session. Needs an unprivileged PID namespace.
+if unshare --user --map-root-user --pid --fork --mount-proc true 2>/dev/null; then
+  rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done"
+  stage_api
+  SECONDS=0
+  set +e
+  (cd / && exec unshare --user --map-root-user --pid --fork --mount-proc env -i PATH=/usr/bin:/bin \
+    HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" \
+    TUIST_DOCKER_CACHE=1 TMPDIR="${teardown}" TEARDOWN_CALLS="${teardown}/calls" \
+    EXECUTOR_DONE="${teardown}/done" EXECUTOR_STRAGGLER=setsid \
+    bash -c 'echo $$ > "$1"; exec bash "$2"' sh "${teardown}/pid1" "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+  provider_rc=$?
+  set -e
+  test "$(cat "${teardown}/pid1")" = 1
+  test "${provider_rc}" = 7
+  test "${SECONDS}" -lt 5
+  printf -- '--docker-teardown after\n' | cmp - "${teardown}/calls"
+  echo "ok: as PID 1 the teardown waits for leftovers in other sessions too"
+else
+  echo "skip: no unprivileged PID namespace; the PID 1 sweep is untested here"
+fi
+
+# GitHub: run.sh as actions/runner ships it in RUNNER_MANUALLY_TRAP_SIG mode
+# puts the Listener in its own group, turns its first signal into the
+# Listener's SIGINT cancel, then drops its trap and waits. The Listener here
+# cancels on SIGINT only. A second SIGTERM (pod deletion after the idle
+# watchdog) must not reach run.sh, or it dies mid-cancel and the teardown races
+# the Listener.
+mkdir -p "${teardown}/actions-runner"
+cat > "${teardown}/actions-runner/run.sh" <<'RUNNER'
+#!/usr/bin/env bash
+[ "${RUNNER_MANUALLY_TRAP_SIG:-}" = 1 ] || exit 99
+set -m
+trap 'kill -INT -$PID' INT TERM
+"$(dirname "$0")/listener" &
+PID=$!
+wait $PID
+trap - INT TERM
+wait $PID
+exit $?
+RUNNER
+cat > "${teardown}/actions-runner/listener" <<'LISTENER'
+#!/usr/bin/env bash
+trap 'kill "${sleeper}"; sleep 1; touch "${EXECUTOR_DONE}"; exit 42' INT
+touch "${EXECUTOR_READY}"
+sleep 30 &
+sleeper=$!
+wait
+exit 7
+LISTENER
+chmod +x "${teardown}/actions-runner/run.sh" "${teardown}/actions-runner/listener"
+rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done" "${teardown}/ready"
+echo jit > "${teardown}/jit/jit"
+SECONDS=0
+(cd / && exec env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+  TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_DOCKER_CACHE=1 TMPDIR="${teardown}" \
+  TEARDOWN_CALLS="${teardown}/calls" EXECUTOR_DONE="${teardown}/done" \
+  EXECUTOR_READY="${teardown}/ready" bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1) &
+job_pid=$!
+for _ in $(seq 1 100); do [ -e "${teardown}/ready" ] && break; sleep 0.1; done
+test -e "${teardown}/ready"
+kill -TERM "${job_pid}"
+sleep 0.3
+kill -TERM "${job_pid}"
+set +e
+wait "${job_pid}"
+provider_rc=$?
+set -e
+rm -f /tmp/tuist-runner-job-started /tmp/tuist-runner-job-started-hook.sh /tmp/tuist-runner-watchdog.pid
+test "${provider_rc}" = 42
+test "${SECONDS}" -lt 10
+printf -- '--docker-teardown after\n--checkout-export after\n' | cmp - "${teardown}/calls"
+echo "ok: on GitHub two SIGTERMs give the Listener one SIGINT cancel, and the teardown waits for it"
+

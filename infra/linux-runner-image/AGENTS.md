@@ -40,9 +40,31 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
   see `infra/runners-controller/AGENTS.md`.)
 - `/usr/local/bin/run-job.sh` — the `runner` container's
   entrypoint in the split shape. Reads the JIT the poller staged
-  (`TUIST_RUNNER_JIT_PATH`) and `exec`s
+  (`TUIST_RUNNER_JIT_PATH`) and runs
   `./run.sh --jitconfig <jit> --disableupdate`, or exits 0 if no
   JIT was staged (410 drain / poller abort). Holds no SA token.
+  Every provider's executor (GitHub, API, GitLab, Buildkite, Bitrise)
+  runs as a child in its own process group, never `exec`ed: `run-job.sh`
+  forwards the first SIGTERM to it as its cancel signal (SIGQUIT for
+  buildkite-agent, which only finishes the job on SIGTERM; later signals are
+  dropped; the idle watchdogs signal PID 1 rather than the executor), waits
+  for it, gives every other process left in the container (any group or
+  session, through `sudo` for root-owned ones; `runner-shell-agent` and its
+  shells included) 3s after a SIGTERM and then SIGKILL, runs the post-job
+  cache teardown (`post_job`), then exits with the executor's code. Outside
+  PID 1 (tests) the sweep covers only the executor's process group. Keep new
+  providers on that path (`start_executor`/`wait_executor`). The trap is
+  installed first thing: bash is PID 1 and ignores signals it has no handler
+  for, and a signal that arrives during setup is held for the executor.
+  GitHub's `run.sh` runs with `RUNNER_MANUALLY_TRAP_SIG=1`, so it turns that
+  SIGTERM into the Listener's SIGINT cancel and waits for it. Every provider
+  runs the Docker teardown; only GitHub runs `--checkout-export`, since only
+  GitHub jobs get checkout grants. On pod deletion, the executor's
+  cancel and `post_job` share the pod's termination grace period (default
+  30s), so `post_job` only reliably runs after a job ends by itself. A
+  teardown that never runs leaves nothing behind on the node: the agent
+  withholds and deletes a Docker branch with no report, and discards a
+  truncated checkout export.
   The job-start hook publishes the staged `TUIST_CACHE_ENDPOINT`
   through `GITHUB_ENV`: Docker job steps receive GitHub's explicit
   job environment, not the runner process's inherited environment.
@@ -55,7 +77,7 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
   so dispatch stages none; a staged grant is used only when the agent cannot
   answer.
 - `/usr/local/bin/vitals.sh` — periodic resource-vitals emitter.
-  `run-job.sh` backgrounds it just before exec'ing the runner (the
+  `run-job.sh` backgrounds it just before starting the runner (the
   dispatch-poll rollout-bridge path does too), so it samples for the
   job's lifetime and its last line lands in the Pod logs -> Loki even
   after the microVM is reaped. Tag `RUNNER_VITALS`; fields cover
@@ -214,7 +236,7 @@ queued jobs. The controller's `podtemplate.Build` splits the Pod:
 - **`runner` main container** — no token. kubelet starts it only
   after the poller init container exits, so by then the JIT (if
   any) is already staged. Runs `run-job.sh`, which reads the JIT
-  and `exec`s the runner. A leaked JIT post-claim grants nothing
+  and runs the runner. A leaked JIT post-claim grants nothing
   the runner isn't already running under.
 
 A Buildkite job goes through the same split. The poller stages a
@@ -496,7 +518,7 @@ PID/mount namespaces. Roll out controller and runner image together on idle pods
   empty with the host's format arguments and mounted again, the switch answers
   `reset` and the teardown reports it, so that job replaces the saved data root;
   any other failure remounts the ephemeral root. It switches at most once per pod. The hook records `/home/runner/.tuist-docker.json`.
-- After the runner exits, `run-job.sh` runs `--docker-teardown`. With a mounted
+- After any provider's executor exits, `run-job.sh` runs `--docker-teardown`. With a mounted
   volume the supervisor removes every container, ordinary volume and non-default network,
   keeps each image under an internal `tuist-docker-cache:<id>` reference and
   removes its registry tags and digests, so every later reference resolves and
