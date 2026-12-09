@@ -110,7 +110,11 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the
   SDK client itself), plus `SBX_WORKDIR` (default `/workspace`) and
   `SBX_MAX_IDLE` (Go duration, default `30s`). It exits 0 after a clean end,
-  an idle timeout, a session termination or a SIGTERM, and 1 otherwise.
+  an idle timeout, a session termination, a lost lease or a SIGTERM, and 1
+  otherwise. A lost lease includes a claim whose heartbeats never succeed
+  (unreachable API, permanent heartbeat 4xx): the SDK retries for 5 minutes,
+  logs `lease assumed lost` at Error level and returns nil, so exit 0 means
+  done or released, not served.
 
 ## Building
 
