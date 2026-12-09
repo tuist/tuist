@@ -158,6 +158,12 @@ defmodule Tuist.Automations do
   end
 
   @doc """
+  The template a daily Slack digest uses for each test's line when a
+  send_slack action has no `digest_message`.
+  """
+  defdelegate default_digest_message, to: Tuist.Automations.Actions.SendSlackAction
+
+  @doc """
   Returns the default alert attrs seeded on every new project so flaky
   detection works out of the box. Kept as a single source of truth so the
   `Projects.create_project` path and the backfill migration stay in sync.

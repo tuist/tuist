@@ -7,7 +7,6 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   alias Tuist.Authorization
   alias Tuist.Automations
-  alias Tuist.Automations.Actions.SendSlackAction
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Environment
   alias Tuist.Slack
@@ -1196,7 +1195,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def action_row_summary(_), do: ""
 
-  def default_digest_message, do: SendSlackAction.default_digest_message()
+  def default_digest_message, do: Automations.default_digest_message()
 
   def slack_delivery_label("daily_digest"), do: dgettext("dashboard_projects", "Daily digest")
   def slack_delivery_label(_immediate), do: dgettext("dashboard_projects", "Immediately")
