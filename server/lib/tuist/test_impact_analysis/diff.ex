@@ -5,7 +5,9 @@ defmodule Tuist.TestImpactAnalysis.Diff do
   files) and the test modules each can affect. At most 5,000 files are kept;
   `changed_files_count` is the diff's total size. A diff is deterministic, so
   one per checked-out commit and baseline is reused by every invocation on that
-  commit. This is a ClickHouse entity.
+  commit. This is a ClickHouse entity: the copy servers on the release
+  before PostgreSQL held diffs read (`Tuist.TestImpactAnalysis.DiffRecord`
+  is the one this release reads), and what `DiffsBackfill` copies from.
   """
   use Ecto.Schema
 

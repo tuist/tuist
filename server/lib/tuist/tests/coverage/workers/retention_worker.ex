@@ -3,7 +3,8 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   The daily PostgreSQL retention of coverage and of the Git history it is
   measured against (the ClickHouse tables expire by time-to-live): drops the
   commits' coverage past its retention (`Tuist.Tests.Coverage.Commits.prune/1`),
-  the impact runs past theirs (`Tuist.TestImpactAnalysis.Storage.prune/1`),
+  the impact runs and their diffs past theirs (`Tuist.TestImpactAnalysis.Storage.prune/1`,
+  `prune_diffs/1`),
   the records of ClickHouse inserts no write waits for (`Tuist.ClickHouse.Inserts.prune/0`)
   and each repository's commits past its history window
   (`Tuist.GitHistory.prune/2`). It then deletes the Git file changes that
@@ -38,6 +39,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   def perform(_job) do
     coverage_commits = Commits.prune()
     impact_runs = Storage.prune()
+    impact_diffs = Storage.prune_diffs()
     Inserts.prune()
     default_window = GitHistory.settings(nil).window_days
 
@@ -50,7 +52,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
       end)
 
     Logger.info(
-      "Coverage retention dropped #{coverage_commits} coverage commits, #{impact_runs} impact runs and #{git_commits} Git commits"
+      "Coverage retention dropped #{coverage_commits} coverage commits, #{impact_runs} impact runs, #{impact_diffs} impact diffs and #{git_commits} Git commits"
     )
 
     file_changes = FileChanges.delete_expired()

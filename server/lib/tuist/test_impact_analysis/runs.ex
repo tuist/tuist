@@ -279,8 +279,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   end
 
   @doc """
-  The checked-out commit the impact run's diff is stored under in
-  `test_impact_diffs`: its commit's, or one of its own when the diff isn't
+  The checked-out commit the impact run's diff is stored under
+  (`Tuist.TestImpactAnalysis.DiffRecord`): its commit's, or one of its own when the diff isn't
   the commit's, its checkout or its baseline having uncommitted changes, so
   clean runs of the commit never reuse it.
   """

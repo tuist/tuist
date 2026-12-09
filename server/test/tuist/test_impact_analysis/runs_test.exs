@@ -11,6 +11,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   alias Tuist.Shards
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Decision
+  alias Tuist.TestImpactAnalysis.DiffRecord
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
@@ -646,9 +647,9 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                read_diff(project, run)
     end
 
-    # Coverage carry reads the commit's blobs through the impact run. With no
-    # stored diff, a server diff's changed paths must come from Git file
-    # state, not fall back to the baseline runs' blobs.
+    # Coverage carry reads the commit's blobs through the impact run: the
+    # server diff it stored, then, for a run recorded before such diffs were
+    # stored, Git file state, never the baseline runs' blobs alone.
     test "the checkout's blobs apply the server diff", %{project: project, repository_id: repository_id} do
       upload_c2(repository_id, [%{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644}])
       {:ok, %{run: run}} = Runs.create(project, resolving())
@@ -659,8 +660,12 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert blobs["Sources/Math.swift"] == "new"
       refute blobs["Sources/Sub.swift"] in [nil, "new"]
 
-      # Once Git no longer knows the commit's files, nothing is returned.
+      # The stored diff outlives the commit's file changes.
       stub(GitHistory, :changed_files, fn _repository_id, _from, _to -> :unknown end)
+      assert TestEvidence.checkout_blobs(project.id, run, ["Sources/Math.swift"]) == %{"Sources/Math.swift" => "new"}
+
+      # Without either, nothing is returned.
+      Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
       assert TestEvidence.checkout_blobs(project.id, run, ["Sources/Math.swift"]) == %{}
     end
 

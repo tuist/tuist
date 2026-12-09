@@ -11,8 +11,11 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   were copied over once (`Tuist.TestImpactAnalysis.RunsBackfill`); nothing
   reads or writes those tables any more.
 
-  Diffs stay in ClickHouse (`test_impact_diffs`), for the Changed files tab
-  and the commit's file changes: nothing decides from a diff read back.
+  Diffs are PostgreSQL rows too (`Tuist.TestImpactAnalysis.DiffRecord`):
+  the Changed files tab, the fold's carry and the listings request read a
+  run's diff back. ClickHouse's `test_impact_diffs` gets a best-effort copy
+  for servers still on the release before, and its rows were copied over
+  once (`Tuist.TestImpactAnalysis.DiffsBackfill`); nothing reads it.
   """
   import Ecto.Query
 
@@ -20,8 +23,11 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Diff
+  alias Tuist.TestImpactAnalysis.DiffRecord
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.RunRecord
+
+  require Logger
 
   @build_context_value_limit 1_024
   @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
@@ -111,28 +117,56 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   defp param_size(_value), do: 24
 
   @doc """
-  Stores the diff between a baseline and the checked-out commit. `changed_files`
-  are maps with `path`, `status`, `blob` (absent for deleted files) and
+  Stores the diff between a baseline and the checked-out commit, replacing
+  one stored before under the same key. `changed_files` are maps with
+  `path`, `status`, `blob` (absent for deleted files) and
   `affected_modules`, all of them: released clients send at most the first
   5,000 of a larger diff, and `changed_files_count`, which defaults to how
   many were given, keeps its total size.
   """
   def put_diff(%{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha} = attrs) do
-    changed_files = Map.get(attrs, :changed_files, [])
+    changed_files =
+      attrs
+      |> Map.get(:changed_files, [])
+      |> Enum.map(&{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []})
 
-    IngestRepo.insert_all(Diff, [
-      %{
-        project_id: project_id,
-        commit_sha: commit_sha,
-        baseline_sha: baseline_sha,
-        changed_files:
-          Enum.map(changed_files, &{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []}),
-        changed_files_count: Map.get(attrs, :changed_files_count) || length(changed_files),
-        inserted_at: NaiveDateTime.utc_now()
-      }
-    ])
+    count = Map.get(attrs, :changed_files_count) || length(changed_files)
+
+    Repo.insert_all(
+      DiffRecord,
+      [
+        %{
+          project_id: project_id,
+          commit_sha: commit_sha,
+          baseline_sha: baseline_sha,
+          changed_files: encode_files(changed_files),
+          changed_files_count: count,
+          inserted_at: DateTime.utc_now()
+        }
+      ],
+      on_conflict: {:replace, [:changed_files, :changed_files_count, :inserted_at]},
+      conflict_target: [:project_id, :commit_sha, :baseline_sha]
+    )
+
+    copy_diff(%{
+      project_id: project_id,
+      commit_sha: commit_sha,
+      baseline_sha: baseline_sha,
+      changed_files: changed_files,
+      changed_files_count: count,
+      inserted_at: NaiveDateTime.utc_now()
+    })
 
     :ok
+  end
+
+  # Servers still on the release before read diffs from ClickHouse. Best
+  # effort: PostgreSQL holds the diff, and the backfill copies what they
+  # write there.
+  defp copy_diff(row) do
+    IngestRepo.insert_all(Diff, [row])
+  rescue
+    error -> Logger.warning("Copying a diff to ClickHouse failed: #{Exception.message(error)}")
   end
 
   @doc """
@@ -140,13 +174,7 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   with its changed files as maps.
   """
   def get_diff(project_id, commit_sha, baseline_sha) do
-    query =
-      from(d in Diff,
-        where: d.project_id == ^project_id and d.commit_sha == ^commit_sha and d.baseline_sha == ^baseline_sha,
-        limit: 1
-      )
-
-    case IngestRepo.with_retry(fn -> IngestRepo.one(query) end) do
+    case Repo.get_by(DiffRecord, project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha) do
       nil -> {:error, :not_found}
       diff -> {:ok, with_changed_files(diff)}
     end
@@ -159,17 +187,42 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   def list_diffs(_project_id, []), do: []
 
   def list_diffs(project_id, commit_shas) do
-    query = from(d in Diff, where: d.project_id == ^project_id and d.commit_sha in ^commit_shas)
-    query |> IngestRepo.all() |> Enum.uniq_by(&{&1.commit_sha, &1.baseline_sha}) |> Enum.map(&with_changed_files/1)
+    from(d in DiffRecord, where: d.project_id == ^project_id and d.commit_sha in ^commit_shas)
+    |> Repo.all()
+    |> Enum.map(&with_changed_files/1)
   end
 
-  defp with_changed_files(diff) do
+  @doc """
+  A diff's changed files, `{path, status, blob, affected_modules}` tuples,
+  as `DiffRecord.changed_files` stores them.
+  """
+  def encode_files(changed_files), do: :erlang.term_to_binary(changed_files, compressed: 6)
+
+  defp with_changed_files(%DiffRecord{} = diff) do
     changed_files =
-      Enum.map(diff.changed_files, fn {path, status, blob, affected_modules} ->
+      diff.changed_files
+      |> :erlang.binary_to_term([:safe])
+      |> Enum.map(fn {path, status, blob, affected_modules} ->
         %{path: path, status: status, blob: blob, affected_modules: affected_modules}
       end)
 
-    %{diff | changed_files: changed_files}
+    %{
+      commit_sha: diff.commit_sha,
+      baseline_sha: diff.baseline_sha,
+      changed_files: changed_files,
+      changed_files_count: diff.changed_files_count
+    }
+  end
+
+  @doc """
+  Drops the diffs past the files' retention
+  (`Tuist.Environment.coverage_retention_days/1`), as ClickHouse's
+  time-to-live does with its copy. Returns how many went.
+  """
+  def prune_diffs(retention \\ Tuist.Environment.coverage_retention_days()) do
+    cutoff = DateTime.add(DateTime.utc_now(), -retention.files, :day)
+    {count, _} = Repo.delete_all(from(d in DiffRecord, where: d.inserted_at < ^cutoff))
+    count
   end
 
   @doc """

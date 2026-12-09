@@ -43,6 +43,7 @@ alias Tuist.Projects
 alias Tuist.Shards.ShardPlan
 alias Tuist.Shards.ShardPlanTestSuite
 alias Tuist.TestImpactAnalysis.Decision
+alias Tuist.TestImpactAnalysis.DiffRecord
 alias Tuist.TestImpactAnalysis.Run
 alias Tuist.TestImpactAnalysis.RunRecord
 alias Tuist.TestImpactAnalysis.Storage
@@ -127,8 +128,9 @@ end
 now = NaiveDateTime.utc_now()
 
 Tuist.Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
+Tuist.Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
 
-for table <- ~w(test_impact_diffs test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
+for table <- ~w(test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
   IngestRepo.query!("ALTER TABLE #{table} DELETE WHERE project_id = {project_id:Int64} SETTINGS mutations_sync = 2", %{
     "project_id" => project.id
   })

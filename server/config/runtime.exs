@@ -906,6 +906,9 @@ base_queues = [
   # before them never claim a job they have no worker for.
   coverage_totals: 10,
   coverage_pins_backfill: 1,
+  # Copies ClickHouse's selection diffs into PostgreSQL once per release that
+  # moves them; servers on the release before don't run it.
+  test_impact_backfill: 1,
   sandbox_archives: 2,
   sandbox_snapshot_copies: 1
 ]

@@ -883,16 +883,20 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   `baseline_sha`, `baseline_run_ids`): its baseline runs' blobs with its
   stored diff applied (`Runs.diff_sha/1`, a dirty checkout's own), as the
   decision compared them. A run that took its diff from Git file state
-  (`server_diff`) stored none, so its diff is taken again
-  (`Runs.server_diff/1`); when Git no longer knows either commit's files,
-  nothing is returned rather than the baseline's blobs for paths the commit
-  changed. A path neither holds, or one the diff deletes, is left out.
+  (`server_diff`) and was recorded before such diffs were stored takes it
+  again (`Runs.server_diff/1`). When the diff is gone (expired, or Git no
+  longer knows either commit's files), nothing is returned rather than the
+  baseline's blobs for paths the commit changed. A path neither holds, or
+  one the diff deletes, is left out.
   """
   def checkout_blobs(_project_id, _run, []), do: %{}
 
-  def checkout_blobs(project_id, %{baseline_run_ids: [_ | _], server_diff: true} = run, paths) do
-    case Runs.server_diff(run) do
+  def checkout_blobs(project_id, %{baseline_run_ids: [_ | _]} = run, paths) do
+    case decided_diff(project_id, run) do
       %{changed_files: files} ->
+        # Only the diff's entries for the paths asked about are joined.
+        asked = MapSet.new(paths)
+        files = Enum.filter(files, &MapSet.member?(asked, &1.path))
         {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(files, & &1.path))
         {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(files, & &1.status))
         {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(files, &(&1.blob || "")))
@@ -910,21 +914,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     end
   end
 
-  def checkout_blobs(project_id, %{baseline_run_ids: [_ | _]} = run, paths) do
-    diff = """
-    SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-    FROM (
-      SELECT changed_files FROM test_impact_diffs
-      WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-      LIMIT 1
-    )
-    ARRAY JOIN changed_files AS f
-    """
-
-    checkout_blobs(project_id, run, paths, {diff, %{commit_sha: Runs.diff_sha(run), baseline_sha: run.baseline_sha}})
-  end
-
   def checkout_blobs(_project_id, _run, _paths), do: %{}
+
+  defp decided_diff(project_id, run) do
+    case Storage.get_diff(project_id, Runs.diff_sha(run), run.baseline_sha) do
+      {:ok, diff} -> diff
+      {:error, :not_found} -> if Map.get(run, :server_diff), do: Runs.server_diff(run)
+    end
+  end
 
   defp checkout_blobs(project_id, run, paths, {diff_sql, diff_params}) do
     {paths_sql, paths_params} = Storage.array_param("paths", "Array(String)", paths)

@@ -6,6 +6,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.Shards.TestReport
+  alias Tuist.TestImpactAnalysis.DiffRecord
   alias Tuist.TestImpactAnalysis.RunRecord
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests
@@ -59,6 +60,33 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
       assert {:ok, diff} = Storage.get_diff(project.id, "head", "base")
       assert length(diff.changed_files) == 5_001
       assert diff.changed_files_count == 7_000
+    end
+
+    test "a diff stored again under the same key replaces the first", %{project: project} do
+      put = fn files ->
+        :ok = Storage.put_diff(%{project_id: project.id, commit_sha: "head", baseline_sha: "base", changed_files: files})
+      end
+
+      put.([%{path: "A.swift", status: "M", blob: "a1"}])
+      put.([%{path: "B.swift", status: "A", blob: "b1"}, %{path: "C.swift", status: "D"}])
+
+      assert {:ok, %{changed_files: [%{path: "B.swift"}, %{path: "C.swift"}], changed_files_count: 2}} =
+               Storage.get_diff(project.id, "head", "base")
+
+      assert [%{commit_sha: "head", baseline_sha: "base"}] = Storage.list_diffs(project.id, ["head", "other"])
+    end
+
+    test "prune drops the diffs past the files' retention", %{project: project} do
+      for sha <- ["old", "new"],
+          do: :ok = Storage.put_diff(%{project_id: project.id, commit_sha: sha, baseline_sha: "base", changed_files: []})
+
+      Repo.update_all(from(d in DiffRecord, where: d.commit_sha == "old"),
+        set: [inserted_at: DateTime.add(DateTime.utc_now(), -32, :day)]
+      )
+
+      assert Storage.prune_diffs(%{files: 31, runs: 365}) == 1
+      assert Storage.get_diff(project.id, "old", "base") == {:error, :not_found}
+      assert {:ok, _diff} = Storage.get_diff(project.id, "new", "base")
     end
   end
 
