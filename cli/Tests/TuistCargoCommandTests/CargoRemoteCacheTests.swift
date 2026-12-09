@@ -458,7 +458,11 @@ struct CargoRemoteCacheTests {
         let broker = root.appendingPathComponent("broker")
         let remote = BrokerMemoryCache(blockUploads: true)
         let service = Task { try await CargoRemoteCache.serve(directory: broker, remote: remote) }
-        let uploads = (0 ..< 24).map { _ in Task { try await CargoRemoteCache(directory: broker).uploadBlobs([:]) } }
+        // A loaded machine can take longer than the client's acceptance deadline to admit the first
+        // requests, which then fail as busy before the test cancels them.
+        let uploads = CargoRemoteCache.$timing.withValue(Self.frozenTiming()) {
+            (0 ..< 24).map { _ in Task { try await CargoRemoteCache(directory: broker).uploadBlobs([:]) } }
+        }
         do {
             try await Self.waitUntil { await remote.activeUploads == 8 }
             if cancelServer { service.cancel() } else { uploads.forEach { $0.cancel() } }
@@ -500,11 +504,7 @@ struct CargoRemoteCacheTests {
     ) async throws {
         let root = try directory()
         let broker = root.appendingPathComponent("broker")
-        // These tests exercise lane admission and backend cleanup, not client delivery deadlines.
-        // Keep executor scheduling delays out of that clock; deadline tests control it separately.
-        let now = CargoRemoteCache.timing.now()
-        let timing = CargoRemoteCache.Timing(now: { now }, sleep: CargoRemoteCache.timing.sleep)
-        try await CargoRemoteCache.$timing.withValue(timing) {
+        try await CargoRemoteCache.$timing.withValue(Self.frozenTiming()) {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 defer { group.cancelAll() }
                 group.addTask { try await CargoRemoteCache.serve(directory: broker, remote: remote) }
@@ -513,6 +513,13 @@ struct CargoRemoteCacheTests {
             }
         }
         #expect(!FileManager.default.fileExists(atPath: broker.appendingPathComponent("server.json").path))
+    }
+
+    /// These tests exercise lane admission and backend cleanup, not client delivery deadlines.
+    /// Keep executor scheduling delays out of that clock; deadline tests control it separately.
+    private static func frozenTiming() -> CargoRemoteCache.Timing {
+        let now = CargoRemoteCache.timing.now()
+        return CargoRemoteCache.Timing(now: { now }, sleep: CargoRemoteCache.timing.sleep)
     }
 
     private static func pendingFiles(_ directory: URL) throws -> [String] {
