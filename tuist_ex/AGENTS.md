@@ -213,6 +213,7 @@ dashboard presentation belong in `server/`.
 - `lib/tuist_ex/analytics/contract.ex` carries the wire contract version the
   plugin was built against. Bump it whenever the payload gains a required field
   or a semantic change downstream would misread an older client's shape.
+- The server answers a test report with 200 once it is validated and stored (the usual `Test` body with no `test_case_runs`), and writes the run in a job, so a large run no longer outlasts the submit's 60-second deadline. Every 2xx is a successful submit and nothing reads the body; keep it that way, since releases already published depend on it. The run, its test cases and its coverage evidence appear (and coverage-based selection can use them) only once that job wrote them.
 - `lib/tuist_ex/analytics/ex_unit_formatter.ex` is a `GenServer` implementing
   ExUnit's formatter callbacks. Submission failures are logged through the
   passed shell function and swallowed. A submission failure never changes the
