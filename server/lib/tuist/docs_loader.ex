@@ -321,14 +321,16 @@ defmodule Tuist.Docs.Loader do
   # The simulators each runner image ships pre-booted, from the runner image
   # release the server was deployed with (`Tuist.Environment.runner_macos_prebooted_simulators/0`).
   # A bundle profile lists its Xcodes; any other profile is one Xcode, with a
-  # `-macos-<major>` suffix off Tahoe.
+  # `-macos-<major>` suffix off Tahoe. A device that names its `xcodes` is seen
+  # only by those Xcodes' jobs (bundle-26 unregisters the runtimes the job's
+  # Xcode did not install), so each set of Xcodes gets its own row.
   defp runner_prebooted_simulators_table do
     bundles = Map.new(Tuist.Environment.runner_macos_bundles(), &{&1.name, &1})
 
     rows =
       Tuist.Environment.runner_macos_prebooted_simulators()
       |> Enum.reject(fn {_profile, devices} -> devices == [] end)
-      |> Enum.map(fn {profile, devices} ->
+      |> Enum.flat_map(fn {profile, devices} ->
         {xcodes, os_version} =
           case Map.fetch(bundles, profile) do
             {:ok, bundle} -> {bundle.xcode_versions, bundle.os_version}
@@ -341,7 +343,9 @@ defmodule Tuist.Docs.Loader do
             nil -> os_version
           end
 
-        {macos, xcodes, devices}
+        devices
+        |> Enum.group_by(&Map.get(&1, :xcodes, xcodes))
+        |> Enum.map(fn {row_xcodes, row_devices} -> {macos, row_xcodes, row_devices} end)
       end)
       |> Enum.sort_by(fn {macos, xcodes, _} -> {macos, xcodes} end, :desc)
       |> Enum.map_join("\n", fn {macos, xcodes, devices} ->

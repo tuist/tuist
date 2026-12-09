@@ -112,7 +112,13 @@ defmodule Tuist.DocsTest do
       stub(Tuist.Environment, :runner_macos_bundles, fn ->
         [
           %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.0", "27.2"], flagged: false},
-          %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.0", "27.2"], flagged: false}
+          %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.0", "27.2"], flagged: false},
+          %{
+            name: "bundle-26",
+            os_version: "macos-26",
+            xcode_versions: ["26.0.1", "26.3", "26.5", "26.6"],
+            flagged: false
+          }
         ]
       end)
 
@@ -124,7 +130,14 @@ defmodule Tuist.DocsTest do
             %{runtime: "iOS 27.2", name: "iPhone Duo"}
           ],
           "bundle-27-macos-27" => [%{runtime: "iOS 27.2", name: "iPhone 17"}],
-          "26.6" => []
+          # Each job sees only its Xcode's runtimes, so a device appears on the
+          # rows of the Xcodes that see it, not on the whole bundle's.
+          "bundle-26" => [
+            %{runtime: "iOS 26.3", name: "iPhone 17 Pro", xcodes: ["26.3"]},
+            %{runtime: "iOS 26.5", name: "iPhone 17", xcodes: ["26.5", "26.6"]},
+            %{runtime: "iOS 26.5", name: "iPhone 17 Pro", xcodes: ["26.5", "26.6"]}
+          ],
+          "26.4.1" => []
         }
       end)
 
@@ -132,8 +145,11 @@ defmodule Tuist.DocsTest do
 
       assert page.markdown =~ "| Tahoe | 27.0, 27.2 | iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2) |"
       assert page.markdown =~ "| Golden Gate | 27.0, 27.2 | iPhone 17 (iOS 27.2) |"
-      refute page.markdown =~ "26.6"
-      assert page.body |> Floki.parse_fragment!() |> Floki.find("table tbody tr") |> length() == 2
+      assert page.markdown =~ "| Tahoe | 26.5, 26.6 | iPhone 17 (iOS 26.5); iPhone 17 Pro (iOS 26.5) |"
+      assert page.markdown =~ "| Tahoe | 26.3 | iPhone 17 Pro (iOS 26.3) |"
+      refute page.markdown =~ "26.0.1"
+      refute page.markdown =~ "26.4.1"
+      assert page.body |> Floki.parse_fragment!() |> Floki.find("table tbody tr") |> length() == 4
 
       stub(Tuist.Environment, :runner_macos_prebooted_simulators, fn -> %{} end)
 

@@ -3068,7 +3068,9 @@ defmodule Tuist.Environment do
   `%{profile => [%{runtime:, name:}]}` keyed like `profiles.json` (`bundle-27`,
   `bundle-27-macos-27`), from `TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS` (JSON,
   `runnersFleet.prebootedSimulators` in the chart, which the deploy sets from
-  the runner image release). Empty when unset or unparseable.
+  the runner image release). A device also carries `xcodes:` when only those
+  Xcodes' jobs see it: bundle-26's claims unregister the runtimes the job's
+  Xcode did not install. Empty when unset or unparseable.
   """
   def runner_macos_prebooted_simulators do
     with json when json != "" <- System.get_env("TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS", ""),
@@ -3076,15 +3078,23 @@ defmodule Tuist.Environment do
       for {profile, devices} <- map, is_list(devices), into: %{} do
         {profile,
          for(
-           %{"runtime" => runtime, "name" => name} <- devices,
+           %{"runtime" => runtime, "name" => name} = device <- devices,
            is_binary(runtime) and is_binary(name),
-           do: %{runtime: runtime, name: name}
+           do: prebooted_simulator(runtime, name, device["xcodes"])
          )}
       end
     else
       _ -> %{}
     end
   end
+
+  defp prebooted_simulator(runtime, name, [_ | _] = xcodes) do
+    if Enum.all?(xcodes, &is_binary/1),
+      do: %{runtime: runtime, name: name, xcodes: xcodes},
+      else: %{runtime: runtime, name: name}
+  end
+
+  defp prebooted_simulator(runtime, name, _xcodes), do: %{runtime: runtime, name: name}
 
   defp macos_bundles_env(name) do
     with json when json != "" <- System.get_env(name, ""),
