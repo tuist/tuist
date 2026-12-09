@@ -59,17 +59,25 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert job.args["alert_id"] == flaky.id
     assert job.args["action"]["channel"] == "C1"
 
-    blocks = job.args["blocks"]
-    assert %{"type" => "header", "text" => %{"text" => ":robot_face: Flaky tests"}} = hd(blocks)
+    project_url = "#{Tuist.Environment.app_url()}/#{project.account.name}/#{project.name}"
 
-    text = blocks |> texts() |> Enum.join("\n")
-    assert text =~ "*3 tests* · Detected as flaky · Actions taken: state changed to skipped"
-    assert text =~ ~r/WalletTests.*2 tests.*testPay.*testRefund/s
-    assert text =~ ~r/ShippingTests.*1 test\b.*testAddress/s
+    assert [
+             %{"type" => "header", "text" => %{"text" => "Automation: Flaky tests"}},
+             %{"type" => "context", "elements" => [%{"text" => context}]}
+             | modules
+           ] = job.args["blocks"]
+
+    assert context == "Project: <#{project_url}|#{project.account.name}/#{project.name}>"
+
+    assert [wallet, shipping] = texts(modules)
+    assert wallet =~ ~r/\A\*WalletTests\*\n• .*testPay>.*\n• .*testRefund>/
+    assert shipping =~ ~r/\A\*ShippingTests\*\n• .*testAddress> · detected as flaky\z/
+
+    text = Enum.join([wallet, shipping], "\n")
     assert length(Regex.scan(~r/testPay/, text)) == 1
+    refute text =~ ~r/\d tests?\b/
     refute text =~ "testOtherChannel"
     refute text =~ "testOtherAlert"
-    refute text =~ "testPay> · "
 
     assert Enum.sort([other_channel.id, other_alert.id]) ==
              SlackDigestEntry |> Repo.all() |> Enum.map(& &1.id) |> Enum.sort()
@@ -96,12 +104,12 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert [job] = all_enqueued(worker: SlackNotificationWorker)
     text = job.args["blocks"] |> texts() |> Enum.join("\n")
 
-    assert text =~ "*3 tests* · 2 marked flaky · 1 muted"
+    refute text =~ "3 tests"
     assert text =~ ~r/testPay\(\)> · marked flaky/
     assert text =~ ~r/testLabel\(\)> · muted/
   end
 
-  test "puts recovered tests in their own section with the recovery actions" do
+  test "puts recovered tests in their own section" do
     project = ProjectsFixtures.project_fixture()
 
     alert =
@@ -121,10 +129,9 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert [job] = all_enqueued(worker: SlackNotificationWorker)
     text = job.args["blocks"] |> texts() |> Enum.join("\n")
 
-    [triggered, recovered] = String.split(text, "Recovered", parts: 2)
-    assert triggered =~ "*1 test* · Detected as flaky\n"
+    [triggered, recovered] = String.split(text, "*Recovered*", parts: 2)
     assert triggered =~ "testPay()"
-    assert recovered =~ " · Actions taken: unmarked as flaky"
+    refute triggered =~ "testBalance()"
     assert recovered =~ "testBalance()"
   end
 
@@ -205,7 +212,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert Enum.all?(texts(blocks), &(String.length(&1) <= 3000))
 
     text = blocks |> texts() |> Enum.join("\n")
-    assert text =~ ~r/WalletTests.*120 tests/s
+    assert text =~ ~r/WalletTests/
     assert text =~ ~r/and \d+ more tests/
     assert text =~ ~r/and \d+ more modules/
   end

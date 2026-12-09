@@ -97,22 +97,28 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
       |> Enum.group_by(fn {entry, _action} -> entry.phase == "recovered" end)
       |> Enum.sort_by(fn {recovered?, _deliverable} -> recovered? end)
       |> Enum.flat_map(fn {recovered?, [{_entry, action} | _] = section} ->
-        section_blocks(alert, action, recovered?, Enum.map(section, &elem(&1, 0)), project)
+        modules = module_blocks(alert, action, Enum.map(section, &elem(&1, 0)), project)
+
+        if recovered?,
+          do: [{:title, %{type: "divider"}}, {:title, mrkdwn_section("*Recovered*")} | modules],
+          else: modules
       end)
 
     header = [
-      {:header, %{type: "header", text: %{type: "plain_text", text: ":robot_face: #{alert.name}"}}},
+      {:header, %{type: "header", text: %{type: "plain_text", text: "Automation: #{alert.name}"}}},
       {:header,
        %{
          type: "context",
-         elements: [%{type: "mrkdwn", text: "<#{project_url}|#{project.account.name}/#{project.name}>"}]
+         elements: [
+           %{type: "mrkdwn", text: "Project: <#{project_url}|#{project.account.name}/#{project.name}>"}
+         ]
        }}
     ]
 
     fit_blocks(header ++ sections, project_url)
   end
 
-  defp section_blocks(alert, action, recovered?, entries, project) do
+  defp module_blocks(alert, action, entries, project) do
     # One row per test, with every event it went through in order.
     tests =
       entries
@@ -122,29 +128,16 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
         {first, events}
       end)
 
-    event_counts = tests |> Enum.flat_map(&elem(&1, 1)) |> Enum.frequencies()
-    mixed? = map_size(event_counts) > 1
+    render_line = line_renderer(alert, action, project)
 
-    modules =
-      tests
-      |> Enum.group_by(fn {test, _events} -> test.module_name end)
-      |> Enum.sort_by(fn {module_name, module_tests} -> {-length(module_tests), module_name} end)
-      |> Enum.map(fn {module_name, module_tests} ->
-        {:module, module_block(module_name, module_tests, line_renderer(alert, action, project, mixed?))}
-      end)
-
-    summary =
-      "*#{tests_label(length(tests))}* · " <> events_summary(event_counts) <> actions_summary(alert, recovered?)
-
-    [
-      {:title, %{type: "divider"}},
-      {:title, mrkdwn_section(summary)}
-      | modules
-    ]
+    tests
+    |> Enum.group_by(fn {test, _events} -> test.module_name end)
+    |> Enum.sort_by(fn {module_name, module_tests} -> {-length(module_tests), module_name} end)
+    |> Enum.map(fn {module_name, module_tests} -> {:module, module_block(module_name, module_tests, render_line)} end)
   end
 
   defp module_block(module_name, tests, render_line) do
-    heading = "*#{escape(module_name)}* · #{tests_label(length(tests))}"
+    heading = "*#{escape(module_name)}*"
 
     lines =
       tests
@@ -155,17 +148,16 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   end
 
   # Renders a test's line from the action's `digest_message` template, which
-  # takes the immediate message's variables plus `{{event}}`. When a section
-  # mixes events and the template leaves `{{event}}` out, the line ends with
-  # the test's events.
-  defp line_renderer(alert, action, project, mixed?) do
+  # takes the immediate message's variables plus `{{event}}`. When the
+  # template leaves `{{event}}` out, the line ends with the test's events.
+  defp line_renderer(alert, action, project) do
     template =
       case action["digest_message"] do
         message when is_binary(message) and message != "" -> message
         _ -> SendSlackAction.default_digest_message()
       end
 
-    append_events? = mixed? and not String.contains?(template, "{{event}}")
+    append_events? = not String.contains?(template, "{{event}}")
 
     fn test, events ->
       test_case = %{
@@ -184,30 +176,6 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     end
   end
 
-  # "Detected as flaky" when every test went through the same event, and
-  # "2 marked flaky · 1 muted" when they differ.
-  defp events_summary(event_counts) when map_size(event_counts) == 1 do
-    [{event, _count}] = Map.to_list(event_counts)
-    String.capitalize(event)
-  end
-
-  defp events_summary(event_counts) do
-    event_counts
-    |> Enum.sort_by(fn {event, count} -> {-count, event} end)
-    |> Enum.map_join(" · ", fn {event, count} -> "#{count} #{event}" end)
-  end
-
-  # The test changes the automation applied along with the message, read from
-  # its current actions.
-  defp actions_summary(alert, recovered?) do
-    actions = if recovered?, do: alert.recovery_actions, else: alert.trigger_actions
-
-    case Enum.flat_map(actions, &action_phrase/1) do
-      [] -> ""
-      phrases -> " · Actions taken: " <> Enum.join(phrases, ", ")
-    end
-  end
-
   defp event_phrase("triggered", monitor_type) when monitor_type in ["flaky_run_count", "flakiness_rate"],
     do: "detected as flaky"
 
@@ -220,13 +188,6 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   defp event_phrase("state_changed_to_skipped", _monitor_type), do: "skipped"
   defp event_phrase("state_changed_to_enabled", _monitor_type), do: "re-enabled"
   defp event_phrase(_event, _monitor_type), do: "matched"
-
-  defp action_phrase(%{"type" => "change_state", "state" => state}), do: ["state changed to #{state}"]
-  defp action_phrase(%{"type" => "add_label", "label" => "flaky"}), do: ["marked as flaky"]
-  defp action_phrase(%{"type" => "remove_label", "label" => "flaky"}), do: ["unmarked as flaky"]
-  defp action_phrase(%{"type" => "add_label", "label" => label}), do: ["labeled #{escape(label)}"]
-  defp action_phrase(%{"type" => "remove_label", "label" => label}), do: ["unlabeled #{escape(label)}"]
-  defp action_phrase(_action), do: []
 
   # Keeps as many test lines as fit in one section, reserving room for the
   # line that counts the rest.
@@ -263,9 +224,6 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   end
 
   defp mrkdwn_section(text), do: %{type: "section", text: %{type: "mrkdwn", text: text}}
-
-  defp tests_label(1), do: "1 test"
-  defp tests_label(count), do: "#{count} tests"
 
   defp escape(value), do: SendSlackAction.escape_mrkdwn(value)
 end
