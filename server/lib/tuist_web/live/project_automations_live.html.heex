@@ -595,12 +595,12 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="slack-delivery-row">
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
+                              <div data-part="form-section-header" data-with-action>
+                                <div data-part="form-section-header-titles">
+                                  <span data-part="title">
                                     {dgettext("dashboard_projects", "Delivery")}
                                   </span>
-                                  <span data-part="sublabel">
+                                  <span data-part="subtitle">
                                     {slack_delivery_hint(action["delivery"])}
                                   </span>
                                 </div>
@@ -624,24 +624,26 @@
                                 :if={action["delivery"] == "grouped"}
                                 data-part="slack-message-row"
                               >
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
-                                    {dgettext("dashboard_projects", "Test line template")}
-                                  </span>
-                                  <span data-part="sublabel">
-                                    {dgettext(
-                                      "dashboard_projects",
-                                      "Each test in the message is one line under its module. Supports Slack"
-                                    )}
-                                    <a
-                                      href="https://api.slack.com/reference/surfaces/formatting"
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                    >
-                                      markdown
-                                    </a>
-                                    {dgettext("dashboard_projects", "formatting.")}
-                                  </span>
+                                <div data-part="form-section-header">
+                                  <div data-part="form-section-header-titles">
+                                    <span data-part="title">
+                                      {dgettext("dashboard_projects", "Test line template")}
+                                    </span>
+                                    <span data-part="subtitle">
+                                      {dgettext(
+                                        "dashboard_projects",
+                                        "Each test in the message is one line under its module. Supports Slack"
+                                      )}
+                                      <a
+                                        href="https://api.slack.com/reference/surfaces/formatting"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        markdown
+                                      </a>
+                                      {dgettext("dashboard_projects", "formatting.")}
+                                    </span>
+                                  </div>
                                 </div>
                                 <.text_area
                                   id={"create-automation-trigger-action-digest-message-#{index}"}
@@ -671,21 +673,23 @@
                                 :if={action["delivery"] != "grouped"}
                                 data-part="slack-message-row"
                               >
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
-                                    {dgettext("dashboard_projects", "Message template")}
-                                  </span>
-                                  <span data-part="sublabel">
-                                    {dgettext("dashboard_projects", "Supports Slack")}
-                                    <a
-                                      href="https://api.slack.com/reference/surfaces/formatting"
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                    >
-                                      markdown
-                                    </a>
-                                    {dgettext("dashboard_projects", "formatting.")}
-                                  </span>
+                                <div data-part="form-section-header">
+                                  <div data-part="form-section-header-titles">
+                                    <span data-part="title">
+                                      {dgettext("dashboard_projects", "Message template")}
+                                    </span>
+                                    <span data-part="subtitle">
+                                      {dgettext("dashboard_projects", "Supports Slack")}
+                                      <a
+                                        href="https://api.slack.com/reference/surfaces/formatting"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        markdown
+                                      </a>
+                                      {dgettext("dashboard_projects", "formatting.")}
+                                    </span>
+                                  </div>
                                 </div>
                                 <.text_area
                                   id={"create-automation-trigger-action-message-#{index}"}
@@ -1127,12 +1131,12 @@
                                   </.button>
                                 </div>
                               </div>
-                              <div data-part="slack-delivery-row">
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
+                              <div data-part="form-section-header" data-with-action>
+                                <div data-part="form-section-header-titles">
+                                  <span data-part="title">
                                     {dgettext("dashboard_projects", "Delivery")}
                                   </span>
-                                  <span data-part="sublabel">
+                                  <span data-part="subtitle">
                                     {slack_delivery_hint(action["delivery"])}
                                   </span>
                                 </div>
@@ -1156,24 +1160,26 @@
                                 :if={action["delivery"] == "grouped"}
                                 data-part="slack-message-row"
                               >
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
-                                    {dgettext("dashboard_projects", "Test line template")}
-                                  </span>
-                                  <span data-part="sublabel">
-                                    {dgettext(
-                                      "dashboard_projects",
-                                      "Each test in the message is one line under its module. Supports Slack"
-                                    )}
-                                    <a
-                                      href="https://api.slack.com/reference/surfaces/formatting"
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                    >
-                                      markdown
-                                    </a>
-                                    {dgettext("dashboard_projects", "formatting.")}
-                                  </span>
+                                <div data-part="form-section-header">
+                                  <div data-part="form-section-header-titles">
+                                    <span data-part="title">
+                                      {dgettext("dashboard_projects", "Test line template")}
+                                    </span>
+                                    <span data-part="subtitle">
+                                      {dgettext(
+                                        "dashboard_projects",
+                                        "Each test in the message is one line under its module. Supports Slack"
+                                      )}
+                                      <a
+                                        href="https://api.slack.com/reference/surfaces/formatting"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        markdown
+                                      </a>
+                                      {dgettext("dashboard_projects", "formatting.")}
+                                    </span>
+                                  </div>
                                 </div>
                                 <.text_area
                                   id={"create-automation-recovery-action-digest-message-#{index}"}
@@ -1203,21 +1209,23 @@
                                 :if={action["delivery"] != "grouped"}
                                 data-part="slack-message-row"
                               >
-                                <div data-part="slack-message-label">
-                                  <span data-part="label">
-                                    {dgettext("dashboard_projects", "Message template")}
-                                  </span>
-                                  <span data-part="sublabel">
-                                    {dgettext("dashboard_projects", "Supports Slack")}
-                                    <a
-                                      href="https://api.slack.com/reference/surfaces/formatting"
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                    >
-                                      markdown
-                                    </a>
-                                    {dgettext("dashboard_projects", "formatting.")}
-                                  </span>
+                                <div data-part="form-section-header">
+                                  <div data-part="form-section-header-titles">
+                                    <span data-part="title">
+                                      {dgettext("dashboard_projects", "Message template")}
+                                    </span>
+                                    <span data-part="subtitle">
+                                      {dgettext("dashboard_projects", "Supports Slack")}
+                                      <a
+                                        href="https://api.slack.com/reference/surfaces/formatting"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        markdown
+                                      </a>
+                                      {dgettext("dashboard_projects", "formatting.")}
+                                    </span>
+                                  </div>
                                 </div>
                                 <.text_area
                                   id={"create-automation-recovery-action-message-#{index}"}

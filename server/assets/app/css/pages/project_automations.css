@@ -150,60 +150,72 @@
       flex-direction: column;
       gap: var(--noora-spacing-4);
 
-      & > [data-part="form-section-header"] {
-        display: flex;
-        flex-direction: column;
-        gap: var(--noora-spacing-1);
-
-        &[data-inline] {
-          flex-direction: row;
-          align-items: center;
-          gap: var(--noora-spacing-3);
-        }
-
-        /* Sections that pair the title with a primary action (e.g. "Add
-           action") split into a title group on the left and the action on
-           the right. */
-        &[data-with-action] {
-          flex-direction: row;
-          align-items: center;
-          gap: var(--noora-spacing-4);
-
-          & > [data-part="form-section-header-titles"] {
-            flex: 1;
-            min-width: 0;
-          }
-
-          & > .noora-dropdown {
-            flex-shrink: 0;
-          }
-        }
-
-        & > [data-part="form-section-header-titles"] {
-          display: flex;
-          flex-direction: column;
-          gap: var(--noora-spacing-1);
-        }
-
-        & > [data-part="form-section-header-action"] {
-          margin-inline-start: auto;
-        }
-
-        & [data-part="title"] {
-          color: var(--noora-surface-label-primary);
-          font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
-        }
-
-        & [data-part="subtitle"] {
-          color: var(--noora-surface-label-secondary);
-          font: var(--noora-font-weight-regular) var(--noora-font-body-small);
-        }
-      }
-
       & > [data-part="form-section-body"] {
         display: flex;
         flex-direction: column;
         gap: var(--noora-spacing-4);
+      }
+    }
+
+    /* Section headers also title the rows inside a Slack action
+       (Delivery, message templates). */
+    [data-part="form-section"] > [data-part="form-section-header"],
+    [data-part="slack-action"] [data-part="form-section-header"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-1);
+
+      &[data-inline] {
+        flex-direction: row;
+        align-items: center;
+        gap: var(--noora-spacing-3);
+      }
+
+      /* Sections that pair the title with a primary action (e.g. "Add
+         action") split into a title group on the left and the action on
+         the right. */
+      &[data-with-action] {
+        flex-direction: row;
+        align-items: center;
+        gap: var(--noora-spacing-4);
+
+        & > [data-part="form-section-header-titles"] {
+          flex: 1;
+          min-width: 0;
+        }
+
+        & > .noora-dropdown {
+          flex-shrink: 0;
+        }
+      }
+
+      & > [data-part="form-section-header-titles"] {
+        display: flex;
+        flex-direction: column;
+        gap: var(--noora-spacing-1);
+      }
+
+      & > [data-part="form-section-header-action"] {
+        margin-inline-start: auto;
+      }
+
+      & [data-part="title"] {
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      }
+
+      & [data-part="subtitle"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+        & a {
+          color: var(--noora-button-primary-background);
+          text-decoration: none;
+
+          &:hover {
+            text-decoration: underline;
+          }
+        }
       }
     }
 
@@ -316,36 +328,10 @@
         }
       }
 
-      & > [data-part="slack-message-row"],
-      & > [data-part="slack-delivery-row"] {
+      & > [data-part="slack-message-row"] {
         display: flex;
         flex-direction: column;
         gap: var(--noora-spacing-4);
-
-        & > [data-part="slack-message-label"] {
-          display: flex;
-          flex-direction: column;
-          gap: var(--noora-spacing-4);
-
-          & > [data-part="label"] {
-            color: var(--noora-surface-label-primary);
-            font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
-          }
-
-          & > [data-part="sublabel"] {
-            color: var(--noora-surface-label-secondary);
-            font: var(--noora-font-weight-regular) var(--noora-font-body-small);
-
-            & a {
-              color: var(--noora-button-primary-background);
-              text-decoration: none;
-
-              &:hover {
-                text-decoration: underline;
-              }
-            }
-          }
-        }
 
         & > [data-part="variables-hint"] {
           display: flex;
