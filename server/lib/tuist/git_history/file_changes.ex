@@ -55,7 +55,11 @@ defmodule Tuist.GitHistory.FileChanges do
   retention after the ref was last renewed: a write on a ref whose rows have
   less than half of it left gives them all of it again, so a branch that
   keeps receiving commits (a development or release branch) keeps its rows.
-  Expired rows are deleted daily (`delete_expired/0`).
+  Expired rows are deleted daily (`delete_expired/0`), and below the lowest
+  place anything still reads on a ref, a path keeps only its newest row
+  (`compact/1`; none on a ref that forks from none once that row deletes
+  it), so a kept ref's rows follow its tree rather than its
+  history.
 
   One repository's writes run one at a time, under its ref lock, each in one
   transaction with the listing's place, so a reader sees a commit's rows
@@ -228,7 +232,7 @@ defmodule Tuist.GitHistory.FileChanges do
   was staged as no longer applies to its base's files (the commit counts as
   missing again); or `:skipped` when it has nothing to write from, or would
   be copied above a commit that is not going to move, or up its own ref
-  (its rows are retired).
+  (its rows are retired), or is placed below a compaction floor (`compact/1`).
   """
   # The staged objects are downloaded before the ref lock is taken, so
   # neither the lock nor a connection is held over a download.
@@ -443,7 +447,8 @@ defmodule Tuist.GitHistory.FileChanges do
   (it adds a path the base has, or changes or deletes one it lacks, as a
   submodule's); `:too_many_files` past `file_limit`; `:pending` while the
   commit has no place (it is not in the graph yet, or its first parents
-  reach no commit a ref owns); or `:busy` when another write holds the
+  reach no commit a ref owns, or it is placed below a compaction floor,
+  `compact/1`); or `:busy` when another write holds the
   repository's ref lock, which this one does not wait for.
   """
   def write_from_diff(repository_id, sha, base_sha, diff, file_limit) do
@@ -464,7 +469,8 @@ defmodule Tuist.GitHistory.FileChanges do
          {:ok, files_count} <- applied(repository_id, base),
          :ok <- if(files_count <= file_limit, do: :ok, else: :too_many_files),
          {:ok, listing} <- insert_listing(repository_id, sha, files_count),
-         %{} = commit <- placed_commit(repository_id, sha) do
+         %{} = commit <- placed_commit(repository_id, sha),
+         false <- below_floor?(commit.place) && :pending do
       write_rows(listing, commit, {:diff, base})
     else
       reason -> Repo.rollback(reason)
@@ -537,6 +543,11 @@ defmodule Tuist.GitHistory.FileChanges do
       do: commit(listing.repository_id, listing.sha)
   end
 
+  # A place on a ref below its compaction floor, or on one that forks from a
+  # ref below that ref's floor: its chain reads where compaction left each
+  # path only its newest row.
+  defp below_floor?(place), do: Enum.any?(GitHistory.chain(place, :at), &(&1.hi < &1.floor))
+
   defp commit(repository_id, sha) do
     Repo.one(
       from(c in Commit,
@@ -555,9 +566,11 @@ defmodule Tuist.GitHistory.FileChanges do
         :current
 
       is_nil(place) ->
-        if written, do: retire(listing, written)
-        mark(listing, nil, nil, nil)
-        :pending
+        unplace(listing, written, :pending)
+
+      # What it would read below it was compacted away (`compact/1`).
+      below_floor?(place) ->
+        unplace(listing, written, :skipped)
 
       staged?(listing) ->
         write_staged(listing, commit, written, source)
@@ -568,6 +581,14 @@ defmodule Tuist.GitHistory.FileChanges do
       true ->
         :skipped
     end
+  end
+
+  # The commit has no place it can be written at: the rows it left at the
+  # one it had are retired.
+  defp unplace(listing, written, status) do
+    if written, do: retire(listing, written)
+    mark(listing, nil, nil, nil)
+    status
   end
 
   defp written(%CommitListing{changes_ref_id: ref_id, changes_position: position, changes_expires_at: expires_at})
@@ -961,7 +982,7 @@ defmodule Tuist.GitHistory.FileChanges do
     |> chain(:at)
     |> Enum.reduce_while([], fn
       %{ref_id: ^ref_id, hi: high}, ranges -> {:halt, [{ref_id, position, high} | ranges]}
-      %{ref_id: other, hi: high}, ranges -> {:cont, [{other, 0, high} | ranges]}
+      %{ref_id: other, lo: low, hi: high}, ranges -> {:cont, [{other, low, high} | ranges]}
     end)
   end
 
@@ -1427,14 +1448,18 @@ defmodule Tuist.GitHistory.FileChanges do
 
   # The positions on one chain and not the other, per ref.
   defp between(from_chain, to_chain) do
-    from = Map.new(from_chain, &{&1.ref_id, &1.hi})
-    to = Map.new(to_chain, &{&1.ref_id, &1.hi})
+    from = Map.new(from_chain, &{&1.ref_id, &1})
+    to = Map.new(to_chain, &{&1.ref_id, &1})
 
     for ref_id <- Enum.uniq(Map.keys(from) ++ Map.keys(to)),
-        [lo, hi] = Enum.sort([Map.get(from, ref_id, 0), Map.get(to, ref_id, 0)]),
+        segment = from[ref_id] || to[ref_id],
+        [lo, hi] = Enum.sort([hi_on(from, ref_id, segment.lo), hi_on(to, ref_id, segment.lo)]),
         lo < hi,
         do: %{ref_id: ref_id, lo: lo, hi: hi}
   end
+
+  # How far a chain reads a ref: from its fork when it doesn't read it.
+  defp hi_on(chain, ref_id, lo), do: max(lo, (chain[ref_id] || %{hi: lo}).hi)
 
   defp ranges_sql(ranges) do
     Enum.map_join(ranges, " OR ", fn %{ref_id: ref_id, lo: lo, hi: hi} ->
@@ -1510,6 +1535,155 @@ defmodule Tuist.GitHistory.FileChanges do
     |> Enum.map_join(", ", fn {segment, index} ->
       "(#{segment.ref_id}::bigint, #{Map.get(segment, :lo, 0)}, #{segment.hi}, #{index})"
     end)
+  end
+
+  @doc """
+  Compacts every repository's file changes (`compact/1`). Returns how many
+  rows were deleted. Run daily by `Tuist.Tests.Coverage.Workers.RetentionWorker`.
+  """
+  def compact do
+    from(r in Ref, where: not is_nil(r.file_changes_expires_at), distinct: true, select: r.repository_id)
+    |> Repo.all()
+    |> Enum.reduce(0, &(&2 + compact(&1)))
+  end
+
+  @doc """
+  Deletes the rows of the repository's refs that nothing can read any more,
+  so a ref that keeps its rows (the default branch's) holds each path's
+  newest rows rather than its whole history. Returns how many were deleted;
+  0 when another write holds the repository's ref lock (the next day's run
+  catches up).
+
+  A ref's **floor** is the lowest position anything can still read or write
+  on it: its lowest commit the graph still holds (a commit past the graph's
+  window is never placed again), its lowest listing written on it whose
+  commit the graph holds (a moved commit is copied from its old place), and
+  the lowest fork of a ref forking from it above position 0 (one forking at
+  0 reads none of its rows). Every read is at or above the
+  floor, so below it a path needs only its newest row, and the older ones
+  go: a read at or above the floor finds the same newest row. The floor only
+  rises, is raised under the ref lock, and is kept on the ref
+  (`git_refs.file_changes_floor`), where `write/2` refuses a place below it.
+  Nothing writes below it once it is kept, so the deletes then run in
+  batches of positions outside the lock, driven by the rows between the
+  floor of the previous run (`file_changes_compacted`) and the new one: each
+  deletes the older rows of its path, and, on a ref that forks from none,
+  the row itself when it deletes the path, since nothing lies below it.
+  """
+  def compact(repository_id) do
+    case GitHistory.with_refs_lock(repository_id, fn -> raise_floors(repository_id) end, wait: false) do
+      :busy ->
+        0
+
+      refs ->
+        Enum.reduce(refs, 0, fn [ref_id, root?, lo, floor], total ->
+          total + compact_ref(repository_id, {ref_id, root?}, lo, floor)
+        end)
+    end
+  end
+
+  # Each probe reads the first entry of an index: the ref's commits by
+  # position, its written listings by position (from the current floor up:
+  # below it none is read), the refs forking from it by fork. Refs nothing
+  # reads keep their floor.
+  defp raise_floors(repository_id) do
+    Repo.query!(
+      """
+      UPDATE git_refs r SET file_changes_floor = f.floor
+      FROM (
+        SELECT r.id, LEAST(
+          (SELECT c.position FROM git_commits c WHERE c.ref_id = r.id ORDER BY c.position LIMIT 1),
+          (
+            SELECT l.changes_position FROM git_commit_listings l
+            WHERE l.changes_ref_id = r.id AND l.changes_position >= r.file_changes_floor
+              AND l.repository_id = $1 AND l.changes_expires_at > now()
+              AND EXISTS (SELECT 1 FROM git_commits c WHERE c.repository_id = $1 AND c.sha = l.sha)
+            ORDER BY l.changes_position
+            LIMIT 1
+          ),
+          (
+            SELECT k.fork_position FROM git_refs k
+            WHERE k.parent_ref_id = r.id AND k.fork_position > 0
+            ORDER BY k.fork_position
+            LIMIT 1
+          )
+        ) AS floor
+        FROM git_refs r
+        WHERE r.repository_id = $1 AND r.file_changes_expires_at IS NOT NULL
+      ) f
+      WHERE r.id = f.id AND f.floor > r.file_changes_floor
+      """,
+      [repository_id]
+    )
+
+    Repo.query!(
+      """
+      SELECT id, parent_ref_id IS NULL, file_changes_compacted, file_changes_floor FROM git_refs
+      WHERE repository_id = $1 AND file_changes_compacted < file_changes_floor
+      """,
+      [repository_id]
+    ).rows
+  end
+
+  @compact_positions 500
+
+  defp compact_ref(repository_id, {ref_id, root?} = ref, lo, floor) when lo < floor do
+    to = min(lo + @compact_positions, floor)
+
+    {:ok, deleted} =
+      Repo.transaction(
+        fn ->
+          %{num_rows: deleted} =
+            Repo.query!(
+              """
+              DELETE FROM git_file_changes WHERE ctid = ANY(ARRAY(
+                SELECT o.ctid
+                FROM (
+                  SELECT path_id, max(position) AS top FROM git_file_changes
+                  WHERE repository_id = $1 AND ref_id = $2 AND position >= $3 AND position < $4 AND position > 0
+                  GROUP BY path_id
+                ) n
+                CROSS JOIN LATERAL (
+                  SELECT f.ctid FROM git_file_changes f
+                  WHERE f.repository_id = $1 AND f.ref_id = $2 AND f.path_id = n.path_id AND f.position < n.top
+                  OFFSET 0
+                ) o
+              ))
+              """,
+              [repository_id, ref_id, lo, to],
+              timeout: to_timeout(minute: 5)
+            )
+
+          Repo.update_all(from(r in Ref, where: r.id == ^ref_id), set: [file_changes_compacted: to])
+          deleted + drop_deleted_paths(repository_id, ref_id, root?, lo, to)
+        end,
+        timeout: to_timeout(minute: 5)
+      )
+
+    deleted + compact_ref(repository_id, ref, to, floor)
+  end
+
+  defp compact_ref(_repository_id, _ref, _from, _floor), do: 0
+
+  # Once the chunk's older rows are gone, a path a commit below the floor
+  # deleted keeps only its empty row, which reads like no row: on a ref that
+  # forks from none nothing lies below it, so it goes too. On a forking ref
+  # it hides the parent's row for the path, and stays.
+  defp drop_deleted_paths(_repository_id, _ref_id, false, _lo, _to), do: 0
+
+  defp drop_deleted_paths(repository_id, ref_id, true, lo, to) do
+    %{num_rows: deleted} =
+      Repo.query!(
+        """
+        DELETE FROM git_file_changes
+        WHERE repository_id = $1 AND ref_id = $2 AND position >= $3 AND position < $4 AND position > 0
+          AND blob IS NULL
+        """,
+        [repository_id, ref_id, lo, to],
+        timeout: to_timeout(minute: 5)
+      )
+
+    deleted
   end
 
   @doc """

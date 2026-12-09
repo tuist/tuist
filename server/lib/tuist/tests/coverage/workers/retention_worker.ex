@@ -8,7 +8,8 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   and each repository's commits past its history window
   (`Tuist.GitHistory.prune/2`). It then deletes the Git file changes that
   expired and the staged uploads past their retention
-  (`Tuist.GitHistory.FileChanges.delete_expired/0`) and queues the
+  (`Tuist.GitHistory.FileChanges.delete_expired/0`), compacts the rest
+  (`Tuist.GitHistory.FileChanges.compact/0`) and queues the
   file-change writes that were lost
   (`Tuist.GitHistory.FileChanges.enqueue_unwritten/0`).
 
@@ -53,7 +54,10 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
     )
 
     file_changes = FileChanges.delete_expired()
-    Logger.info("Coverage retention deleted #{file_changes} expired Git file changes")
+    # After the pruning: a ref's floor follows its lowest commit the graph keeps.
+    compacted = FileChanges.compact()
+
+    Logger.info("Coverage retention deleted #{file_changes} expired Git file changes and compacted away #{compacted}")
 
     # After the pruning, which may drop the detached refs some commits sat on.
     FileChanges.enqueue_unwritten()
