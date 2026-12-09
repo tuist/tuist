@@ -13,21 +13,16 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
   Diffs are PostgreSQL rows too (`Tuist.TestImpactAnalysis.DiffRecord`):
   the Changed files tab, the fold's carry and the listings request read a
-  run's diff back. ClickHouse's `test_impact_diffs` gets a best-effort copy
-  for servers still on the release before, and its rows were copied over
-  once (`Tuist.TestImpactAnalysis.DiffsBackfill`); nothing reads it.
+  run's diff back.
   """
   import Ecto.Query
 
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.BuildSystem
-  alias Tuist.TestImpactAnalysis.Diff
   alias Tuist.TestImpactAnalysis.DiffRecord
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.RunRecord
-
-  require Logger
 
   @build_context_value_limit 1_024
   @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
@@ -148,25 +143,7 @@ defmodule Tuist.TestImpactAnalysis.Storage do
       conflict_target: [:project_id, :commit_sha, :baseline_sha]
     )
 
-    copy_diff(%{
-      project_id: project_id,
-      commit_sha: commit_sha,
-      baseline_sha: baseline_sha,
-      changed_files: changed_files,
-      changed_files_count: count,
-      inserted_at: NaiveDateTime.utc_now()
-    })
-
     :ok
-  end
-
-  # Servers still on the release before read diffs from ClickHouse. Best
-  # effort: PostgreSQL holds the diff, and the backfill copies what they
-  # write there.
-  defp copy_diff(row) do
-    IngestRepo.insert_all(Diff, [row])
-  rescue
-    error -> Logger.warning("Copying a diff to ClickHouse failed: #{Exception.message(error)}")
   end
 
   @doc """
@@ -216,8 +193,7 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
   @doc """
   Drops the diffs past the files' retention
-  (`Tuist.Environment.coverage_retention_days/1`), as ClickHouse's
-  time-to-live does with its copy. Returns how many went.
+  (`Tuist.Environment.coverage_retention_days/1`). Returns how many went.
   """
   def prune_diffs(retention \\ Tuist.Environment.coverage_retention_days()) do
     cutoff = DateTime.add(DateTime.utc_now(), -retention.files, :day)

@@ -1,8 +1,8 @@
 defmodule Tuist.TestImpactAnalysis.DiffRecord do
   @moduledoc """
-  A diff (`Tuist.TestImpactAnalysis.Diff`) as PostgreSQL holds it: the files
-  that changed between a baseline and the checked-out commit, keyed by
-  project, commit (a dirty checkout's own key, `Runs.diff_sha/1`) and
+  The files that changed between a coverage-based selection's baseline and
+  the checked-out commit, as the client's diff or the server listed them,
+  keyed by project, commit (a dirty checkout's own key, `Runs.diff_sha/1`) and
   baseline. `changed_files` is the list of `{path, status, blob,
   affected_modules}` tuples compressed by `:erlang.term_to_binary/2`;
   `changed_files_count` keeps the diff's total size, which a released

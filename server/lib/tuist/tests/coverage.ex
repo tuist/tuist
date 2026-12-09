@@ -774,7 +774,7 @@ defmodule Tuist.Tests.Coverage do
   end
 
   @retention_tables %{
-    files: ["coverage_files", "coverage_run_files", "coverage_file_layouts", "test_impact_diffs"],
+    files: ["coverage_files", "coverage_run_files", "coverage_file_layouts"],
     runs: ["coverage_runs"]
   }
 
