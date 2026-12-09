@@ -7,7 +7,6 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.gradle.caching.BuildCacheEntryReader
-import org.gradle.caching.BuildCacheEntryWriter
 import org.gradle.caching.BuildCacheException
 import org.gradle.caching.BuildCacheKey
 import org.junit.jupiter.api.AfterEach
@@ -18,7 +17,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.EOFException
 import java.io.InputStream
-import java.io.OutputStream
 import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -607,14 +605,7 @@ class TuistBuildCacheTest {
                 }
             }
             val config = createConfig().copy(url = "http://127.0.0.1:${server.localPort}")
-            val oversized = object : BuildCacheEntryWriter {
-                override fun writeTo(output: OutputStream) {
-                    val chunk = ByteArray(1024 * 1024)
-                    repeat(64) { output.write(chunk) }
-                }
-                override fun getInputStream(): InputStream = throw UnsupportedOperationException()
-                override fun getSize(): Long = 64L * 1024 * 1024
-            }
+            val oversized = TestBuildCacheEntryWriter(ByteArray(64 * 1024 * 1024))
 
             createService(isPushEnabled = true) { config }.store(TestBuildCacheKey("oversized"), oversized)
         }
