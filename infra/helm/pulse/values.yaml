@@ -116,6 +116,29 @@ cluster:
     # scan reserves a row group per overlapping file (see values-production.yaml).
     writeBufferSize: 128MB
     writeBufferRejectSize: 256MB
+    # Every pool and cache the datanode holds, so its total stays under the
+    # memory limit and an oversized query fails instead of the kernel killing
+    # the process. Percentages resolve against the container's limit. Left to
+    # Pulse's defaults the query pool and compaction are unbounded and the
+    # caches alone fill most of a 2Gi limit; Symptoms' 28-day baseline reads
+    # OOM-killed production datanodes hourly in December 2026. At 2Gi this
+    # is 256MB write buffer + 20% scan + 15% query + 10% compaction + about
+    # 380MB of caches, roughly 76% of the limit. Scans keep the basic mode:
+    # extended counts every batch a scan ever streamed and never releases it,
+    # so long log scans would fail with little live memory.
+    memory:
+      scanLimit: "20%"
+      queryPool: "15%"
+      # Compaction waits for memory past this rather than failing.
+      compactionLimit: "10%"
+      pageCache: 128MB
+      sstMetaCache: 64MB
+      # Each of the vector, selector and range result caches.
+      resultCache: 32MB
+      prefilterCache: 16MB
+      indexMetadataCache: 16MB
+      indexContentCache: 32MB
+      indexResultCache: 32MB
     resources:
       requests: {cpu: 250m, memory: 768Mi}
       limits: {memory: 2Gi}

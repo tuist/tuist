@@ -45,6 +45,10 @@ addr = "0.0.0.0:4000"
 timeout = "30s"
 [meta_client]
 metasrv_addrs = {{ $metasrv }}
+[query]
+# Region queries fail with ResourceExhausted past this instead of the kernel
+# killing the datanode; it also bounds mito's series merges.
+memory_pool_size = {{ .Values.cluster.datanode.memory.queryPool | quote }}
 [wal]
 provider = "kafka"
 broker_endpoints = {{ $kafka }}
@@ -65,6 +69,20 @@ auto_flush_interval = "1m"
 global_write_buffer_size = {{ .Values.cluster.datanode.writeBufferSize | quote }}
 global_write_buffer_reject_size = {{ .Values.cluster.datanode.writeBufferRejectSize | quote }}
 write_cache_size = {{ .Values.cluster.datanode.writeCacheSize | quote }}
+{{- with .Values.cluster.datanode.memory }}
+scan_memory_limit = {{ .scanLimit | quote }}
+experimental_compaction_memory_limit = {{ .compactionLimit | quote }}
+page_cache_size = {{ .pageCache | quote }}
+sst_meta_cache_size = {{ .sstMetaCache | quote }}
+vector_cache_size = {{ .resultCache | quote }}
+selector_result_cache_size = {{ .resultCache | quote }}
+range_result_cache_size = {{ .resultCache | quote }}
+prefilter_result_cache_size = {{ .prefilterCache | quote }}
+[region_engine.mito.index]
+metadata_cache_size = {{ .indexMetadataCache | quote }}
+content_cache_size = {{ .indexContentCache | quote }}
+result_cache_size = {{ .indexResultCache | quote }}
+{{- end }}
 {{- if has .Values.environment .Values.cluster.gc.environments }}
 [region_engine.mito.gc]
 enable = true
