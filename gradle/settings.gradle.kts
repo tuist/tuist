@@ -1,7 +1,7 @@
 rootProject.name = "tuist-gradle-plugin"
 
 plugins {
-    id("dev.tuist") version "0.26.0"
+    id("dev.tuist") version "0.27.0"
 }
 
 tuist {

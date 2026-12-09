@@ -30,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TokenProviderTest {
@@ -675,10 +676,47 @@ class TokenProviderTest {
     }
 
     @Test
+    fun `a throttled or failing GitHub Actions token service is retried`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setResponseCode(429))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"value":"github-identity"}"""))
+            server.enqueue(exchangeResponse("tuist-access"))
+            val provider = oidcProvider(
+                server,
+                mapOf(
+                    "GITHUB_ACTIONS" to "true",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL" to server.url("/github/token").toString(),
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN" to "request-token"
+                )
+            )
+
+            assertEquals("tuist-access", provider.getToken())
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `a token that lives a minute or less is reused`() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody(Gson().toJson(mapOf("access_token" to "short-lived", "expires_in" to 30)))
+            )
+            val provider = oidcProvider(server, mapOf("TUIST_OIDC_TOKEN" to "identity"))
+
+            assertEquals("short-lived", provider.getToken())
+            assertEquals("short-lived", provider.getToken())
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun `each CI provider's identity is exchanged, and TUIST_OIDC_TOKEN wins over provider detection`() {
         val cases = listOf(
             mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN_V2" to "circle-v2", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v2",
             mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v1",
+            mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN_V2" to "", "CIRCLE_OIDC_TOKEN" to "circle-v1") to "circle-v1",
             mapOf("BITRISE_IO" to "true", "BITRISE_IDENTITY_TOKEN" to "bitrise-identity") to "bitrise-identity",
             mapOf("BITRISE_IO" to "true", "BITRISE_OIDC_ID_TOKEN" to "bitrise-oidc", "BITRISE_IDENTITY_TOKEN" to "bitrise-identity") to "bitrise-oidc",
             mapOf("GITHUB_ACTIONS" to "true", "TUIST_OIDC_TOKEN" to " supplied-identity\n") to "supplied-identity"
@@ -788,9 +826,12 @@ class TokenProviderTest {
         val env = mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to "circle-identity")
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"No repository-linked projects"}"""))
-            val error = assertFailsWith<OIDCAuthenticationException> { oidcProvider(server, env).getToken() }
+            val provider = oidcProvider(server, env)
+            val error = assertFailsWith<OIDCAuthenticationException> { provider.getToken() }
             assertTrue(error.message!!.contains("HTTP 403"))
             assertTrue(error.message!!.contains("No repository-linked projects"))
+            // The refusal holds for the rest of the build, a 401's forced refresh included.
+            assertSame(error, assertFailsWith<OIDCAuthenticationException> { provider.getToken(forceRefresh = true) })
             assertEquals(1, server.requestCount)
         }
         MockWebServer().use { server ->
@@ -804,8 +845,13 @@ class TokenProviderTest {
     @Test
     fun `an empty supplied identity fails instead of falling back to absence`() {
         MockWebServer().use { server ->
-            val provider = oidcProvider(server, mapOf("TUIST_OIDC_TOKEN" to "  "))
-            assertFailsWith<OIDCAuthenticationException> { provider.getOptionalToken() }
+            for (env in listOf(
+                mapOf("TUIST_OIDC_TOKEN" to "  "),
+                mapOf("CIRCLECI" to "true", "CIRCLE_OIDC_TOKEN" to " "),
+                mapOf("BITRISE_IO" to "true", "BITRISE_OIDC_ID_TOKEN" to "")
+            )) {
+                assertFailsWith<OIDCAuthenticationException>("$env") { oidcProvider(server, env).getOptionalToken() }
+            }
             assertEquals(0, server.requestCount)
         }
     }

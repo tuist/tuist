@@ -74,7 +74,7 @@ If you set `-PtuistShardTestTask` in the build phase, run that same task in each
 
 <!-- @snippet: ./_ci-providers -->
 
-Every build and shard job needs to authenticate before running Gradle. Either install the Tuist CLI and run `tuist auth login` with your CI provider's OIDC identity, or expose an account token as `TUIST_TOKEN`. See <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Gradle plugin authentication</.localized_link>. The examples below omit that step.
+Every build and shard job needs to authenticate. On GitHub Actions, CircleCI, and Bitrise, the plugin signs in with the job's OIDC identity once it is enabled, for example with `permissions: id-token: write` on GitHub Actions. Otherwise, expose an account token as `TUIST_TOKEN`. See <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Gradle plugin authentication</.localized_link>. The examples below omit that step.
 
 ### GitHub Actions {#github-actions}
 

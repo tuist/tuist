@@ -40,9 +40,9 @@ defaults:
 jobs:
   # Split into non-fork (`test`) and fork (`test-fork`) like android.yml
   # so only trusted runs get `id-token: write`. GitHub exposes the OIDC
-  # token request env whenever that permission is granted, and the fork
-  # path skips `tuist auth login` (the only OIDC consumer), so fork
-  # executions must run with `contents: read` alone.
+  # token request env whenever that permission is granted, and the plugin
+  # signs in with it, so fork executions must run with `contents: read`
+  # alone and publish without credentials.
   test:
     name: Test
     runs-on: tuist-linux
@@ -69,8 +69,6 @@ jobs:
           install_args: tuist
           cache: "false"
           working_directory: .
-      - name: Authenticate with Tuist
-        run: tuist auth login
       # settings.gradle.kts turns coverage and coverage-based selection on, so the run reports
       # its coverage to tuist/gradle-plugin.
       - id: test

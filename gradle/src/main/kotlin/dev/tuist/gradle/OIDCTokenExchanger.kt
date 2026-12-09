@@ -15,7 +15,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** The CI provider or the server refused the workload identity; retrying the same request will not help. */
-class OIDCAuthenticationException(message: String) : RuntimeException(message)
+/** @property transient whether trying again later can succeed, as after a CI provider outage. */
+class OIDCAuthenticationException(message: String, val transient: Boolean = false) : RuntimeException(message)
 
 /**
  * Exchanges a CI workload identity (GitHub Actions, CircleCI, Bitrise, or one supplied through
@@ -37,9 +38,19 @@ class OIDCTokenExchanger(
         return false
     }
 
+    // A missing identity or a refusal by the Tuist server does not change within a build, so later
+    // requests fail with it instead of asking the CI provider and the server again.
+    @Volatile
+    private var refusal: OIDCAuthenticationException? = null
+
     /** The exchanged access token and when to stop using it, in epoch milliseconds. */
     fun exchange(serverURL: URI, deadlineNanos: Long? = null): Pair<String, Long?> {
-        val identityToken = identityToken(deadlineNanos)
+        refusal?.let { throw it }
+        val identityToken = try {
+            identityToken(deadlineNanos)
+        } catch (e: OIDCAuthenticationException) {
+            throw e.also { if (!e.transient) refusal = it }
+        }
         val body = buildMap {
             put("token", identityToken)
             envProvider(TUIST_OIDC_ACCOUNT)?.trim()?.takeIf { it.isNotEmpty() }?.let { put("account_handle", it) }
@@ -58,6 +69,7 @@ class OIDCTokenExchanger(
                 }.getOrNull() ?: "Unexpected response"
                 if (response.code in 400..499 && response.code != 429) {
                     throw OIDCAuthenticationException("OpenID Connect authentication failed (HTTP ${response.code}): $message")
+                        .also { refusal = it }
                 }
                 throw TuistRetry.statusFailure(response.code, response.header("Retry-After")) {
                     IOException("The Tuist server could not exchange the OIDC token (HTTP ${response.code}). It might be temporarily unavailable; try again.")
@@ -68,9 +80,11 @@ class OIDCTokenExchanger(
                 ?.takeIf { it.isNotBlank() }
                 ?: throw OIDCAuthenticationException("OpenID Connect authentication returned no access token.")
             val expiresInSeconds = json["expires_in"]?.takeIf { it.isJsonPrimitive }?.asLong
+            val nowMs = System.currentTimeMillis()
             val expiresAtMs = JwtParser.getExpirationMs(accessToken)
-                ?: expiresInSeconds?.let { System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(it) }
-            Pair(accessToken, expiresAtMs?.minus(EXPIRY_MARGIN_MS))
+                ?: expiresInSeconds?.let { nowMs + TimeUnit.SECONDS.toMillis(it) }
+            // At most half the token's lifetime, so a token living a minute or less is still reused.
+            Pair(accessToken, expiresAtMs?.let { it - minOf(EXPIRY_MARGIN_MS, (it - nowMs).coerceAtLeast(0) / 2) })
         }
     }
 
@@ -84,12 +98,12 @@ class OIDCTokenExchanger(
         }
         if (truthy("GITHUB_ACTIONS")) return gitHubActionsToken(deadlineNanos)
         if (truthy("CIRCLECI")) {
-            return circleCIToken() ?: throw OIDCAuthenticationException(
+            return circleCIToken()?.ifEmpty { null } ?: throw OIDCAuthenticationException(
                 "CircleCI OIDC token not found. Ensure OIDC is enabled for your CircleCI project in the project settings."
             )
         }
         if (truthy("BITRISE_IO")) {
-            return bitriseToken() ?: throw OIDCAuthenticationException(
+            return bitriseToken()?.ifEmpty { null } ?: throw OIDCAuthenticationException(
                 "Bitrise OIDC token not found. Ensure you have added the 'Get OIDC Identity Token' step before this step in your workflow."
             )
         }
@@ -116,12 +130,16 @@ class OIDCTokenExchanger(
         return execute(providerClient, request, "Requesting the GitHub Actions OIDC token", deadlineNanos) { response ->
             val body = response.body?.string().orEmpty()
             if (response.code != 200) {
-                throw TuistRetry.statusFailure(response.code, response.header("Retry-After")) {
-                    OIDCAuthenticationException(
-                        "GitHub Actions returned status code ${response.code} while issuing an OIDC token. " +
-                            "This usually indicates an upstream GitHub Actions OIDC outage or a transient runner networking issue."
-                    )
+                val failure = OIDCAuthenticationException(
+                    "GitHub Actions returned status code ${response.code} while issuing an OIDC token. " +
+                        "This usually indicates an upstream GitHub Actions OIDC outage or a transient runner networking issue.",
+                    transient = true
+                )
+                // GitHub's token service is not Tuist's: it also answers a throttled or failing request with 429 or 500.
+                if (response.code == 429 || response.code >= 500) {
+                    throw RetryableStatusException(response.code, TuistRetry.parseRetryAfterMs(response.header("Retry-After")), failure)
                 }
+                throw failure
             }
             runCatching { JsonParser.parseString(body).asJsonObject["value"]?.asString }.getOrNull()
                 ?.takeIf { it.isNotEmpty() }
@@ -155,9 +173,16 @@ class OIDCTokenExchanger(
             .followRedirects(false).followSslRedirects(false).build()
     }
 
-    private fun circleCIToken(): String? = envProvider("CIRCLE_OIDC_TOKEN_V2") ?: envProvider("CIRCLE_OIDC_TOKEN")
+    private fun circleCIToken(): String? = providerToken("CIRCLE_OIDC_TOKEN_V2", "CIRCLE_OIDC_TOKEN")
 
-    private fun bitriseToken(): String? = envProvider("BITRISE_OIDC_ID_TOKEN") ?: envProvider("BITRISE_IDENTITY_TOKEN")
+    private fun bitriseToken(): String? = providerToken("BITRISE_OIDC_ID_TOKEN", "BITRISE_IDENTITY_TOKEN")
+
+    // The first variable holding a token, trimmed. A variable that is set but empty still counts as a
+    // supplied identity, which fails locally instead of sending an empty token to the server.
+    private fun providerToken(vararg names: String): String? {
+        val values = names.mapNotNull { envProvider(it)?.trim() }
+        return values.firstOrNull { it.isNotEmpty() } ?: values.firstOrNull()
+    }
 
     private fun truthy(name: String): Boolean {
         val value = envProvider(name) ?: return false
