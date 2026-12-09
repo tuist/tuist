@@ -8,7 +8,8 @@ in every adapter: no other provider in these SDKs offers it.
 
 Each released adapter gets a public guide under Guides → Sandboxes, written
 for users: install, authenticate, examples, and no gaps or internals. Today
-that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md`. Add a guide
+that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md` and
+`mastra.md` next to it. Add a guide
 when an adapter is released, not before.
 
 When the Sandboxes API gains or changes a capability, update this page, the
@@ -24,7 +25,7 @@ that SDK.
 | [Sandbox SDK](https://sandbox-sdk.app/) (opencoredev/sandbox-sdk) | `@opencoredev/sandbox-sdk/tuist`, in-tree provider under `packages/sdk/src/providers/tuist/` | PR to opencoredev/sandbox-sdk | `tests/tuist.live.test.ts`, their `runConformance` suite | Built, conformance passes on Linux and macOS; not yet upstreamed |
 | [Sandbox SDK](https://sandbox-sdk.sh/) (dancer/sandbox) | `@sandbox-sdk/tuist`, package `packages/tuist` | PR to dancer/sandbox (unreleased project) | `bun run verify:tuist`, plus recorded replay fixtures | Built, verified on Linux and macOS; not yet upstreamed |
 | [Sandbank](https://sandbank.dev/) (chekusu/sandbank) | `@sandbank.dev/tuist`, package `packages/tuist` | PR to chekusu/sandbank | Their integration and cross-provider conformance suites | Built, verified on Linux and macOS; not yet upstreamed |
-| [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Built. Sandbox conformance passes on macOS; on Linux the live tests pass, and the conformance run was blocked by staging Linux capacity. Not yet published or upstreamed |
+| [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Released as `@tuist/mastra-sandbox` on npm; public guide at Guides → Sandboxes → Mastra. Sandbox conformance passes on macOS; on Linux the live tests pass, and the conformance run was blocked by staging Linux capacity. Not yet upstreamed |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
 
 Credentials: every adapter takes an account token with

@@ -35,6 +35,7 @@
       "implicit-dependencies": { "text": "Implicit dependencies" },
       "iphone-app": { "text": "iPhone app" },
       "macos-app": { "text": "macOS app" },
+      "mastra": { "text": "Mastra" },
       "new-project": { "text": "New project" },
       "once": { "text": "Struo" },
       "once-cache": { "text": "Struo cache" },
