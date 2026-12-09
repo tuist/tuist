@@ -292,10 +292,14 @@ RUN apt-get update \
       libfido2-dev libkrb5-dev libpam0g-dev libselinux1-dev libssl-dev libwrap0-dev \
       pkgconf systemd-dev zlib1g-dev
 WORKDIR /build
+# Launchpad keeps every published version but goes down at times; the
+# archive pool serves the same files until a version is superseded for a
+# while. The pins check either source.
 RUN set -eu; \
     for pin in ${OPENSSH_NOBLE_SOURCE_SHA256S}; do \
       sha="${pin%%:*}"; file="${pin#*:}"; \
-      curl -fsSL -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}"; \
+      curl -fsSL --max-time 120 -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}" \
+        || curl -fsSL -o "${file}" "http://archive.ubuntu.com/ubuntu/pool/main/o/openssh/${file}"; \
       echo "${sha}  ${file}" | sha256sum -c -; \
     done; \
     dpkg-source --no-check -x openssh_*.dsc src; \
