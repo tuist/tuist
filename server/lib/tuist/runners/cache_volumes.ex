@@ -1222,6 +1222,7 @@ defmodule Tuist.Runners.CacheVolumes do
   defp seal_action(volume, usage, now) do
     cond do
       superseded?(volume, usage) -> discard(usage, now)
+      built_on_older_copy?(volume, usage) -> discard(usage, now)
       cold_publish?(volume, usage) -> %{action: "seal", cold_publish: true}
       true -> %{action: "seal"}
     end
@@ -1234,6 +1235,15 @@ defmodule Tuist.Runners.CacheVolumes do
 
   defp superseded?(volume, usage),
     do: not Runners.fast_forward_viable?(volume.account_id, storage_name(volume), usage.base_generation)
+
+  # A use that mounted an older saved generation than its base would replace the
+  # head with content built on that older copy, which drops what the generations
+  # between them added. Docker merges with the head instead, and a checkout use
+  # publishes the host's master.
+  defp built_on_older_copy?(%Volume{key: key}, _usage) when key in @reserved_keys, do: false
+
+  defp built_on_older_copy?(volume, usage),
+    do: older_copy?(usage) and FeatureFlags.runner_cache_discard_older_copies_enabled?(%Account{id: volume.account_id})
 
   # A host withholds a use that started empty although its lineage had a saved
   # head (`warm: false` with a base), so a cold start cannot replace a good head

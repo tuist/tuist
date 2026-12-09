@@ -282,6 +282,17 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off account opt-in that discards a custom cache volume's publication
+  when its job mounted an older saved generation than its base
+  (`Tuist.Runners.CacheVolumes.older_copy?/1`), so such a job cannot replace a
+  newer head with content built on an older one. Disable the
+  `:runner_cache_discard_older_copies` flag to restore last-publication-wins.
+  """
+  def runner_cache_discard_older_copies_enabled?(account) do
+    FunWithFlags.enabled?(:runner_cache_discard_older_copies, for: account)
+  end
+
+  @doc """
   Whether a new Linux sandbox of the account's Claude Code sessions starts with
   a copy of its repository's CI cache volume
   (`Tuist.Runners.CacheVolumes.sandbox_cache/2`). Production requires the

@@ -5,6 +5,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   import Mimic
 
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Repo
   alias Tuist.Runners
@@ -813,6 +814,29 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
     assert %Usage{mounted_generation: nil} = current = Repo.get!(Usage, current.id)
     refute CacheVolumes.older_copy?(current)
+  end
+
+  test "a use built on an older copy is discarded only while the account's flag is on", %{job: job, account: account} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", first.id)
+    {:ok, second} = CacheVolumes.allocate_for_job(job, identity(), attrs("second"))
+    assert {:ok, %{action: "keep"}} = publish_report("node", second.id)
+    {:ok, stale} = CacheVolumes.allocate_for_job(job, identity(), attrs("stale"))
+    {:ok, older_off} = CacheVolumes.allocate_for_job(job, identity(), attrs("older-off"))
+    {:ok, current} = CacheVolumes.allocate_for_job(job, identity(), attrs("current"))
+    older = Map.put(report("active", false), "mounted_generation", 1)
+    assert {:ok, _} = CacheVolumes.report("node", stale.id, older)
+    assert {:ok, _} = CacheVolumes.report("node", older_off.id, older)
+
+    stub(FeatureFlags, :runner_cache_discard_older_copies_enabled?, fn %{id: id} -> id == account.id end)
+    assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", stale.id, report())
+    assert Repo.get!(Usage, stale.id).status == "discarded"
+    assert volume(account).head_id == second.id
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", current.id, report())
+
+    stub(FeatureFlags, :runner_cache_discard_older_copies_enabled?, fn _ -> false end)
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", older_off.id, report())
   end
 
   test "records why a host had no copy of a warm use's volume, and only a known reason", %{job: job} do

@@ -61,8 +61,11 @@ these schemas persist volume identities and per-job uses.
   capacity so affinity never prefers a host that cannot fit a job's volumes.
 - A report's `mounted_generation` records the older saved generation a host
   mounted when the use's base was not local; only values below the base are kept.
-  Such uses may still publish (last publication wins). `older_copy?/1` drives the
-  "Older copy" dashboard badge and the API status description.
+  Such uses may still publish (last publication wins), except on custom volumes
+  of accounts with the default-off `:runner_cache_discard_older_copies` flag,
+  where completion discards them so a newer head is never replaced by content
+  built on an older copy. Docker and checkout uses are exempt. `older_copy?/1`
+  also drives the "Older copy" dashboard badge and the API status description.
 - A cold report's `cold_reason` records why the host had no copy of a warm use's
   volume (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
   `evicted_<eviction reason>`). Only a known reason on a `warm: false` report of
