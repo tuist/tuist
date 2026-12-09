@@ -2414,8 +2414,13 @@ defmodule Tuist.Sandboxes do
 
   defp delete_on_node(%Sandbox{node_name: nil}), do: :ok
 
+  # Addressed to the macOS host's current incarnation, as an orphan's delete
+  # is, rather than the row's `node_uid`: a host runs only commands naming its
+  # own, so a row whose generation is missing or stale could never be deleted
+  # (production, 2026-12-09). A host holds only its own incarnation's
+  # journals, and answers success for a sandbox it does not hold.
   defp delete_on_node(%Sandbox{} = sandbox) do
-    case node_call(sandbox, "delete", %{sandbox_id: sandbox.id}, []) do
+    case Nodes.call(sandbox.node_name, "delete", orphan_args(sandbox.node_name, sandbox.id), []) do
       {:ok, _data} -> :ok
       {:error, :not_connected} -> :ok
       {:error, reason} -> {:error, reason}

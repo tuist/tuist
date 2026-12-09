@@ -628,6 +628,21 @@ defmodule Tuist.SandboxesTest do
       assert events(sandbox) == ["deleted"]
     end
 
+    test "deletes a macOS sandbox on its host's current incarnation, not the row's" do
+      sandbox =
+        sandbox_fixture(state: :error, node_name: "node-a", platform: :darwin, node_uid: "node-uid-before")
+
+      sandbox_id = sandbox.id
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{platform: "darwin", generation: "node-uid-now"}} end)
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id, node_uid: "node-uid-now"}, _opts ->
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
+      assert Repo.get(Sandbox, sandbox_id) == nil
+    end
+
     test "removes the row when the node is not connected" do
       sandbox = sandbox_fixture(state: :paused, node_name: "node-gone")
       expect(Nodes, :call, fn "node-gone", "delete", _args, _opts -> {:error, :not_connected} end)
