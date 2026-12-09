@@ -94,6 +94,12 @@ To create one, go to your project's **Settings → Automations**, click **Add au
 
 Durations are computed the same way as in the Test Cases table, over CI and local runs on every branch. A test case needs at least five runs in the window before it's measured. Each test case triggers once when it crosses the threshold; with **Recovery** enabled, the automation re-arms (and runs its recovery actions) once the test is back under the threshold for the recovery window.
 
+### Grouped messages {#grouped-messages}
+
+By default, an automation's **Send Slack notification** action posts one message per test case as soon as it matches. When many tests match at once, for example several flaky tests from the same test run, set the action's **Delivery** to **Grouped** instead.
+
+Tuist then waits 5 minutes after the automation's first match and sends one message to the channel with every test case the automation matched in that time. The message names the automation and the project, then lists the test cases by module, each with a link and what happened to it, such as detected as flaky, muted, or slower than the threshold. Test cases that recovered are listed under their module with the others. Instead of the message template, a grouped action has a **Test line template** for each test's line. It takes the same variables plus `{{event}}`, what happened to the test, and defaults to `*<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}`, the test case's name as a bold link followed by what happened to it.
+
 ## Disconnecting the integration {#disconnect}
 
 To stop a notification, remove the configured Slack channel from the report, alert rule, or automation action in your Tuist dashboard. To revoke Tuist's access entirely, remove the webhook integration from inside Slack via **Settings & administration → Manage apps**.

@@ -1,5 +1,7 @@
 defmodule Tuist.Automations.Actions.SendSlackAction do
   @moduledoc false
+  alias Tuist.Automations.SlackDigestEntry
+  alias Tuist.Automations.Workers.SlackDigestWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Environment
   alias Tuist.Projects
@@ -8,7 +10,54 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
 
   require Logger
 
-  def execute(automation, %{type: :test_case, id: test_case_id}, action) do
+  @default_digest_message "*<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}"
+
+  @doc """
+  The template a grouped message uses for each test's line when the action has
+  no `digest_message`.
+  """
+  def default_digest_message, do: @default_digest_message
+
+  @doc """
+  Sends the Slack message for `test_case`, or, for an action whose `delivery`
+  is `"grouped"`, records the test case and schedules `SlackDigestWorker`,
+  which sends the automation's matches for the channel in one message.
+  `phase` is `:triggered` or `:recovered`.
+  """
+  def execute(automation, entity, action, phase \\ :triggered)
+
+  def execute(automation, %{type: :test_case, id: test_case_id} = entity, %{"delivery" => "grouped"} = action, phase) do
+    case Tests.get_test_case_by_id(test_case_id) do
+      {:ok, test_case} ->
+        %SlackDigestEntry{
+          alert_id: automation.id,
+          channel: action["channel"],
+          phase: Atom.to_string(phase),
+          event: Map.get(entity, :event, Atom.to_string(phase)),
+          test_case_id: test_case.id,
+          test_case_name: test_case.name,
+          module_name: test_case.module_name,
+          suite_name: test_case.suite_name
+        }
+        |> Repo.insert()
+        |> case do
+          {:ok, _entry} ->
+            case SlackDigestWorker.schedule(automation.id, action["channel"]) do
+              {:ok, _job} -> :ok
+              {:error, reason} -> {:error, reason}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      {:error, :not_found} ->
+        Logger.warning("Automation #{automation.id} send_slack skipped: test case #{test_case_id} not found")
+        :ok
+    end
+  end
+
+  def execute(automation, %{type: :test_case, id: test_case_id}, action, _phase) do
     with {:ok, test_case} <- Tests.get_test_case_by_id(test_case_id),
          project = Projects.get_project_by_id(automation.project_id),
          false <- is_nil(project) do
@@ -32,7 +81,12 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
     end
   end
 
-  defp interpolate(template, automation, project, test_case) do
+  @doc """
+  Fills a message template's `{{test_case.*}}` and `{{automation.name}}`
+  variables, escaping their values for Slack mrkdwn. `test_case` needs `id`,
+  `name`, `module_name` and `suite_name`; `project` needs its account loaded.
+  """
+  def interpolate(template, automation, project, test_case) do
     base_url = Environment.app_url()
     account_name = project.account.name
     project_name = project.name
@@ -50,9 +104,10 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   # names, module names, and automation names can't break out of the message
   # envelope or inject <@channel>-style mentions.
   # https://api.slack.com/reference/surfaces/formatting#escaping
-  defp escape_mrkdwn(nil), do: ""
+  @doc false
+  def escape_mrkdwn(nil), do: ""
 
-  defp escape_mrkdwn(value) when is_binary(value) do
+  def escape_mrkdwn(value) when is_binary(value) do
     value
     |> String.replace("&", "&amp;")
     |> String.replace("<", "&lt;")

@@ -564,6 +564,30 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
+  def handle_event(
+        "update_create_automation_form_action_delivery",
+        %{"data" => delivery, "index" => index, "context" => context},
+        socket
+      )
+      when context in ["trigger", "recovery"] and delivery in ["immediate", "grouped"] do
+    key = String.to_existing_atom("create_automation_form_#{context}_actions")
+    actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "delivery", delivery))
+
+    {:noreply, assign(socket, key, actions)}
+  end
+
+  def handle_event(
+        "update_create_automation_form_action_digest_message",
+        %{"value" => message, "index" => index, "context" => context},
+        socket
+      )
+      when context in ["trigger", "recovery"] do
+    key = String.to_existing_atom("create_automation_form_#{context}_actions")
+    actions = update_action_at(socket.assigns[key], String.to_integer(index), &Map.put(&1, "digest_message", message))
+
+    {:noreply, assign(socket, key, actions)}
+  end
+
   def handle_event("toggle_create_automation_form_recovery", _params, socket) do
     {:noreply,
      assign(socket, create_automation_form_recovery_enabled: not socket.assigns.create_automation_form_recovery_enabled)}
@@ -1170,6 +1194,20 @@ defmodule TuistWeb.ProjectAutomationsLive do
     do: dgettext("dashboard_projects", "Remove label: %{label}", label: label)
 
   def action_row_summary(_), do: ""
+
+  def default_digest_message, do: Automations.default_digest_message()
+
+  def slack_delivery_label("grouped"), do: dgettext("dashboard_projects", "Grouped")
+  def slack_delivery_label(_immediate), do: dgettext("dashboard_projects", "Immediately")
+
+  def slack_delivery_hint("grouped"),
+    do:
+      dgettext(
+        "dashboard_projects",
+        "Waits 5 minutes after the first match, then sends one message with every matching test, grouped by module."
+      )
+
+  def slack_delivery_hint(_immediate), do: dgettext("dashboard_projects", "One message per test as soon as it matches.")
 
   def automation_summary(%{monitor_type: "flakiness_rate", trigger_config: trigger_config}) do
     threshold = format_threshold(trigger_config["threshold"] || 0)

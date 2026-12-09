@@ -316,7 +316,8 @@
         }
       }
 
-      & > [data-part="slack-message-row"] {
+      & > [data-part="slack-message-row"],
+      & > [data-part="slack-delivery-row"] {
         display: flex;
         flex-direction: column;
         gap: var(--noora-spacing-4);

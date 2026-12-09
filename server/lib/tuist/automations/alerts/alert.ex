@@ -21,6 +21,9 @@ defmodule Tuist.Automations.Alerts.Alert do
     state_changed_to_skipped
   )
   @window_types ~w(last_days rolling)
+  # `grouped` Slack actions collect their tests for five minutes and send them
+  # in one `SlackDigestWorker` message instead of one message per test.
+  @slack_deliveries ~w(immediate grouped)
 
   # Trigger windows are served by `test_case_runs_recent_window_per_case`, whose
   # 2000-slot state holds 1000 distinct runs even when every run in the window
@@ -236,8 +239,10 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   defp valid_action?(%{"type" => "change_state", "state" => state}) when state in @valid_states, do: true
 
-  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message})
-       when is_binary(channel) and channel != "" and is_binary(message) and message != "", do: true
+  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message} = action)
+       when is_binary(channel) and channel != "" and is_binary(message) and message != "",
+       do:
+         Map.get(action, "delivery", "immediate") in @slack_deliveries and valid_digest_message?(action["digest_message"])
 
   defp valid_action?(%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}) when is_binary(endpoint_id),
     do: match?({:ok, _}, Ecto.UUID.cast(endpoint_id))
@@ -246,6 +251,8 @@ defmodule Tuist.Automations.Alerts.Alert do
   defp valid_action?(%{"type" => "remove_label", "label" => label}) when is_binary(label) and label != "", do: true
 
   defp valid_action?(_), do: false
+
+  defp valid_digest_message?(message), do: is_nil(message) or is_binary(message)
 
   # A send_webhook action must target an endpoint of the project's own account.
   # Delivery checks this again, since endpoints can be deleted after saving.
