@@ -1076,8 +1076,10 @@ page's campaign parameters along links within the site.
   parameters or from another site, one row with `user_id`, `source`, `medium`,
   `campaign`, `content`, `term` and `inserted_at`. A visit from another site
   without campaign parameters stores the site's host (never the full referring
-  URL) as `source` with `referral` as `medium`. Until the account is created,
-  the values ride in the sign-up pages' URLs, never in a cookie or the session;
+  URL) as `source` with `referral` as `medium`. On an untagged marketing or
+  documentation arrival, the browser carries that host in same-origin links
+  and the Google One Tap form action. Until the account is created, the values
+  ride in URLs, never in a cookie, browser storage or the session;
   during a GitHub, Google or Apple sign-in they wait for up to an hour in the
   server's key-value store (Redis), keyed by the OAuth `state` or the pending
   provider identity, and then expire. The row lives as long as the user and

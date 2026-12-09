@@ -20,6 +20,32 @@ test("does nothing on a page without a campaign", () => {
   assert.equal(carryCampaign("/users/register", "https://tuist.dev/pricing?plan=pro"), null);
 });
 
+test("carries only the external host through an intermediate page to signup", () => {
+  const guide = carryCampaign(
+    "/cache#setup",
+    "https://tuist.dev/build-systems/gradle",
+    "https://www.google.com/search?q=private",
+  );
+  assert.equal(guide, "https://tuist.dev/cache?utm_source=google.com&utm_medium=referral#setup");
+  assert.equal(
+    carryCampaign("/users/register?plan=pro", guide, "https://tuist.dev/build-systems/gradle"),
+    "https://tuist.dev/users/register?plan=pro&utm_source=google.com&utm_medium=referral",
+  );
+});
+
+test("uses the tagged campaign over the browser referrer", () => {
+  assert.equal(
+    carryCampaign("/users/register", landing, "https://www.google.com/"),
+    "https://tuist.dev/users/register?utm_source=chatgpt.com&utm_campaign=business-hub",
+  );
+});
+
+test("does not infer a referral from own-site or non-web URLs", () => {
+  for (const referrer of ["https://www.tuist.dev/docs", "file:///tmp/doc.html", "not a URL"]) {
+    assert.equal(carryCampaign("/users/register", "https://tuist.dev/pricing", referrer), null);
+  }
+});
+
 test("keeps a link's own campaign", () => {
   assert.equal(carryCampaign("/blog?utm_source=newsletter", landing), null);
 });
