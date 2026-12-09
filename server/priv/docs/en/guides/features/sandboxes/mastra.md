@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Invite-only**
 >
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
+> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access for your account.
 
 A [Mastra](https://mastra.ai) agent runs its commands and edits its files in its workspace's [sandbox](https://mastra.ai/docs/workspace/sandbox). The `@tuist/mastra-sandbox` package makes that sandbox a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or on a Mac with Xcode, so a Mastra agent can build and test Apple-platform code.
 

@@ -90,7 +90,7 @@ developers_items = [
 
 # Ordered for the dropdown's column-flow 2-column grid: left column is
 # About/Public dashboard/Customers, right column
-# Slack/Newsletter/GitHub/Community forum.
+# Discord/Newsletter/GitHub/Community forum.
 resources_items = [
   %{
     icon: :users,
@@ -111,10 +111,10 @@ resources_items = [
     href: TuistWeb.Marketing.MarketingHTML.localized_href("/customers")
   },
   %{
-    icon: :brand_slack,
-    title: dgettext("marketing", "Slack"),
-    subtitle: dgettext("marketing", "Join the community slack"),
-    href: "https://slack.tuist.dev"
+    icon: :brand_discord,
+    title: dgettext("marketing", "Discord"),
+    subtitle: dgettext("marketing", "Join the community Discord server"),
+    href: "https://discord.gg/VDX5Tq8x99"
   },
   %{
     icon: :news,
@@ -324,14 +324,14 @@ mobile menu underneath the user. --%>
     <nav data-part="actions" aria-label={dgettext("marketing", "Account actions")}>
       <.ghost_button
         variant="secondary"
-        href="https://slack.tuist.dev"
+        href="https://discord.gg/VDX5Tq8x99"
         target="_blank"
         rel="noopener noreferrer"
         size="large"
-        aria-label="Slack"
+        aria-label="Discord"
         data-part="icon"
       >
-        <.brand_slack />
+        <.brand_discord />
       </.ghost_button>
       <.ghost_button
         variant="secondary"
@@ -647,12 +647,12 @@ mobile menu underneath the user. --%>
       {dgettext("marketing", "Blog")}
     </.link>
     <.link
-      href="https://slack.tuist.dev"
+      href="https://discord.gg/VDX5Tq8x99"
       target="_blank"
       rel="noopener noreferrer"
       data-part="item"
     >
-      Slack
+      Discord
     </.link>
     <.link
       href="https://github.com/tuist"

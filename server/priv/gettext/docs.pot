@@ -42,7 +42,7 @@ msgid "Cache"
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:603
-#: lib/tuist_web/live/docs_live.ex:874
+#: lib/tuist_web/live/docs_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Chat with the Tuist community in real-time."
 msgstr ""
@@ -92,19 +92,19 @@ msgid "Flakiness"
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:668
-#: lib/tuist_web/live/docs_live.ex:884
+#: lib/tuist_web/live/docs_live.ex:885
 #, elixir-autogen, elixir-format
 msgid "Follow Tuist on LinkedIn for news and updates."
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:644
-#: lib/tuist_web/live/docs_live.ex:880
+#: lib/tuist_web/live/docs_live.ex:881
 #, elixir-autogen, elixir-format
 msgid "Follow us on Bluesky to stay up to date with our work."
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:656
-#: lib/tuist_web/live/docs_live.ex:882
+#: lib/tuist_web/live/docs_live.ex:883
 #, elixir-autogen, elixir-format
 msgid "Follow us on Mastodon to stay up to date with our work."
 msgstr ""
@@ -136,7 +136,7 @@ msgid "Learn from real implementations and get inspired by what's possible when 
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:632
-#: lib/tuist_web/live/docs_live.ex:878
+#: lib/tuist_web/live/docs_live.ex:879
 #, elixir-autogen, elixir-format
 msgid "Learn from videos from the Tuist team and the community."
 msgstr ""
@@ -216,7 +216,7 @@ msgid "Selection"
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:616
-#: lib/tuist_web/live/docs_live.ex:876
+#: lib/tuist_web/live/docs_live.ex:877
 #, elixir-autogen, elixir-format
 msgid "Share your ideas, report issues, and discuss with other community members."
 msgstr ""
@@ -224,12 +224,6 @@ msgstr ""
 #: lib/tuist_web/docs/layouts/root.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Skip to content"
-msgstr ""
-
-#: lib/tuist_web/docs/layouts.ex:56
-#: lib/tuist_web/docs/layouts/root.html.heex:191
-#, elixir-autogen, elixir-format
-msgid "Slack"
 msgstr ""
 
 #: lib/tuist_web/docs/components/page_layout.html.heex:12
@@ -245,7 +239,7 @@ msgid "Tests"
 msgstr ""
 
 #: lib/tuist_web/live/docs_live.ex:630
-#: lib/tuist_web/live/docs_live.ex:877
+#: lib/tuist_web/live/docs_live.ex:878
 #, elixir-autogen, elixir-format
 msgid "Videos"
 msgstr ""
@@ -739,4 +733,10 @@ msgstr ""
 #: lib/tuist_web/live/docs_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+msgstr ""
+
+#: lib/tuist_web/docs/layouts.ex:56
+#: lib/tuist_web/docs/layouts/root.html.heex:191
+#, elixir-autogen, elixir-format
+msgid "Discord"
 msgstr ""

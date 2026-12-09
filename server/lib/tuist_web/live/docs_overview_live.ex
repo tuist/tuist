@@ -336,14 +336,14 @@ defmodule TuistWeb.DocsOverviewLive do
             <p>Contribute or report issues to our open source repository.</p>
           </a>
           <a
-            href="https://slack.tuist.dev"
+            href="https://discord.gg/VDX5Tq8x99"
             target="_blank"
             rel="noopener noreferrer"
             data-part="community-card"
           >
             <div data-part="community-card-header">
-              <.brand_slack />
-              <span>Slack</span>
+              <.brand_discord />
+              <span>Discord</span>
             </div>
             <p>Chat with the Tuist community in real-time.</p>
           </a>

@@ -591,14 +591,14 @@ defmodule TuistWeb.DocsLive do
             <p>{dgettext("docs", "Contribute or report issues to our open source repository.")}</p>
           </a>
           <a
-            href="https://slack.tuist.dev"
+            href="https://discord.gg/VDX5Tq8x99"
             target="_blank"
             rel="noopener noreferrer"
             data-part="community-card"
           >
             <div data-part="community-card-header">
-              <.brand_slack />
-              <span>Slack</span>
+              <.brand_discord />
+              <span>Discord</span>
             </div>
             <p>{dgettext("docs", "Chat with the Tuist community in real-time.")}</p>
           </a>
@@ -871,7 +871,8 @@ defmodule TuistWeb.DocsLive do
           "",
           "- [GitHub](https://github.com/tuist/tuist): " <>
             dgettext("docs", "Contribute or report issues to our open source repository."),
-          "- [Slack](https://slack.tuist.dev): " <> dgettext("docs", "Chat with the Tuist community in real-time."),
+          "- [Discord](https://discord.gg/VDX5Tq8x99): " <>
+            dgettext("docs", "Chat with the Tuist community in real-time."),
           "- [Discourse](https://community.tuist.dev): " <>
             dgettext("docs", "Share your ideas, report issues, and discuss with other community members."),
           "- [#{dgettext("docs", "Videos")}](https://videos.tuist.dev): " <>

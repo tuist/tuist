@@ -111,4 +111,4 @@ To keep a toolchain between jobs instead of installing it every time, put it on 
 
 Images are rebuilt when Apple ships a new Xcode or beta, when the CI agents are updated, and when we change the images themselves. A job always runs on a complete, tested image: new images roll out to the fleet gradually and never change while a job runs.
 
-If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Slack](https://slack.tuist.dev).
+If a tool your workflow relies on is missing, [contact us](mailto:contact@tuist.dev) or ask in the [community Discord](https://discord.gg/VDX5Tq8x99).
