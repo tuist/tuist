@@ -79,12 +79,19 @@ defmodule Symptoms.Baselines do
 
   defp histories(source, name, now, opts) do
     entities = Store.expected_entities(name, now)
+    # Reads shared by entities of one refresh (see `PromMetrics.history/4`).
+    reads = :ets.new(:history_reads, [:set, :private])
+    opts = Keyword.put(opts, :history_reads, reads)
 
     {baselines, errors} =
-      Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
-        {streams, failed_reads} = entity_history(source, name, entity, now, opts)
-        {Map.put(baselines, entity, streams), failed_reads ++ errors}
-      end)
+      try do
+        Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
+          {streams, failed_reads} = entity_history(source, name, entity, now, opts)
+          {Map.put(baselines, entity, streams), failed_reads ++ errors}
+        end)
+      after
+        :ets.delete(reads)
+      end
 
     # Publish a source snapshot only if every read succeeded. A partial
     # response is not an empty history and must not replace last good data

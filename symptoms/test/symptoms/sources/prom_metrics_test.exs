@@ -132,6 +132,43 @@ defmodule Symptoms.Sources.PromMetricsTest do
     assert point == %{window_start: DateTime.from_unix!(1000), statistic: 0.05}
   end
 
+  test "one baseline refresh reads each distinct history query once, splits included" do
+    # Two entities split one grouped query; a third wraps it differently.
+    definitions = [
+      %{key: "q.a", phenomenon: :saturation, role: :backlog, split: {"queue", "a"}, units: "", promql: "Q"},
+      %{key: "q.b", phenomenon: :saturation, role: :backlog, split: {"queue", "b"}, units: "", promql: "Q"}
+    ]
+
+    test = self()
+
+    stub_prometheus(fn promql ->
+      send(test, {:read, promql})
+
+      case promql do
+        "Q" -> matrix([{%{"queue" => "a"}, [{1000, 3}]}, {%{"queue" => "b"}, [{1000, 7}]}])
+        "deriv((Q)[15m:1m])" -> {:error, 503}
+      end
+    end)
+
+    reads = :ets.new(:history_reads, [:set, :private])
+    opts = prom_opts(definitions: definitions, history_reads: reads)
+    at = 2_000_000
+
+    assert {:ok, [%{statistic: 3.0}]} = PromMetrics.history("q.a", "metric.robust_residual", at, opts)
+    assert {:ok, [%{statistic: 7.0}]} = PromMetrics.history("q.b", "metric.robust_residual", at, opts)
+    # A failed read is shared too, so a struggling Pulse is not asked again.
+    assert {:error, _} = PromMetrics.history("q.a", "metric.backlog_growth", at, opts)
+    assert {:error, _} = PromMetrics.history("q.b", "metric.backlog_growth", at, opts)
+
+    assert_received {:read, "Q"}
+    assert_received {:read, "deriv((Q)[15m:1m])"}
+    refute_received {:read, _}
+
+    # A later refresh (another `at`) reads again.
+    assert {:ok, _} = PromMetrics.history("q.a", "metric.robust_residual", at + 3600, opts)
+    assert_received {:read, "Q"}
+  end
+
   test "inapplicable history streams are empty without making a query; real errors remain errors" do
     # The baseline worker requests its three known streams for each entity.
     # A standalone level has no share/growth; a paired numerator no level.

@@ -285,7 +285,7 @@ defmodule Symptoms.Sources.PromMetrics do
   end
 
   defp range(definition, wrap, start, finish, opts) do
-    with {:ok, series} <- Prometheus.query_range(wrap.(definition.promql), start, finish, @history_step, opts) do
+    with {:ok, series} <- cached_query_range(wrap.(definition.promql), start, finish, opts) do
       series =
         case definition.split do
           nil -> series
@@ -296,6 +296,33 @@ defmodule Symptoms.Sources.PromMetrics do
        series
        |> Enum.flat_map(& &1.values)
        |> Enum.reduce(%{}, fn {t, v}, acc -> Map.update(acc, t, v, &(&1 + v)) end)}
+    end
+  end
+
+  # Many entities split one grouped query (`sum by (host)`), and one baseline
+  # refresh reads all their histories at the same `at`. With the refresh's
+  # `:history_reads` ETS table each distinct 28-day read reaches Pulse once,
+  # failures included: an hourly ~90 reads of 19 queries OOM-killed Pulse
+  # datanodes in December 2026.
+  defp cached_query_range(promql, start, finish, opts) do
+    read = fn -> Prometheus.query_range(promql, start, finish, @history_step, opts) end
+
+    case Keyword.fetch(opts, :history_reads) do
+      {:ok, table} ->
+        key = {promql, start, finish}
+
+        case :ets.lookup(table, key) do
+          [{^key, result}] ->
+            result
+
+          [] ->
+            result = read.()
+            :ets.insert(table, {key, result})
+            result
+        end
+
+      :error ->
+        read.()
     end
   end
 
