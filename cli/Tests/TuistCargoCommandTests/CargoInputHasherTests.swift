@@ -58,6 +58,44 @@ struct CargoInputHasherTests {
         #expect(reads == 4)
     }
 
+    @Test(.inTemporaryDirectory) func reusesLargeInputDigestsAcrossSessionsUntilTheyChange() throws {
+        let file = try input()
+        let large = Data(repeating: 7, count: 1_000_000)
+        try large.write(to: file)
+        try CargoInputHasher.settle(file)
+        let root = file.deletingLastPathComponent()
+        let persistent = root.appendingPathComponent("verified")
+        var reads = 0
+        let hash: (URL) throws -> REAPI.Digest = { file in
+            reads += 1
+            return try REAPI.digest(file: file)
+        }
+        func digest(session: String) throws -> REAPI.Digest {
+            try CargoInputHasher(
+                sessionDirectory: root.appendingPathComponent(session), persistentDirectory: persistent, hashFile: hash
+            ).digest(file, shared: true)
+        }
+        let original = try digest(session: "first")
+        #expect(try digest(session: "second") == original)
+        #expect(reads == 1)
+        // A small input is not remembered past its session.
+        let small = root.appendingPathComponent("small")
+        try Data("small".utf8).write(to: small)
+        for session in ["first", "second"] {
+            _ = try CargoInputHasher(
+                sessionDirectory: root.appendingPathComponent(session), persistentDirectory: persistent, hashFile: hash
+            ).digest(small, shared: true)
+        }
+        #expect(reads == 3)
+        // Same size and modification time, different bytes: the change time still differs.
+        let modified = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate])
+        try Data(repeating: 8, count: 1_000_000).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        let changed = try digest(session: "third")
+        #expect(changed == REAPI.digest(Data(repeating: 8, count: 1_000_000)))
+        #expect(reads == 4)
+    }
+
     @Test(.inTemporaryDirectory) func sharedDigestsDoNotCacheDirectoryDiscovery() throws {
         let file = try input()
         let root = file.deletingLastPathComponent()
@@ -105,6 +143,21 @@ struct CargoInputHasherTests {
         _ = try hasher.digest(file, shared: true)
         _ = try hasher.digest(file, shared: true)
         #expect(reads == 2)
+    }
+
+    @Test(.inTemporaryDirectory) func rehashesAFileRewrittenWithinTheTickItChangedIn() throws {
+        let file = try #require(FileSystem.temporaryTestDirectory).appending(component: "fresh")
+        let url = URL(fileURLWithPath: file.pathString)
+        let session = url.deletingLastPathComponent().appendingPathComponent("session")
+        let hasher = CargoInputHasher(sessionDirectory: session)
+        try Data("data".utf8).write(to: url)
+        _ = try hasher.digest(url, shared: true)
+        _ = try hasher.sourceDigest(url) { _ in }
+        // On Linux, file times advance once per kernel tick, so this rewrite usually keeps every field of the identity.
+        try Data("next".utf8).write(to: url)
+        #expect(try hasher.digest(url, shared: true) == REAPI.digest(Data("next".utf8)))
+        #expect(try CargoInputHasher(sessionDirectory: session).digest(url, shared: true) == REAPI.digest(Data("next".utf8)))
+        #expect(try hasher.sourceDigest(url) { _ in } == REAPI.digest(Data("next".utf8)))
     }
 
     @Test(.inTemporaryDirectory) func rejectsMutationsDuringHashing() throws {
@@ -162,6 +215,19 @@ struct CargoInputHasherTests {
         let root = try #require(FileSystem.temporaryTestDirectory)
         let file = URL(fileURLWithPath: root.pathString).appendingPathComponent("input")
         try Data("data".utf8).write(to: file)
+        try CargoInputHasher.settle(file)
         return file
+    }
+}
+
+extension CargoInputHasher {
+    /// Waits until the file last changed before the file clock's current tick, as a file written before a build has:
+    /// only then is a digest read from it remembered, and only then does a later rewrite change its identity.
+    static func settle(_ file: URL) throws {
+        while true {
+            let identity = try identity(file)
+            guard identity.precise, !settled(identity, before: fileClock()) else { return }
+            usleep(1000)
+        }
     }
 }

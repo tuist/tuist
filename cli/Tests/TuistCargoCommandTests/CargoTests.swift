@@ -160,6 +160,49 @@ struct CargoReportingTests {
         #expect(values["tuist.cpu.available_processors"] != nil)
     }
 
+    @Test(.inTemporaryDirectory) func aDetachedBuildReportAppliesTheServersMetadataLimitWhenSent() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let reporting = CargoReporting(
+            process: CargoProcess(runner: RustupProbeRunner()), directory: directory,
+            environment: ["TUIST_BUILD_TAGS": "ci, nightly", "TUIST_BUILD_VALUE_TUIST.OS.TYPE": "explicit"],
+            handle: "example/project", serverURL: URL(string: "https://example.com")!
+        )
+        // As the detached sender reads it: the report file is JSON.
+        func written() throws -> [String: Any] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "build", CargoReporting.pendingMetadataKey: reporting.pendingMetadata(),
+            ])
+            return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        var supported = try written()
+        #expect(await CargoReporting.resolveMetadata(&supported) { 64 } == false)
+        #expect(supported[CargoReporting.pendingMetadataKey] == nil)
+        let metadata = try #require(supported["custom_metadata"] as? [String: Any])
+        #expect(metadata["tags"] as? [String] == ["ci", "nightly"])
+        #expect((metadata["values"] as? [String: String])?["tuist.os.type"] == "explicit")
+
+        var unsupported = try written()
+        // A server without custom metadata support drops it without its being invalid.
+        #expect(await CargoReporting.resolveMetadata(&unsupported) { 20 } == false)
+        #expect(unsupported[CargoReporting.pendingMetadataKey] == nil)
+        #expect(unsupported["custom_metadata"] == nil)
+        #expect(unsupported["id"] as? String == "build")
+
+        // 40 values fit the largest limit, so only the server's own limit of 30 makes them invalid.
+        let forty = Dictionary(uniqueKeysWithValues: (1 ... 40).map { ("TUIST_BUILD_VALUE_KEY\($0)", "value") })
+        let many = CargoReporting(
+            process: CargoProcess(runner: RustupProbeRunner()), directory: directory, environment: forty,
+            handle: "example/project", serverURL: URL(string: "https://example.com")!
+        )
+        var lower: [String: Any] = [CargoReporting.pendingMetadataKey: many.pendingMetadata()]
+        #expect(await CargoReporting.resolveMetadata(&lower) { 30 } == true)
+        #expect(lower["custom_metadata"] == nil)
+        var largest: [String: Any] = [CargoReporting.pendingMetadataKey: many.pendingMetadata()]
+        #expect(await CargoReporting.resolveMetadata(&largest) { 64 } == false)
+        #expect(largest["custom_metadata"] != nil)
+    }
+
     @Test(.inTemporaryDirectory) func invalidNewCargoMetadataIsOmittedRatherThanRejectingTheBuildReport() throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let oversized = Dictionary(uniqueKeysWithValues: (1 ... 65).map { ("TUIST_BUILD_VALUE_KEY\($0)", "value") })

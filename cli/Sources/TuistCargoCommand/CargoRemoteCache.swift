@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import TuistREAPI
 #if canImport(Darwin)
     import Darwin
@@ -568,5 +569,114 @@ private enum CargoCacheIPC {
         for path in paths {
             try? FileManager.default.removeItem(at: path)
         }
+    }
+}
+
+extension Task where Failure == Never {
+    /// The task's value, or `CancellationError` as soon as the waiting task is cancelled. Awaiting `value` ignores the
+    /// waiter's cancellation, so a build that ends while the token is still on its way would wait for it. The task
+    /// itself keeps running.
+    func valueUnlessCancelled() async throws -> Success {
+        try await value(timingOutAt: nil)
+    }
+
+    /// The task's value, or `nil` when it has not arrived by `deadline` or the waiting task is cancelled. The task
+    /// itself keeps running.
+    func value(before deadline: ContinuousClock.Instant) async -> Success? {
+        try? await value(timingOutAt: deadline)
+    }
+
+    private func value(timingOutAt deadline: ContinuousClock.Instant?) async throws -> Success {
+        let waiter = Waiter<Success>()
+        let timer = deadline.map { deadline in
+            Task<Void, Never> {
+                guard (try? await Task<Never, Never>.sleep(until: deadline, clock: .continuous)) != nil else { return }
+                waiter.end(.failure(_Concurrency.CancellationError()))
+            }
+        }
+        defer { timer?.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard waiter.wait(continuation) else { return continuation.resume(throwing: _Concurrency.CancellationError()) }
+                Task<Void, Never> { waiter.end(.success(await self.value)) }
+            }
+        } onCancel: { waiter.end(.failure(_Concurrency.CancellationError())) }
+    }
+}
+
+/// Resumes a continuation once, with whichever of a task's value, the waiter's cancellation and a deadline comes first.
+private final class Waiter<Value: Sendable>: Sendable {
+    private let state = Mutex<(continuation: CheckedContinuation<Value, any Error>?, ended: Bool)>((nil, false))
+
+    /// Whether the continuation now waits; `false` once the wait already ended.
+    func wait(_ continuation: CheckedContinuation<Value, any Error>) -> Bool {
+        state.withLock { state in
+            if !state.ended { state.continuation = continuation }
+            return !state.ended
+        }
+    }
+
+    func end(_ result: Result<Value, any Error>) {
+        let continuation = state.withLock { state -> CheckedContinuation<Value, any Error>? in
+            guard !state.ended else { return nil }
+            state.ended = true
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume(with: result)
+    }
+}
+
+/// The session's remote, connected on first use. The outer command hands it to the unit cache instead of waiting for
+/// the connection, so Cargo starts at once: a build whose units and entries are all local never waits for the network.
+/// A connection that could not be made fails every call, as an unreachable remote would.
+struct CargoLazyRemote: REAPICacheStoring, Sendable {
+    struct Unavailable: Error {}
+
+    let connection: Task<(any REAPICacheStoring)?, Never>
+
+    private func remote() async throws -> any REAPICacheStoring {
+        guard let remote = try await connection.valueUnlessCancelled() else { throw Unavailable() }
+        return remote
+    }
+
+    func actionResult(for digest: REAPI.Digest) async throws -> REAPI.ActionResult? {
+        try await remote().actionResult(for: digest)
+    }
+
+    func containsActionResult(for digest: REAPI.Digest) async throws -> Bool {
+        try await remote().containsActionResult(for: digest)
+    }
+
+    func storeActionResult(_ result: REAPI.ActionResult, for digest: REAPI.Digest) async throws {
+        try await remote().storeActionResult(result, for: digest)
+    }
+
+    func uploadAvailableBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> REAPIBlobUpload {
+        try await remote().uploadAvailableBlobs(blobs)
+    }
+
+    func downloadBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> REAPIBlobDownload {
+        try await remote().downloadBlobs(blobs)
+    }
+
+    func downloadAvailableBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> Set<REAPI.Digest> {
+        try await remote().downloadAvailableBlobs(blobs)
+    }
+
+    func downloadAvailableBlobs(
+        _ blobs: [REAPI.Digest: URL],
+        orderedDigests: [REAPI.Digest],
+        onDownloaded: @escaping @Sendable (REAPI.Digest) async throws -> Void
+    ) async throws -> Set<REAPI.Digest> {
+        try await remote().downloadAvailableBlobs(blobs, orderedDigests: orderedDigests, onDownloaded: onDownloaded)
+    }
+
+    func uploadBlobs(_ blobs: [REAPI.Digest: URL]) async throws {
+        try await remote().uploadBlobs(blobs)
+    }
+
+    func downloadBlob(_ digest: REAPI.Digest, to path: URL) async throws {
+        try await remote().downloadBlob(digest, to: path)
     }
 }

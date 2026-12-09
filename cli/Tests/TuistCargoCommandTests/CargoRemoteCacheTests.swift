@@ -11,6 +11,44 @@ import Testing
 
 @Suite(.coverageAttribution)
 struct CargoRemoteCacheTests {
+    /// A build ends by cancelling its prefetch and waiting for it; a token server that never answers must not hold it.
+    @Test func aLazyRemoteStopsWaitingForItsConnectionWhenCancelled() async throws {
+        let connection = Task<(any REAPICacheStoring)?, Never> {
+            try? await Task.sleep(for: .seconds(30))
+            return nil
+        }
+        defer { connection.cancel() }
+        let remote = CargoLazyRemote(connection: connection)
+        let lookup = Task { try await remote.downloadBlobs([:]) }
+        try await Task.sleep(for: .milliseconds(100))
+        let clock = ContinuousClock()
+        let started = clock.now
+        lookup.cancel()
+        await #expect(throws: CancellationError.self) { try await lookup.value }
+        #expect(clock.now - started < .seconds(5))
+    }
+
+    /// Hooks wait for the session's connection only until its deadline, then compile without the remote.
+    @Test func waitingForATaskUntilADeadlineGivesUpAtTheDeadline() async throws {
+        let never = Task<Int, Never> {
+            try? await Task.sleep(for: .seconds(30))
+            return 1
+        }
+        defer { never.cancel() }
+        let clock = ContinuousClock()
+        let started = clock.now
+        #expect(await never.value(before: started + .milliseconds(200)) == nil)
+        let waited = clock.now - started
+        #expect(waited >= .milliseconds(200) && waited < .seconds(5))
+
+        let prompt = Task<Int, Never> {
+            try? await Task.sleep(for: .milliseconds(50))
+            return 2
+        }
+        #expect(await prompt.value(before: clock.now + .seconds(10)) == 2)
+        #expect(clock.now - started < .seconds(5))
+    }
+
     @Test(.inTemporaryDirectory, arguments: [false, true])
     func metadataRetriesSurviveTheRelayWatchdog(drain: Bool) async throws {
         let root = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)

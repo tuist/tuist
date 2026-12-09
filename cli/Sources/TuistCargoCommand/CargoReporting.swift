@@ -1,4 +1,11 @@
 import Foundation
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 import Path
 import TuistAlert
 import TuistCI
@@ -43,6 +50,8 @@ struct CargoReporting {
     var selectionTrackedFiles: [String]?
     /// The coverage paths (`[test_insights.coverage] paths`), relative to the workspace root (`CargoCoveragePaths`).
     var coveragePaths: [String] = []
+    /// The server's custom-metadata limit, discovered while Cargo runs so the report does not wait on another request.
+    var metadataLimit: Task<Int, Never>?
 
     func metadata() async -> [String: Any] {
         let ci = CIController().ciInfo()
@@ -123,10 +132,12 @@ struct CargoReporting {
             ],
             uniquingKeysWith: { _, new in new }
         )
-        // Cargo did not previously accept custom_metadata. Wait for cluster-wide support even for small maps.
-        let metadataLimit = await BuildMetadata.discoverLimit(serverURL: serverURL)
-        payload["custom_metadata"] = buildMetadata(limit: metadataLimit)
-        if metadataLimit > 20, payload["custom_metadata"] == nil {
+        // How much custom metadata the server takes is a round trip a no-op build finishes before, so whoever sends the
+        // report asks and applies it (`resolveMetadata`).
+        payload[Self.pendingMetadataKey] = pendingMetadata()
+        // An inline upload warns from the server's own limit (`submit`). A detached one has no terminal by then, so this
+        // warns before Cargo exits about what no server limit accepts; what exceeds only a lower limit is dropped quietly.
+        if Self.detachesBuilds(environment: environment), buildMetadata(limit: BuildMetadata.maximumLimit) == nil {
             AlertController.current.warning(.alert("Cargo build metadata is invalid and was omitted from the report."))
         }
         if let cache = CargoCacheReport.read(root: root) {
@@ -150,10 +161,37 @@ struct CargoReporting {
     }
 
     func buildMetadata(limit: Int) -> [String: Any]? {
+        Self.customMetadata(pendingMetadata(), limit: limit)
+    }
+
+    /// The parts of a build's custom metadata, before the server's limit applies.
+    func pendingMetadata() -> [String: Any] {
+        [
+            "tags": (environment["TUIST_BUILD_TAGS"] ?? "").split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
+            "explicit": BuildMetadata.explicitValues(environment: environment),
+            "observations": BuildMetadata.observations(environment: environment),
+        ]
+    }
+
+    /// Where a build report holds the parts of its custom metadata until it is sent.
+    static let pendingMetadataKey = "tuist_cargo_pending_custom_metadata"
+
+    /// Replaces a build report's pending metadata with the custom metadata the server's limit allows. Cargo did not
+    /// previously accept custom_metadata, so this waits for cluster-wide support even for small maps. `true` when the
+    /// server takes custom metadata but this report's is invalid for its limit and was left out.
+    @discardableResult static func resolveMetadata(_ payload: inout [String: Any], limit: () async -> Int) async -> Bool {
+        guard let pending = payload.removeValue(forKey: pendingMetadataKey) as? [String: Any] else { return false }
+        let limit = await limit()
+        payload["custom_metadata"] = customMetadata(pending, limit: limit)
+        return limit > 20 && payload["custom_metadata"] == nil
+    }
+
+    private static func customMetadata(_ pending: [String: Any], limit: Int) -> [String: Any]? {
         guard limit > 20 else { return nil }
-        let tags = (environment["TUIST_BUILD_TAGS"] ?? "").split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let explicit = BuildMetadata.explicitValues(environment: environment)
+        let tags = pending["tags"] as? [String] ?? []
+        let explicit = pending["explicit"] as? [String: String] ?? [:]
+        let observations = pending["observations"] as? [String: String] ?? [:]
         guard tags.count <= 50, explicit.count <= limit,
               tags.allSatisfy({ $0.count <= 50 && $0.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil }),
               explicit.allSatisfy({ $0.key.count <= 50 && $0.value.count <= 500 })
@@ -162,7 +200,7 @@ struct CargoReporting {
             "tags": tags,
             "values": BuildMetadata.merge(
                 explicit: explicit,
-                observations: BuildMetadata.observations(environment: environment),
+                observations: observations,
                 limit: limit
             ),
         ]
@@ -302,14 +340,29 @@ struct CargoReporting {
         }
     }
 
+    /// Whether a detached process sends build reports. A build report doesn't change what the build did, so on a
+    /// developer's machine the command exits with Cargo. CI waits for the upload: its machine may be gone before a
+    /// detached one ends. Debugging waits too, to print the server's answer. So does a container's first process
+    /// (`docker run --rm image tuist cargo build`): the container, and the detached sender with it, stops when it exits.
+    static func detachesBuilds(environment: [String: String]) -> Bool {
+        environment["TUIST_DEBUG"] != "1" && CIController().ciInfo() == nil && !Environment.current.isCI && getpid() != 1
+    }
+
     private func submit(_ payload: [String: Any], kind: String) async {
         do {
-            try await CargoReportService().submit(
-                JSONSerialization.data(withJSONObject: payload),
-                fullHandle: handle,
-                serverURL: serverURL,
-                kind: kind
-            )
+            if kind == "builds", Self.detachesBuilds(environment: environment),
+               Self.detach(try JSONSerialization.data(withJSONObject: payload), kind: kind, handle: handle, serverURL: serverURL)
+            { return }
+            var payload = payload
+            if await Self.resolveMetadata(&payload, limit: {
+                if let metadataLimit { return await metadataLimit.value }
+                return await BuildMetadata.discoverLimit(serverURL: serverURL)
+            }), !(Self.detachesBuilds(environment: environment) && buildMetadata(limit: BuildMetadata.maximumLimit) == nil) {
+                // Unless it already warned while it meant to detach.
+                AlertController.current.warning(.alert("Cargo build metadata is invalid and was omitted from the report."))
+            }
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            try await CargoReportService().submit(data, fullHandle: handle, serverURL: serverURL, kind: kind)
         } catch {
             if environment["TUIST_DEBUG"] ==
                 "1" { FileHandle.standardError.write(Data("Tuist Cargo reporting: \(error.localizedDescription)\n".utf8)) }
@@ -337,5 +390,68 @@ struct CargoNextestRun {
         defer { try? file.close() }
         // Nextest's report UUID is in its header. Comparing a bounded prefix avoids deleting user reports.
         return try? file.read(upToCount: 1024)
+    }
+}
+
+extension CargoReporting {
+    /// Sends a report from `tuist cargo __report <kind> <handle> <server> <file>`, in a session of its own so the
+    /// terminal's signals don't reach it, with no standard streams the caller could wait on. `false` when it could not
+    /// start; the caller then sends the report itself.
+    static func detach(_ data: Data, kind: String, handle: String, serverURL: URL) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-cargo-report-\(UUID().uuidString).json")
+        guard FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              let executable = try? CargoProcess.ownExecutable()
+        else { return false }
+        #if canImport(Darwin)
+            var attributes: posix_spawnattr_t?
+            var actions: posix_spawn_file_actions_t?
+            /// Only the descriptors the actions set up.
+            let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+        #else
+            var attributes = posix_spawnattr_t()
+            var actions = posix_spawn_file_actions_t()
+            /// `POSIX_SPAWN_SETSID` in glibc (2.26 or later, only under `_GNU_SOURCE`) and musl.
+            let flags: Int32 = 0x80
+        #endif
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(flags))
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        for descriptor: Int32 in [0, 1, 2] {
+            posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", descriptor == 0 ? O_RDONLY : O_WRONLY, 0)
+        }
+        #if !canImport(Darwin)
+            // Linux has no `POSIX_SPAWN_CLOEXEC_DEFAULT`: close every other descriptor, such as a jobserver pipe this
+            // process inherited, or the caller that waits for its end waits for the upload. glibc and musl ignore a
+            // close action whose descriptor is no longer open (the listing's own).
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
+                if let descriptor = Int32(name, radix: 10), descriptor > 2 {
+                    posix_spawn_file_actions_addclose(&actions, descriptor)
+                }
+            }
+        #endif
+        let arguments = [executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path].map { strdup($0) }
+        let variables = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+        defer { (arguments + variables).forEach { free($0) } }
+        var identifier: pid_t = 0
+        guard posix_spawn(&identifier, executable, &actions, &attributes, arguments + [nil], variables + [nil]) == 0 else {
+            try? FileManager.default.removeItem(at: file)
+            return false
+        }
+        return true
+    }
+
+    /// The detached side of `detach`: sends the report in the file and removes it.
+    static func send(_ arguments: [String]) async {
+        guard arguments.count == 4, let serverURL = URL(string: arguments[2]) else { return }
+        let file = URL(fileURLWithPath: arguments[3])
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard var data = try? Data(contentsOf: file) else { return }
+        if var payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            await resolveMetadata(&payload) { await BuildMetadata.discoverLimit(serverURL: serverURL) }
+            data = (try? JSONSerialization.data(withJSONObject: payload)) ?? data
+        }
+        try? await CargoReportService().submit(data, fullHandle: arguments[1], serverURL: serverURL, kind: arguments[0])
     }
 }

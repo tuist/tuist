@@ -52,10 +52,10 @@ build_sources warm
 expect warm "0 1 hit $warm_linked" "$STATUS $OUTPUT $M $LINKED"
 
 # Without its remembered list, a session's hook keys `m` from the dep-info rustc writes right after macro expansion and
-# stops rustc on that hit; the warning is shown once, from the replay. Elsewhere `m` compiles first, as before.
+# stops rustc on that hit; the warning is shown once, from the replay. Without a hook server `m` compiles first, as before.
 rm -rf "$XDG_CACHE_HOME"/tuist/Cargo/*/reads
 early=miss
-[ "$(uname -s)" != Darwin ] || early=hit
+case "$(uname -s)" in Darwin | Linux) early=hit ;; esac
 build_sources forgotten-list
 expect forgotten-list "0 1 $early" "$STATUS $OUTPUT $M"
 expect forgotten-list-warnings 1 "$(grep -cF 'function `unused` is never used' "$ROOT/forgotten-list.log")"

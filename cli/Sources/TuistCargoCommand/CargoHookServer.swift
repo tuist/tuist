@@ -50,9 +50,28 @@ final class CargoHookServer: Sendable { // swiftlint:disable:this type_body_leng
     private let remote: Task<(any REAPICacheStoring)?, Never>?
 
     /// Builds the client once per cache directory. `nil` when unsupported or unavailable.
-    static func client(cacheDirectory: URL) -> URL? {
-        #if os(macOS)
-            let identity = SHA256.hash(data: Data((version + source).utf8)).map { String(format: "%02x", $0) }.joined()
+    static func client(
+        cacheDirectory: URL, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        #if os(macOS) || os(Linux)
+            #if os(macOS)
+                let compiler = ["/usr/bin/xcrun", "clang"]
+                let platform = ""
+            #else
+                // The first `cc` on `PATH`, as for the read recorder: Rust on Linux already needs it to link.
+                guard let cc = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
+                    .map({ String($0) + "/cc" })
+                    .first(where: { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) })
+                else { return nil }
+                let compiler = [cc]
+                #if arch(x86_64)
+                    let platform = "linux x86_64 \(cc)"
+                #else
+                    let platform = "linux arm64 \(cc)"
+                #endif
+            #endif
+            let identity = SHA256.hash(data: Data((version + platform + source).utf8)).map { String(format: "%02x", $0) }
+                .joined()
             let directory = cacheDirectory.appendingPathComponent("hook")
             let client = directory.appendingPathComponent("rustc-\(identity.prefix(16))")
             if FileManager.default.isExecutableFile(atPath: client.path) { return client }
@@ -65,8 +84,8 @@ final class CargoHookServer: Sendable { // swiftlint:disable:this type_body_leng
                 try Data(source.utf8).write(to: file)
                 let output = staging.appendingPathComponent("hook")
                 let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-                process.arguments = ["clang", "-O2", "-o", output.path, file.path]
+                process.executableURL = URL(fileURLWithPath: compiler[0])
+                process.arguments = Array(compiler.dropFirst()) + ["-O2", "-o", output.path, file.path]
                 process.standardOutput = FileHandle.nullDevice
                 process.standardError = FileHandle.nullDevice
                 try process.run()
@@ -326,7 +345,13 @@ final class CargoHookServer: Sendable { // swiftlint:disable:this type_body_leng
         frame.append(payload)
         var offset = 0
         while offset < frame.count {
-            let sent = frame.withUnsafeBytes { send(fd, $0.baseAddress! + offset, frame.count - offset, 0) }
+            // Linux has no SO_NOSIGPIPE: a client that went away must fail the send, not kill this process.
+            #if canImport(Darwin)
+                let flags: Int32 = 0
+            #else
+                let flags = Int32(MSG_NOSIGNAL)
+            #endif
+            let sent = frame.withUnsafeBytes { send(fd, $0.baseAddress! + offset, frame.count - offset, flags) }
             if sent < 0, errno == EINTR { continue }
             guard sent > 0 else { return false }
             offset += sent
@@ -403,12 +428,30 @@ final class CargoHookServer: Sendable { // swiftlint:disable:this type_body_leng
         return 0;
     }
 
+    /* Linux has no SO_NOSIGPIPE, so each send asks for EPIPE instead of a SIGPIPE. Ignoring the signal would not do:
+       the compiler this client starts would inherit the disposition. */
+    #ifndef MSG_NOSIGNAL
+    #define MSG_NOSIGNAL 0
+    #endif
+
+    static int send_all(const void *buffer, size_t count) {
+        const char *bytes = buffer;
+        while (count > 0) {
+            ssize_t sent = send(sock, bytes, count, MSG_NOSIGNAL);
+            if (sent < 0 && errno == EINTR) continue;
+            if (sent <= 0) return -1;
+            bytes += sent;
+            count -= (size_t)sent;
+        }
+        return 0;
+    }
+
     static int send_frame(char tag, const void *payload, uint32_t length) {
         char header[5];
         header[0] = tag;
         memcpy(header + 1, &length, 4);
-        if (write_all(sock, header, 5) != 0) return -1;
-        return length ? write_all(sock, payload, length) : 0;
+        if (send_all(header, 5) != 0) return -1;
+        return length ? send_all(payload, length) : 0;
     }
 
     static int read_frame(char *tag, char **payload, uint32_t *length) {
@@ -551,8 +594,10 @@ final class CargoHookServer: Sendable { // swiftlint:disable:this type_body_leng
         sock = socket(AF_UNIX, SOCK_STREAM, 0);
         if (sock < 0) fallback(argc, argv);
         fcntl(sock, F_SETFD, FD_CLOEXEC);
+    #ifdef SO_NOSIGPIPE
         int on = 1;
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+    #endif
         memset(&address, 0, sizeof(address));
         address.sun_family = AF_UNIX;
         strcpy(address.sun_path, path);
