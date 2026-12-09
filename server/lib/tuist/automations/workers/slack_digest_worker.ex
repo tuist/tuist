@@ -87,8 +87,8 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
       # Sorted by automation, with its triggered tests before its recovered ones.
       |> Enum.group_by(&{&1.alert.name, &1.alert.id, &1.phase == "recovered"})
       |> Enum.sort_by(fn {key, _entries} -> key end)
-      |> Enum.flat_map(fn {{name, _id, recovered?}, section_entries} ->
-        section_blocks(name, recovered?, section_entries, project_url)
+      |> Enum.flat_map(fn {{_name, _id, recovered?}, [%{alert: alert} | _] = section_entries} ->
+        section_blocks(alert, recovered?, section_entries, project_url)
       end)
 
     header = [
@@ -103,33 +103,94 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     fit_blocks(header ++ sections, project_url)
   end
 
-  defp section_blocks(name, recovered?, entries, project_url) do
-    tests = Enum.uniq_by(entries, & &1.test_case_id)
-    recovered = if recovered?, do: " · recovered", else: ""
+  defp section_blocks(alert, recovered?, entries, project_url) do
+    # One row per test, with every event it went through in order.
+    tests =
+      entries
+      |> Enum.group_by(& &1.test_case_id)
+      |> Enum.map(fn {_id, [first | _] = test_entries} ->
+        events = test_entries |> Enum.map(&event_phrase(&1.event || "triggered", alert.monitor_type)) |> Enum.uniq()
+        {first, events}
+      end)
+
+    event_counts = tests |> Enum.flat_map(&elem(&1, 1)) |> Enum.frequencies()
+    mixed? = map_size(event_counts) > 1
 
     modules =
       tests
-      |> Enum.group_by(& &1.module_name)
+      |> Enum.group_by(fn {test, _events} -> test.module_name end)
       |> Enum.sort_by(fn {module_name, module_tests} -> {-length(module_tests), module_name} end)
-      |> Enum.map(fn {module_name, module_tests} -> {:module, module_block(module_name, module_tests, project_url)} end)
+      |> Enum.map(fn {module_name, module_tests} ->
+        {:module, module_block(module_name, module_tests, mixed?, project_url)}
+      end)
+
+    title = "*#{escape(alert.name)}* · #{tests_label(length(tests))}"
+    summary = events_summary(event_counts) <> actions_summary(alert, recovered?)
 
     [
       {:title, %{type: "divider"}},
-      {:title, mrkdwn_section("*#{escape(name)}*#{recovered} · #{tests_label(length(tests))}")}
+      {:title, mrkdwn_section(title <> "\n" <> summary)}
       | modules
     ]
   end
 
-  defp module_block(module_name, tests, project_url) do
+  defp module_block(module_name, tests, mixed?, project_url) do
     heading = "*#{escape(module_name)}* · #{tests_label(length(tests))}"
 
     lines =
       tests
-      |> Enum.sort_by(& &1.test_case_name)
-      |> Enum.map(&"• <#{project_url}/tests/test-cases/#{&1.test_case_id}|#{escape(&1.test_case_name)}>")
+      |> Enum.sort_by(fn {test, _events} -> test.test_case_name end)
+      |> Enum.map(fn {test, events} ->
+        link = "• <#{project_url}/tests/test-cases/#{test.test_case_id}|#{escape(test.test_case_name)}>"
+        if mixed?, do: link <> " · " <> Enum.join(events, ", "), else: link
+      end)
 
     mrkdwn_section(fit_lines(heading, lines))
   end
+
+  # "Detected as flaky" when every test went through the same event, and
+  # "2 marked flaky · 1 muted" when they differ.
+  defp events_summary(event_counts) when map_size(event_counts) == 1 do
+    [{event, _count}] = Map.to_list(event_counts)
+    String.capitalize(event)
+  end
+
+  defp events_summary(event_counts) do
+    event_counts
+    |> Enum.sort_by(fn {event, count} -> {-count, event} end)
+    |> Enum.map_join(" · ", fn {event, count} -> "#{count} #{event}" end)
+  end
+
+  # The test changes the automation applied along with the digest, read from
+  # its current actions.
+  defp actions_summary(alert, recovered?) do
+    actions = if recovered?, do: alert.recovery_actions, else: alert.trigger_actions
+
+    case Enum.flat_map(actions, &action_phrase/1) do
+      [] -> ""
+      phrases -> " · Actions taken: " <> Enum.join(phrases, ", ")
+    end
+  end
+
+  defp event_phrase("triggered", monitor_type) when monitor_type in ["flaky_run_count", "flakiness_rate"],
+    do: "detected as flaky"
+
+  defp event_phrase("triggered", "test_duration"), do: "slower than the threshold"
+  defp event_phrase("triggered", "reliability_rate"), do: "matched the reliability threshold"
+  defp event_phrase("recovered", _monitor_type), do: "recovered"
+  defp event_phrase("marked_flaky", _monitor_type), do: "marked flaky"
+  defp event_phrase("unmarked_flaky", _monitor_type), do: "unmarked flaky"
+  defp event_phrase("state_changed_to_muted", _monitor_type), do: "muted"
+  defp event_phrase("state_changed_to_skipped", _monitor_type), do: "skipped"
+  defp event_phrase("state_changed_to_enabled", _monitor_type), do: "re-enabled"
+  defp event_phrase(_event, _monitor_type), do: "matched"
+
+  defp action_phrase(%{"type" => "change_state", "state" => state}), do: ["state changed to #{state}"]
+  defp action_phrase(%{"type" => "add_label", "label" => "flaky"}), do: ["marked as flaky"]
+  defp action_phrase(%{"type" => "remove_label", "label" => "flaky"}), do: ["unmarked as flaky"]
+  defp action_phrase(%{"type" => "add_label", "label" => label}), do: ["labeled #{escape(label)}"]
+  defp action_phrase(%{"type" => "remove_label", "label" => label}), do: ["unlabeled #{escape(label)}"]
+  defp action_phrase(_action), do: []
 
   # Keeps as many test lines as fit in one section, reserving room for the
   # line that counts the rest.

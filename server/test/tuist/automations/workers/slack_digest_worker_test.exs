@@ -18,6 +18,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
       alert_id: alert.id,
       channel: channel,
       phase: Keyword.get(opts, :phase, "triggered"),
+      event: Keyword.get(opts, :event, "triggered"),
       test_case_id: Keyword.get(opts, :test_case_id, Ecto.UUID.generate()),
       test_case_name: name,
       module_name: module_name,
@@ -36,7 +37,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
       AutomationsFixtures.automation_alert_fixture(
         project: project,
         name: "Flaky tests",
-        trigger_actions: [digest_action("C1")]
+        trigger_actions: [%{"type" => "change_state", "state" => "skipped"}, digest_action("C1")]
       )
 
     slow =
@@ -67,6 +68,10 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     assert text =~ "Slow tests"
     [flaky_part, slow_part] = String.split(text, "Slow tests", parts: 2)
 
+    assert flaky_part =~ "Detected as flaky · Actions taken: state changed to skipped"
+    refute flaky_part =~ "testPay()> · "
+    assert slow_part =~ "Slower than the threshold"
+    refute slow_part =~ "Actions taken"
     assert flaky_part =~ ~r/WalletTests.*2 tests.*testPay.*testRefund/s
     assert flaky_part =~ ~r/ShippingTests.*1 test\b.*testAddress/s
     assert length(Regex.scan(~r/testPay/, flaky_part)) == 1
@@ -75,6 +80,47 @@ defmodule Tuist.Automations.Workers.SlackDigestWorkerTest do
     refute slow_part =~ "testAddress"
 
     assert Repo.all(SlackDigestEntry) == []
+  end
+
+  test "says what happened to each test when an automation's tests changed in different ways" do
+    project = ProjectsFixtures.project_fixture()
+
+    alert =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        name: "Test changes",
+        monitor_type: "test_updated",
+        trigger_config: %{"events" => ["marked_flaky", "state_changed_to_muted"]},
+        trigger_actions: [digest_action("C1")],
+        recovery_enabled: false
+      )
+
+    entry(alert, "C1", "WalletTests", "testPay()", event: "marked_flaky")
+    entry(alert, "C1", "WalletTests", "testRefund()", event: "marked_flaky")
+    entry(alert, "C1", "ShippingTests", "testLabel()", event: "state_changed_to_muted")
+
+    recovering =
+      AutomationsFixtures.automation_alert_fixture(
+        project: project,
+        name: "Recovering tests",
+        trigger_actions: [digest_action("C1")],
+        recovery_enabled: true,
+        recovery_config: %{"window_type" => "last_days", "window" => "14d"},
+        recovery_actions: [%{"type" => "remove_label", "label" => "flaky"}, digest_action("C1")]
+      )
+
+    entry(recovering, "C1", "WalletTests", "testBalance()", phase: "recovered", event: "recovered")
+
+    assert :ok = run(@nine_utc)
+
+    assert [job] = all_enqueued(worker: SlackNotificationWorker)
+    text = job.args["blocks"] |> texts() |> Enum.join("\n")
+
+    assert text =~ "2 marked flaky · 1 muted"
+    assert text =~ ~r/testPay\(\)> · marked flaky/
+    assert text =~ ~r/testLabel\(\)> · muted/
+    assert text =~ "Recovered · Actions taken: unmarked as flaky"
+    refute text =~ ~r/testBalance\(\)> · /
   end
 
   test "waits for 09:00 in the project's report timezone" do

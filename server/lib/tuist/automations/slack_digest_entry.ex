@@ -15,6 +15,9 @@ defmodule Tuist.Automations.SlackDigestEntry do
     field :channel, :string
     # "triggered" for trigger actions, "recovered" for recovery actions.
     field :phase, :string
+    # "triggered" or "recovered" for metric automations, or the event (such
+    # as "marked_flaky") that fired an event-driven automation.
+    field :event, :string, default: "triggered"
     field :test_case_id, Ecto.UUID
     field :test_case_name, :string
     field :module_name, :string

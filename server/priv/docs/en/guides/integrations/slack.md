@@ -98,7 +98,7 @@ Durations are computed the same way as in the Test Cases table, over CI and loca
 
 By default, an automation's **Send Slack notification** action posts one message per test case as soon as it matches. When many tests match at once, for example several flaky tests in the same module, set the action's **Delivery** to **Daily digest** instead.
 
-Tuist then sends one message a day at 09:00, in the timezone of the project's [Slack reports](#project-reports), or UTC if the project doesn't have one. Automations that send a digest to the same channel share one message, with a section per automation, such as flaky, quarantined, or slow tests. Each section groups its test cases by module and links to each one. A digest leaves out the action's message template, and a day without matches sends no message.
+Tuist then sends one message a day at 09:00, in the timezone of the project's [Slack reports](#project-reports), or UTC if the project doesn't have one. Automations that send a digest to the same channel share one message, with a section per automation, such as flaky, quarantined, or slow tests. Each section says what happened to its test cases, such as detected as flaky, muted, or slower than the threshold, and which actions the automation applied, then groups the test cases by module and links to each one. A digest leaves out the action's message template, and a day without matches sends no message.
 
 ## Disconnecting the integration {#disconnect}
 

@@ -16,13 +16,14 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   """
   def execute(automation, entity, action, phase \\ :triggered)
 
-  def execute(automation, %{type: :test_case, id: test_case_id}, %{"delivery" => "daily_digest"} = action, phase) do
+  def execute(automation, %{type: :test_case, id: test_case_id} = entity, %{"delivery" => "daily_digest"} = action, phase) do
     case Tests.get_test_case_by_id(test_case_id) do
       {:ok, test_case} ->
         %SlackDigestEntry{
           alert_id: automation.id,
           channel: action["channel"],
           phase: Atom.to_string(phase),
+          event: Map.get(entity, :event, Atom.to_string(phase)),
           test_case_id: test_case.id,
           test_case_name: test_case.name,
           module_name: test_case.module_name,

@@ -1256,7 +1256,7 @@ defmodule Tuist.Automations do
       try do
         test_case
         |> subscribed_alerts(key)
-        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id) end)
+        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id, key) end)
 
         :ok
       after
@@ -1335,8 +1335,9 @@ defmodule Tuist.Automations do
     is_list(events) and subscription_key in events
   end
 
-  defp run_event_actions(alert, test_case_id) do
-    entity = %{type: :test_case, id: test_case_id}
+  defp run_event_actions(alert, test_case_id, subscription_key) do
+    # The event lets a daily Slack digest say what happened to the test.
+    entity = %{type: :test_case, id: test_case_id, event: subscription_key}
 
     case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
       :ok ->

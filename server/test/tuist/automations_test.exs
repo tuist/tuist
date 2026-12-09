@@ -696,7 +696,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       alert = test_updated_alert(project)
 
-      expected_entity = %{type: :test_case, id: test_case.id}
+      expected_entity = %{type: :test_case, id: test_case.id, event: "marked_flaky"}
 
       expect(ActionExecutor, :execute_actions, fn actions, ^alert, ^expected_entity, :triggered ->
         assert actions == alert.trigger_actions
