@@ -268,6 +268,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         vcpus: 8,
         platform: "darwin",
         state: state,
+        inserted_at: started,
         started_at: started,
         finished_at: finished
       })

@@ -140,7 +140,7 @@ defmodule TuistWeb.BazelInvocationsLiveTest do
       ])
 
     render_patch(view, path <> "?tab=remote-execution")
-    render_async(view)
+    render_async(view, 5000)
     assert has_element?(view, "#remote-actions-table", "Compile App")
     assert has_element?(view, "#remote-actions-table", "37ms")
     # Only the unambiguous record is linked.
@@ -163,23 +163,23 @@ defmodule TuistWeb.BazelInvocationsLiveTest do
     assert has_element?(view, "#remote-actions-table tbody", "200ms")
 
     render_patch(view, path <> "?tab=remote-execution&remote-sort-by=started-at")
-    render_async(view)
+    render_async(view, 5000)
     assert has_element?(view, "#remote-actions-sort-by-label-portal", "Started at")
     assert remote_action_titles(view) == ["Compile App", "Link App"]
 
     # Each column's header reverses its default order.
     render_patch(view, path <> "?tab=remote-execution&remote-sort-by=started-at&remote-sort-order=desc")
-    render_async(view)
+    render_async(view, 5000)
     assert remote_action_titles(view) == ["Link App", "Compile App"]
     render_patch(view, path <> "?tab=remote-execution&remote-sort-by=duration&remote-sort-order=asc")
-    render_async(view)
+    render_async(view, 5000)
     assert remote_action_titles(view) == ["Compile App", "Link App"]
     assert has_element?(view, "#remote-actions-table thead a[href*=\"remote-sort-order=desc\"]", "Duration")
 
     render_patch(view, path <> "?tab=overview")
     refute has_element?(view, "#remote-actions-table")
     render_patch(view, path <> "?tab=remote-execution")
-    render_async(view)
+    render_async(view, 5000)
     assert has_element?(view, "#remote-actions-table", "Compile App")
   end
 

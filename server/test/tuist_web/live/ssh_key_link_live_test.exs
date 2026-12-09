@@ -10,6 +10,10 @@ defmodule TuistWeb.SSHKeyLinkLiveTest do
 
   @line "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINFEsnJya0txcg1SZkOfrSdOPrEn7tRoYodGuu10BWr+"
 
+  setup %{conn: conn} do
+    {:ok, conn: %{conn | remote_ip: {203, 0, 113, [:positive] |> :erlang.unique_integer() |> rem(254) |> Kernel.+(1)}}}
+  end
+
   test "a freshly signed-in member adds the key their terminal waits on", %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     {:ok, code, _} = SSHKeyRequest.start(@line, "203.0.113.7")
