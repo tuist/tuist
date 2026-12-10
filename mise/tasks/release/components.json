@@ -301,6 +301,14 @@
       "cliff_config": "claude-agent-sdk-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["claude-agent-sdk-sandbox/**/*"]
+    },
+    {
+      "name": "deepagents-sandbox",
+      "tag_prefix": "deepagents-sandbox@",
+      "tag_regex": "^deepagents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "deepagents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["deepagents-sandbox/**/*"]
     }
   ]
 }

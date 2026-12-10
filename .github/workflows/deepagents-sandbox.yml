@@ -1,0 +1,108 @@
+name: Deep Agents Sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - deepagents-sandbox/**
+      - .github/workflows/deepagents-sandbox*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - deepagents-sandbox/**
+      - .github/workflows/deepagents-sandbox*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deepagents-sandbox-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  python:
+    name: Build and install langchain-tuist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: deepagents-sandbox/python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "uv"
+          working-directory: deepagents-sandbox/python
+      - run: uv build --out-dir "$RUNNER_TEMP/dist"
+      # Installs the wheel into a clean environment at the oldest supported
+      # Deep Agents, so a missing module, a broken entry point or a dependency
+      # floor that is too low fails here rather than on PyPI.
+      - name: Install and import the wheel
+        run: |
+          set -euo pipefail
+          consumer="$RUNNER_TEMP/consumer"
+          uv venv --python 3.11 "$consumer"
+          uv pip install --python "$consumer/bin/python" "$RUNNER_TEMP"/dist/langchain_tuist-*.whl 'deepagents==0.7.25'
+          cd "$RUNNER_TEMP"
+          "$consumer/bin/python" -I -c '
+          from importlib.metadata import entry_points
+          from langchain_tuist import TuistSandbox
+          from deepagents.backends.sandbox import BaseSandbox
+          assert issubclass(TuistSandbox, BaseSandbox)
+          (provider,) = entry_points(group="deepagents_code.sandbox_providers", name="tuist")
+          assert provider.value == "langchain_tuist.provider:TuistProvider", provider.value
+          '
+
+  js:
+    name: Typecheck and pack @tuist/deepagents-sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: deepagents-sandbox/js
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Restore Aube Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/aube
+            ~/.cache/aube
+          key: aube-${{ hashFiles('deepagents-sandbox/js/aube-lock.yaml') }}
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube"
+          working-directory: deepagents-sandbox/js
+      - run: aube install --frozen-lockfile
+      - run: aube run typecheck
+      # Packs the published tarball and imports it from a clean project, so a
+      # missing file or a broken export map fails here rather than on npm.
+      - name: Pack and import
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination "$RUNNER_TEMP"
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/tuist-deepagents-sandbox-*.tgz deepagents
+          node --input-type=module -e "const m = await import('@tuist/deepagents-sandbox'); if (typeof m.TuistSandbox?.create !== 'function') process.exit(1)"
