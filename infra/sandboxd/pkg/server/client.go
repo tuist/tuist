@@ -61,6 +61,9 @@ type Client struct {
 	mu        sync.Mutex
 	conn      *websocket.Conn
 	connected bool
+	// running counts commands being handled; idle is closed while none are.
+	running int
+	idle    chan struct{}
 }
 
 func New(cfg Config) *Client {
@@ -76,7 +79,42 @@ func New(cfg Config) *Client {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Client{cfg: cfg, events: make(chan protocol.Event, eventQueueSize), reportNow: make(chan struct{}, 1)}
+	idle := make(chan struct{})
+	close(idle)
+	return &Client{cfg: cfg, events: make(chan protocol.Event, eventQueueSize), reportNow: make(chan struct{}, 1), idle: idle}
+}
+
+// WaitIdle returns once no command is being handled, or with ctx's error.
+// A connection being replaced waits for it so its commands' results reach
+// the server before it closes.
+func (c *Client) WaitIdle(ctx context.Context) error {
+	c.mu.Lock()
+	idle := c.idle
+	c.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *Client) started() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running == 0 {
+		c.idle = make(chan struct{})
+	}
+	c.running++
+}
+
+func (c *Client) finished() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.running--
+	if c.running == 0 {
+		close(c.idle)
+	}
 }
 
 // Emit queues an event for the server. Events survive a reconnect; when
@@ -262,7 +300,11 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 			c.cfg.Log.Warn("ignoring unexpected frame from server", "type", fmt.Sprintf("%T", frame))
 			continue
 		}
-		go c.handle(ctx, *cmd)
+		c.started()
+		go func() {
+			defer c.finished()
+			c.handle(ctx, *cmd)
+		}()
 	}
 }
 

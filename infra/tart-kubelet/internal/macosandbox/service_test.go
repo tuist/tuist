@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/server"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -316,6 +317,108 @@ func TestServerConnectionOutlivesItsControlUntilReplaced(t *testing.T) {
 	}
 }
 
+// A control Pod roll replaces the server connection while the old one runs
+// a command, such as a guest exec or a log read: its result still reaches
+// the server on the old connection, which closes only after it.
+func TestControlHandoverAnswersTheOldConnectionsCommands(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	capacity, node, _ := capacityFixture()
+	k := capacity.Kube.(*fake.Clientset)
+	k.PrependReactor("create", "serviceaccounts", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "new-token"}}, nil
+	})
+	sessions := map[string]chan *websocket.Conn{"Bearer old-token": make(chan *websocket.Conn, 2), "Bearer new-token": make(chan *websocket.Conn, 2)}
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accepted, ok := sessions[r.Header.Get("Authorization")]
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if conn, err := websocket.Accept(w, r, nil); err == nil {
+			accepted <- conn
+		}
+	}))
+	defer endpoint.Close()
+	previousClient := http.DefaultClient
+	http.DefaultClient = endpoint.Client()
+	defer func() { http.DefaultClient = previousClient }()
+	session := func(token string) *websocket.Conn {
+		t.Helper()
+		select {
+		case conn := <-sessions[token]:
+			t.Cleanup(func() { conn.CloseNow() })
+			if _, _, err := conn.Read(ctx); err != nil { // hello
+				t.Fatal(err)
+			}
+			return conn
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not connect", token)
+			return nil
+		}
+	}
+
+	// The old control Pod's connection, running a command until released.
+	release := make(chan struct{})
+	old := server.New(server.Config{URL: endpoint.URL, NodeName: node.Name, HTTPClient: endpoint.Client(),
+		Token:  func(context.Context) (string, error) { return "old-token", nil },
+		Hello:  func() protocol.Hello { return protocol.Hello{Platform: "darwin", ControlUID: "old"} },
+		Report: func() protocol.Report { return protocol.Report{Platform: "darwin", ControlUID: "old"} },
+		Handler: func(context.Context, protocol.Command, func(protocol.Stream)) protocol.Result {
+			<-release
+			return protocol.Result{OK: true}
+		}})
+	oldCtx, stopOld := context.WithCancel(ctx)
+	oldDone := make(chan struct{})
+	go func() { defer close(oldDone); old.Run(oldCtx) }()
+	oldServer := session("Bearer old-token")
+	command, _ := json.Marshal(protocol.Command{Type: protocol.FrameCommand, ID: "c1", Op: "exec", Args: json.RawMessage(`{}`)})
+	if err := oldServer.Write(ctx, websocket.MessageText, command); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _ := json.Marshal(Config{URL: endpoint.URL, Image: "ghcr.io/tuist/tuist-runner@sha256:current", Template: "macos"})
+	control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "control", Namespace: Namespace, UID: "new",
+		Labels: map[string]string{RoleLabel: "control"}, Annotations: map[string]string{ConfigAnnotation: string(cfg)},
+	}, Spec: corev1.PodSpec{NodeName: node.Name, ServiceAccountName: ServiceAccount}}
+	if _, err := k.CoreV1().Pods(Namespace).Create(ctx, control, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, _ := harness(t)
+	m.Capacity = capacity
+	m.Templates = NewTemplates(nil)
+	s := &Service{Kube: k, Node: node.Name, Root: t.TempDir(), manager: m, capacity: capacity,
+		conn: serverConn{stop: func() { stopOld(); <-oldDone }, idle: old.WaitIdle, control: "old"}}
+	uid := "old"
+	var stop context.CancelFunc
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+		s.closeConnection("test finished")
+	}()
+	if err := s.tick(ctx, ctx, &uid, &stop); err != nil {
+		t.Fatal(err)
+	}
+	session("Bearer new-token")
+
+	close(release)
+	var result protocol.Result
+	_, data, err := oldServer.Read(ctx)
+	if err != nil {
+		t.Fatalf("the old connection closed before answering its command: %v", err)
+	}
+	if err := json.Unmarshal(data, &result); err != nil || result.ID != "c1" || !result.OK {
+		t.Fatalf("want the command's result on the old connection, got %s", data)
+	}
+	select {
+	case <-oldDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old connection stayed open after answering its commands")
+	}
+}
+
 func TestControlHandoverReconnectsDuringTemplatePreparation(t *testing.T) {
 	const image = "ghcr.io/tuist/tuist-runner@sha256:next"
 	const oldImage = "ghcr.io/tuist/tuist-runner@sha256:previous"
@@ -436,7 +539,9 @@ echo '[{"Name":%q,"Source":"OCI","Disk":80}]'
 				}
 			}
 			conn := connect()
-			if oldCtx.Err() == nil {
+			select {
+			case <-oldCtx.Done():
+			case <-time.After(3 * time.Second):
 				t.Fatal("replacement did not close the old control connection")
 			}
 			conn.CloseNow()
