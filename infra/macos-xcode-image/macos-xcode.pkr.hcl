@@ -120,6 +120,18 @@ variable "warm_simulator_devices" {
   description = "Simulators to warm instead of warm-simulators.sh's default set: `<runtime>|<device name>` entries separated by `;` or newlines, the runtime being its id or the end of it (`iOS-26-5`). Empty uses the default."
 }
 
+variable "warm_simulator_usage" {
+  type        = string
+  default     = ""
+  description = "With an empty warm_simulator_devices: the simulators CI used on this bundle, most-used first, in the same format (the server's tuist-runner-warm-simulators ConfigMap). warm-simulators.sh warms them, then its default set, up to warm_simulator_limit, skipping devices the image lacks."
+}
+
+variable "warm_simulator_limit" {
+  type        = number
+  default     = 0
+  description = "How many devices warm_simulator_usage and the default set may warm, about 2 GB of the runner's disk budget each. 0 warms all."
+}
+
 # macos-tahoe-base ships with a 50 GB disk. Full Xcode is ~40 GB,
 # the brew dev-tool layer adds another ~5 GB, and `xcodebuild
 # -downloadAllPlatforms` pulls ~15 GB of simulator runtimes.
@@ -337,7 +349,11 @@ build {
   }
 
   provisioner "shell" {
-    environment_vars = ["WARM_DEVICES=${var.warm_simulator_devices}"]
+    environment_vars = [
+      "WARM_DEVICES=${var.warm_simulator_devices}",
+      "WARM_USAGE=${var.warm_simulator_usage}",
+      "WARM_LIMIT=${var.warm_simulator_limit}"
+    ]
     inline = [
       "set -euo pipefail",
       "if ! ${var.warm_simulators}; then echo 'Simulators: not warmed (warm_simulators is off)'; rm -f /var/tmp/warm-simulators.sh; exit 0; fi",

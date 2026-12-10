@@ -160,6 +160,7 @@ declare -A scoped=(
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
+ci_identity macos-xcode-image
 ci_identity runner-image-release
 ci_identity symptoms-deployment
 
@@ -185,6 +186,14 @@ check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-
 check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
 check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-runners)"
 check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-runners)"
+
+# A Layer 1 bundle build reads only the simulators CI uses on it.
+wf=macos-xcode-image
+check "image build: get the warm simulators" yes "$(can "$wf" get configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot change them" no "$(can "$wf" patch configmap/tuist-runner-warm-simulators -n tuist-runners)"
+check "image build: cannot read other ConfigMaps" no "$(can "$wf" get configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "image build: cannot list ConfigMaps" no "$(can "$wf" list configmaps -n tuist-runners)"
+check "image build: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
 
 # The release announces upcoming images and runs the staging gate, which
 # lists the announcement and golden-budget ConfigMaps in tuist-runners.

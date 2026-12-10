@@ -91,7 +91,7 @@ on:
         type: boolean
         default: false
       warm_simulator_devices:
-        description: "With warm_simulators: the devices to warm instead of warm-simulators.sh's default set, as `<runtime>|<device>` separated by `;` (e.g. `iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17`). Each warmed device takes about 2 GB of the runner's disk budget."
+        description: "With warm_simulators: the devices to warm instead of the ones CI uses on the bundle (the warm-set job) and warm-simulators.sh's default set, as `<runtime>|<device>` separated by `;` (e.g. `iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17`). Each warmed device takes about 2 GB of the runner's disk budget."
         required: false
         default: ""
 
@@ -144,8 +144,64 @@ jobs:
           BASE_IMAGE: ${{ inputs.base_image }}
         run: .github/scripts/macos-xcode-image-route.sh
 
-  build:
+  # The simulators CI used on this bundle, most-used first, which the server
+  # keeps in production's `tuist-runner-warm-simulators` ConfigMap
+  # (Tuist.Runners.WarmSimulators, refreshed daily). Only for a warming run
+  # without an explicit device list. Without the ConfigMap or the bundle's key,
+  # warm-simulators.sh falls back to its default rule.
+  warm-set:
     needs: route
+    if: inputs.warm_simulators && inputs.warm_simulator_devices == '' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: server-k8s-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    outputs:
+      devices: ${{ steps.read.outputs.devices }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      # Signs in as github-actions:workflow:macos-xcode-image.yml, which may
+      # only get this ConfigMap (tuist-ci-warm-simulators-reader in
+      # infra/k8s/mgmt/ci-deployers.yaml).
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
+      - name: Read the bundle's simulators
+        id: read
+        env:
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
+        run: |
+          set -euo pipefail
+          devices="$(kubectl get configmap tuist-runner-warm-simulators -n tuist-runners -o json |
+            jq -r --arg b "$BUNDLE_TAG" '.data[$b] // empty')" || devices=""
+          if [ -z "$devices" ]; then
+            echo "::warning::No simulator usage for ${BUNDLE_TAG}; warm-simulators.sh warms its default set."
+          else
+            echo "Simulators by usage on ${BUNDLE_TAG}: ${devices}"
+          fi
+          echo "devices=${devices}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [route, warm-set]
+    # Runs when warm-set was skipped and when it failed (continue-on-error),
+    # so a cluster outage falls back to the default set rather than blocking
+    # an image build.
+    if: ${{ !cancelled() && needs.route.result == 'success' }}
     runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
     # A fresh Xcode major's `-downloadAllPlatforms` pulls brand-new
     # simulator runtimes from Apple that aren't cached yet, which can
@@ -324,6 +380,7 @@ jobs:
           BUNDLE_FIRST: ${{ inputs.bundle_first }}
           WARM_SIMULATORS: ${{ inputs.warm_simulators }}
           WARM_SIMULATOR_DEVICES: ${{ inputs.warm_simulator_devices }}
+          WARM_SIMULATOR_USAGE: ${{ needs.warm-set.outputs.devices }}
           BASE_IMAGE: ${{ steps.guest.outputs.base }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -361,6 +418,12 @@ jobs:
           # took about 4 minutes at 4 vCPU against under 3 at 8.
           cpu_count=4 memory_gb=8
           if [ "$WARM_SIMULATORS" = true ]; then cpu_count=8 memory_gb=16; fi
+          # How many devices a list from usage may warm, about 2 GB each of the
+          # runner's disk budget: bundle-26 has room for three (its five
+          # Xcodes' runtimes take the rest), the others for six. An explicit
+          # warm_simulator_devices list is warmed whole.
+          warm_limit=6
+          if [ "$BUNDLE_TAG" = bundle-26 ]; then warm_limit=3; fi
           docker_config="$HOME/.docker/config.json"
           docker_config_backup=""
           restore_docker_config() {
@@ -385,6 +448,8 @@ jobs:
             -var "bundle=${bundle_var}" \
             -var "warm_simulators=${WARM_SIMULATORS:-false}" \
             -var "warm_simulator_devices=${WARM_SIMULATOR_DEVICES}" \
+            -var "warm_simulator_usage=${WARM_SIMULATOR_USAGE}" \
+            -var "warm_simulator_limit=${warm_limit}" \
             -var "cpu_count=${cpu_count}" \
             -var "memory_gb=${memory_gb}" \
             macos-xcode.pkr.hcl
@@ -430,7 +495,9 @@ jobs:
   tag-base:
     name: Tag the base for the rack's image cache
     needs: [route, build]
-    if: needs.route.outputs.base-tags != ''
+    # Explicit about its parents: build needs warm-set, which most runs skip,
+    # and a skip anywhere up the chain would skip this job too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.route.outputs.base-tags != '' }}
     runs-on: tuist-linux
     timeout-minutes: 15
     steps:
@@ -449,6 +516,7 @@ jobs:
   announce-base:
     name: Prewarm published bases on runner hosts
     needs: tag-base
+    if: ${{ !cancelled() && needs.tag-base.result == 'success' }}
     permissions:
       contents: read
       id-token: write
@@ -457,6 +525,7 @@ jobs:
   roll-runner-images:
     name: Roll runner images onto the new base
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: tuist-linux
     timeout-minutes: 5
     permissions:

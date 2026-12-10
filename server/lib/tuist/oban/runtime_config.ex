@@ -95,6 +95,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"5 * * * *", Tuist.Runners.Workers.EndDueRunnerTrialsWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
     {"* * * * *", Tuist.Runners.Workers.ImageRolloutsWorker},
+    {"15 3 * * *", Tuist.Runners.Workers.WarmSimulatorsWorker},
     {"* * * * *", Tuist.Runners.Workers.MacosSandboxWarmPoolsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},

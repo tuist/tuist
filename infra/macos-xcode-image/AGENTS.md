@@ -325,14 +325,17 @@ unused one costs only disk, and a job's first boot of one is a warm
 boot. It is opt-in: single-Xcode images, betas and the
 xcresult-processor base are not warmed.
 
-- **Set.** On each iOS runtime of the newest major, the highest
-  `iPhone <N> Pro` and `iPhone <N>`; a single-device runtime (iPhone
-  Duo) warms that one. On bundle-27 that is six devices, which are the
-  top six Xcode 27 CI destinations by account. `warm_simulator_devices`
-  replaces the rule. bundle-26 needs it: the rule would pick eight
-  devices on four runtimes, about 16 GB, which takes the runner's disk
-  budget (112 GiB) under its 100 GiB floor, while Xcode 26 CI runs
-  mostly test on iOS 26.5.
+- **Set.** From usage: the server ranks the iOS simulators CI used on
+  each bundle's pools over the last 14 days (`Tuist.Runners.WarmSimulators`,
+  daily) into production's `tuist-runner-warm-simulators` ConfigMap, one
+  key per bundle tag. A warming run reads its bundle's list (the
+  `warm-set` job) and warms it most-used first, then the default rule's
+  devices, up to six devices (three on bundle-26, whose disk budget is
+  tighter), skipping any the image lacks. Without usage, or when the read
+  fails, it warms the default rule: on each iOS runtime of the newest
+  major, the highest `iPhone <N> Pro` and `iPhone <N>`, and a
+  single-device runtime's device (iPhone Duo). `warm_simulator_devices`
+  replaces both and is warmed whole.
 - **Docs.** The runner images docs list the warmed devices ("Pre-booted
   simulators"), generated: `infra/runner-image/agent-guide.sh prebooted`
   records them in the image, the release in `build-manifest.json`,
@@ -360,8 +363,7 @@ gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
   -f warm_simulators=true
 gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
   -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6" \
-  -f warm_simulators=true \
-  -f warm_simulator_devices='iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17;iOS-26-3|iPhone 17 Pro'
+  -f warm_simulators=true
 ```
 
 ## Promoting a new Xcode to customer runners
