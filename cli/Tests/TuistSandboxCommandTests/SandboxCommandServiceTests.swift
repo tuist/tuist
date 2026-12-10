@@ -617,7 +617,11 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("Platform: macOS"))
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "acme"]) }
-        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "https://github.com/acme/app"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "acme/my app"]) }
+        // GitLab paths and clone URLs pass through; the server resolves them.
+        #expect(try SandboxCreateCommand.parse(["--repository", "gitlab.com/group/sub/app"])
+            .repository == "gitlab.com/group/sub/app")
+        #expect(try SandboxCreateCommand.parse(["--repository", "https://github.com/acme/app"]).repository != nil)
         #expect(throws: (any Error).self) {
             try SandboxCreateCommand.parse(["--platform", "linux", "--repository", "acme/app"])
         }
