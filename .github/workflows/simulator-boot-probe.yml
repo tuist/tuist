@@ -1,9 +1,9 @@
 name: Simulator boot probe
 
 # Throwaway measurement on fresh job VMs, never an image mutation.
-# Compare the released image (PosterBoard disabled at image build, f1b86cf)
-# with a stock control that re-enables it offline, on the FIRST device boot in
-# each VM. Never boot the device to configure it. Time
+# Released images as shipped. Times the cold first simulator call (runtime
+# mount and scan) before anything else, then the first device boot in each VM.
+# Never boot the device to configure it. Time
 # hosted tests immediately after boot readiness, then UI tests. Both arms
 # exercise the proposed Layer 2 launchd-store ownership handoff.
 
@@ -26,7 +26,7 @@ jobs:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
         kind: [warm]
         attempt: [1, 2, 3]
-        variant: [image, stock]
+        variant: [image]
         mode: [unit]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -47,6 +47,15 @@ jobs:
           report() { echo "$*" | tee -a "$out/summary.txt"; }
           trap 'rc=$?; echo "SIMPROBE exit $rc"; exit "$rc"' EXIT
           devices="$HOME/Library/Developer/CoreSimulator/Devices"
+          # Cold first simulator call: nothing has touched CoreSimulator yet in
+          # this VM (unless the runner did before the job). Customers pay this
+          # inside xcodebuild's 60 s destination lookup.
+          mounted_before=$(mount | grep -c CoreSimulator || true)
+          up=$(( $(date +%s) - $(sysctl -n kern.boottime | awk '{print $4}' | tr -d ,) ))
+          c0=$(now); xcrun simctl list -j runtimes >/dev/null; cold=$(t $c0)
+          c1=$(now); xcrun simctl list -j runtimes >/dev/null; second=$(t $c1)
+          mounted_after=$(mount | grep -c CoreSimulator || true)
+          echo "SIMPROBE $LABEL|cold-first-call|$cold|second $second|mounted $mounted_before->$mounted_after|vm-uptime $up|runtimes $(ls /Library/Developer/CoreSimulator/Volumes 2>/dev/null | wc -l | tr -d ' ')" | tee -a "$out/summary.txt"
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           xcode=$(xcodebuild -version | awk 'NR == 1')
           image=${TUIST_RUNNER_IMAGE:-unknown}
