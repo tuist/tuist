@@ -144,6 +144,8 @@ struct ConfigLoaderTests {
         let config = try await makeConfigLoader(tomlConfigLoader: loader).loadCargoConfig(path: directory)
         #expect(config.fullHandle == "org/cargo-project")
         #expect(config.testInsights.coverage.upload == true)
+        // No scope set: the coverage strategy scopes coverage to tests.
+        #expect(config.testInsights.coverage.scope == .test)
         #expect(config.testInsights.selectiveTesting == .init(strategy: .coverage, trackedFiles: ["tests/fixtures/**"]))
     }
 

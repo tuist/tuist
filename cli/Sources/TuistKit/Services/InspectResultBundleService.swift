@@ -716,13 +716,13 @@ extension UploadResultBundleService {
     static let coverageUploadVariable = "TUIST_COVERAGE_UPLOAD"
 
     /// Whether the run does any coverage work: `Tuist.swift`'s `testInsights.coverage.upload`, off by
-    /// default. The environment variable, when set, wins over `Tuist.swift`, so a single run or CI job
-    /// can opt out of, or back into, a team-wide setting.
+    /// default. The environment variable (`TUIST_COVERAGE_UPLOAD`, else `TUIST_TEST_COVERAGE`, which the Gradle plugin
+    /// and Mix read too), when set, wins over `Tuist.swift`, so a single run or CI job can opt out of, or back into, a
+    /// team-wide setting.
     static func uploadsCoverage(config: Tuist) -> Bool {
-        guard Environment.current.variables[coverageUploadVariable] != nil else {
-            return config.testInsights.coverage.upload
-        }
-        return Environment.current.isVariableTruthy(coverageUploadVariable)
+        let variable = [coverageUploadVariable, "TUIST_TEST_COVERAGE"].first { Environment.current.variables[$0] != nil }
+        guard let variable else { return config.testInsights.coverage.upload }
+        return Environment.current.isVariableTruthy(variable)
     }
 
     /// Every spelling of the root the covered files use. The compiler records the path the build

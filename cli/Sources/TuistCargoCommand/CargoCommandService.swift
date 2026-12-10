@@ -140,6 +140,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             ),
             // The coverage strategy is the only one.
             selectionTrackedFiles: config?.testInsights.selectiveTesting.flatMap { $0.strategy == nil ? nil : $0.trackedFiles },
+            recordsEvidence: CargoCoverage.recordsEvidence(
+                scopedToTests: config?.testInsights.coverage.scope == .test, environment: environment
+            ),
             coveragePaths: config?.testInsights.coverage.paths ?? [],
             // A report that waits for its upload asks while Cargo runs; a detached sender asks itself.
             metadataLimit: CargoReporting.detachesBuilds(environment: environment)
@@ -243,7 +246,8 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 var coverage: CargoCoverage?
                 if context.reporting.uploadsCoverage, CargoCoverage.instruments(CargoInvocation(context.arguments)) {
                     (coverage, environment) = await CargoCoverage.prepare(
-                        invocation: CargoInvocation(context.arguments), environment: environment, directory: context.directory,
+                        invocation: CargoInvocation(context.arguments), evidence: context.reporting.recordsEvidence,
+                        environment: environment, directory: context.directory,
                         root: root, cacheDirectory: environment["TUIST_CARGO_CACHE_DIR"].map { URL(fileURLWithPath: $0) },
                         hooked: innerWrapper == nil, process: CargoProcess(runner: runner)
                     )

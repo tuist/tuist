@@ -31,7 +31,8 @@ import java.net.URI
 /**
  * Configuration for selective testing. With the `coverage` strategy, a build that runs test tasks
  * asks Tuist which tests the change since the nearest full run can affect, from the coverage
- * evidence earlier runs recorded, and skips the rest. It needs coverage on.
+ * evidence earlier runs recorded, and skips the rest. Coverage doesn't need to be on: only builds
+ * that record evidence (coverage on, `coverage { scope = "test" }`) refresh it.
  */
 open class SelectiveTestingExtension {
     /**
@@ -96,8 +97,8 @@ internal object TestSelectionSupport {
 /**
  * The tests a selection skipped, as the test tasks apply them: whole modules, whose test tasks
  * are skipped, and single tests, which each module's test tasks leave out by their class and name
- * (`TuistSelectionFilter`, in the coverage listener's jar that selection's coverage loads into the
- * test JVM). It holds no impact run, so an unchanged selection lets the configuration cache be
+ * (`TuistSelectionFilter`, in the coverage listener's jar, which coverage loads into the test JVM,
+ * and selection loads itself when coverage is off). It holds no impact run, so an unchanged selection lets the configuration cache be
  * reused.
  *
  * A single test is left out exactly, so a skipped `adds()` never takes a parameterized `adds(int)`
@@ -114,15 +115,20 @@ internal data class TestSelectionSkips(
 ) : Serializable {
     val isEmpty: Boolean get() = modules.isEmpty() && tests.isEmpty()
 
-    /** Configured before execution, so the skipped tests are part of the test task's build cache key. */
-    fun apply(task: Test, module: String) {
+    /**
+     * Configured before execution, so the skipped tests are part of the test task's build cache key.
+     * [loadsFilter] is true when coverage doesn't load the listener's jar into the test JVM, so the
+     * filter has to load it.
+     */
+    fun apply(task: Test, module: String, loadsFilter: Boolean) {
         if (module in modules) {
             task.onlyIf("Tuist coverage-based test selection selected no test in $module") { false }
             return
         }
         val skipped = tests[module].orEmpty()
         if (skipped.isEmpty()) return
-        task.jvmArgumentProviders.add(SelectionFilterArguments(skipped, File(task.temporaryDir, "tuist-selection-skipped.txt")))
+        val agent = if (loadsFilter) CoverageListenerJar.file(task.project.gradle.gradleUserHomeDir) else null
+        task.jvmArgumentProviders.add(SelectionFilterArguments(skipped, File(task.temporaryDir, "tuist-selection-skipped.txt"), agent))
         // A run its caller narrowed (`--tests`) to tests the selection skipped has none left to
         // run, which isn't a failure.
         task.filter.isFailOnNoMatchingTests = false
@@ -172,16 +178,23 @@ internal data class TestSelectionSkips(
 /**
  * Tells `TuistSelectionFilter` in the test JVM which tests to leave out. The tests are an input,
  * so they're part of the task's build cache key; the file only carries them to the JVM, since a
- * long list doesn't fit in one command-line argument.
+ * long list doesn't fit in one command-line argument. With coverage off, [agent] is the listener's
+ * jar, loaded as coverage loads it so the JUnit Platform finds the filter; its listener records
+ * nothing without coverage's evidence directory.
  */
 internal class SelectionFilterArguments(
     @get:Input val skipped: List<String>,
-    @get:Internal val file: File
+    @get:Internal val file: File,
+    @get:Internal val agent: File? = null
 ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> {
         file.parentFile.mkdirs()
         file.writeText(skipped.joinToString("\n"))
-        return listOf("-D$FILE_PROPERTY=${file.absolutePath}")
+        val agentArguments = agent?.let {
+            CoverageListenerJar.ensure(it)
+            listOf("-javaagent:${it.absolutePath}")
+        }.orEmpty()
+        return agentArguments + "-D$FILE_PROPERTY=${file.absolutePath}"
     }
 
     companion object {

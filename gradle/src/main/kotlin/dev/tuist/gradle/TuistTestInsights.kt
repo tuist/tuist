@@ -430,6 +430,7 @@ abstract class TuistTestInsightsService :
         val uploadInBackground: Property<Boolean>
         val buildInsights: Property<TuistBuildInsightsService>
         val coverageEnabled: Property<Boolean>
+        val coverageEvidence: Property<Boolean>
         /** Every test task of the build and its module, when the build can know them. */
         val coverageTestTasks: MapProperty<String, String>
         /** Each module's directory relative to the root project's. */
@@ -844,7 +845,10 @@ abstract class TuistTestInsightsService :
                     selectionSkips = selectionSkips
                 ).build()
                 val paths = CoveragePaths.repositoryRelative(parameters.coveragePaths.getOrElse(emptyList()), rootDirectory)
-                MeasuredCoverage(result.copy(coverage = CoveragePaths.within(result.coverage, paths)), dirty)
+                // Scoped to the run, the listener still segments probes, which keeps TestKit builds'
+                // coverage, but the report carries the run's coverage alone.
+                val evidence = result.evidence.takeIf { parameters.coverageEvidence.getOrElse(false) }
+                MeasuredCoverage(result.copy(coverage = CoveragePaths.within(result.coverage, paths), evidence = evidence), dirty)
             }
         } catch (e: Exception) {
             logger.warn("Tuist: The run's coverage could not be measured: ${e.message}")
@@ -945,6 +949,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             config.uploadInBackground?.let { parameters.uploadInBackground.set(it) }
             buildServiceProvider?.let { parameters.buildInsights.set(it) }
             parameters.coverageEnabled.set(config.coverageEnabled && config.stressRepetition == null)
+            parameters.coverageEvidence.set(config.coverageEvidence)
             parameters.coverageModuleDirectories.set(config.moduleDirectories)
             parameters.coveragePaths.set(CoveragePaths.of(project.gradle, config))
             parameters.excludedTaskNames.set(project.gradle.startParameter.excludedTaskNames.toList())
@@ -981,6 +986,10 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             TestTaskCoverage.applyJacoco(project)
             TestTaskCoverage.recordCompilations(project, serviceProvider)
             if (project.path == ":") configureCoverageBuild(project, serviceProvider, coverageTestTasks)
+        } else if (config.testSelection && repetition == null && project.path == ":") {
+            // A build that selects without coverage still reports a run whose selection left no
+            // test to run, which needs its test tasks' outcomes.
+            configureCoverageBuild(project, serviceProvider, coverageTestTasks)
         }
 
         val stressEnabled = config.stressNewTestsMode != null && repetition == null

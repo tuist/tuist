@@ -70,6 +70,16 @@ open class CoverageExtension {
      * root project's directory are added. Empty (default) means the whole repository.
      */
     var paths: MutableList<String> = mutableListOf()
+
+    /**
+     * What a run with coverage reports: `"run"`, the run's coverage alone, or `"test"`, also which
+     * code each test executed, the evidence coverage-based test selection reads. When null
+     * (default), `"test"` for a build with the `coverage` selection strategy (even when
+     * `TUIST_TEST_SELECTIVE_TESTING` turns selection off) and `"run"` otherwise.
+     * `TUIST_TEST_COVERAGE_SCOPE` (`run`/`test`) wins, so CI can record evidence on the default
+     * branch only. Other values fail configuration.
+     */
+    var scope: String? = null
 }
 
 internal object CoveragePaths {
@@ -154,6 +164,7 @@ internal object CoveragePaths {
 
 internal object CoverageSettings {
     const val ENVIRONMENT_VARIABLE = "TUIST_TEST_COVERAGE"
+    const val SCOPE_ENVIRONMENT_VARIABLE = "TUIST_TEST_COVERAGE_SCOPE"
 
     /** The environment variable wins over the build's setting, so a CI job can turn coverage on or off. */
     fun enabled(environmentValue: String?, extensionValue: Boolean?): Boolean =
@@ -162,6 +173,20 @@ internal object CoverageSettings {
             "0", "false", "no" -> false
             else -> extensionValue ?: false
         }
+
+    /**
+     * Whether coverage is scoped to tests; the environment variable wins over the build's
+     * `coverage { scope }`, which wins over the default, `test` when [selectsByCoverage].
+     */
+    fun testScope(environmentValue: String?, extensionValue: String?, selectsByCoverage: Boolean): Boolean {
+        val value = environmentValue?.trim()?.lowercase()?.ifEmpty { null } ?: extensionValue?.trim()?.lowercase()
+            ?: if (selectsByCoverage) "test" else "run"
+        return when (value) {
+            "test" -> true
+            "run" -> false
+            else -> throw org.gradle.api.GradleException("Tuist: Unknown coverage scope '$value'; use \"run\" or \"test\".")
+        }
+    }
 }
 
 /** What a test task needs measured, recorded when Gradle decides to run it or restore its outputs. */

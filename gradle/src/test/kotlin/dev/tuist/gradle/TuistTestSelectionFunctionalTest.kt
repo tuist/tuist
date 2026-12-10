@@ -306,15 +306,40 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
-    fun `a run with coverage off selects nothing`() {
+    fun `a run with coverage off selects from other runs' evidence and records none`() {
         writeProject(coverage = false)
 
         val result = runner("test").build()
 
-        assertTrue(result.output.contains("Coverage-based test selection needs coverage, which is off"), result.output)
-        assertEquals(0, selectionRequests())
-        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
-        assertFalse(run(result).has("test_impact_run_id"))
+        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped."), result.output)
+        assertEquals(TaskOutcome.SKIPPED, result.task(":app:test")?.outcome, result.output)
+        // The filter is in the listener's jar, which coverage would otherwise load.
+        assertEquals(listOf("adds()"), ranTests("core"))
+        val run = run(result)
+        assertEquals(runId, run.get("test_impact_run_id").asString)
+        assertEquals(false, run.get("coverage_enabled").asBoolean, run.toString())
+        assertFalse(run.has("coverage"), run.toString())
+        assertFalse(run.has("coverage_evidence"), run.toString())
+
+        // A selection that leaves no test to run still reports its impact run.
+        outcome = selected("""[{"module":":core"},{"module":":app"}]""")
+        runId = "00000000-0000-0000-0000-0000000000a2"
+        val skippedEverything = runner("test").build()
+        assertEquals(TaskOutcome.SKIPPED, skippedEverything.task(":core:test")?.outcome, skippedEverything.output)
+        assertEquals(runId, run(skippedEverything).get("test_impact_run_id").asString)
+    }
+
+    @Test
+    fun `a run with coverage scoped to the run selects and reports its coverage without evidence`() {
+        val result = runner("test", environment = mapOf("TUIST_TEST_COVERAGE_SCOPE" to "run")).build()
+
+        assertTrue(result.output.contains("this build records no evidence"), result.output)
+        assertEquals(listOf("adds()"), ranTests("core"))
+        val run = run(result)
+        assertEquals(runId, run.get("test_impact_run_id").asString)
+        assertEquals(true, run.get("coverage_enabled").asBoolean, run.toString())
+        assertTrue(run.has("coverage"), run.toString())
+        assertFalse(run.has("coverage_evidence"), run.toString())
     }
 
     @Test

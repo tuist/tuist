@@ -17,8 +17,40 @@ Coverage is a second strategy for selective testing, chosen per project in the b
 
 - **Coverage runs on top of the default.** The client hashes and prunes test modules as today, and coverage decides the tests in the modules left. What coverage can't decide per test (tests without test-scoped evidence) keeps today's module-level behaviour. When every module's hash matched, nothing is left to decide: the client still records an impact run, with every module marked `skipped`, so its tests count as skipped, and the server records a selection of nothing without a diff or the rules.
 - **Hash decisions are reported as today.** Each build system already reports its module hashes and hits with the run, also when selective testing is off, and the run page and coverage carry read them. The runs request doesn't repeat them; it only sends the modules left.
-- **Turning it off** is the switch that already turns selective testing off for a run, `TUIST_TEST_SELECTIVE_TESTING`, which the Gradle plugin reads too. There's no new flag or environment variable.
+- **Turning it off** is the switch that already turns selective testing off for a run, `TUIST_TEST_SELECTIVE_TESTING`, which every client reads (Mix and the CLI also take `--no-selective-testing`). Coverage being off doesn't turn it off: see [Recording and selecting](#recording-and-selecting).
 - **Test-scoped evidence decides tests, not baselines.** A baseline needs none: each test's evidence comes from whichever run recorded it, and tests without any are selected by `no_evidence`. A scheme whose tests never record it (Swift Testing, targets without TestCoverageAttribution) gets a regular selection that runs every test hashing left. Which tests record it is up to each build system.
+
+### Recording and selecting
+
+Selecting reads evidence and recording writes it, and a run does either independently. Three settings decide what a run does, each in the build system's configuration and each overridable for one run by an environment variable that every client reads:
+
+| Setting | Xcode (`Tuist.swift`) | Mix (`mix.exs` `tuist:`) | Gradle (`tuist { }`) | Cargo (`[workspace.metadata.tuist]` or `tuist.toml`) | Override |
+| --- | --- | --- | --- | --- | --- |
+| Test selection | `selectiveTesting: .selectiveTesting(strategy: .coverage())` | `selective_testing: [strategy: :coverage]` | `selectiveTesting { strategy = "coverage" }` | `[selective_testing] strategy = "coverage"` | `TUIST_TEST_SELECTIVE_TESTING=0` turns it off (`--no-selective-testing` on the CLI and Mix) |
+| Coverage | `coverage: .coverage(upload: true)` | `coverage: [enabled: true]`, or `--cover` | `coverage { enabled = true }` | `[test_insights.coverage] upload = true` | `TUIST_TEST_COVERAGE=0/1` (also `TUIST_COVERAGE_UPLOAD` on Xcode and Cargo, which wins) |
+| Coverage scope | `.coverage(upload: true, scope: .test)` | `coverage: [scope: :test]` | `coverage { scope = "test" }` | `[test_insights.coverage] scope = "test"` | `TUIST_TEST_COVERAGE_SCOPE=run/test` |
+
+Unset, the scope is `test` in a project with the coverage strategy, even on a run that turns selection off, and `run` otherwise; an explicit scope or `TUIST_TEST_COVERAGE_SCOPE` wins. `run` reports the run's coverage alone. `test` also records the test- and suite-scoped evidence selection reads, at a cost: Mix runs test modules one at a time (`--max-cases 1`), Xcode tests need TestCoverageAttribution and Swift Testing tests must not overlap, and Cargo runs each test through its recording runner. The scope means nothing without coverage. So a run is one of five kinds:
+
+| Coverage | Selection | Scope | The run |
+| --- | --- | --- | --- |
+| on | on | `test` | selects, reports coverage and records evidence |
+| on | on | `run` | selects from others' evidence, reports coverage |
+| off | on | | selects from others' evidence, reports nothing of coverage |
+| on | off | `test` | runs every test, reports coverage and records evidence: the usual default-branch baseline |
+| on | off | `run` | runs every test, reports coverage |
+
+A run that selects without recording says so in its output. A project typically leaves the default `test` scope and turns selection off on its default branch, and has feature branches select with `TUIST_TEST_COVERAGE_SCOPE=run` or `TUIST_TEST_COVERAGE=0`.
+
+Each kind of run affects the shared model as follows:
+
+- **Recording run** (coverage scoped to tests): as described throughout this document.
+- **Coverage scoped to the run.** The client sends `coverage` and no `coverage_evidence`, so its test run's `coverage_evidence_status` is empty. Its coverage counts toward the commit's figure and completeness like any run's, and coverage carry fills the tests it skipped from the line sets other runs confirmed. A clean, whole run of it is a baseline: a baseline needs no evidence, since each test is matched against the content-addressed versions any run recorded ([TestEvidence](#data-model)). Its passes write no version (`TestEvidence` keys only tests with evidence of their own), and its failures still write `failed` confirmations against the test's existing versions, so a test it failed runs next time.
+- **No coverage.** It reports `coverage_enabled: false` and no coverage row, so it is never a baseline and never counts toward a commit's coverage, carry or completeness (`Commits.clean_run_condition`). It writes nothing to `TestEvidence`, failures included: another non-recording run on unchanged files may still skip a test this one failed, until a recording run fails or passes it.
+- **Both non-recording kinds refresh nothing.** A test they pass keeps being decided by the evidence it was decided from, and a test added since the last recording run is selected by `no_evidence` every time. Recording runs on the default branch stay the safety net.
+- **Applying the skip list needs no coverage.** Xcode's skip file is read by TestCoverageAttribution without recording, Mix's filter and Cargo's plan file and filterset don't measure, and Gradle loads the coverage listener's jar on its own to get `TuistSelectionFilter`. With coverage scoped to the run, Gradle's listener still runs, so TestKit builds stay in the run's coverage, and the report leaves the evidence out.
+- **History.** A selecting run publishes the commit's history and files as a coverage run does: Mix and Cargo before selecting, Xcode and Gradle with their own diff and their reports' history.
+- **UI.** The Test Selection page counts such a run's selection like any other, since the tests it skipped didn't run. Its Selective Testing tab marks it **Evidence: Not recorded** when its test run's `coverage_evidence_status` isn't `collected`.
 
 ### Enabling it
 
@@ -455,7 +487,7 @@ let tuist = Tuist(
 - **The strategy is optional.** `.selectiveTesting(strategy: Strategy? = nil)` and `.testInsights(selectiveTesting: SelectiveTesting? = nil)`; `nil` means default selective testing. `Strategy` is a struct with static constructors, like `TestInsights.Coverage`, not an enum: adding a parameter to an enum case breaks every manifest that wrote `.coverage`, while a new defaulted parameter on `.coverage(…)` doesn't.
 - **Tracked files** (`.coverage(trackedFiles:)`, empty by default) are globs relative to the directory of `Tuist.swift`. The loader makes them absolute and the selector sends them relative to the repository, dropping any outside it.
 - **Coverage paths** (`coverage: .coverage(upload:paths:)`, empty by default) follow the same path: relative to `Tuist.swift`, made absolute by the loader with `..` resolved, sent repository-relative by the selector and by the test report's `coverage` block (`CoveragePaths`). With at least one include, the directories of the local Swift packages the graph builds from inside the repository are added (`.package(path:)` in `Tuist/Package.swift`, which loads as an external project outside `.build`, and `Package.local(path:)`): Mix's path dependencies, where the code a project's tests run lives outside its directory. Other generated projects of the workspace aren't added, since a project's own paths usually include them and adding them would undo a narrow include. The client also leaves the files outside the paths out of its `llvm-cov` coverage and out of the bundle's coverage manifest, so a bundle the server reads with `xccov` is scoped too. A locally processed run's evidence is scoped by the server from the coverage block's `paths` on the same request. In remote mode the client uploads the evidence and sends the coverage block with the placeholder run; the processing job carries the block's `paths` to the write once the bundle is parsed. Evidence left in the bundle is scoped by the `paths` the client writes into its coverage manifest. Runs from older clients name none and their evidence is stored whole.
-- **It requires coverage uploads.** The loader rejects `.coverage()` with `coverage: .coverage(upload: false)` (`ConfigManifestMapperError.coverageStrategyRequiresCoverageUpload`).
+- **It doesn't require this project's runs to upload coverage**: a run that doesn't, or whose coverage is scoped to the run (`.coverage(upload: true, scope: .run)` or `TUIST_TEST_COVERAGE_SCOPE=run`; the loader resolves an unset scope to `.test` under the strategy, `TestCoverageEvidenceService.records(config:)`), selects from what other runs recorded and logs that it records none ([Recording and selecting](#recording-and-selecting)). The run scope leaves out the `TEST_RUNNER_TEST_COVERAGE_ATTRIBUTION_DIR` the run would hand the test processes.
 - **Test targets must link [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.3.0 or later**, which records test-scoped evidence and reads the skip file. The manifest can't check this: a target without it has no test-scoped evidence, so its tests always run (`no_evidence`) and it's only ever skipped whole by its hash.
 - **Turning it off** is the existing `--no-selective-testing` (`TUIST_TEST_SELECTIVE_TESTING`): nothing is skipped and no impact run is created. The manifest has no "off" value.
 - **Only `tuist test` selects.** `tuist xcodebuild test` doesn't, and `test-without-building` reads the selection a previous build persisted in the run metadata (`RunMetadataStorage.testImpactSkip`).
@@ -579,8 +611,8 @@ def project do
 end
 ```
 
-- **A run selects only with `--cover`.** Evidence comes from the run's coverage, and a run that skips tests without measuring would leave the next run no fresher evidence. A run without `--cover`, such as a local `mix test` through the `tuist.test` alias, runs every test and asks nothing.
-- **Turning it off** is `--no-selective-testing`, on `mix tuist.test` and `mix tuist.test.build`: nothing is skipped and no impact run is created. The run still records evidence, so default-branch runs that pass it are baselines.
+- **Every run selects, with or without coverage** (`--cover`, `coverage: [enabled: true]` or `TUIST_TEST_COVERAGE=1`). Only a run with coverage scoped to tests (`coverage: [scope: :test]`, `TUIST_TEST_COVERAGE_SCOPE=test`) records evidence, which is the default under the strategy; the run scope (`scope: :run`, `TUIST_TEST_COVERAGE_SCOPE=run`) reports coverage at full concurrency ([Recording and selecting](#recording-and-selecting)). A run without coverage, such as a local `mix test` through the `tuist.test` alias, still publishes the commit's history and files before selecting.
+- **Turning it off** is `--no-selective-testing`, on `mix tuist.test` and `mix tuist.test.build`, or `TUIST_TEST_SELECTIVE_TESTING=0`: nothing is skipped and no impact run is created. The run still records evidence, so default-branch runs that pass it are baselines.
 - **Not from an umbrella's root**, where each application runs a suite of its own: run inside the application, as for sharding.
 
 ### No hashing step
@@ -660,7 +692,7 @@ tuist {
 ```
 
 - **Tracked files** (`trackedFiles`, empty by default) are globs relative to the root project's directory. The plugin sends them relative to the repository as `tracked_files`, keeping a leading `!`, and drops one that leaves the repository. See [Tracked files](#tracked-files).
-- **It requires coverage.** With coverage off (neither `coverage { enabled = true }` nor `TUIST_TEST_COVERAGE`), the plugin logs that selection needs it and runs every test. An unknown strategy fails configuration.
+- **It doesn't require coverage.** A build with coverage off selects from what other builds recorded, loading the listener's jar for the filter, and one with coverage scoped to the run (`coverage { scope = "run" }` or `TUIST_TEST_COVERAGE_SCOPE=run`; `test` is the default under the strategy) reports its coverage without evidence; both log that they record none ([Recording and selecting](#recording-and-selecting)). An unknown strategy fails configuration.
 - **Turning it off** is `TUIST_TEST_SELECTIVE_TESTING=false` (`0` and `no` too), the CLI's variable: nothing is skipped, no request is made and no impact run is created, so the run can be a baseline, as on the default branch. The variable never turns selection on.
 - **Every build that runs a `Test` task selects.** `./gradlew test`, `check`, `build` and `:core:test` all do; a build without test tasks makes no request. Stress-test repetitions don't select.
 - **It needs every project configured**, since it reads every project's test source sets: with Isolated Projects or configuration on demand it logs that it's off and every test runs.
@@ -719,7 +751,7 @@ strategy = "coverage"
 tracked_files = ["tests/fixtures/**"]
 ```
 
-- **`tuist cargo test` and `tuist cargo nextest run` select, only with coverage.** Nextest runs each test in its own process. Plain `cargo test` runs its libtest binaries through Tuist's test runner, Cargo's target runner, which lists each binary and runs each test as `<binary> --exact <name>`, so every test of both records `test` evidence. Doctests run in rustdoc's processes, record none and are never in scope. A plain run that can't use the runner (a caller's target runner, harness options it doesn't replicate, uncaptured output) asks nothing and runs every test. Plain runs report the scheme `cargo test` and nextest runs theirs, scopes of their own, so neither becomes the other's baseline.
+- **`tuist cargo test` and `tuist cargo nextest run` select, with or without coverage.** Only a run with coverage scoped to tests (`[test_insights.coverage] scope = "test"`, `TUIST_TEST_COVERAGE_SCOPE=test`) records evidence, the default under the strategy; the run scope (`scope = "run"`, `TUIST_TEST_COVERAGE_SCOPE=run`) skips the recording runner, so the run collects its coverage alone ([Recording and selecting](#recording-and-selecting)). Nextest runs each test in its own process. Plain `cargo test` runs its libtest binaries through Tuist's test runner, Cargo's target runner, which lists each binary and runs each test as `<binary> --exact <name>`, so every test of both records `test` evidence. Doctests run in rustdoc's processes, record none and are never in scope. A plain run that can't use the runner (a caller's target runner, harness options it doesn't replicate, uncaptured output) asks nothing and runs every test. Plain runs report the scheme `cargo test` and nextest runs theirs, scopes of their own, so neither becomes the other's baseline.
 - **Turning it off** is `TUIST_TEST_SELECTIVE_TESTING=0`, the variable behind `tuist test --no-selective-testing`, since `tuist cargo` forwards its arguments to Cargo unchanged. Nothing is skipped and no impact run is created; the run still records evidence.
 
 ### No hashing step

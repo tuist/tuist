@@ -555,7 +555,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     mapperEnvironment.initialGraph.map(GraphTraverser.init)?.schemes()
                         ?? graphTraverser.schemes()
                 if let scheme = schemes.first(where: { $0.name == schemeName }) {
-                    Self.logTestImpactOutcome(testImpactOutcome)
+                    Self.logTestImpactOutcome(
+                        testImpactOutcome, recordsEvidence: TestCoverageEvidenceService.records(config: config)
+                    )
                     Logger.current.log(
                         level: .info,
                         "The scheme \(schemeName)'s test action has no tests to run, finishing early."
@@ -674,7 +676,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
             action: action,
             requestedTestTargets: testTargets,
             passthroughXcodeBuildArguments: passthroughXcodeBuildArguments,
-            testImpactOutcome: testImpactOutcome
+            testImpactOutcome: testImpactOutcome,
+            recordsEvidence: TestCoverageEvidenceService.records(config: config)
         ) {
             try await finishSkippedTests(
                 schemes: schemes,
@@ -904,7 +907,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
         config.testInsights.selectiveTesting?.strategy == .coverage
     }
 
-    static func logTestImpactOutcome(_ outcome: TestImpactOutcome?) {
+    /// `recordsEvidence` says whether the run records evidence (`TestCoverageEvidenceService.records(config:)`): a
+    /// selection that doesn't is told it refreshes nothing, as on the other clients.
+    static func logTestImpactOutcome(_ outcome: TestImpactOutcome?, recordsEvidence: Bool = true) {
         switch outcome {
         case nil:
             return
@@ -922,6 +927,11 @@ public struct TestService { // swiftlint:disable:this type_body_length
             ].compactMap { $0 }.joined(separator: ", ")
             let skipped = skippedModules.isEmpty ? "" : " No test selected in: \(skippedModules.joined(separator: ", "))."
             Logger.current.notice("Coverage-based test selection: \(counts.isEmpty ? "tests selected" : counts).\(skipped)")
+            if !recordsEvidence {
+                Logger.current.notice(
+                    "This run records no evidence (it needs coverage upload scoped to tests), so the tests it passes are selected again until a run that records evidence passes them."
+                )
+            }
         case let .fallback(_, reason, matchedPath, dirtyPaths):
             // A completion warning, not a notice mid-run: a dirty checkout that turns selection off is
             // easy to miss otherwise. The server reports most dirty checkouts as the tracked file they
@@ -2481,7 +2491,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
         action: XcodeBuildTestAction,
         requestedTestTargets: [TestIdentifier] = [],
         passthroughXcodeBuildArguments: [String] = [],
-        testImpactOutcome: TestImpactOutcome? = nil
+        testImpactOutcome: TestImpactOutcome? = nil,
+        recordsEvidence: Bool = true
     ) -> Bool {
         let testActionTargets = testActionTargets(
             for: schemes,
@@ -2503,7 +2514,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
             mapperEnvironment: mapperEnvironment,
             action: action,
             requestedTestTargets: requestedTestTargets,
-            testImpactOutcome: testImpactOutcome
+            testImpactOutcome: testImpactOutcome,
+            recordsEvidence: recordsEvidence
         )
 
         let passthroughSkippedTargetNames = passthroughSkippedTestTargetNames(passthroughXcodeBuildArguments)
@@ -2536,7 +2548,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
         mapperEnvironment: MapperEnvironment,
         action: XcodeBuildTestAction,
         requestedTestTargets: [TestIdentifier],
-        testImpactOutcome: TestImpactOutcome?
+        testImpactOutcome: TestImpactOutcome?,
+        recordsEvidence: Bool
     ) {
         let requestedTargetNames = Set(requestedTestTargets.map(\.target))
         let skippedByCoverage = Set(testImpactOutcome?.skippedModules ?? [])
@@ -2562,7 +2575,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     "The following targets have not changed since the last successful run and will be skipped: \(skippedBySelectiveTesting.map(\.target.name).sorted().joined(separator: ", "))"
                 )
         }
-        Self.logTestImpactOutcome(testImpactOutcome)
+        Self.logTestImpactOutcome(testImpactOutcome, recordsEvidence: recordsEvidence)
     }
 
     /// The scheme's test targets a run executes every test of. Only these can have their selective-testing

@@ -557,7 +557,7 @@ abstract class TuistTestShardingPlugin @Inject constructor(
                 moduleSuites.isEmpty() -> onlyIf("Tuist shard $shardIndex has no test suites in $moduleName") { false }
                 else -> moduleSuites.forEach { filter.includeTestsMatching(it) }
             }
-            selectionSkips.apply(this, moduleName)
+            selectionSkips.apply(this, moduleName, loadsFilter = !(config.coverageEnabled && config.stressRepetition == null))
             doFirst {
                 insights.get().apply {
                     shardPlanId = shard.shardPlanId.toString()

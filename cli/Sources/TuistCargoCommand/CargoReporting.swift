@@ -48,6 +48,9 @@ struct CargoReporting {
     /// The tracked-file patterns, relative to the workspace root, when the project opts into coverage-based test
     /// selection (`[selective_testing] strategy = "coverage"`); nil when it doesn't.
     var selectionTrackedFiles: [String]?
+    /// Whether a run with coverage records per-test evidence: coverage scoped to tests (`[test_insights.coverage] scope`,
+    /// `TUIST_TEST_COVERAGE_SCOPE`).
+    var recordsEvidence = false
     /// The coverage paths (`[test_insights.coverage] paths`), relative to the workspace root (`CargoCoveragePaths`).
     var coveragePaths: [String] = []
     /// The server's custom-metadata limit, discovered while Cargo runs so the report does not wait on another request.

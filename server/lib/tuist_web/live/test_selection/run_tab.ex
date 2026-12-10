@@ -211,6 +211,11 @@ defmodule TuistWeb.TestSelection.RunTab do
   attr :modules_count, :integer, default: nil
   attr :operator?, :boolean, default: false, doc: "Whether the viewer is a Tuist operator, who also sees the Debug tab."
 
+  attr :evidence_recorded?, :boolean,
+    default: true,
+    doc:
+      "False for a test run that recorded no per-test evidence (coverage off, evidence turned off, or its collection failed): it selected from the evidence other runs recorded."
+
   slot :modules,
     doc: "Replaces the Modules tab's table, for a test run with module-level selective testing data."
 
@@ -334,6 +339,22 @@ defmodule TuistWeb.TestSelection.RunTab do
                 <span :if={!@baseline_coverage?}>
                   {short_sha(@selection_run.baseline_sha)}
                 </span>
+              </dd>
+            </div>
+            <div :if={!@evidence_recorded?} id="selection-evidence-not-recorded">
+              <dt>{dgettext("dashboard_tests", "Evidence")}</dt>
+              <dd>
+                <.tooltip_badge_cell
+                  id="selection-evidence-tooltip"
+                  color="warning"
+                  label={dgettext("dashboard_tests", "Not recorded")}
+                  description={
+                    dgettext(
+                      "dashboard_tests",
+                      "This run recorded no per-test evidence, because coverage or its evidence was off: it selected from the evidence other runs recorded, so the tests it passed are selected again until a run that records evidence passes them."
+                    )
+                  }
+                />
               </dd>
             </div>
           </dl>

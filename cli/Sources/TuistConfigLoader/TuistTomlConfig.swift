@@ -23,10 +23,14 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         struct Coverage: Equatable, Sendable, Decodable {
             let upload: Bool?
             let paths: [String]?
+            /// `scope = "test"` also records what each test executed, `"run"` the run's coverage alone; unset, `"test"` with
+            /// the coverage selective testing strategy and `"run"` otherwise.
+            let scope: String?
 
-            init(upload: Bool? = nil, paths: [String]? = nil) {
+            init(upload: Bool? = nil, paths: [String]? = nil, scope: String? = nil) {
                 self.upload = upload
                 self.paths = paths
+                self.scope = scope
             }
         }
 
