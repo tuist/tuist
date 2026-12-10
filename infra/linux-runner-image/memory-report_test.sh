@@ -69,6 +69,26 @@ test "$(wc -l <"${fixtures}/out")" -eq 1
 grep -q 'stopped 3 processes, the last one x0Aadd-masky (0.0 GB) in container c0Aid,' "${fixtures}/out"
 echo "ok: a hostile victim name stays inside the annotation"
 
+# A container over its own memory limit: the kernel counts the kill like any
+# other, but the runner did not run out of memory.
+printf 'oom_kill 1\n' >"${TUIST_RUNNER_VMSTAT}"
+printf 'oom.victim=tail oom.victim.anon.kb=65024 oom.victim.limit=1 oom.limit.kills=1 oom.victim.container=awf-api-proxy oom.victim.image=alpine:3.20\n' >"${TUIST_RUNNER_DIND_MEMORY_FILE}"
+report
+grep -qx '::error title=Container memory limit::The Linux kernel stopped tail (0.1 GB) in container awf-api-proxy (alpine:3.20) because a container reached the memory limit the job set for it. The runner itself did not run out of memory. To fit, raise that container.s memory limit .*' "${fixtures}/out"
+test "$(wc -l <"${fixtures}/out")" -eq 1
+echo "ok: a kill at a container's own limit does not blame the runner"
+
+# VM-wide kills as well: the runner error counts only those, and does not name
+# a victim that was killed at its container's limit.
+printf 'oom_kill 3\n' >"${TUIST_RUNNER_VMSTAT}"
+report
+grep -qx '::error title=Out of memory::This job ran the runner out of memory, and the Linux kernel stopped 2 processes to free some\..*' "${fixtures}/out"
+test "$(wc -l <"${fixtures}/out")" -eq 1
+printf 'oom.victim=java oom.victim.anon.kb=1048576 oom.limit.kills=2\n' >"${TUIST_RUNNER_DIND_MEMORY_FILE}"
+report
+grep -q 'the Linux kernel stopped java (1.0 GB) to free some' "${fixtures}/out"
+echo "ok: VM-wide kills are reported without the container-limit kills"
+
 # Nothing readable: no annotation, and never a failing hook.
 rm -f "${TUIST_RUNNER_VMSTAT}" "${TUIST_RUNNER_MEMORY_LOW_FILE}" "${TUIST_RUNNER_DIND_MEMORY_FILE}"
 report

@@ -345,6 +345,34 @@ func TestOOMVictimIsTheProcessWithItsNameThatVanished(t *testing.T) {
 	}
 }
 
+// A container over its own memory limit is killed by its memory cgroup, which
+// /proc/vmstat counts like a kill of a full VM. The report tells them apart so
+// the job-completed hook does not say the runner ran out of memory.
+func TestOOMReportCountsContainerLimitKills(t *testing.T) {
+	limitKill := func(pid, task, anon string) string {
+		return "<3>[ 648.1] Memory cgroup out of memory: Killed process " + pid + " (" + task + ") total-vm:66700kB, anon-rss:" + anon +
+			"kB, file-rss:756kB, shmem-rss:0kB, UID:0 pgtables:176kB oom_score_adj:1000\n"
+	}
+	gone := []jobProcess{{pid: "9", name: "tail", anonKB: 1, container: "docker-build"}}
+	describe := func(string) string { return "" }
+	for _, tc := range []struct{ name, log, want string }{
+		{"a kill at the container's limit", limitKill("9", "tail", "65024"),
+			"oom.victim=tail oom.victim.anon.kb=65024 oom.victim.limit=1 oom.limit.kills=1 oom.victim.container=docker-build"},
+		{"a VM-wide kill after limit kills", limitKill("8", "java", "5") + limitKill("7", "java", "6") + killedLine("9", "tail", "4"),
+			"oom.victim=tail oom.victim.anon.kb=4 oom.limit.kills=2 oom.victim.container=docker-build"},
+		{"VM-wide kills only", killedLine("8", "java", "5") + killedLine("9", "tail", "4"),
+			"oom.victim=tail oom.victim.anon.kb=4 oom.victim.container=docker-build"},
+	} {
+		kill, ok := latestOOMKill(tc.log)
+		if !ok {
+			t.Fatalf("%s: no kill in the log", tc.name)
+		}
+		if got, _ := kill.fields(gone, nil, describe); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestOOMWatchWaitsForTheVictimToExit(t *testing.T) {
 	gradle := strings.Repeat("3f", 32)
 	describe := func(id string) string { return "oom.victim.container=" + id[:4] }

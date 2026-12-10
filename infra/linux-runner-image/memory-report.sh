@@ -29,9 +29,21 @@ field() { printf '%s\n' "$1" | tr ' ' '\n' | awk -F= -v k="$2" '$1 == k { print 
 
 kills="$(awk '$1 == "oom_kill" { print $2 }' "${vmstat}" 2>/dev/null)"
 read -r low total 2>/dev/null <"${low_file}" || true
+dind="$(cat "${dind_file}" 2>/dev/null || true)"
+# vmstat also counts kills of a container at the memory limit the job gave
+# it, which the sidecar counts apart from the kernel log.
+limit_kills="$(field "${dind}" oom.limit.kills | tr -cd '0-9' | cut -c1-9)"
+if [ "${kills:-0}" -gt 0 ] 2>/dev/null && [ "${limit_kills:-0}" -ge "${kills}" ]; then
+  limit_kills="${kills}"
+  kills=0
+elif [ "${kills:-0}" -gt 0 ] 2>/dev/null; then
+  kills=$((kills - ${limit_kills:-0}))
+  limit_kills=0
+  # The last kill was a container's own; it did not free the runner.
+  [ -n "$(field "${dind}" oom.victim.limit)" ] && dind=""
+fi
 
-if [ "${kills:-0}" -gt 0 ] 2>/dev/null; then
-  dind="$(cat "${dind_file}" 2>/dev/null || true)"
+if [ "${kills:-0}" -gt 0 ] 2>/dev/null || [ "${limit_kills:-0}" -gt 0 ]; then
   # The job can write the shared file, so keep only a plain process name.
   victim="$(field "${dind}" oom.victim | tr -cd 'A-Za-z0-9._-')"
   victim_kb="$(field "${dind}" oom.victim.anon.kb | tr -cd '0-9')"
@@ -49,10 +61,15 @@ if [ "${kills:-0}" -gt 0 ] 2>/dev/null; then
   fi
   # Only a JVM's heap is worth naming; other processes get general advice.
   [ "${victim}" = "java" ] && advice="${jvm_advice}"
-  if [ "${kills}" -eq 1 ]; then
+  count=$((kills + limit_kills))
+  if [ "${count}" -eq 1 ]; then
     stopped="${named:-a process}"
   else
-    stopped="${kills} processes${named:+, the last one ${named},}"
+    stopped="${count} processes${named:+, the last one ${named},}"
+  fi
+  if [ "${limit_kills}" -gt 0 ]; then
+    echo "::error title=Container memory limit::The Linux kernel stopped ${stopped} because a container reached the memory limit the job set for it. The runner itself did not run out of memory. To fit, raise that container's memory limit (docker run --memory, mem_limit in Compose) or lower the memory it uses."
+    exit 0
   fi
   size=""
   [ "${total:-0}" -gt 0 ] 2>/dev/null && size=" The runner has $(gb "${total}") GB of memory."

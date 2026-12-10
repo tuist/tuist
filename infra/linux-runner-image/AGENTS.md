@@ -108,7 +108,12 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
   (which `vitals.sh` records in `/tmp/tuist-runner-memory-low`) fell
   under 5% of the VM with a `::warning`; both suggest using less memory
   or a larger runner, naming the JVM heap only when the victim was
-  `java`. It always exits 0: a
+  `java`. `/proc/vmstat` also counts kills of a container at the
+  memory limit the job set (`docker run --memory`, Compose `mem_limit`),
+  which the kernel logs as `Memory cgroup out of memory`; the sidecar
+  counts those (`oom.limit.kills`, `oom.victim.limit`), so the hook
+  blames the container's limit, not the runner, when no other kill
+  happened. It always exits 0: a
   failing job-completed hook fails the job. Covered by
   `memory-report_test.sh`.
 - The same `tuist-cache-volume` sidecar modes raise every process in
