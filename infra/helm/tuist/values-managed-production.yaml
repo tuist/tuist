@@ -3102,7 +3102,13 @@ runnersFleetLinux:
       exclusiveCPUs: true
       # One core per vCPU: without it the 8 vCPUs ran on both threads of
       # 4 cores, which built Redis about 60% slower on the 4 vCPU shape.
-      guestVCPUs: 8
+      #
+      # 7 rather than 8, as 16vcpu-32gb runs 15: at 8 a runner requested 16
+      # of a RISE-L's 31 allocatable CPUs, so two never shared a host and a
+      # 16 vCPU runner never seated beside one. On 2026-12-10 this pool had
+      # no seat from 14:03 to 15:18 (113 jobs that day, 12 the day before).
+      # At 7 it requests 14, and two seat on one host.
+      guestVCPUs: 7
       autoscaling:
         maxLearnedWarmPoolFloor: 2
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
