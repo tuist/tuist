@@ -56,6 +56,7 @@
       "scim-provisioning": { "text": "SCIM provisioning" },
       "server-api": { "text": "Server API" },
       "single-sign-on": { "text": "Single Sign-On" },
+      "smolagents": { "text": "smolagents" },
       "supported-types": { "text": "Supported types" },
       "vercel-ai-sdk": { "text": "Vercel AI SDK" },
       "langchain-deep-agents": { "text": "LangChain Deep Agents" },
