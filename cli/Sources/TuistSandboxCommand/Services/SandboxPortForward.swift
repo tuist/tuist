@@ -356,10 +356,13 @@ struct SandboxPortForward {
         }
     }
 
-    /// Runs a blocking system call off the cooperative thread pool.
+    /// Runs a blocking system call off the cooperative thread pool. Each call gets its own serial queue, which
+    /// libdispatch runs on its overcommit pool: that pool starts a thread whenever none is free. The global queue, and
+    /// a private concurrent queue, share one worker per core with Swift's executor on Linux, so on a one-core machine a
+    /// blocked `accept` held up the tasks that carry each connection (2026-12-10).
     private static func blocking<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: body()) }
+            DispatchQueue(label: "dev.tuist.sandbox-port-forward.blocking").async { continuation.resume(returning: body()) }
         }
     }
 }
