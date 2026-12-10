@@ -194,7 +194,7 @@ export default function (amp: PluginAPI) {
 				let endpoint: any
 				try {
 					// Called directly, so the URL and secret stay out of the transcript.
-					const result: any = await amp.tools.call('tuist.create_webhook_endpoint', {
+					const result: any = await ctx.tools.call('tuist.create_webhook_endpoint', {
 						account_handle: accountHandle,
 						name: typeof input.endpoint_name === 'string' && input.endpoint_name.trim() ? input.endpoint_name.trim() : 'Amp thread',
 						url,
