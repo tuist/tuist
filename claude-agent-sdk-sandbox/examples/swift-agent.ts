@@ -20,7 +20,7 @@ for await (const message of query({
   prompt,
   options: {
     ...sandbox.options,
-    model: process.env.CLAUDE_MODEL ?? 'claude-sonnet-5',
+    model: process.env.CLAUDE_MODEL ?? 'claude-sonnet-5-5',
     maxTurns: 30,
   },
 })) {
