@@ -293,6 +293,14 @@
       "cliff_config": "mastra-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["mastra-sandbox/**/*"]
+    },
+    {
+      "name": "claude-agent-sdk-sandbox",
+      "tag_prefix": "claude-agent-sdk-sandbox@",
+      "tag_regex": "^claude-agent-sdk-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "claude-agent-sdk-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["claude-agent-sdk-sandbox/**/*"]
     }
   ]
 }

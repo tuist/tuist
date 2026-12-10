@@ -1,0 +1,68 @@
+{
+  "name": "@tuist/claude-agent-sdk-sandbox",
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "@tuist/ai-sdk-sandbox": "^0.1.0"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@types/node": "22",
+    "typescript": "5",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "description": "Run Claude Agent SDK agents' shell and file work in Tuist sandboxes (Linux and macOS with Xcode)",
+  "license": "MIT",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test:live": "vitest run test/live.test.ts --testTimeout 300000 --hookTimeout 180000"
+  },
+  "keywords": [
+    "claude",
+    "claude-agent-sdk",
+    "anthropic",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "homepage": "https://docs.tuist.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "claude-agent-sdk-sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

@@ -28,6 +28,11 @@ that SDK.
 | [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Released as `@tuist/mastra-sandbox` on npm; public guide at Guides → Sandboxes → Mastra. Sandbox conformance passes on macOS, and sandbox plus filesystem conformance on Linux (run with 5 GB workspaces, since staging's Linux node holds only one 10 GB sandbox); live tests and a real agent run pass on both. Not yet upstreamed |
 | [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) (openai/openai-agents-js) | `TuistSandboxClient` in `@openai/agents-extensions/sandbox/tuist`, under `packages/agents-extensions/src/sandbox/tuist/` | openai/openai-agents-js, like the E2B and Modal clients, proposed through an issue since upstream takes pull requests only from collaborators; branch `tuist-sandbox-client` on tuist/openai-agents-js. The Python `openai-agents` client is not built | Their unit tests (`test/sandbox/tuist.test.ts`), plus a staging harness over the whole session surface and real `SandboxAgent` runs | Built, verified on Linux and macOS; not yet upstreamed |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
+| [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (TypeScript) | `@tuist/claude-agent-sdk-sandbox` in `claude-agent-sdk-sandbox/`: an in-process MCP server with Claude Code-shaped `Bash`, `Read`, `Write` and `Edit` tools over `@tuist/ai-sdk-sandbox`, plus `toolAliases` and the system prompt | Not upstream: the SDK has no sandbox slot, so tools are the integration | `aube run test:live` (tools through an MCP client), `examples/swift-agent.ts` (a real `query()` run) | Built; live tests pass on Linux and macOS, and real `query()` runs from the packed tarball (through an Anthropic-compatible proxy) ran `xcodebuild test` on an iOS Simulator and prepared a `repository` Mac of tuist/tuist; `repository` needs a token with the `ci` scope too, or the prebuild runs without the cache; not yet on npm |
+
+The Python `claude-agent-sdk` has no Tuist adapter yet: Python has no
+Sandboxes API client to build its tools on, and file endpoints (gap 1) would
+make one small.
 
 Credentials: every adapter takes an account token with
 `account:sandboxes:write` and the account handle (`TUIST_TOKEN`,
@@ -63,9 +68,10 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 Ordered by how many adapters each one limits. Each entry names what it
 unblocks.
 
-1. **File metadata endpoints** (all six). `GET`/`PUT .../:sandbox_id/files?path=`
+1. **File metadata endpoints** (all seven). `GET`/`PUT .../:sandbox_id/files?path=`
    stream raw bytes, and Mastra and the OpenAI Agents client use them; the
-   other adapters still move files through `exec`. Stat, list, mkdir, move and delete still need a
+   other adapters still move files through `exec`, so a Claude `Edit` moves
+   the whole file twice. Stat, list, mkdir, move and delete still need a
    script through `exec`, which limits a command to about 128 KiB (one bash
    argument) and caps output at 1 MiB per stream, so a large listing spills
    to a temporary file.
@@ -89,20 +95,26 @@ unblocks.
    every running sandbox and cannot find a paused one.
 7. **An `exec` that takes the script in the body or on stdin, and reports
    truncation** (two). Output past 1 MiB is dropped silently.
-8. **Egress policy and outbound header injection** (AI SDK, OpenCore). For
-   `setNetworkPolicy` and credential brokering instead of forwarding real
-   credentials into the guest.
-9. **Idle behavior** (OpenCore). `idle_timeout_seconds` on create, and no
-   pause of a Linux sandbox while a process a command started is still alive
-   (today it pauses 20 s after the last command ends).
-10. **A PTY endpoint** (OpenCore, OpenAI Agents). For terminal capabilities.
+8. **Egress policy and outbound header injection** (AI SDK, OpenCore, Claude
+   Agent SDK). For `setNetworkPolicy` and credential brokering instead of
+   forwarding real credentials into the guest, such as the `env` the Claude
+   tools add to every command.
+9. **Idle behavior** (OpenCore, Claude Agent SDK). `idle_timeout_seconds` on
+   create, and no pause of a Linux sandbox while a process a command started
+   is still alive (today it pauses 20 s after the last command ends, which
+   stops a server an agent starts with `&`).
+10. **A PTY or persistent shell endpoint** (OpenCore, OpenAI Agents, Claude
+    Agent SDK). For terminal capabilities, and a Claude `Bash` tool that keeps
+    `cd` and exported variables between calls the way Claude Code's does.
     The OpenAI Agents client wraps `tty` commands in `script(1)` with stdin,
     which gives a real terminal on both platforms (resize and job control
     excepted), and restores SIGINT, which commands inherit ignored.
-11. **Command logs** (OpenCore). Keep stdout/stderr order across streams and
-    send raw bytes, so a UTF-8 character split across reads survives. A `lost`
+11. **Command logs** (OpenCore, Claude Agent SDK). Keep stdout/stderr order
+    across streams, which the Claude `Bash` tool returns one after the other,
+    and send raw bytes, so a UTF-8 character split across reads survives. A `lost`
     command should carry a reason.
-12. **Create waits and failed creates** (Sandbank, OpenCore). An optional wait
+12. **Create waits and failed creates** (Sandbank, OpenCore, Claude Agent
+    SDK). An optional wait
     for room instead of an immediate `fleet_busy`, and refused creates should
     not leave `error` rows in the account's sandbox list. On staging, Linux
     creates answered `fleet_busy` for more than five minutes at a time
