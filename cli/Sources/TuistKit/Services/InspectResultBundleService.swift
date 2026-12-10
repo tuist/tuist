@@ -482,7 +482,8 @@ extension UploadResultBundleService {
                         rootDirectories: manifest.rootDirectories,
                         partial: manifest.partial,
                         files: manifest.files,
-                        clientReported: coverage != nil
+                        clientReported: coverage != nil,
+                        paths: manifest.paths
                     ),
                     at: coverageManifestPath
                 )
@@ -696,7 +697,10 @@ extension UploadResultBundleService {
                 rootDirectories: rootSpellings,
                 partial: partial,
                 files: scopedBlobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
-                    .sorted { $0.path < $1.path }
+                    .sorted { $0.path < $1.path },
+                // The server's processor reads the bundle's evidence and has no other way to learn
+                // the paths, so they travel with the files they scope.
+                paths: coveragePaths.patterns
             )
         } catch {
             AlertController.current.warning(
