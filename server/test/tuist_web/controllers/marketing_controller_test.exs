@@ -170,11 +170,12 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
     end
 
-    test "links directly to runners and the public sandbox guide from the homepage body", %{conn: conn} do
+    test "links the runners section to the runners guide", %{conn: conn} do
       document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+      link = Floki.find(document, ~s([data-part="compute"] a))
 
-      assert [_] = Floki.find(document, ~s(main a[href="/runners"]))
-      assert [_] = Floki.find(document, ~s(main a[href="/en/docs/guides/features/sandboxes"]))
+      assert Floki.attribute(link, "href") == ["/en/docs/guides/features/runners"]
+      assert link |> Floki.text() |> String.trim() == "Learn more"
     end
 
     test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
