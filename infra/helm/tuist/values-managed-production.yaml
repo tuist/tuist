@@ -340,7 +340,7 @@ server:
     # Exposes the managed Kura regions in account settings. Regions now
     # reconcile inside this workload cluster; per-region Kura node pools
     # decide placement.
-    # ber1-runners is the rack sites' cache, one replica on ber1-store-a and
+    # ber1-runners is the rack sites' cache, one replica on alder-store-a and
     # one on larch-store-a; only the accounts the runner_site_cache flag
     # enables, and whose jobs run at a rack site, get a node there.
     # larch-runners and scw-fr-par-runners are retired (Tuist.Kura.Regions)
@@ -683,9 +683,8 @@ kuraVolumesCSI:
   # box, and eu-west host by host through ndgzl (wise and bumble moved to
   # eu-east meanwhile). New instances land only on thin-ready nodes.
   #
-  # ber1-runners stays off thin until ber1-store-a is reinstalled lvm-v1. Its
-  # firmware has no network boot entry and no install stick is plugged in, so
-  # the reinstall needs someone at the rack first.
+  # ber1-runners stays off thin until both its storage nodes, alder-store-a
+  # and larch-store-a, are lvm-v1 and enrolled.
   thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
 
 # CloudNativePG cluster — production shape. 3 instances (primary + 2
@@ -1618,17 +1617,16 @@ rackFleet:
   sshIngressAllowCIDRs:
     - 10.10.0.2/32
     - 10.10.0.3/32
-  # The storage nodes' Kura gateways on the machines segments: ber1-store-a's
+  # The storage nodes' Kura gateways on the machines segments: alder-store-a's
   # and larch-store-a's. One list for every rack host; a host has no route to
-  # the other site's. alder-store-a's 10.10.0.12 joins when ber1.json marks it
-  # installed: the render refuses a gateway on a planned node.
+  # the other site's. 10.10.0.11 is retired ber1-store-a's; dropping it
+  # re-pushes every mini's config, so it goes with the next change that does.
   vmCacheGatewayCIDRs:
-    - 10.10.0.11/32
     - 10.10.0.12/32
     - 10.20.0.11/32
   # The store of both sites' GitHub Actions cache: larch-store-a's RustFS
   # (infra/helm/shard-storage-rustfs, values-production-larch.yaml), which
-  # ber1's hosts reach through ber1-store-a's entrance and larch's below
+  # ber1's hosts reach through alder-store-a's entrance and larch's below
   # through their own.
   actionsCacheStore: https://s3-larch-via-ber1.tuist.dev/
   # The racks' VM image cache, on larch-store-a for both racks: its /data is
@@ -2362,29 +2360,13 @@ rackLinuxFleet:
       bootMAC: "38:05:25:3a:de:d3"
       reinstallGeneration: 5
       amt: {activate: true}
-    # Single-homed to ber1-tor-a port 27, i226-LM on ber1-mgmt port 3. Its
-    # address is on the machines segment, beside the minis it serves; the
-    # edges' DHCP reserves it against its sfp28-1 MAC.
-    - uuid: 3a898800-6402-11f1-ab1d-b1bd5a0f6400
-      hostname: ber1-store-a
-      role: storage
-      bootMAC: "38:05:25:3a:de:67"
-      address: 10.10.0.11
-      # On the cluster's Cilium network at the site's address, so the
-      # ber1-runners Kura region replicates pod to pod with the accounts' other
-      # regions. The rack's one public IPv4 fits one such host; store-b waits
-      # for the site's own range.
-      publicAddress: 149.6.170.31
-      # Reinstalled so it registers with its pool and machines-address labels.
-      reinstallGeneration: 2
-      amt: {activate: true}
-    # alder-store-a, the ASUS RS521A that replaces ber1-store-a (primeLine
+    # alder-store-a, the ASUS RS521A that replaced ber1-store-a (primeLine
     # B 10054287, S/N T9S0CG0002YY, BMC A0:AD:9F:26:84:87, acceptance report
-    # of 1 Dec 2026). Single-homed to ber1-tor-b port 27, beside ber1-store-a,
-    # so the ber1-runners caches move to it without a visit. Declared without
-    # bootMAC so it announces its product and installs resident: / on the
-    # M.2, the Kioxia as /data. It takes publicAddress from ber1-store-a at
-    # the cutover, not before. The data LV is 7T: it holds a 4 TiB VM image
+    # of 1 Dec 2026). Single-homed to ber1-tor-b port 27. ber1-store-a (the
+    # MS-01 on ber1-tor-a port 27, 10.10.0.11) left the fleet at the 10 Dec
+    # cutover and stays racked until a visit removes it. Declared
+    # without bootMAC so it announces its product and installs resident: / on
+    # the M.2, the Kioxia as /data. The data LV is 7T: it holds a 4 TiB VM image
     # cache, the size of larch-store-a's, beside the ber1-runners claims,
     # which stay on /data until both of the region's storage nodes are
     # lvm-v1 and it enrolls in the Kura thin pool. The rest of the Kioxia,
@@ -2396,6 +2378,10 @@ rackLinuxFleet:
       role: storage
       tpmCheckCode: 4080-7b11-7c81-c0b9
       address: 10.10.0.12
+      # On the cluster's Cilium network at the site's address, so the
+      # ber1-runners Kura region replicates pod to pod with the accounts' other
+      # regions. The rack's one public IPv4 fits one such host.
+      publicAddress: 149.6.170.31
       kuraStorageLayout: lvm-v1
       kuraDataLVSize: 7T
       reinstallGeneration: 1
@@ -2637,7 +2623,7 @@ runnersFleet:
   pools:
     - name: ber1
       # Racked in BER1, so its jobs take the ber1-runners cache on
-      # ber1-store-a, beside the minis.
+      # alder-store-a, beside the minis.
       site: ber1
       platform: macos
       xcodeVersion: "bundle-27"

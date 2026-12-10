@@ -253,19 +253,20 @@ load helpers
         run jq -r --arg n "$edge" '[.nodes[] | select(.name == $n) | .links[] | select(.purpose == "data") | .switch] | sort | join(",")' "$SITE_FILE"
         [ "$output" = "ber1-tor-a,ber1-tor-b" ]
     done
-    # A storage node reaches one ToR, and its pair the other.
-    run jq -r '[.nodes[] | select(.name == "ber1-store-a") | .links[] | select(.purpose == "data") | .switch] | join(",")' "$SITE_FILE"
-    [ "$output" = "ber1-tor-a" ]
+    # A storage node reaches one ToR.
+    run jq -r '[.nodes[] | select(.name == "alder-store-a") | .links[] | select(.purpose == "data") | .switch] | join(",")' "$SITE_FILE"
+    [ "$output" = "ber1-tor-b" ]
 }
 
-@test "the storage pair is split one node per ToR" {
+@test "storage nodes are split one node per ToR" {
     # Deliberate, and the same split as the ATS chains: losing a ToR must cost
     # one storage node and never both. Tidying them onto one switch would remove
     # the redundancy without looking like it removed anything, so it fails here.
-    run jq -r '[.nodes[] | select(.role == "storage") | .links[] | select(.purpose == "data") | .switch] | sort | unique | length' "$SITE_FILE"
-    [ "$output" = "2" ]
+    # alder has one storage node, alder-store-a, until store-b is bought.
+    run jq -r '[.nodes[] | select(.role == "storage") | .links[] | select(.purpose == "data") | .switch] | (unique | length) == length' "$SITE_FILE"
+    [ "$output" = "true" ]
     run jq -r '[.nodes[] | select(.role == "storage")] | length' "$SITE_FILE"
-    [ "$output" = "2" ]
+    [ "$output" = "1" ]
     # exactly one ToR each, so neither is quietly dual-homed onto both
     run jq -r '[.nodes[] | select(.role == "storage") | select(([.links[] | select(.purpose == "data")] | length) != 1)] | length' "$SITE_FILE"
     [ "$output" = "0" ]
@@ -341,7 +342,7 @@ load helpers
         select([.links[] | select(.switch == "ber1-mgmt" and .media == "copper" and .purpose == "management")] | length != 1)] | length' "$SITE_FILE"
     [ "$output" = "0" ]
     run jq -r '[.nodes[] | select(.hardware == "ms-01" or .hardware == "rs521a-e12")] | length' "$SITE_FILE"
-    [ "$output" = "4" ]
+    [ "$output" = "3" ]
 }
 
 @test "only the edges have a second copper link to the management switch, from their i226-V" {
@@ -413,10 +414,11 @@ load helpers
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
     [[ "$output" == *"ber1-tor-b and ber1-tor-a both resolve to ber1-ats-1"* ]]
-    jq '(.nodes[] | select(.name == "alder-store-a")) |= (del(.pdu) + {ats: "ber1-ats-1"})' "$SITE_FILE" > "$site"
+    # a second storage node, as store-b would be, on alder-store-a's transfer switch
+    jq '.nodes += [.nodes[] | select(.name == "alder-store-a") | .name = "ber1-store-b" | del(.pdu) + {ats: "ber1-ats-3"}]' "$SITE_FILE" > "$site"
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"ber1-store-a and alder-store-a both resolve to ber1-ats-1"* ]]
+    [[ "$output" == *"alder-store-a and ber1-store-b both resolve to ber1-ats-3"* ]]
 }
 
 @test "a pair member with no transfer switch is rejected, not skipped" {

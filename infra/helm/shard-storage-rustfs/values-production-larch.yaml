@@ -53,7 +53,7 @@ runnerEntrances:
   - site: ber1
     host: s3-larch-via-ber1.tuist.dev
     ingressClassName: kura-ber1-runners
-    address: 10.10.0.11
+    address: 10.10.0.12
     clientCIDRs: [10.10.0.0/24]
 runnerEntranceTLS:
   clusterIssuer: letsencrypt-cloudflare
@@ -89,5 +89,5 @@ gateway:
 ingress:
   enabled: false
   # The rack gateways are host-network: on this node they arrive as host,
-  # from ber1-store-a as remote-node.
+  # from alder-store-a as remote-node.
   hostNetworkController: true

@@ -215,7 +215,7 @@ jq -e '
     allow: .metadata.annotations["nginx.ingress.kubernetes.io/whitelist-source-range"],
     paths: [.spec.rules[0].http.paths[].path], buffer: .metadata.annotations["nginx.ingress.kubernetes.io/proxy-request-buffering"]}] |
     sort_by(.host)) == [
-      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.11", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"},
+      {class: "kura-ber1-runners", host: "s3-larch-via-ber1.tuist.dev", target: "10.10.0.12", allow: "10.10.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"},
       {class: "kura-larch-runners", host: "s3-larch.tuist.dev", target: "10.20.0.11", allow: "10.20.0.0/24", paths: ["/shards", "/actions-cache", "/snapshots"], buffer: "off"}] and
   any(.[]; .kind == "ExternalSecret" and .metadata.namespace == "tuist" and .spec.target.name == "rustfs-larch-targets" and
     (.spec.target.template.data["targets.json"] | fromjson | keys == ["rustfs-larch-production-v1"] and

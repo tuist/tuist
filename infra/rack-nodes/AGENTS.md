@@ -638,7 +638,7 @@ Cilium for good. A storage node holds no address in that range.
 ### A storage node on the cluster network
 
 A host with `publicAddress` in `rackLinuxFleet.hosts` (`spec.clusterNetwork`)
-is an ordinary Cilium node. ber1-store-a is one, so the `ber1-runners` Kura
+is an ordinary Cilium node. alder-store-a is one, so the `ber1-runners` Kura
 region runs on the cluster network and replicates pod to pod with each
 account's other regions. Every Cilium node tunnels to every other at its
 InternalIP (VXLAN on 8472/udp, and WireGuard on 51871/udp where the env's
@@ -675,7 +675,7 @@ at start: a Cilium that starts before the dummy exists (as on ber1-store-a on
 2026-10-16, before the operator waited) answers no node probe on 4240 until
 its pod is deleted. Pods that started on the bridge keep
 their bridge addresses until they are recreated. Delete them (`kubectl delete
-pod --field-selector spec.nodeName=ber1-store-a`, skipping host-network pods)
+pod --field-selector spec.nodeName=<node>`, skipping host-network pods)
 once Cilium is Ready on the node. The bridge interface goes at the next reboot.
 
 ### Pods on a rack node off the cluster network

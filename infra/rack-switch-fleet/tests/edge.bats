@@ -1228,8 +1228,8 @@ STUB
     run fleet_render "$SITE_FILE" ber1-tor-a
     [[ "$(tagged_on 10 <<<"$output")" == *"1/0/25, "*"1/0/26, "* ]]
     [ "$(tagged_on 10 <<<"$output")" = "$(tagged_on 4000 <<<"$output")" ]
-    # on ToR A the chain A minis and the storage node sit on the segment
-    [ "$(awk '/^interface /{port = $3} /allowed vlan 10 untagged/ {printf "%s, ", port}' <<<"$output")" = "1/0/2, 1/0/3, 1/0/4, 1/0/5, 1/0/6, 1/0/7, 1/0/8, 1/0/9, 1/0/10, 1/0/11, 1/0/12, 1/0/27, " ]
+    # on ToR A the chain A minis sit on the segment
+    [ "$(awk '/^interface /{port = $3} /allowed vlan 10 untagged/ {printf "%s, ", port}' <<<"$output")" = "1/0/2, 1/0/3, 1/0/4, 1/0/5, 1/0/6, 1/0/7, 1/0/8, 1/0/9, 1/0/10, 1/0/11, 1/0/12, " ]
     run fleet_render "$SITE_FILE" ber1-mgmt
     [[ "$output" != *"vlan 10"* ]]
     run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render_k8s '$SITE_FILE' ber1-tor-b | yq -o=json '.spec.config' | jq -c '[(.ports[] | select(.port == 2) | {nativeVlan, taggedVlans}), ([.vlans[].id])]'"
@@ -1330,7 +1330,7 @@ STUB
 }
 
 @test "a storage node sits on the machines segment at its RackLinuxHost's address, beside the runners it serves" {
-    run fleet_render "$SITE_FILE" ber1-tor-a
+    run fleet_render "$SITE_FILE" ber1-tor-b
     [ "$status" -eq 0 ]
     [[ "$output" == *'interface ten-gigabitEthernet 1/0/27
   spanning-tree
@@ -1341,21 +1341,21 @@ STUB
     source "$FLEET_ROOT/lib/edge.sh"
     run fleet_edge_machines_dhcp "$SITE_FILE"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"dhcp-host=38:05:25:3a:de:65,10.10.0.11,ber1-store-a,infinite"* ]]
+    [[ "$output" == *"dhcp-host=84:16:0c:2d:d5:92,10.10.0.12,alder-store-a,infinite"* ]]
     values="$BATS_TEST_TMPDIR/values.yaml"
     # its caches move with it
-    yq '(.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a")).address = "10.10.0.13" | .rackFleet.vmCacheGatewayCIDRs = ["10.10.0.13/32"]' "$FLEET_RACK_VALUES" > "$values"
+    yq '(.rackLinuxFleet.hosts[] | select(.hostname == "alder-store-a")).address = "10.10.0.13" | .rackFleet.vmCacheGatewayCIDRs = ["10.10.0.13/32"] | (.rackFleet.imageCache.nodes[] | select(.name == "alder-store-a")).address = "10.10.0.13"' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_machines_dhcp "$SITE_FILE"
-    [[ "$output" == *"dhcp-host=38:05:25:3a:de:65,10.10.0.13,ber1-store-a,infinite"* ]]
+    [[ "$output" == *"dhcp-host=84:16:0c:2d:d5:92,10.10.0.13,alder-store-a,infinite"* ]]
     # a Linux node on the segment needs a declared host with an address
-    yq 'del((.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a")).address)' "$FLEET_RACK_VALUES" > "$values"
+    yq 'del((.rackLinuxFleet.hosts[] | select(.hostname == "alder-store-a")).address)' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_machines "$SITE_FILE"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ber1-store-a's RackLinuxHost has no address"* ]]
-    yq 'del(.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a"))' "$FLEET_RACK_VALUES" > "$values"
+    [[ "$output" == *"alder-store-a's RackLinuxHost has no address"* ]]
+    yq 'del(.rackLinuxFleet.hosts[] | select(.hostname == "alder-store-a"))' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_machines "$SITE_FILE"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ber1-store-a is on the machines segment and is neither a RackHost nor a RackLinuxHost"* ]]
+    [[ "$output" == *"alder-store-a is on the machines segment and is neither a RackHost nor a RackLinuxHost"* ]]
 }
 
 @test "the rack's cache gateways and image caches are its storage nodes, at their RackLinuxHosts' addresses" {
@@ -1365,15 +1365,15 @@ STUB
     values="$BATS_TEST_TMPDIR/values.yaml"
     # an image cache on this site's or another rack site's storage node, at
     # its machines address or a tailnet address
-    yq '.rackFleet.imageCache.nodes = [{"name": "ber1-store-a", "address": "10.10.0.11"}, {"name": "larch-store-a", "address": "10.20.0.11"}, {"name": "larch-store-a", "address": "100.127.255.1"}]' "$FLEET_RACK_VALUES" > "$values"
+    yq '.rackFleet.imageCache.nodes = [{"name": "alder-store-a", "address": "10.10.0.12"}, {"name": "larch-store-a", "address": "10.20.0.11"}, {"name": "larch-store-a", "address": "100.127.255.1"}]' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$SITE_FILE"
     [ "$status" -eq 0 ]
     # an image cache at an address its node does not hold, inside or just
     # outside the tailnet's range
-    yq '.rackFleet.imageCache.nodes = [{"name": "ber1-store-a", "address": "10.10.0.12"}, {"name": "larch-store-a", "address": "10.10.0.11"}, {"name": "larch-store-a", "address": "100.128.0.1"}]' "$FLEET_RACK_VALUES" > "$values"
+    yq '.rackFleet.imageCache.nodes = [{"name": "alder-store-a", "address": "10.10.0.13"}, {"name": "larch-store-a", "address": "10.10.0.11"}, {"name": "larch-store-a", "address": "100.128.0.1"}]' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$SITE_FILE"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"the image cache on ber1-store-a is at 10.10.0.12, but its RackLinuxHost is at 10.10.0.11"* ]]
+    [[ "$output" == *"the image cache on alder-store-a is at 10.10.0.13, but its RackLinuxHost is at 10.10.0.12"* ]]
     [[ "$output" == *"the image cache on larch-store-a is at 10.10.0.11, but its RackLinuxHost is at 10.20.0.11"* ]]
     [[ "$output" == *"the image cache on larch-store-a is at 100.128.0.1, but its RackLinuxHost is at 10.20.0.11"* ]]
     # an image cache on something that is not a storage node in the rack
@@ -1391,10 +1391,10 @@ STUB
     [[ "$output" == *"cache gateway 10.10.0.2/32 is not the address of a storage node"* ]]
     [[ "$output" == *"cache gateway 10.10.0.0/24 is not the address of a storage node"* ]]
     # another rackFleet site's storage node is a gateway too, but not its edge
-    yq '.rackFleet.vmCacheGatewayCIDRs = ["10.10.0.11/32", "10.20.0.11/32"]' "$FLEET_RACK_VALUES" > "$values"
+    yq '.rackFleet.vmCacheGatewayCIDRs = ["10.10.0.12/32", "10.20.0.11/32"]' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$SITE_FILE"
     [ "$status" -eq 0 ]
-    yq '.rackFleet.vmCacheGatewayCIDRs = ["10.10.0.11/32", "10.20.0.2/32"]' "$FLEET_RACK_VALUES" > "$values"
+    yq '.rackFleet.vmCacheGatewayCIDRs = ["10.10.0.12/32", "10.20.0.2/32"]' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$SITE_FILE"
     [ "$status" -ne 0 ]
     [[ "$output" == *"cache gateway 10.20.0.2/32 is not the address of a storage node"* ]]
