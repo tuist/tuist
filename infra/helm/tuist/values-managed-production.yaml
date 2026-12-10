@@ -3125,31 +3125,22 @@ runnersFleetLinux:
       # shape seats on any of them without a drain. Five hosts while the
       # fleet has 17 (341 CPUs left for the rest, about the small pools'
       # p95 plus sandboxes over the 7 days to 2026-12-10), six at 18.
-      # Inert until an operator labels hosts; the floor and dedicatedHosts
-      # below come down once they are.
       largeShapeHosts: true
       # At 30 of a host's 31 CPUs a runner seats only on a host whose
-      # sandboxes request under one CPU, and sandbox growth reclaims idle
-      # runners, so on 2026-12-01 this shape had no seat for 17 minutes.
-      # Four protected warm runners (protectFloorFromSandboxes) hold four
-      # hosts whole: they cover the p95 of this pool's concurrency over the
-      # 14 days to 2026-12-01 (p95 4, p99 7, peak 14). Jobs past them wait
-      # for a host reservation. Eight since 2026-12-10, when this pool's
-      # hourly p95 reached 10 and jobs past four protected runners waited
-      # 15 to 95 minutes for reservations held by agent sandbox turns.
+      # sandboxes request under one CPU. Five protected warm runners
+      # (protectFloorFromSandboxes), one per labelled host, sit above this
+      # pool's p95 concurrency of 3 over the 7 days to 2026-12-10 to absorb
+      # its bursts; jobs past them reserve a host.
       #
-      # Four hosts are also kept from small runners: on 2026-12-10 a
-      # 2 and 4 vCPU surge took the floor's hosts (their taint yields to
-      # queued jobs) and this pool had 15 jobs queued and none running.
-      # dedicatedHosts keeps four hosts, counting the ones its busy runners
-      # hold, tainted through such a queue. Four leaves 11 hosts (341 CPUs)
-      # for everything else: the small pools' p95 of 264 CPUs over the 7
-      # days to 2026-12-10 and about 75 of sandboxes. Raise it as hosts join.
-      # The floor's other four runners yield to small pools' queued jobs.
+      # The floor was 8 with dedicatedHosts 4 for a few hours on 2026-12-10.
+      # Their floor taints covered 8 to 10 of the 15 hosts while this pool ran
+      # 2 runners with an empty queue, and shut 16vcpu-64gb, 8vcpu-32gb and
+      # 4vcpu-16gb out for up to an hour. The taint keeps new sandboxes off a
+      # host but does not shrink those already there, so the hosts it held
+      # seated no 16 vCPU runner either.
       autoscaling:
-        minWarmPoolFloor: 8
+        minWarmPoolFloor: 5
         protectFloorFromSandboxes: true
-        dedicatedHosts: 4
         maxLearnedWarmPoolFloor: 2
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
     # kata-qemu-64g, whose 6400Mi podFixed makes 70.25 GiB per Pod (67.5 GiB
