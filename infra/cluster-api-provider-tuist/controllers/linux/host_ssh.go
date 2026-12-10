@@ -549,7 +549,7 @@ api_uids() {
   server="$(field server)"
   [ -n "$server" ] || fail "the kubelet kubeconfig names no server"
   set -- --fail --silent --show-error --max-time 20 \
-    "$server/api/v1/pods?fieldSelector=spec.nodeName%3D$NODE"
+    "$server/api/v1/pods?fieldSelector=spec.nodeName%3D$NODE&pretty=false"
   if [ -s "$KUBELET_DIR/ca.crt" ]; then
     set -- --cacert "$KUBELET_DIR/ca.crt" "$@"
   else
@@ -566,11 +566,9 @@ api_uids() {
     fail "the kubelet kubeconfig has no credential"
   fi
   body="$(curl "$@")" || fail "the API server did not list this Node's Pods"
-  case "$body" in
-    *'"kind":"PodList"'*) ;;
-    *) fail "the API server's answer is not a PodList" ;;
-  esac
-  printf '%s' "$body" | grep -o '"uid":"[0-9a-f-]\{36\}"' | cut -d'"' -f4 | sort -u
+  # The API server pretty-prints for curl unless told not to; accept both.
+  printf '%s' "$body" | grep -q '"kind": *"PodList"' || fail "the API server's answer is not a PodList"
+  printf '%s' "$body" | grep -o '"uid": *"[0-9a-f-]\{36\}"' | grep -o '[0-9a-f-]\{36\}' | sort -u
 }
 
 case "${1:-}" in

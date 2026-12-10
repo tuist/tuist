@@ -287,6 +287,8 @@ func TestHostSSHReap(t *testing.T) {
 		{name: "list marks the orphan", args: "list", api: podList, wantOK: true,
 			wantOut: "4157814    " + orphan + "      90000 1-15,17-31               ORPHAN"},
 		{name: "kill an orphan", args: "kill " + orphan, api: podList, wantOK: true, wantKilled: "4157814 4157900"},
+		{name: "a pretty-printed PodList", args: "kill " + live, api: "{\n  \"kind\": \"PodList\",\n  \"items\": [{\"metadata\": {\"uid\": \"" + live + "\"}}]\n}", wantOut: "still has Pod"},
+		{name: "kill an orphan from a pretty-printed PodList", args: "kill " + orphan, api: "{\n  \"kind\": \"PodList\",\n  \"items\": [{\"metadata\": {\"uid\": \"" + live + "\"}}]\n}", wantOK: true, wantKilled: "4157814 4157900"},
 		{name: "a Pod the API server has", args: "kill " + live, api: podList, wantOut: "still has Pod"},
 		{name: "a VM under the minimum age", args: "kill " + young, api: podList, wantOut: "under 600s"},
 		{name: "an API server that does not answer", args: "kill " + orphan, wantOut: "did not list"},
