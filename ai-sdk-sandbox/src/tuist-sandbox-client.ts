@@ -127,8 +127,9 @@ export class TuistSandboxClient {
 
   /**
    * Streams a command's output from the given byte offsets until its `exit`
-   * line. The server ends a stream after about 50 minutes without one; this
-   * reconnects from the last offsets so callers see one stream.
+   * line. The server ends a stream after about 50 minutes without one, and
+   * proxies on the way cut long streams; this reconnects from the last
+   * offsets so callers see one stream.
    */
   async *logs(
     sandboxId: string,
@@ -137,26 +138,35 @@ export class TuistSandboxClient {
   ): AsyncGenerator<TuistSandboxLogLine> {
     let stdoutOffset = 0;
     let stderrOffset = 0;
+    // Drops in a row without a line in between: a stream that keeps failing
+    // before it delivers anything is a fault, not a cut.
+    let drops = 0;
     while (true) {
-      const response = await this.#send(
-        'GET',
-        `/${sandboxId}/commands/${commandId}/logs?stdout_offset=${stdoutOffset}&stderr_offset=${stderrOffset}`,
-        { abortSignal },
-      );
-      for await (const line of readLines(response.body!)) {
-        const parsed = JSON.parse(line) as TuistSandboxLogLine;
-        if (parsed.type === 'stdout') stdoutOffset = parsed.offset;
-        if (parsed.type === 'stderr') stderrOffset = parsed.offset;
-        if (parsed.type === 'error') {
-          throw new TuistSandboxAPIError({
-            status: 502,
-            code: parsed.code,
-            message: parsed.message,
-          });
+      let failure: TuistSandboxAPIError | undefined;
+      try {
+        const response = await this.#send(
+          'GET',
+          `/${sandboxId}/commands/${commandId}/logs?stdout_offset=${stdoutOffset}&stderr_offset=${stderrOffset}`,
+          { abortSignal },
+        );
+        for await (const line of readLines(response.body!)) {
+          const parsed = JSON.parse(line) as TuistSandboxLogLine;
+          drops = 0;
+          if (parsed.type === 'stdout') stdoutOffset = parsed.offset;
+          if (parsed.type === 'stderr') stderrOffset = parsed.offset;
+          if (parsed.type === 'error') {
+            failure = new TuistSandboxAPIError({ status: 502, code: parsed.code, message: parsed.message });
+            break;
+          }
+          yield parsed;
+          if (parsed.type === 'exit') return;
         }
-        yield parsed;
-        if (parsed.type === 'exit') return;
+      } catch (error) {
+        if (abortSignal?.aborted || !isDroppedStream(error) || ++drops > LOG_STREAM_RETRIES) throw error;
+        await new Promise(resolve => setTimeout(resolve, 1000 * drops));
+        continue;
       }
+      if (failure) throw failure;
     }
   }
 
@@ -197,6 +207,22 @@ export class TuistSandboxClient {
     }
     throw error;
   }
+}
+
+const LOG_STREAM_RETRIES = 5;
+
+/**
+ * Whether a log stream failed on the way rather than at the server: the
+ * connection dropped mid-body (undici's `TypeError: terminated` or `fetch
+ * failed`), or a gateway answered the reconnect without the API's error body.
+ */
+function isDroppedStream(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  return (
+    error instanceof TuistSandboxAPIError &&
+    error.code === undefined &&
+    [502, 503, 504].includes(error.status)
+  );
 }
 
 async function* readLines(
