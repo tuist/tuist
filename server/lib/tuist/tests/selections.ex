@@ -30,6 +30,7 @@ defmodule Tuist.Tests.Selections do
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
@@ -433,8 +434,10 @@ defmodule Tuist.Tests.Selections do
   A page of a diff's changed files, each with whether it's a tracked file,
   the pattern that tracks it (`matched_pattern`, nil when it isn't), and how
   many of the run's selected tests it selected. Options: `:search` (part of
-  the path), `:tracked` (`true` for tracked files only), `:page` and
-  `:page_size`. The files that selected the most tests come first.
+  the path), `:tracked` (`true` for tracked files only), `:in_paths`
+  (`true` for the files inside the run's coverage paths only, the ones
+  selection considered), `:page` and `:page_size`. The files that selected
+  the most tests come first.
   """
   def changed_files(project, %Run{} = run, diff, opts \\ []) do
     tracked = tracked_matcher(project, run)
@@ -442,6 +445,7 @@ defmodule Tuist.Tests.Selections do
     search = opts |> Keyword.get(:search, "") |> to_string() |> String.trim() |> String.downcase()
 
     diff.changed_files
+    |> in_paths(run, Keyword.get(opts, :in_paths) == true)
     |> Enum.map(fn file ->
       match = TrackedFiles.match(tracked, file.path)
 
@@ -458,6 +462,18 @@ defmodule Tuist.Tests.Selections do
     |> Enum.sort_by(&{-&1.selected_tests_count, &1.path})
     |> paginate_list(opts)
   end
+
+  @doc """
+  How many of the diff's changed files are inside the run's coverage paths:
+  the diff's whole count when the run configured none. Only the files the
+  diff stores are checked, so a diff capped by its client counts those.
+  """
+  def changed_files_count(%Run{paths: []}, diff), do: diff.changed_files_count
+  def changed_files_count(%Run{} = run, diff), do: diff.changed_files |> in_paths(run, true) |> length()
+
+  # A run without coverage paths covers the whole repository.
+  defp in_paths(files, _run, false), do: files
+  defp in_paths(files, %Run{paths: paths}, true), do: Scope.filter(Scope.new(paths), files)
 
   @doc "The diff's changed files among `paths`, keyed by path."
   def changed_files_by_path(nil, _paths), do: %{}

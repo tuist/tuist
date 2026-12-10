@@ -628,6 +628,49 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert has_element?(lv, "[data-part='empty-selection-files']", "The changed files expired")
     end
 
+    test "lists and counts only the changed files inside the run's coverage paths by default", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      # The exclude keeps one of the two files under Sources/ out too.
+      %{test_run: test_run} = selection(project, paths: ["Sources/**", "!Sources/Search/SearchFilter.swift"])
+
+      path =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+
+      {:ok, lv, _html} = live(conn, path)
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
+      assert has_element?(lv, "#selection-files-dropdown-label-portal", "In coverage paths")
+      assert has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
+      refute has_element?(lv, "#selection-files-table", "SearchFilter.swift")
+      refute has_element?(lv, "#selection-files-table", "Project.swift")
+
+      {:ok, lv, _html} = live(conn, path <> "&selection-files=all")
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
+      assert has_element?(lv, "#selection-files-table", "SearchFilter.swift")
+      assert has_element?(lv, "#selection-files-table", "Project.swift")
+    end
+
+    test "says how to list the changed files when none are inside the run's coverage paths", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      %{test_run: test_run} = selection(project, paths: ["docs/**"])
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+        )
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (0)")
+      assert has_element?(lv, "[data-part='empty-selection-files']", "None of the changed files are inside")
+    end
+
     test "lists the tracked-file patterns in Config a page at a time, the matched one first", %{
       conn: conn,
       organization: organization,
