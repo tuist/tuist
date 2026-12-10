@@ -426,6 +426,35 @@ defmodule Tuist.Sandboxes.CommandsTest do
       File.write!(Path.join(dir, "struo-progress.jsonl"), "not json\n")
       assert {:ok, %{progress: nil}} = Commands.read(sandbox, command.id)
     end
+
+    @tag :tmp_dir
+    test "collect/3 waits in one guest read for a command that printed before it exits", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      command = running_command(sandbox)
+      dir = Path.join(home, ".cache/tuist/commands/#{command.id}")
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "stdout"), "hi\n")
+      File.write!(Path.join(dir, "stderr"), "")
+      # A live process, so the command reads as running until its exit code lands.
+      File.write!(Path.join(dir, "pid"), System.pid())
+      reads = :counters.new(1, [])
+
+      # Runs the real read script against the command's directory.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        :counters.add(reads, 1, 1)
+        {output, code} = System.cmd("/bin/bash", ["-c", script], env: Map.put(env, "HOME", home))
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      Task.start(fn ->
+        Process.sleep(300)
+        File.write!(Path.join(dir, "exit_code"), "0\n")
+      end)
+
+      assert {:ok, %{complete: true, stdout: "hi\n", exit_code: 0}} = Commands.collect(sandbox, command.id, 5)
+      assert :counters.get(reads, 1) == 1
+    end
   end
 
   test "pause_idle/2 leaves a sandbox with running commands up" do

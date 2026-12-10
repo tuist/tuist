@@ -141,7 +141,12 @@ defmodule Tuist.Sandboxes.Commands do
                    so=$(( $(wc -c < "$d/stdout") ))
                    se=$(( $(wc -c < "$d/stderr") ))
                    [ "$state" != running ] && break
-                   [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
+                   # With TUIST_UNTIL_EXIT, only a full chunk ends the wait before the exit.
+                   if [ "${TUIST_UNTIL_EXIT-}" = 1 ]; then
+                     [ $(( so - TUIST_STDOUT_OFFSET )) -ge "$TUIST_CHUNK" ] || [ $(( se - TUIST_STDERR_OFFSET )) -ge "$TUIST_CHUNK" ] && break
+                   else
+                     [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
+                   fi
                    [ "$(date +%s)" -ge "$end" ] && break
                    # Every 0.1 s for the first two seconds, so a short command's
                    # exit reaches the caller at once, then every 0.5 s.
@@ -489,7 +494,9 @@ defmodule Tuist.Sandboxes.Commands do
       "TUIST_WAIT" => Integer.to_string(wait),
       "TUIST_STDOUT_OFFSET" => Integer.to_string(stdout_offset),
       "TUIST_STDERR_OFFSET" => Integer.to_string(stderr_offset),
-      "TUIST_CHUNK" => opts |> Keyword.get(:max_bytes, @chunk_bytes) |> max(0) |> min(@chunk_bytes) |> Integer.to_string()
+      "TUIST_CHUNK" =>
+        opts |> Keyword.get(:max_bytes, @chunk_bytes) |> max(0) |> min(@chunk_bytes) |> Integer.to_string(),
+      "TUIST_UNTIL_EXIT" => if(Keyword.get(opts, :until_exit), do: "1", else: "0")
     }
 
     with {:ok, command} <- get(sandbox, id) do
@@ -552,7 +559,10 @@ defmodule Tuist.Sandboxes.Commands do
            read(sandbox, id,
              stdout_offset: stdout_offset,
              stderr_offset: stderr_offset,
-             wait_seconds: max(div(left + 999, 1000), 1)
+             wait_seconds: max(div(left + 999, 1000), 1),
+             # One guest read for a short command that prints, instead of one
+             # for its output and another for its exit: each costs 0.1 s or more.
+             until_exit: true
            ) do
       read = %{read | stdout: out <> read.stdout, stderr: err <> read.stderr}
       full? = byte_size(read.stdout) >= @chunk_bytes or byte_size(read.stderr) >= @chunk_bytes
