@@ -46,6 +46,7 @@ defmodule Tuist.Sandboxes.PricingTest do
           node_name: "",
           template: "",
           platform: platform,
+          repository: "",
           inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
         }
       end

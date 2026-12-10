@@ -51,6 +51,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
           node_name: "",
           template: "",
           platform: "",
+          repository: "",
           inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
         }
       end
@@ -163,6 +164,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         node_name: "",
         template: "",
         platform: "",
+        repository: "",
         inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
       }
     end

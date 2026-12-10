@@ -7,6 +7,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
+  alias Tuist.Kubernetes.Client
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners
@@ -36,6 +37,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Sandboxes.SandboxEvent.Buffer
   alias Tuist.VCS
 
   setup :verify_on_exit!
@@ -2467,11 +2469,12 @@ defmodule Tuist.RunnersTest do
           node_name: "",
           template: template,
           platform: "darwin",
+          repository: "",
           inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
         }
       end
 
-      Tuist.Sandboxes.SandboxEvent.Buffer.insert_all([
+      Buffer.insert_all([
         # The default image: a burst of three 2 h ago (`macos`, the default
         # Xcode's bundle, and an event from before templates were recorded),
         # then a warm claim 10 minutes ago.
@@ -2497,6 +2500,120 @@ defmodule Tuist.RunnersTest do
 
       assert %{learned_warm_floor: 0, hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
                Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb + 1}gb")
+    end
+
+    # A repository's Macs boot its disk snapshot, so its warm VMs must too:
+    # the server keeps a pool per repository in use, on its newest snapshot.
+    test "keeps a warm pool on the snapshot of each repository in use and learns its floor" do
+      gb = 2_000 + System.unique_integer([:positive])
+      account = account_fixture()
+      repository = "acme/app-#{System.unique_integer([:positive])}"
+      image = "ghcr.io/tuist/tuist-runner@sha256:#{gb}"
+      now = DateTime.utc_now()
+
+      snapshot =
+        TuistTestSupport.Fixtures.SandboxesFixtures.disk_snapshot_fixture(
+          account: account,
+          repository: repository,
+          platform: :darwin,
+          template: "macos-xcode-27.2",
+          template_tag: image
+        )
+
+      started = fn repository, boot_source, gb, seconds_ago ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: Ecto.UUID.generate(),
+          event: "started",
+          source: "api",
+          vcpus: 8,
+          memory_mb: gb * 1024,
+          workspace_gb: 60,
+          boot_source: boot_source,
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 0,
+          error_message: "",
+          node_name: "",
+          template: "macos",
+          platform: "darwin",
+          repository: repository,
+          inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
+        }
+      end
+
+      Buffer.insert_all([
+        # Two Macs of the repository within 30 s, from its snapshot.
+        started.(repository, "disk_snapshot", gb, 310),
+        started.(repository, "warm", gb, 300),
+        # A plain Mac of the same shape counts only toward the template pools.
+        started.("", "template", gb, 300),
+        # No chart pool runs this shape, so it gets no pool.
+        started.(repository, "disk_snapshot", gb + 1, 300)
+      ])
+
+      helm_labels = %{
+        "tuist.dev/macos-sandbox-warm" => "true",
+        "tuist.dev/managed-by" => "helm",
+        "tuist.dev/xcode-bundle" => "bundle-27"
+      }
+
+      template_pool = %{
+        "metadata" => %{"name" => "tuist-tuist-runner-pool-macos-sandbox-warm-bundle-27-#{gb}gb", "labels" => helm_labels},
+        "spec" => %{
+          "image" => image,
+          "podMemoryMB" => gb * 1024,
+          "replicas" => 2,
+          "dispatchLabel" => "warm",
+          "autoscaling" => %{"maxReplicas" => 2}
+        }
+      }
+
+      stale = "macos-warm-#{Ecto.UUID.generate()}"
+
+      stale_pool = %{
+        "metadata" => %{"name" => stale, "labels" => %{"tuist.dev/macos-sandbox-repository-pool" => "true"}},
+        "spec" => %{}
+      }
+
+      stub(K8sClient, :list_runner_pools, fn _namespace -> {:ok, [template_pool, stale_pool]} end)
+      test_pid = self()
+
+      stub(K8sClient, :apply, fn manifest ->
+        send(test_pid, {:applied, manifest})
+        {:ok, manifest}
+      end)
+
+      stub(K8sClient, :delete, fn path ->
+        send(test_pid, {:deleted, path})
+        :ok
+      end)
+
+      assert :ok = Tuist.Runners.MacosSandboxWarmPools.sync()
+
+      name = "macos-warm-#{snapshot.id}-#{gb}gb"
+
+      assert_received {:applied,
+                       %{
+                         "metadata" => %{"name" => ^name, "labels" => labels, "annotations" => annotations},
+                         "spec" => spec
+                       }}
+
+      refute_received {:applied, _another}
+      assert annotations == %{"tuist.dev/macos-sandbox-snapshot" => snapshot.id}
+      assert labels["tuist.dev/macos-sandbox-warm"] == "true"
+      # An image rollout moves pools by these labels; this one stays on its snapshot's image.
+      refute Map.has_key?(labels, "tuist.dev/xcode-bundle")
+      assert %{"image" => ^image, "dispatchLabel" => ^name, "autoscaling" => %{"maxReplicas" => 2}} = spec
+      refute Map.has_key?(spec, "replicas")
+      assert_received {:deleted, path}
+      assert String.ends_with?(path, "/runnerpools/#{stale}")
+
+      assert %{learned_warm_floor: 2, cold_jobs: 2, p95_concurrent_last_hour: 1} = Runners.scaling_signals_for_fleet(name)
+
+      assert %{learned_warm_floor: 1, cold_jobs: 1} =
+               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb")
     end
 
     # A custom volume an earlier `CI / build` job of acme/cli attached.

@@ -45,6 +45,7 @@ defmodule Tuist.Sandboxes.Events do
       node_name: (on_node? && sandbox.node_name) || "",
       template: (on_node? && sandbox.template) || "",
       platform: to_string(sandbox.platform),
+      repository: (on_node? && sandbox.platform == :darwin && sandbox.repository) || "",
       inserted_at: Map.get_lazy(extra, :inserted_at, &NaiveDateTime.utc_now/0)
     })
 

@@ -1485,7 +1485,7 @@ defmodule Tuist.Sandboxes do
   defp create_from_held_macos_snapshot(sandbox, args, disk_snapshot, retry_reconnect?) do
     held = DiskSnapshots.held_nodes(disk_snapshot)
 
-    case Capacity.place(sandbox, &(&1.name in held)) do
+    case MacosCapacity.place(sandbox, &(&1.name in held), disk_snapshot: disk_snapshot.id) do
       {:ok, node_name} ->
         clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
         sandbox = Repo.reload!(sandbox)

@@ -344,6 +344,31 @@ its VM and completes the Pod's deletion with a zero grace period, as it does
 for CI Pods; otherwise the Pod stayed Terminating and held the host for about
 six minutes until the controller force-reaped it.
 
+A repository's Macs boot its disk snapshot, which a template's warm VM cannot
+serve, so the server also keeps warm pools of repository snapshots
+(`MacosSandboxWarmPools.sync/0`, every minute). For each repository whose Macs
+booted in the last day, it applies one pool per shape on the repository's
+newest ready macOS snapshot while a host holds a copy, named
+`macos-warm-<snapshot id>[-<GiB>gb]`, labelled
+`tuist.dev/macos-sandbox-repository-pool=true` and annotated
+`tuist.dev/macos-sandbox-snapshot=<id>`. It copies the spec of the chart's warm
+pool of the snapshot's image and shape, so a snapshot without one gets no
+pool, and leaves out the runner image line labels, so an image rollout never
+moves the pool off its snapshot's image. A rebuilt snapshot gets a new pool and
+the server deletes the old one, as it does the pools of repositories quiet for
+a day. The pool's floor is learned like the others', from the `started` events
+of the repository's Macs of its shape, which carry the `repository`; those
+Macs count toward no template pool.
+
+The runners-controller copies the annotation onto the warm Pod and adds a node
+selector for `tuist.dev/macos-sandbox-snapshot-<id>=v1`, which a host
+advertises for each disk snapshot it holds. The host boots the VM from the
+snapshot with its template name and workspace, and only a create from that
+snapshot claims it, keeping the snapshot's workspace volume. Hosts report each
+snapshot's warm shapes beside the snapshot (`warm` in `disk_snapshots`), never
+among the template's, and a create from a snapshot tries its holders with a
+warm VM of its shape first. Archive restores of a snapshot never claim one.
+
 ## Runtime, identity and recovery
 
 The host service lives inside tart-kubelet. The control Pod supplies declarative

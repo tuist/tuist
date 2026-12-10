@@ -28,16 +28,18 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   creates spread across every site's hosts instead of filling them in name
   order. `claims_warm: false` is for a create that cannot claim a warm VM
   (a restore): the warm VM keeps one of the host's slots, so hosts without
-  one are tried first.
+  one are tried first. `disk_snapshot:` names the disk snapshot a create
+  clones, whose warm VMs it claims instead of the template's.
   """
   def place(sandbox, node_filter \\ fn _node -> true end, opts \\ []) do
     darwin = Enum.filter(Nodes.connected_nodes(), &(&1[:platform] == "darwin"))
     claims_warm = Keyword.get(opts, :claims_warm, true)
+    warm? = &warm?(&1, sandbox, opts[:disk_snapshot])
 
     nodes =
       darwin
       |> Enum.filter(&(ready?(&1, sandbox.template) and node_filter.(&1)))
-      |> rank(sandbox, claims_warm)
+      |> rank(sandbox, claims_warm, warm?)
 
     {result, refused} =
       Enum.reduce_while(nodes, {{:error, :no_capacity}, %{}}, fn node, {_result, refused} ->
@@ -47,7 +49,7 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         end
       end)
 
-    log_placement(sandbox, darwin, node_filter, result, refused)
+    log_placement(sandbox, darwin, node_filter, result, refused, warm?)
     result
   end
 
@@ -56,7 +58,7 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   # slots its VMs leave free. The shuffle breaks ties at random, so equally
   # free hosts share the creates and concurrent ones don't all queue on one
   # host's lock.
-  defp rank(nodes, sandbox, claims_warm) do
+  defp rank(nodes, sandbox, claims_warm, warm?) do
     names = Enum.map(nodes, & &1.name)
 
     held =
@@ -73,21 +75,21 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     |> Enum.sort_by(fn node ->
       slots = get_in(node, [:admission, "slots"])
       free = if is_integer(slots), do: min(2, slots) - Map.get(held, node.name, 0), else: 0
-      {warm?(node, sandbox) != claims_warm, -free}
+      {warm?.(node) != claims_warm, -free}
     end)
   end
 
   # One line per macOS placement naming every connected host, whether it
   # held a warm VM of the shape, and why it was or was not chosen, so a
   # create that boots cold beside a warm VM says why.
-  defp log_placement(sandbox, darwin, node_filter, result, refused) do
+  defp log_placement(sandbox, darwin, node_filter, result, refused, warm?) do
     chosen = with {:ok, name} <- result, do: name
 
     hosts =
       darwin
       |> Enum.sort_by(& &1.name)
       |> Enum.map_join(" ", fn node ->
-        warm = if warm?(node, sandbox), do: "warm:", else: ""
+        warm = if warm?.(node), do: "warm:", else: ""
 
         "#{host_label(node.name)}=#{warm}#{host_reason(node, sandbox, node_filter, chosen, refused)}"
       end)
@@ -249,9 +251,13 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     node[:platform] == "darwin" and allowed?(node) and template_status(node, template) == :ok
   end
 
-  defp warm?(node, sandbox) do
+  defp warm?(node, sandbox, nil) do
     shape = "#{sandbox.vcpus}x#{sandbox.memory_mb}"
     Enum.any?(Map.get(node, :templates, []), &(&1.name == sandbox.template and shape in Map.get(&1, :warm, [])))
+  end
+
+  defp warm?(node, sandbox, disk_snapshot_id) do
+    "#{sandbox.vcpus}x#{sandbox.memory_mb}" in (node |> Map.get(:warm_snapshots, %{}) |> Map.get(disk_snapshot_id, []))
   end
 
   def allowed?(node), do: grant_status(node) == :ok

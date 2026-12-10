@@ -112,6 +112,28 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert name == warm.name
   end
 
+  # A host's template warm VM cannot serve a create from a disk snapshot,
+  # and a snapshot's warm VM cannot serve a plain create.
+  test "placement prefers a host with a warm VM of the disk snapshot a create clones", %{node: node} do
+    snapshot_id = Ecto.UUID.generate()
+    template_warm = %{node | templates: [%{name: "macos", ready: true, tag: "image@sha256:abc", warm: ["8x8192"]}]}
+
+    snapshot_warm =
+      node
+      |> Map.put(:name, "snap-#{System.unique_integer([:positive])}")
+      |> Map.put(:warm_snapshots, %{snapshot_id => ["8x8192"]})
+
+    nodes = [template_warm, snapshot_warm]
+
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+
+    assert {:ok, name} = MacosCapacity.place(sandbox(), fn _node -> true end, disk_snapshot: snapshot_id)
+    assert name == snapshot_warm.name
+    assert {:ok, name} = MacosCapacity.place(sandbox())
+    assert name == template_warm.name
+  end
+
   test "placement spreads creates across hosts by free slots, not host name", %{node: node} do
     # Sorted by name, ber1's hosts come before larch's.
     ber1 = %{node | name: "tuist-tuist-rack-fleet-ber1-runner-b03"}

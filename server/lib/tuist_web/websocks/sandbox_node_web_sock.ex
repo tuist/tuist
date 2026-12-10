@@ -41,6 +41,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
       memory: %{},
       disk: %{},
       templates: [],
+      warm_snapshots: %{},
       default_template: nil,
       default_template_tag: nil,
       sandboxes: [],
@@ -237,6 +238,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:memory, frame["memory"], &memory/1)
     |> maybe_merge(:disk, frame["disk"], &disk/1)
     |> maybe_merge(:templates, frame["templates"], &templates/1)
+    |> maybe_merge(:warm_snapshots, frame["disk_snapshots"], &warm_snapshots/1)
     |> maybe_merge(:default_template, frame["default_template"], &string/1)
     |> maybe_merge(:default_template_tag, frame["default_template_tag"], &string/1)
     |> maybe_merge(:sandboxes, frame["sandboxes"], &sandboxes/1)
@@ -323,6 +325,16 @@ defmodule TuistWeb.SandboxNodeWebSock do
   end
 
   defp templates(_templates), do: []
+
+  # The shapes of booted macOS VMs cloned from each disk snapshot, which a
+  # create from it claims (`MacosCapacity.place/3`).
+  defp warm_snapshots(snapshots) when is_list(snapshots) do
+    for %{"id" => id, "warm" => [_ | _] = warm} <- snapshots, is_binary(id), into: %{} do
+      {id, for(shape <- warm, is_binary(shape), do: shape)}
+    end
+  end
+
+  defp warm_snapshots(_snapshots), do: %{}
 
   defp sandboxes(sandboxes) when is_list(sandboxes) do
     for %{"id" => id} = sandbox <- sandboxes, is_binary(id) do
