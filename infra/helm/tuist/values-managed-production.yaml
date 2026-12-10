@@ -933,6 +933,11 @@ registryCache:
     existingSecret: rustfs-docker-mirror
 
 processor:
+  # Doubled from the chart's 5 after the 2026-12-08 process_build backlog: one
+  # account's slow custom S3 bucket stalled downloads for up to 3 minutes and
+  # held most of the 10 slots while CPU sat at ~1.4 of 12 cores. A pod ran 20
+  # during that incident at ~2.5 GiB memory and ~300 MiB of /tmp.
+  queueConcurrency: 10
   extraEnv:
     # Must match the server's TUIST_DEPLOY_ENV above so the processor pod
     # runs as the same env (Tuist.Environment.env()) as the web tier.
@@ -940,6 +945,11 @@ processor:
       value: prod
     - name: TUIST_OTEL_EXPORTER_OTLP_ENDPOINT
       value: http://k8s-monitoring-alloy-receiver.observability.svc.cluster.local:4317
+    # One Postgres connection per build slot (through the transaction-mode
+    # PgBouncer). Explicit so a deploy also replaces the 20 set by hand during
+    # that incident, which Helm otherwise leaves on the Deployment.
+    - name: TUIST_DATABASE_POOL_SIZE
+      value: "10"
   # The 24Gi ceiling this used to carry assumed each replica owned a whole
   # cpx51 (16 vCPU / ~30.6 GiB allocatable) minus kube-system overhead. That
   # assumption never held: the pool is pinned by nodeSelector but not tainted,
