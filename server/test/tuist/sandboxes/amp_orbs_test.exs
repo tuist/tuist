@@ -632,6 +632,28 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     assert Repo.reload!(sandbox).residency_work_id == nil
   end
 
+  test "bootstrap waits longer while a warm restore's disks still stream", %{account: account} do
+    sandbox = sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
+
+    sandbox
+    |> Ecto.Changeset.change(
+      archived_at: DateTime.truncate(DateTime.utc_now(), :second),
+      archive_memory: %{"lazy_disks" => true}
+    )
+    |> Repo.update!()
+
+    expect(Nodes, :call, fn "node-a", "exec", %{timeout_ms: 40_000}, _opts -> {:ok, %{"exit_code" => 0}} end)
+    assert {:ok, _sandbox} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+
+    sandbox
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(archive_memory: %{"lazy_disks" => true, "loaded" => true})
+    |> Repo.update!()
+
+    expect(Nodes, :call, fn "node-a", "exec", %{timeout_ms: 15_000}, _opts -> {:ok, %{"exit_code" => 0}} end)
+    assert {:ok, _sandbox} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+  end
+
   test "CI admission refusal never starts bootstrap", %{account: account} do
     sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
     expect(Capacity, :admit_turn, fn _sandbox, _fun -> {:error, :no_capacity} end)
