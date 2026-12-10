@@ -15,8 +15,17 @@ export type TuistPiSandboxCreateOptions = Omit<TuistNetworkSandboxSessionCreateO
   cwd?: string;
 };
 export type TuistPiSandboxResumeOptions = TuistNetworkSandboxSessionResumeOptions & { cwd?: string };
+export interface TuistPiSandbox {
+  id: string;
+  session: Session;
+  env: RemoteExecutionEnv;
+  close(): Promise<void>;
+  stop(): Promise<void>;
+  destroy(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
 
-export async function createTuistPiSandbox({ cwd, ...options }: TuistPiSandboxCreateOptions = {}) {
+export async function createTuistPiSandbox({ cwd, ...options }: TuistPiSandboxCreateOptions = {}): Promise<TuistPiSandbox> {
   const session = await createTuistNetworkSandboxSession(options);
   try {
     return await connect(session, cwd ?? (options.repository && posix.basename(options.repository)), options);
@@ -26,7 +35,7 @@ export async function createTuistPiSandbox({ cwd, ...options }: TuistPiSandboxCr
   }
 }
 
-export async function resumeTuistPiSandbox({ cwd, ...options }: TuistPiSandboxResumeOptions) {
+export async function resumeTuistPiSandbox({ cwd, ...options }: TuistPiSandboxResumeOptions): Promise<TuistPiSandbox> {
   return connect(await resumeTuistNetworkSandboxSession(options), cwd, options);
 }
 
@@ -34,7 +43,7 @@ async function connect(session: Session, cwd: string | undefined, options: {
   abortSignal?: AbortSignal;
   baseURL?: string;
   accountHandle?: string;
-}) {
+}): Promise<TuistPiSandbox> {
   const { abortSignal } = options;
   const probe = await session.run({ command: 'uname -sm; command -v python3', abortSignal });
   const [system, machine] = probe.stdout.trim().split(/\s+/);
@@ -92,4 +101,3 @@ async function connect(session: Session, cwd: string | undefined, options: {
   };
 }
 
-export type TuistPiSandbox = Awaited<ReturnType<typeof createTuistPiSandbox>>;
