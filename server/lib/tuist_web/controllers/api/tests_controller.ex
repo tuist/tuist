@@ -992,6 +992,9 @@ defmodule TuistWeb.API.TestsController do
               # The evidence the client uploaded (its storage key validated with the run),
               # which the bundle no longer carries.
               coverage_evidence: Map.get(body_params, :coverage_evidence),
+              # The coverage block is published with the placeholder, so the evidence written
+              # once the bundle is parsed needs its scope carried with the job.
+              coverage_paths: coverage_paths(body_params),
               ran_at: processing_ran_at(body_params, test_run),
               vcs_comment_params: vcs_comment_params
             }
@@ -1096,6 +1099,9 @@ defmodule TuistWeb.API.TestsController do
     |> put_status(:service_unavailable)
     |> json(%{message: "The test run could not be scheduled for processing"})
   end
+
+  defp coverage_paths(%{coverage: %{paths: paths}}), do: paths
+  defp coverage_paths(_body_params), do: nil
 
   defp processing_ran_at(body_params, test_run) do
     XcresultProcessing.serialize_ran_at(Map.get(body_params, :ran_at) || test_run.ran_at)

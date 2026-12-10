@@ -10,6 +10,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
   alias Tuist.Tests.Workers.IngestTestReportWorker
   alias Tuist.Tests.Workers.ProcessXcresultWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   @moduletag capture_log: true
@@ -168,7 +169,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
     expect_local_parse(parsed)
 
     expect(Tuist.Tests, :create_test, fn attrs ->
-      assert attrs.xcode_coverage == %{path: coverage_path, partial: true}
+      assert attrs.xcode_coverage == %{path: coverage_path, partial: true, paths: []}
       assert File.exists?(coverage_path)
       {:ok, %{id: attrs.id}}
     end)
@@ -184,6 +185,104 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
              })
 
     refute File.exists?(coverage_path)
+  end
+
+  # Evidence the client left in the bundle reaches the server only through the
+  # processor, so the coverage paths the client wrote into the bundle's manifest
+  # scope it, as the coverage block's paths scope evidence sent inline.
+  test "stores the bundle's evidence without the files outside its coverage paths", %{account: account} do
+    project = ProjectsFixtures.project_fixture()
+    test_run_id = UUIDv7.generate()
+
+    evidence = %{
+      "paths" => ["App/Sources/A.swift", "Backend/Sources/B.swift", "App/Generated/C.swift"],
+      "scopes" => [
+        %{"kind" => "test", "module" => "AppTests", "suite" => "ATests", "name" => "testA()", "files" => [0, 1, 2]}
+      ]
+    }
+
+    expect_local_parse(
+      Map.merge(evidence_parsed_data(), %{
+        "coverage_evidence" => evidence,
+        "coverage_paths" => ["App/**", "!App/Generated/**"]
+      })
+    )
+
+    assert :ok = process(oban_job(job_args(test_run_id, account.id, project.id)))
+
+    paths =
+      %{id: test_run_id, project_id: project.id}
+      |> CoverageFixtures.evidence_rows()
+      |> Enum.map(& &1.path)
+
+    assert paths == ["App/Sources/A.swift"]
+  end
+
+  # A current client uploads the evidence and sends the coverage block, paths included,
+  # with the placeholder run; the job carries those paths to the write.
+  @tag :tmp_dir
+  test "stores the uploaded evidence without the files outside the request's coverage paths", %{
+    account: account,
+    tmp_dir: tmp_dir
+  } do
+    project = ProjectsFixtures.project_fixture()
+    test_run_id = UUIDv7.generate()
+    key = "#{project.account.name}/#{project.name}/runs/#{test_run_id}/coverage_evidence.ndjson.deflate"
+
+    scope = %{
+      "kind" => "test",
+      "module" => "AppTests",
+      "suite" => "ATests",
+      "name" => "testA()",
+      "files" => ["App/Sources/A.swift", "Backend/Sources/B.swift", "App/Generated/C.swift"]
+    }
+
+    upload = deflated(tmp_dir, JSON.encode!(scope) <> "\n")
+    stub(Tuist.Storage, :get_object_size, fn ^key, _account -> {:ok, File.stat!(upload).size} end)
+    stub(Tuist.Storage, :stream_object, fn ^key, _account -> File.stream!(upload, 65_536) end)
+    expect_local_parse(evidence_parsed_data())
+
+    args =
+      job_args(test_run_id, account.id, project.id,
+        extra: %{
+          "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []},
+          "coverage_paths" => ["App/**", "!App/Generated/**"]
+        }
+      )
+
+    assert :ok = process(oban_job(args))
+
+    paths =
+      %{id: test_run_id, project_id: project.id}
+      |> CoverageFixtures.evidence_rows()
+      |> Enum.map(& &1.path)
+
+    assert paths == ["App/Sources/A.swift"]
+  end
+
+  # Older CLIs record no paths in the manifest: nothing is filtered.
+  test "stores the whole evidence of a bundle whose manifest names no coverage paths", %{account: account} do
+    project = ProjectsFixtures.project_fixture()
+    test_run_id = UUIDv7.generate()
+
+    evidence = %{
+      "paths" => ["App/Sources/A.swift", "Backend/Sources/B.swift"],
+      "scopes" => [
+        %{"kind" => "test", "module" => "AppTests", "suite" => "ATests", "name" => "testA()", "files" => [0, 1]}
+      ]
+    }
+
+    expect_local_parse(Map.put(evidence_parsed_data(), "coverage_evidence", evidence))
+
+    assert :ok = process(oban_job(job_args(test_run_id, account.id, project.id)))
+
+    paths =
+      %{id: test_run_id, project_id: project.id}
+      |> CoverageFixtures.evidence_rows()
+      |> Enum.map(& &1.path)
+      |> Enum.sort()
+
+    assert paths == ["App/Sources/A.swift", "Backend/Sources/B.swift"]
   end
 
   for version <- [0, 1] do
@@ -212,6 +311,34 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
 
       assert :ok = process(oban_job(args))
     end
+  end
+
+  defp deflated(tmp_dir, ndjson) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+    path = Path.join(tmp_dir, "evidence.ndjson.deflate")
+    File.write!(path, [:zlib.deflate(z, ndjson), :zlib.deflate(z, "", :finish)])
+    :zlib.close(z)
+    path
+  end
+
+  defp evidence_parsed_data do
+    %{
+      "test_plan_name" => "AppTests",
+      "status" => "success",
+      "duration" => 5,
+      "test_modules" => [
+        %{
+          "name" => "AppTests",
+          "status" => "success",
+          "duration" => 5,
+          "test_suites" => [%{"name" => "ATests", "status" => "success", "duration" => 5}],
+          "test_cases" => [
+            %{"name" => "testA()", "test_suite_name" => "ATests", "status" => "success", "duration" => 5}
+          ]
+        }
+      ]
+    }
   end
 
   defp expect_local_parse(parsed) do

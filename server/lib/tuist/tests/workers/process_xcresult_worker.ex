@@ -507,7 +507,8 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
         run_errors: parsed_data["errors"] || [],
         execution_mode: parsed_data["execution_mode"] || Map.get(args, "execution_mode"),
         coverage_evidence: coverage_evidence(args, parsed_data),
-        xcode_coverage: coverage_attrs(parsed_data)
+        coverage_paths: coverage_paths(args, parsed_data),
+        xcode_coverage: coverage_attrs(parsed_data, args)
       })
 
     # The parse and the attachments need this Mac; the write doesn't. It goes to
@@ -562,14 +563,19 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
   defp coverage_evidence(_args, parsed_data), do: parsed_data["coverage_evidence"]
 
+  # The project's coverage paths: the ones the run's request sent with its coverage
+  # block, or for a bundle whose evidence the client left in it, the ones its
+  # manifest records. Neither (older clients) scopes nothing.
+  defp coverage_paths(args, parsed_data), do: Map.get(args, "coverage_paths") || parsed_data["coverage_paths"]
+
   # The parser streams a bundle's coverage to a file (`coverage_path`) rather than
   # returning it whole; `Tuist.Tests.Coverage.rows/2` reads it lazily from there.
   # Without the file there is no coverage.
-  defp coverage_attrs(%{"coverage_path" => path} = parsed_data) when is_binary(path) do
-    %{path: path, partial: parsed_data["coverage_partial"] || false}
+  defp coverage_attrs(%{"coverage_path" => path} = parsed_data, args) when is_binary(path) do
+    %{path: path, partial: parsed_data["coverage_partial"] || false, paths: coverage_paths(args, parsed_data) || []}
   end
 
-  defp coverage_attrs(_parsed_data), do: nil
+  defp coverage_attrs(_parsed_data, _args), do: nil
 
   # A runner error empties the module list without the run having passed: a target
   # whose `.xctest` cannot be loaded, or a UI-test runner that cannot launch, is

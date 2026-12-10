@@ -728,15 +728,19 @@ defmodule TuistWeb.API.TestsControllerTest do
         is_ci: false,
         status: "processing",
         test_modules: [],
-        coverage_evidence: %{storage_key: key, status: "collected", overlapped_tests: []}
+        coverage_evidence: %{storage_key: key, status: "collected", overlapped_tests: []},
+        coverage: %{tool: "llvm-cov", partial: false, files: [], paths: ["App/**", "!App/Generated/**"]}
       })
       |> json_response(:ok)
 
+      # The coverage block is published with the placeholder; the evidence written once the
+      # bundle is parsed is scoped by the paths the job carries.
       assert_enqueued(
         worker: ProcessXcresultWorker,
         args: %{
           "test_run_id" => id,
-          "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []}
+          "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []},
+          "coverage_paths" => ["App/**", "!App/Generated/**"]
         }
       )
     end

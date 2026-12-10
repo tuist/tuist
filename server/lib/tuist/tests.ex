@@ -793,6 +793,11 @@ defmodule Tuist.Tests do
     Map.get(destination, key) || Map.get(destination, Atom.to_string(key))
   end
 
+  # The coverage paths the evidence is scoped by: the coverage block's, or,
+  # for a processed bundle whose coverage the client sent on its own request,
+  # the ones the processor read off the bundle's manifest.
+  defp evidence_paths(attrs), do: coverage_paths(Map.get(attrs, :coverage)) || Map.get(attrs, :coverage_paths)
+
   defp coverage_paths(%{} = coverage), do: Map.get(coverage, :paths) || Map.get(coverage, "paths")
   defp coverage_paths(_coverage), do: nil
 
@@ -828,7 +833,7 @@ defmodule Tuist.Tests do
 
     result =
       enrich(test, "coverage evidence", fn ->
-        Coverage.Evidence.record(test, evidence, shard_index, paths: coverage_paths(Map.get(attrs, :coverage)))
+        Coverage.Evidence.record(test, evidence, shard_index, paths: evidence_paths(attrs))
       end)
 
     Coverage.Evidence.stored(test.project_id, evidence, result)
@@ -940,7 +945,7 @@ defmodule Tuist.Tests do
 
     attrs =
       attrs
-      |> Map.drop([:coverage, :xcode_coverage, :coverage_evidence])
+      |> Map.drop([:coverage, :xcode_coverage, :coverage_evidence, :coverage_paths])
       |> Map.put(:coverage_enabled, false)
       |> Map.put(:coverage_evidence_status, "")
       |> TestReport.normalize_facts()
