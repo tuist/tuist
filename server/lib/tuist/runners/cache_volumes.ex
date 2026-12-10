@@ -561,7 +561,7 @@ defmodule Tuist.Runners.CacheVolumes do
         left_join: j in WorkflowJob,
         on:
           j.workflow_job_id == s.executed_workflow_job_id and j.account_id == s.account_id and
-            j.provider in ["github", "buildkite", "gitlab"],
+            j.provider in ["github", "buildkite", "gitlab", "api"],
         where: s.pod_name == ^pod and s.node_name == ^node and is_nil(s.ended_at) and s.platform in [:linux, :macos],
         order_by: [desc: s.started_at],
         limit: 1,

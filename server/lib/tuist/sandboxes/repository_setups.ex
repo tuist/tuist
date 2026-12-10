@@ -183,7 +183,23 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   # The `[sandbox.<platform>]` table of `content`: `:macos` (the default) or
   # `:linux`. A malformed table on either platform makes the file invalid for
   # both, so a typo never silently drops one platform's setup.
-  def parse(content, platform \\ :macos) when platform in [:macos, :linux] do
+  def parse(content, platform \\ :macos)
+
+  # What remote builds (`Tuist.Runners.RemoteBuilds`) read: the
+  # `[sandbox.macos]` setup merged with the `[remote.macos]` table, which
+  # names the `prepare` script (`boot` by default) and the CI cache volumes
+  # to attach read-only.
+  def parse(content, :remote) do
+    with {:ok, macos} <- parse(content, :macos),
+         {:ok, remote} <- remote_table(content),
+         {:ok, prepare} <- script_path(remote["prepare"]),
+         {:ok, caches} <- remote_caches(remote["caches"]) do
+      macos = macos || %{prebuild: nil, boot: nil, xcode: nil, os: nil}
+      {:ok, Map.merge(macos, %{prepare: prepare || macos.boot, caches: caches})}
+    end
+  end
+
+  def parse(content, platform) when platform in [:macos, :linux] do
     with {:ok, sandbox} <- decode(content),
          {:ok, macos} <- scripts(sandbox["macos"]),
          {:ok, macos} <- toolchain(macos, sandbox["macos"]),
@@ -191,6 +207,56 @@ defmodule Tuist.Sandboxes.RepositorySetups do
       {:ok, if(platform == :linux, do: linux, else: macos)}
     end
   end
+
+  defp remote_table(content) do
+    case Toml.decode(content) do
+      {:ok, %{"remote" => %{"macos" => %{} = table}}} -> {:ok, table}
+      {:ok, %{"remote" => %{"macos" => _table}}} -> {:error, :invalid_repository_config}
+      {:ok, %{"remote" => remote}} when not is_map(remote) -> {:error, :invalid_repository_config}
+      {:ok, _config} -> {:ok, %{}}
+      {:error, _reason} -> {:error, :invalid_repository_config}
+    end
+  end
+
+  @max_remote_caches 16
+  @cache_size ~r"\A[1-9][0-9]{0,3}(gb|mb)\z"
+
+  # `[[remote.macos.caches]]`: the keys CI's cache-volume steps use, each with
+  # the paths it holds, relative to the checkout or under `~/`. `tuist-`
+  # keys are Tuist's own volumes, which every remote build attaches.
+  defp remote_caches(nil), do: {:ok, []}
+
+  defp remote_caches(caches) when is_list(caches) and length(caches) <= @max_remote_caches do
+    caches
+    |> Enum.map(&remote_cache/1)
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, cache}, {:ok, acc} -> {:cont, {:ok, acc ++ [cache]}}
+      error, _acc -> {:halt, error}
+    end)
+  end
+
+  defp remote_caches(_caches), do: {:error, :invalid_repository_config}
+
+  defp remote_cache(%{"key" => key, "paths" => [_ | _] = paths} = cache) when is_binary(key) do
+    size = cache["size"]
+
+    if Tuist.Runners.CacheVolumes.valid_key?(key) and not String.starts_with?(key, "tuist-") and
+         length(paths) <= 8 and Enum.all?(paths, &cache_path?/1) and
+         (is_nil(size) or (is_binary(size) and Regex.match?(@cache_size, size))),
+       do: {:ok, %{key: key, paths: paths, size: size}},
+       else: {:error, :invalid_repository_config}
+  end
+
+  defp remote_cache(_cache), do: {:error, :invalid_repository_config}
+
+  defp cache_path?(path) when is_binary(path) do
+    relative = String.replace_prefix(path, "~/", "")
+
+    relative != "" and not String.starts_with?(relative, "/") and byte_size(path) <= 255 and
+      not String.match?(path, ~r/[\x00-\x1f\x7f]/) and ".." not in Path.split(relative)
+  end
+
+  defp cache_path?(_path), do: false
 
   @xcode_version ~r"\A[0-9]+(\.[0-9]+){0,2}(-[a-z0-9]+)?\z"
   @os_version ~r"\Amacos-[0-9]+\z"

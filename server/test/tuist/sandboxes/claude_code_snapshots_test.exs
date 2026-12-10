@@ -487,6 +487,42 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     end
   end
 
+  test "remote builds read [remote.macos] on top of the macOS setup" do
+    content = ~s"""
+    [sandbox.macos]
+    boot = "bin/boot"
+    xcode = "27.1"
+
+    [[remote.macos.caches]]
+    key = "spm"
+    paths = ["Tuist/.build", "~/Library/Caches/org.swift.swiftpm"]
+    size = "30gb"
+    """
+
+    # `prepare` falls back to `boot`.
+    assert {:ok, %{prepare: "bin/boot", xcode: "27.1", caches: [%{key: "spm", size: "30gb", paths: [_, _]}]}} =
+             RepositorySetups.parse(content, :remote)
+
+    assert {:ok, %{prepare: "bin/prepare", boot: nil, caches: []}} =
+             RepositorySetups.parse(~s([remote.macos]\nprepare = "bin/prepare"\n), :remote)
+
+    # A remote table never changes what sandboxes read.
+    assert {:ok, %{boot: "bin/boot"} = macos} = RepositorySetups.parse(content)
+    refute Map.has_key?(macos, :caches)
+
+    for cache <- [
+          ~s(key = "tuist-xcode"\npaths = ["x"]),
+          ~s(key = "spm"\npaths = ["../escape"]),
+          ~s(key = "spm"\npaths = ["/etc"]),
+          ~s(key = "spm"\npaths = []),
+          ~s(key = "spm"\npaths = ["x"]\nsize = "lots"),
+          ~s(key = "bad key"\npaths = ["x"])
+        ] do
+      assert {:error, :invalid_repository_config} =
+               RepositorySetups.parse("[[remote.macos.caches]]\n" <> cache <> "\n", :remote)
+    end
+  end
+
   test "a Mac created without its repository's snapshot runs the prebuild itself, and its commands wait for it", %{
     account: account,
     test_pid: test_pid

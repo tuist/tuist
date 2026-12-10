@@ -1,0 +1,258 @@
+defmodule Tuist.Runners.RemoteBuildsTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+
+  import Mimic
+
+  alias Tuist.GitHub
+  alias Tuist.Repo
+  alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
+  alias Tuist.Runners.APIJobs.Job
+  alias Tuist.Runners.CacheVolumes.Identity
+  alias Tuist.Runners.Dispatch
+  alias Tuist.Runners.Profile
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.WorkflowJob
+  alias Tuist.Sandboxes.RepositorySetups
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
+
+  @sha "0123456789abcdef0123456789abcdef01234567"
+
+  setup :verify_on_exit!
+
+  setup do
+    stub(GitHub.Client, :get_repository, fn _installation, "acme/app" ->
+      {:ok, %{"id" => 4242, "full_name" => "acme/app", "default_branch" => "main"}}
+    end)
+
+    %{account: account} = AccountsFixtures.organization_fixture(preload: [:account])
+    stub(Allowance, :exhausted?, fn _ -> false end)
+
+    stub(Dispatch, :resolve_dispatch_target, fn _, [label] ->
+      {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+    end)
+
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: account.id,
+        vcs_connection: [repository_full_handle: "acme/app"]
+      )
+
+    # Two macOS profiles, so profile selection by the pinned Xcode is observable.
+    for {name, xcode} <- [{"a-old", "26.5"}, {"b-new", "27.1"}] do
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: name,
+        platform: :macos,
+        vcpus: 6,
+        memory_gb: 14,
+        xcode_version: xcode,
+        os_version: "macos-26"
+      })
+    end
+
+    %{account: account, project: project}
+  end
+
+  defp attrs(overrides \\ %{}),
+    do: Map.merge(%{action: "build", scheme: "App", commit_sha: @sha, ref: "refs/heads/main"}, overrides)
+
+  defp payload(job), do: job.workflow_job_id |> APIJobs.get_job() |> Map.fetch!(:payload) |> JSON.decode!()
+
+  test "queues a build on the profile the repository pins and writes the script", %{project: project} do
+    stub(RepositorySetups, :config, fn _, "acme/app", :remote ->
+      {:ok,
+       %{prebuild: nil, boot: "sandbox/macos-boot", prepare: "sandbox/macos-boot", xcode: "27.1", os: nil, caches: []}}
+    end)
+
+    assert {:ok, %Job{} = job, :created} = RemoteBuilds.create(project, attrs())
+    assert job.repository == "acme/app"
+    assert job.repository_url == "https://github.com/acme/app.git"
+    assert job.name == "build App"
+
+    payload = payload(job)
+    assert payload["clone_token"] == nil
+    assert payload["github_clone"]["repository"] == "app"
+    assert payload["script"] =~ "./'sandbox/macos-boot'\n"
+    assert payload["script"] =~ "tuist generate --no-open"
+
+    assert payload["script"] =~
+             "tuist xcodebuild build -scheme 'App' -configuration 'Debug' -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$tuist_derived_data\"\n"
+
+    # Checked out where GitHub's macOS runners check the repository out.
+    assert payload["script"] =~ ~S(tuist_checkout="$HOME/work/"'app'/'app')
+    assert payload["script"] =~ "tuist share \"$tuist_app\""
+
+    assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+             Profile.prefix() <> "b-new"
+  end
+
+  test "quotes user values so they cannot run commands", %{project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+
+    assert {:ok, job, :created} =
+             RemoteBuilds.create(
+               project,
+               attrs(%{action: "test", scheme: "App'; rm -rf ~; '", only_testing: ["AppTests/LoginTests"]})
+             )
+
+    script = payload(job)["script"]
+    assert script =~ ~S(-scheme 'App'\''; rm -rf ~; '\''')
+
+    assert script =~
+             ~s(-destination "id=$device" -derivedDataPath "$tuist_derived_data" '-only-testing:AppTests/LoginTests')
+
+    refute script =~ "macos-boot"
+  end
+
+  test "refuses paths outside the checkout and only_testing on builds", %{project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+
+    assert {:error, {:invalid, "workspace"}} = RemoteBuilds.create(project, attrs(%{workspace: "../x.xcworkspace"}))
+    assert {:error, {:invalid, "only_testing"}} = RemoteBuilds.create(project, attrs(%{only_testing: ["A"]}))
+    assert {:error, {:invalid, "scheme"}} = RemoteBuilds.create(project, attrs(%{scheme: "A\nB"}))
+  end
+
+  test "needs a profile matching the pin and a connected repository", %{account: account, project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, %{prebuild: nil, boot: nil, xcode: "28.0", os: nil}} end)
+    assert {:error, :no_macos_profile} = RemoteBuilds.create(project, attrs())
+
+    unconnected = ProjectsFixtures.project_fixture(account_id: account.id)
+    assert {:error, :repository_not_connected} = RemoteBuilds.create(unconnected, attrs())
+  end
+
+  test "mints a read-only clone token for the repository when a runner claims the job", %{
+    account: account,
+    project: project
+  } do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    {:ok, job, :created} = RemoteBuilds.create(project, attrs())
+
+    expect(GitHub.App, :create_scoped_installation_token, fn installation, ["app"], %{"contents" => "read"} ->
+      assert installation.account_id == account.id
+      {:ok, %{token: "ghs_scoped", expires_at: DateTime.utc_now()}}
+    end)
+
+    assert {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert acquisition["clone_token"] == "ghs_scoped"
+    refute Map.has_key?(acquisition, "github_clone")
+
+    stub(GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:error, "boom"} end)
+    assert {:error, :clone_token_unavailable} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+  end
+
+  test "attaches the listed CI caches and records the repository and patch", %{project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote ->
+      {:ok,
+       %{
+         prebuild: nil,
+         boot: nil,
+         prepare: nil,
+         xcode: nil,
+         os: nil,
+         caches: [%{key: "spm", paths: ["Tuist/.build", "~/Library/Caches/org.swift.swiftpm"], size: "30gb"}]
+       }}
+    end)
+
+    source_id = Ecto.UUID.generate()
+    {:ok, job, :created} = RemoteBuilds.create(project, attrs(%{source_id: source_id, preview: false}))
+    script = payload(job)["script"]
+
+    assert script =~
+             ~S(tuist-cache-volume --key 'spm' --path "$PWD"/'Tuist/.build' --path "$HOME"/'Library/Caches/org.swift.swiftpm' --size '30gb')
+
+    assert script =~ "tuist-runner-cache activate"
+    assert script =~ "git apply --binary"
+    refute script =~ "tuist share"
+
+    remote_build = RemoteBuilds.get(project.account_id, job.workflow_job_id)
+    assert remote_build.repository_id == 4242
+    assert remote_build.source_id == source_id
+    assert {:error, {:invalid, "source_id"}} = RemoteBuilds.create(project, attrs(%{source_id: "../x"}))
+  end
+
+  test "hands the claiming runner a token that only uploads the project's previews, replacing an earlier claim's",
+       %{account: account, project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    stub(GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, %{token: "ghs", expires_at: nil}} end)
+    {:ok, job, :created} = RemoteBuilds.create(project, attrs(%{source_id: Ecto.UUID.generate()}))
+
+    assert {:ok, first} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert "tuist_" <> _ = first["secrets"]["TUIST_TOKEN"]
+    assert is_binary(first["secrets"]["TUIST_REMOTE_BUILD_SOURCE_URL"])
+    assert first["env"]["TUIST_REMOTE_BUILD_PROJECT"] == "#{account.name}/#{project.name}"
+
+    first_token_id = RemoteBuilds.get(account.id, job.workflow_job_id).token_id
+    {:ok, token} = Tuist.Accounts.account_token(first["secrets"]["TUIST_TOKEN"])
+    assert token.id == first_token_id
+    assert token.scopes == ["project:previews:write"]
+    assert Enum.map(token.account_token_projects, & &1.project_id) == [project.id]
+
+    assert {:ok, second} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert second["secrets"]["TUIST_TOKEN"] != first["secrets"]["TUIST_TOKEN"]
+    assert {:error, _} = Tuist.Accounts.account_token(first["secrets"]["TUIST_TOKEN"])
+  end
+
+  test "reads the repository's CI cache volumes without saving them", %{account: account, project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    {:ok, job, :created} = RemoteBuilds.create(project, attrs())
+    row = Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id)
+
+    assert {:ok, %{repository_id: 4242, trusted: false, writer_branch: nil}} =
+             Identity.resolve(row)
+
+    {:ok, other, :created} =
+      APIJobs.create_job(account, %{
+        profile: "a-old",
+        repository_url: "https://github.com/acme/app.git",
+        commit_sha: @sha,
+        script: "true"
+      })
+
+    other_row = Repo.get_by!(WorkflowJob, workflow_job_id: other.workflow_job_id)
+    assert {:error, :unavailable} = Identity.resolve(other_row)
+  end
+
+  test "a running remote build attaches CI's volume of the repository and cannot publish it", %{
+    account: account,
+    project: project
+  } do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    stub(Tuist.Environment, :runner_cache_volumes_enabled?, fn :macos -> true end)
+    {:ok, job, :created} = RemoteBuilds.create(project, attrs())
+
+    WorkflowJob
+    |> Repo.get_by!(workflow_job_id: job.workflow_job_id)
+    |> Ecto.Changeset.change(status: "running")
+    |> Repo.update!()
+
+    Repo.insert!(%Tuist.Runners.RunnerSession{
+      account_id: account.id,
+      workflow_job_id: job.workflow_job_id,
+      executed_workflow_job_id: job.workflow_job_id,
+      fleet_name: "pool-macos",
+      pod_name: "mac-pod",
+      node_name: "mac-node",
+      platform: :macos,
+      vcpus: 6,
+      memory_gb: 14,
+      billing_multiplier: 10_000,
+      started_at: DateTime.utc_now()
+    })
+
+    assert {:ok, use} =
+             Tuist.Runners.CacheVolumes.allocate(%{
+               "pod_name" => "mac-pod",
+               "pod_uid" => "mac-uid",
+               "node_name" => "mac-node",
+               "key" => "spm",
+               "architecture" => "arm64",
+               "uid" => 501
+             })
+
+    refute use.can_publish
+    volume = Repo.get!(Tuist.Runners.CacheVolumes.Volume, Repo.get!(Tuist.Runners.CacheVolumes.Usage, use.id).volume_id)
+    assert {volume.provider, volume.scope_id, volume.repository_id} == {"github", "4242", 4242}
+  end
+end

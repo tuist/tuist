@@ -11,11 +11,95 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias Tuist.Runners.Profiles
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
     %{user: user, account: user.account}
+  end
+
+  describe "POST /runners/remote-builds" do
+    test "queues a remote build of a project and returns its job", %{conn: conn, user: user, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"]
+        )
+
+      stub(Allowance, :exhausted?, fn _ -> false end)
+      stub(Tuist.Sandboxes.RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+      stub(Tuist.GitHub.Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+      stub(Tuist.Runners.Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+      end)
+
+      Tuist.Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "remote-macos",
+        platform: :macos,
+        vcpus: 6,
+        memory_gb: 14,
+        xcode_version: "27.1"
+      })
+
+      body = %{project: project.name, action: "build", scheme: "App", commit_sha: String.duplicate("a", 40)}
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", body)
+        |> json_response(:created)
+
+      assert response["job_name"] == "build App"
+      assert response["repository"] == "acme/app"
+      assert response["platform"] == "macos"
+
+      shown =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{response["workflow_job_id"]}")
+        |> json_response(:ok)
+
+      assert shown["project"] == "#{account.name}/#{project.name}"
+      assert shown["preview_id"] == nil
+
+      assert shown["job_url"] =~
+               "/#{account.name}/runners/runs/#{response["workflow_run_id"]}/jobs/#{response["workflow_job_id"]}"
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/1")
+      |> json_response(:not_found)
+    end
+
+    test "reserves an upload for the working-tree patch", %{conn: conn, user: user, account: account} do
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
+        |> json_response(:created)
+
+      assert {:ok, _} = Ecto.UUID.cast(response["source_id"])
+      assert response["upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.patch"
+    end
+
+    test "answers 422 for a project without a connected repository", %{conn: conn, user: user, account: account} do
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+        project: project.name,
+        action: "build",
+        scheme: "App",
+        commit_sha: String.duplicate("a", 40)
+      })
+      |> json_response(:unprocessable_entity)
+    end
   end
 
   test "gets a runner job with what its machine stopped for running out of memory", %{

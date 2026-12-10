@@ -1074,6 +1074,9 @@ defmodule TuistWeb.Router do
         post "/jobs", RunnersController, :create_job
         get "/jobs/:workflow_job_id", RunnersController, :show_job
         post "/jobs/:workflow_job_id/cancel", RunnersController, :cancel_job
+        post "/remote-builds", RunnersController, :create_remote_build
+        post "/remote-builds/sources", RunnersController, :create_remote_build_source
+        get "/remote-builds/:workflow_job_id", RunnersController, :show_remote_build
         get "/jobs/:workflow_job_id/steps", RunnersController, :index_job_steps
         get "/jobs/:workflow_job_id/metrics", RunnersController, :index_job_metrics
         get "/jobs/:workflow_job_id/logs", RunnersController, :index_job_logs

@@ -443,6 +443,7 @@ defmodule Tuist do
       Runners.Claims,
       Runners.APIJobs,
       Runners.APIJobs.Job,
+      Runners.RemoteBuilds,
       Runners.GitLab,
       Runners.GitLab.Cache,
       Runners.GitLab.Connection,

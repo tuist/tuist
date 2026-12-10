@@ -13,6 +13,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.GitLab.Client, as: GitLabClient
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowRuns
   alias Tuist.VCS
@@ -55,6 +57,20 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
       %GitLab.Job{account_id: ^account_id} = assigned ->
         live_gitlab_identity(assigned)
+
+      _ ->
+        {:error, :unavailable}
+    end
+  end
+
+  # A remote build (`Tuist.Runners.RemoteBuilds`) reads its repository's
+  # GitHub-scoped volumes, the ones CI saves, the way a pull request does: it
+  # builds an uploaded working tree nobody reviewed, so it never saves. Any
+  # other API job runs a caller's script and gets no volumes.
+  def resolve(%{provider: "api", account_id: account_id} = job) do
+    case RemoteBuilds.get(account_id, job.workflow_job_id) do
+      %RemoteBuild{repository_id: repository_id} when is_integer(repository_id) ->
+        read_only(repository_id, true)
 
       _ ->
         {:error, :unavailable}

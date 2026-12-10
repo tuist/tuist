@@ -1,0 +1,515 @@
+defmodule Tuist.Runners.RemoteBuilds do
+  @moduledoc """
+  Remote Apple builds and tests, what `tuist xcodebuild build|test --remote`
+  submits.
+
+  A remote build is an API runner job (`Tuist.Runners.APIJobs`) on one of the
+  account's macOS runner profiles: the one whose Xcode (and macOS, when
+  pinned) matches the repository's `[sandbox.macos]` table, or the first by
+  name when the table pins none. The caller never sends a script. The server
+  writes it from the request, and `runner_remote_builds`
+  (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job.
+
+  The job checks out a pushed commit of the project's connected GitHub
+  repository at the path CI checks it out at, applies the working-tree patch
+  the CLI uploaded (`create_source/1`), and attaches the repository's CI
+  cache volumes: Tuist's Xcode and module caches and the keys
+  `[[remote.macos.caches]]` lists. It reads them and never saves them
+  (`CacheVolumes.Identity`), since the patch is unreviewed. It then runs the
+  `[remote.macos] prepare` script (`[sandbox.macos] boot` by default),
+  `tuist install` and `tuist generate` for a Tuist project, and
+  `tuist xcodebuild`. A build whose product is an app is shared as a Preview,
+  private and without notifications (`preview_upload/1`).
+
+  The clone token and the account token that uploads the Preview are minted
+  when a runner claims the job (`put_acquisition/2`), because a job can wait
+  in the queue longer than an installation token lives.
+  """
+
+  import Ecto.Query
+
+  alias Tuist.Accounts
+  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Environment
+  alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.Projects.Project
+  alias Tuist.Repo
+  alias Tuist.Runners.APIJobs
+  alias Tuist.Runners.Profile
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Storage
+  alias Tuist.VCS.GitHubAppInstallation
+
+  @actions ~w(build test)
+  @default_configuration "Debug"
+  @build_destination "generic/platform=iOS Simulator"
+  @timeout_minutes 60
+  @max_value_bytes 255
+  @max_only_testing 100
+  @source_upload_seconds 600
+  # The account token outlives the job's timeout by the time a Preview
+  # upload of a large app can take after it.
+  @token_grace_minutes 30
+
+  # The newest iOS runtime's first available iPhone, so a test without a
+  # destination runs on what the image has rather than a device name that
+  # changes with every Xcode. `simctl list` prints runtimes oldest first.
+  @default_test_device """
+  device=$(xcrun simctl list devices available | awk '/^-- iOS /{section=1; found=0; next} /^-- /{section=0; next} section && !found && /iPhone/ && match($0, /\\([0-9A-F-]+\\)/) {udid=substr($0, RSTART + 1, RLENGTH - 2); found=1} END {print udid}')
+  if [ -z "$device" ]; then
+    echo "No available iPhone simulator on this image. Pass a destination." >&2
+    exit 1
+  fi
+  """
+
+  # Tuist's own volumes, as the module-cache and xcode-cache actions attach
+  # them. A cache problem never fails the build.
+  @runner_caches """
+  if command -v tuist-runner-cache >/dev/null 2>&1; then
+    for tuist_cache_kind in xcode module; do
+      if tuist_cache_env=$(tuist-runner-cache activate "$tuist_cache_kind"); then
+        while IFS= read -r tuist_cache_line; do
+          case "$tuist_cache_line" in
+            [A-Z_]*=*) export "$tuist_cache_line" ;;
+          esac
+        done <<TUIST_RUNNER_CACHE_ENV
+  $tuist_cache_env
+  TUIST_RUNNER_CACHE_ENV
+        echo "Attached the $tuist_cache_kind cache"
+      else
+        echo "Warning: the $tuist_cache_kind cache could not be attached; building without it." >&2
+      fi
+    done
+    unset tuist_cache_kind tuist_cache_env tuist_cache_line
+  fi
+  """
+
+  # The uploaded working-tree patch, a binary `git diff` against the commit.
+  @apply_source """
+  if [ -n "${TUIST_REMOTE_BUILD_SOURCE_URL:-}" ]; then
+    tuist_patch=$(mktemp)
+    curl -fsSL --retry 3 "$TUIST_REMOTE_BUILD_SOURCE_URL" -o "$tuist_patch"
+    if [ -s "$tuist_patch" ]; then
+      git apply --binary --whitespace=nowarn "$tuist_patch"
+      echo "Applied the local changes ($(git status --porcelain | wc -l | tr -d ' ') files)"
+    fi
+    rm -f "$tuist_patch"
+    unset tuist_patch
+  fi
+  """
+
+  @doc """
+  Queues a remote build or test of `project` at a commit.
+
+  `attrs` takes `action` (`build` or `test`), `scheme`, `commit_sha`, and
+  optionally `ref`, `configuration` (Debug by default), `destination`,
+  `workspace` or `project_path` (a path relative to the repository root),
+  `only_testing` (test only), `source_id` (from `create_source/1`),
+  `preview` (false skips the Preview) and `idempotency_key`.
+
+  Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
+  reason is `{:invalid, field}`, `:repository_not_connected`,
+  `:repository_config_unavailable`, `:invalid_repository_config` or
+  `:no_macos_profile`.
+  """
+  def create(%Project{} = project, attrs) when is_map(attrs) do
+    project = Repo.preload(project, [:account, vcs_connection: :github_app_installation])
+
+    with {:ok, request} <- validate(attrs),
+         {:ok, repository, installation} <- repository(project),
+         {:ok, setup} <- setup(project.account, repository),
+         {:ok, profile} <- profile(project.account, setup) do
+      APIJobs.create_job(project.account, %{
+        profile: profile.name,
+        repository: repository,
+        repository_url: "#{String.trim_trailing(installation.client_url, "/")}/#{repository}.git",
+        github_clone: %{"installation_id" => installation.id, "repository" => repository_name(repository)},
+        commit_sha: request.commit_sha,
+        ref: request.ref,
+        name: "#{request.action} #{request.scheme}",
+        script: script(request, setup, repository),
+        timeout_minutes: @timeout_minutes,
+        idempotency_key: attrs[:idempotency_key],
+        on_insert: fn job ->
+          %RemoteBuild{}
+          |> RemoteBuild.changeset(%{
+            workflow_job_id: job.workflow_job_id,
+            account_id: project.account.id,
+            project_id: project.id,
+            action: request.action,
+            scheme: request.scheme,
+            repository_id: repository_id(installation, repository),
+            source_id: request.source_id
+          })
+          |> Repo.insert!()
+        end
+      })
+    end
+  end
+
+  @doc """
+  Reserves the object a remote build's working-tree patch is uploaded to:
+  `{:ok, %{source_id: id, upload_url: url}}`. The URL takes one `PUT` for
+  ten minutes.
+  """
+  def create_source(%Account{} = account) do
+    source_id = Ecto.UUID.generate()
+
+    {:ok,
+     %{
+       source_id: source_id,
+       upload_url:
+         Storage.generate_upload_url(source_key(account.id, source_id), account, expires_in: @source_upload_seconds)
+     }}
+  end
+
+  defp source_key(account_id, source_id), do: "runner-remote-builds/#{account_id}/#{source_id}.patch"
+
+  @doc "The remote build of the account's job, or nil."
+  def get(account_id, workflow_job_id) do
+    Repo.one(from(r in RemoteBuild, where: r.account_id == ^account_id and r.workflow_job_id == ^workflow_job_id))
+  end
+
+  @doc """
+  Adds to a claimed job's payload what a remote build needs besides the
+  clone token: an account token that only writes the project's Previews,
+  the URL the patch downloads from, and the server's URL and the project's
+  handle for the `tuist` commands. A token minted for an earlier claim of
+  the same job is deleted. Any other job's payload is returned unchanged.
+  """
+  def put_acquisition(payload, %{workflow_job_id: workflow_job_id, account_id: account_id}) do
+    case Repo.one(
+           from(r in RemoteBuild,
+             where: r.workflow_job_id == ^workflow_job_id and r.account_id == ^account_id,
+             preload: [:account, project: :account]
+           )
+         ) do
+      nil -> {:ok, payload}
+      remote_build -> acquisition(payload, remote_build)
+    end
+  end
+
+  defp acquisition(payload, %RemoteBuild{project: project, account: account} = remote_build) do
+    expires_at =
+      DateTime.add(
+        DateTime.utc_now(),
+        div(payload["timeout_seconds"] || @timeout_minutes * 60, 60) + @token_grace_minutes,
+        :minute
+      )
+
+    case Accounts.create_account_token(%{
+           account: account,
+           scopes: ["project:previews:write"],
+           name: "rb-#{remote_build.workflow_job_id}-#{Base.encode16(:crypto.strong_rand_bytes(3), case: :lower)}",
+           expires_at: DateTime.truncate(expires_at, :second),
+           project_ids: [project.id]
+         }) do
+      {:ok, {token, value}} ->
+        previous = remote_build.token_id
+        {:ok, _} = remote_build |> Ecto.Changeset.change(token_id: token.id) |> Repo.update()
+        if previous, do: Repo.delete_all(from(t in Accounts.AccountToken, where: t.id == ^previous))
+
+        secrets =
+          Map.merge(payload["secrets"] || %{}, %{"TUIST_TOKEN" => value}, fn _key, _old, new -> new end)
+
+        secrets =
+          if remote_build.source_id,
+            do:
+              Map.put(
+                secrets,
+                "TUIST_REMOTE_BUILD_SOURCE_URL",
+                Storage.generate_download_url(source_key(account.id, remote_build.source_id), account,
+                  expires_in: payload["timeout_seconds"] || @timeout_minutes * 60
+                )
+              ),
+            else: secrets
+
+        env =
+          Map.merge(payload["env"] || %{}, %{
+            "TUIST_URL" => Environment.app_url(),
+            "TUIST_REMOTE_BUILD_PROJECT" => "#{project.account.name}/#{project.name}"
+          })
+
+        {:ok, Map.merge(payload, %{"secrets" => secrets, "env" => env})}
+
+      _ ->
+        {:error, :remote_build_token_unavailable}
+    end
+  end
+
+  @doc """
+  The remote build a Preview upload belongs to, when the account token the
+  job received uploads it, or nil. Its Preview is private and sends no
+  notification.
+  """
+  def preview_upload(%AuthenticatedAccount{token_id: token_id}) when is_binary(token_id) do
+    Repo.one(from(r in RemoteBuild, where: r.token_id == ^token_id))
+  end
+
+  def preview_upload(_subject), do: nil
+
+  @doc "Records the Preview a remote build created."
+  def put_preview(%RemoteBuild{} = remote_build, preview_id) do
+    remote_build |> Ecto.Changeset.change(preview_id: preview_id) |> Repo.update()
+  end
+
+  defp validate(attrs) do
+    with {:ok, action} <- one_of(attrs, :action, @actions),
+         {:ok, scheme} <- value(attrs, :scheme, required: true),
+         {:ok, configuration} <- value(attrs, :configuration, default: @default_configuration),
+         {:ok, destination} <- value(attrs, :destination),
+         {:ok, container} <- container(attrs),
+         {:ok, only_testing} <- only_testing(attrs, action),
+         {:ok, source_id} <- source_id(attrs) do
+      {:ok,
+       %{
+         action: action,
+         scheme: scheme,
+         configuration: configuration,
+         destination: destination,
+         container: container,
+         only_testing: only_testing,
+         source_id: source_id,
+         preview: action == "build" and attrs[:preview] != false,
+         commit_sha: attrs[:commit_sha],
+         ref: attrs[:ref] || ""
+       }}
+    end
+  end
+
+  defp source_id(attrs) do
+    case attrs[:source_id] do
+      nil ->
+        {:ok, nil}
+
+      id ->
+        case Ecto.UUID.cast(id) do
+          {:ok, id} -> {:ok, id}
+          :error -> {:error, {:invalid, "source_id"}}
+        end
+    end
+  end
+
+  defp one_of(attrs, field, values) do
+    if attrs[field] in values, do: {:ok, attrs[field]}, else: {:error, {:invalid, Atom.to_string(field)}}
+  end
+
+  defp value(attrs, field, opts \\ []) do
+    case attrs[field] do
+      nil -> if opts[:required], do: {:error, {:invalid, Atom.to_string(field)}}, else: {:ok, opts[:default]}
+      value -> if valid_value?(value), do: {:ok, value}, else: {:error, {:invalid, Atom.to_string(field)}}
+    end
+  end
+
+  defp valid_value?(value) do
+    is_binary(value) and value != "" and byte_size(value) <= @max_value_bytes and String.valid?(value) and
+      not String.match?(value, ~r/[\x00-\x1f\x7f]/)
+  end
+
+  defp container(attrs) do
+    case {attrs[:workspace], attrs[:project_path]} do
+      {nil, nil} -> {:ok, nil}
+      {workspace, nil} -> relative_path(workspace, ".xcworkspace", "workspace", "-workspace")
+      {nil, project} -> relative_path(project, ".xcodeproj", "project_path", "-project")
+      _both -> {:error, {:invalid, "workspace"}}
+    end
+  end
+
+  # A path inside the checkout: relative, without `..`, naming the bundle
+  # xcodebuild expects for the flag.
+  defp relative_path(path, extension, field, flag) do
+    if valid_value?(path) and String.ends_with?(path, extension) and not String.starts_with?(path, "/") and
+         ".." not in Path.split(path) do
+      {:ok, {flag, path}}
+    else
+      {:error, {:invalid, field}}
+    end
+  end
+
+  defp only_testing(attrs, action) do
+    case attrs[:only_testing] do
+      nil ->
+        {:ok, []}
+
+      identifiers when action == "test" and is_list(identifiers) and length(identifiers) <= @max_only_testing ->
+        if Enum.all?(identifiers, &valid_value?/1),
+          do: {:ok, identifiers},
+          else: {:error, {:invalid, "only_testing"}}
+
+      _ ->
+        {:error, {:invalid, "only_testing"}}
+    end
+  end
+
+  defp repository(%Project{vcs_connection: %{provider: :github} = connection}) do
+    case connection do
+      %{
+        repository_full_handle: repository,
+        github_app_installation: %GitHubAppInstallation{installation_id: id} = installation
+      }
+      when is_binary(repository) and is_binary(id) ->
+        {:ok, repository, installation}
+
+      _ ->
+        {:error, :repository_not_connected}
+    end
+  end
+
+  defp repository(_project), do: {:error, :repository_not_connected}
+
+  # The repository's GitHub ID, which scopes the CI cache volumes the job
+  # reads. Without it the job builds with empty caches.
+  defp repository_id(installation, repository) do
+    case GitHubClient.get_repository(installation, repository) do
+      {:ok, %{"id" => id, "full_name" => full_name}} when is_integer(id) ->
+        if String.downcase(full_name) == String.downcase(repository), do: id
+
+      _ ->
+        nil
+    end
+  end
+
+  defp setup(account, repository) do
+    case RepositorySetups.config(account, repository, :remote) do
+      {:ok, setup} -> {:ok, setup}
+      {:error, :invalid_repository_config} -> {:error, :invalid_repository_config}
+      {:error, _reason} -> {:error, :repository_config_unavailable}
+    end
+  end
+
+  defp profile(account, setup) do
+    xcode = setup && setup[:xcode]
+    os = setup && setup[:os]
+
+    Profile
+    |> where([p], p.account_id == ^account.id and p.platform == :macos)
+    |> order_by([p], asc: p.name)
+    |> Repo.all()
+    |> Enum.find(&((is_nil(xcode) or &1.xcode_version == xcode) and (is_nil(os) or profile_os(&1) == os)))
+    |> case do
+      nil -> {:error, :no_macos_profile}
+      profile -> {:ok, profile}
+    end
+  end
+
+  # macOS profiles written before they could pick a release run on Tahoe.
+  defp profile_os(%Profile{os_version: nil}), do: "macos-26"
+  defp profile_os(%Profile{os_version: os}), do: os
+
+  defp repository_name(repository), do: repository |> String.split("/") |> List.last()
+
+  @doc false
+  def script(request, setup, repository) do
+    [
+      checkout_at_ci_path(repository),
+      @apply_source,
+      @runner_caches,
+      Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
+      prepare(setup),
+      """
+      if [ -f Tuist.swift ] || [ -f Project.swift ] || [ -f Workspace.swift ] || [ -f Tuist/Config.swift ]; then
+        tuist install
+        tuist generate --no-open
+      fi
+      tuist_derived_data="$HOME/Library/Developer/Xcode/DerivedData/tuist-remote-build"
+      """,
+      if(request.action == "test" and is_nil(request.destination), do: @default_test_device),
+      xcodebuild(request),
+      if(request.preview, do: share(request))
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join()
+  end
+
+  # CI's checkout path on GitHub's macOS runners, so paths cached volumes and
+  # the compilation cache recorded line up.
+  defp checkout_at_ci_path(repository) do
+    name = quote_arg(repository_name(repository))
+
+    """
+    tuist_checkout="$HOME/work/"#{name}/#{name}
+    if [ "$PWD" != "$tuist_checkout" ]; then
+      mkdir -p "$(dirname "$tuist_checkout")"
+      rm -rf "$tuist_checkout"
+      mv "$PWD" "$tuist_checkout"
+      cd "$tuist_checkout"
+    fi
+    unset tuist_checkout
+    """
+  end
+
+  defp cache_volume(%{key: key, paths: paths, size: size}) do
+    paths = Enum.map_join(paths, " ", &("--path " <> cache_path(&1)))
+    size = if size, do: " --size " <> quote_arg(size), else: ""
+
+    """
+    if command -v tuist-cache-volume >/dev/null 2>&1; then
+      tuist-cache-volume --key #{quote_arg(key)} #{paths}#{size} || echo "Warning: the #{key} cache could not be attached; building without it." >&2
+    fi
+    """
+  end
+
+  defp cache_path("~/" <> path), do: ~s("$HOME"/) <> quote_arg(path)
+  defp cache_path(path), do: ~s("$PWD"/) <> quote_arg(path)
+
+  defp prepare(%{prepare: path}) when is_binary(path), do: "./#{quote_arg(path)}\n"
+  defp prepare(_setup), do: nil
+
+  defp xcodebuild(request) do
+    container =
+      case request.container do
+        {flag, path} -> [flag, quote_arg(path)]
+        nil -> []
+      end
+
+    destination =
+      cond do
+        request.destination -> quote_arg(request.destination)
+        request.action == "test" -> ~s("id=$device")
+        true -> quote_arg(@build_destination)
+      end
+
+    only_testing = Enum.map(request.only_testing, &quote_arg("-only-testing:" <> &1))
+
+    Enum.join(
+      ["tuist", "xcodebuild", request.action] ++
+        container ++
+        ["-scheme", quote_arg(request.scheme), "-configuration", quote_arg(request.configuration)] ++
+        ["-destination", destination, "-derivedDataPath", ~s("$tuist_derived_data")] ++ only_testing,
+      " "
+    ) <> "\n"
+  end
+
+  # The app the scheme built, when it built one: an application bundle
+  # (`CFBundlePackageType` APPL) among the simulator products, the scheme's
+  # namesake first. Extensions and watch apps are inside it.
+  defp share(request) do
+    """
+    tuist_app=""
+    for tuist_candidate in "$tuist_derived_data"/Build/Products/*-iphonesimulator/*.app; do
+      [ -f "$tuist_candidate/Info.plist" ] || continue
+      [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' "$tuist_candidate/Info.plist" 2>/dev/null)" = APPL ] || continue
+      if [ "$(basename "$tuist_candidate" .app)" = #{quote_arg(request.scheme)} ]; then
+        tuist_app="$tuist_candidate"
+        break
+      fi
+      [ -n "$tuist_app" ] || tuist_app="$tuist_candidate"
+    done
+    if [ -n "$tuist_app" ]; then
+      echo "Sharing $(basename "$tuist_app") as a Preview"
+      # Shared from a directory whose tuist.toml names the project the build
+      # was queued for, whatever handle the repository's own config names.
+      tuist_share_dir=$(mktemp -d)
+      printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
+      (cd "$tuist_share_dir" && tuist share "$tuist_app")
+      rm -rf "$tuist_share_dir"
+    else
+      echo "The scheme built no app, so there is no Preview."
+    fi
+    """
+  end
+
+  defp quote_arg(value), do: "'" <> String.replace(value, "'", ~S('\'')) <> "'"
+end
