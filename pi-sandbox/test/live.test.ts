@@ -10,8 +10,8 @@ import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durab
 import { getOrThrow } from '@earendil-works/pi-durable/env';
 import { CodingTools } from '@earendil-works/pi-durable/tools';
 import { expect, test, vi } from 'vitest';
-import { createTuistPiSandbox, resumeTuistPiSandbox } from '../dist/index.js';
-import extension from '../dist/extension.js';
+import { createTuistPiSandbox, resumeTuistPiSandbox } from '../src/index.js';
+import extension from '../src/extension.js';
 
 const platforms = (process.env.TUIST_TEST_PLATFORMS ?? 'linux,darwin').split(',').map(platform => {
   if (platform !== 'linux' && platform !== 'darwin') throw new Error(`Unknown platform: ${platform}`);
