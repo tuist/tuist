@@ -45,12 +45,16 @@ defmodule Tuist.Sandboxes.Events do
       node_name: (on_node? && sandbox.node_name) || "",
       template: (on_node? && sandbox.template) || "",
       platform: to_string(sandbox.platform),
-      repository: (on_node? && sandbox.platform == :darwin && sandbox.repository) || "",
+      repository: repository(sandbox, on_node?),
       inserted_at: Map.get_lazy(extra, :inserted_at, &NaiveDateTime.utc_now/0)
     })
 
     :ok
   end
+
+  # The repository of a Mac created for one, which sizes its warm pool.
+  defp repository(%Sandbox{platform: :darwin, repository: repository}, true) when is_binary(repository), do: repository
+  defp repository(_sandbox, _on_node?), do: ""
 
   @doc """
   The extra attributes of a boot's `started` event: what it booted from

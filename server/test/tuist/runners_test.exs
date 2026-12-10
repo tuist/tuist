@@ -2610,7 +2610,8 @@ defmodule Tuist.RunnersTest do
       assert_received {:deleted, path}
       assert String.ends_with?(path, "/runnerpools/#{stale}")
 
-      assert %{learned_warm_floor: 2, cold_jobs: 2, p95_concurrent_last_hour: 1} = Runners.scaling_signals_for_fleet(name)
+      assert %{learned_warm_floor: 2, cold_jobs: 2, p95_concurrent_last_hour: 1} =
+               Runners.scaling_signals_for_fleet(name)
 
       assert %{learned_warm_floor: 1, cold_jobs: 1} =
                Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb")
