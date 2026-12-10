@@ -28,18 +28,28 @@ struct SandboxID: ParsableArguments {
     }
 }
 
-/// The github.com repository (`owner/name`) a repository setup or prebuild is for.
+/// The repository a repository setup or prebuild is for: a github.com `owner/name`, a GitLab `<host>/<path>`,
+/// or a clone URL of either. The server resolves it; the CLI only refuses what cannot name one.
 struct SandboxRepository: ParsableArguments {
-    @Argument(help: "The github.com repository, as owner/name, connected to one of the account's projects.")
+    @Argument(
+        help: """
+        The repository: a github.com owner/name connected to one of the account's projects, a GitLab project as \
+        <host>/<path> (such as gitlab.com/group/app) read through the account's GitLab connection, or a clone URL of either.
+        """
+    )
     var repository: String
 
     func validate() throws {
         try Self.validate(repository)
     }
 
-    /// The server's form for a github.com repository.
     static func validate(_ repository: String) throws {
-        guard repository.range(of: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"#, options: .regularExpression) != nil
-        else { throw ValidationError("The repository must be a github.com owner/name, such as tuist/tuist.") }
+        guard repository.count <= 500, repository.contains("/"),
+              repository.range(of: #"^\S+$"#, options: .regularExpression) != nil
+        else {
+            throw ValidationError(
+                "The repository must be a github.com owner/name (such as tuist/tuist), a GitLab <host>/<path> (such as gitlab.com/group/app), or a clone URL."
+            )
+        }
     }
 }

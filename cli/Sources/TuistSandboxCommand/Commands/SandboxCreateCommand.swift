@@ -56,7 +56,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(
         name: .long,
         help: """
-        macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
+        macOS: the repository the sandbox is for: a github.com owner/name connected to one of the account's projects, \
+        a GitLab project as <host>/<path> read through the account's GitLab connection, or a clone URL of either. \
         When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
         default branch cloned to ~/work/<name>, the script run there and its build products in place. \
         Without --xcode and --os, it boots the Xcode and macOS that table pins. Implies --platform macos.
