@@ -2821,6 +2821,12 @@ sandboxes:
     # every rack host keeps them for sandboxes and CI alike.
     xcodeVersions: []
     bundles: ["bundle-27", "bundle-26"]
+    # The runners-controller converts the rack hosts to the encrypted
+    # sandbox store one at a time, emptiest first, without a cordon.
+    encryptedStore:
+      enabled: true
+      rollout:
+        enabled: true
     # Booted 8 vCPU sandbox VMs on the BER1 rack, where macOS sandboxes run.
     # A create of the same image and shape claims one in about 1.3 s instead
     # of the 14 to 19 s clone and boot. Each holds one of a rack host's two
