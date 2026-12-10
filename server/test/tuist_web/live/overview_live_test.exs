@@ -141,6 +141,23 @@ defmodule TuistWeb.OverviewLiveTest do
       assert has_element?(lv, ".gradle-overview")
       assert has_element?(lv, "[data-part=widgets]")
     end
+
+    test "renders completed test runs when non-terminal test runs exist", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      for status <- ["in_progress", "processing", "failed_processing", "success", "failure"] do
+        {:ok, _test} =
+          RunsFixtures.test_fixture(project_id: project.id, build_system: "gradle", status: status, duration: 3000)
+      end
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#chart-single-test-run-duration")
+      assert has_element?(lv, "[data-part='test-runs-chart']", "Passed runs")
+    end
   end
 
   describe "Bazel project" do

@@ -57,8 +57,8 @@ msgstr ""
 #: lib/tuist_web/live/gradle_builds_live.html.heex:10
 #: lib/tuist_web/live/gradle_cache_live.ex:215
 #: lib/tuist_web/live/gradle_cache_live.html.heex:46
-#: lib/tuist_web/live/gradle_overview_live.ex:172
-#: lib/tuist_web/live/gradle_overview_live.ex:176
+#: lib/tuist_web/live/gradle_overview_live.ex:173
+#: lib/tuist_web/live/gradle_overview_live.ex:177
 #: lib/tuist_web/live/gradle_overview_live.html.heex:17
 #: lib/tuist_web/live/gradle_overview_live.html.heex:423
 #: lib/tuist_web/live/gradle_tasks_live.ex:174
@@ -239,8 +239,8 @@ msgstr ""
 #: lib/tuist_web/live/gradle_cache_live.ex:217
 #: lib/tuist_web/live/gradle_cache_live.ex:218
 #: lib/tuist_web/live/gradle_cache_live.html.heex:58
-#: lib/tuist_web/live/gradle_overview_live.ex:174
-#: lib/tuist_web/live/gradle_overview_live.ex:178
+#: lib/tuist_web/live/gradle_overview_live.ex:175
+#: lib/tuist_web/live/gradle_overview_live.ex:179
 #: lib/tuist_web/live/gradle_overview_live.html.heex:23
 #: lib/tuist_web/live/gradle_overview_live.html.heex:429
 #: lib/tuist_web/live/gradle_tasks_live.ex:172
@@ -625,8 +625,8 @@ msgstr ""
 #: lib/tuist_web/live/gradle_cache_live.ex:216
 #: lib/tuist_web/live/gradle_cache_live.ex:219
 #: lib/tuist_web/live/gradle_cache_live.html.heex:52
-#: lib/tuist_web/live/gradle_overview_live.ex:173
-#: lib/tuist_web/live/gradle_overview_live.ex:177
+#: lib/tuist_web/live/gradle_overview_live.ex:174
+#: lib/tuist_web/live/gradle_overview_live.ex:178
 #: lib/tuist_web/live/gradle_overview_live.html.heex:29
 #: lib/tuist_web/live/gradle_overview_live.html.heex:435
 #: lib/tuist_web/live/gradle_tasks_live.ex:173
@@ -1211,7 +1211,7 @@ msgstr ""
 #: lib/tuist_web/helpers/mix_analytics.ex:40
 #: lib/tuist_web/live/gradle_builds_live.ex:194
 #: lib/tuist_web/live/gradle_cache_live.ex:256
-#: lib/tuist_web/live/gradle_overview_live.ex:168
+#: lib/tuist_web/live/gradle_overview_live.ex:169
 #: lib/tuist_web/live/gradle_tasks_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "since last month"
@@ -1223,8 +1223,8 @@ msgstr ""
 #: lib/tuist_web/live/gradle_builds_live.ex:196
 #: lib/tuist_web/live/gradle_cache_live.ex:253
 #: lib/tuist_web/live/gradle_cache_live.ex:258
-#: lib/tuist_web/live/gradle_overview_live.ex:165
-#: lib/tuist_web/live/gradle_overview_live.ex:170
+#: lib/tuist_web/live/gradle_overview_live.ex:166
+#: lib/tuist_web/live/gradle_overview_live.ex:171
 #: lib/tuist_web/live/gradle_tasks_live.ex:90
 #: lib/tuist_web/live/gradle_tasks_live.ex:95
 #, elixir-autogen, elixir-format
@@ -1234,7 +1234,7 @@ msgstr ""
 #: lib/tuist_web/helpers/mix_analytics.ex:35
 #: lib/tuist_web/live/gradle_builds_live.ex:189
 #: lib/tuist_web/live/gradle_cache_live.ex:251
-#: lib/tuist_web/live/gradle_overview_live.ex:163
+#: lib/tuist_web/live/gradle_overview_live.ex:164
 #: lib/tuist_web/live/gradle_tasks_live.ex:88
 #, elixir-autogen, elixir-format
 msgid "since last week"
@@ -1243,7 +1243,7 @@ msgstr ""
 #: lib/tuist_web/helpers/mix_analytics.ex:36
 #: lib/tuist_web/live/gradle_builds_live.ex:190
 #: lib/tuist_web/live/gradle_cache_live.ex:252
-#: lib/tuist_web/live/gradle_overview_live.ex:164
+#: lib/tuist_web/live/gradle_overview_live.ex:165
 #: lib/tuist_web/live/gradle_tasks_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "since last year"
@@ -1252,7 +1252,7 @@ msgstr ""
 #: lib/tuist_web/helpers/mix_analytics.ex:34
 #: lib/tuist_web/live/gradle_builds_live.ex:188
 #: lib/tuist_web/live/gradle_cache_live.ex:250
-#: lib/tuist_web/live/gradle_overview_live.ex:162
+#: lib/tuist_web/live/gradle_overview_live.ex:163
 #: lib/tuist_web/live/gradle_tasks_live.ex:87
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
