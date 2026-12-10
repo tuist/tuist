@@ -46,6 +46,17 @@ for json in \
 done
 bash "$script" tuist-runners '{}'
 jq -e --arg base "$base" '.data == {"bundle-26.stacked": $base, "bundle-27.stacked": $base}' "$scratch/applied" >/dev/null
+# A base the latest release is stacked on is never announced, whether the
+# pass resolved it or an earlier pass did: hosts already hold it, and a plain
+# pull would store a second copy. A changed base stays announced.
+jq -n --arg base "$base" '{data: {"bundle-26.stacked": $base, "bundle-27.stacked": $base}}' > "$scratch/existing"
+bash "$script" tuist-runners "$(jq -cn --arg next "$next" '{"bundle-26.stacked": $next}')" \
+  "$(jq -cn --arg base "$base" '{"bundle-26.stacked": $base, "bundle-27.stacked": $base}')"
+jq -e --arg next "$next" '.data == {"bundle-26.stacked": $next}' "$scratch/applied" >/dev/null
+bash "$script" tuist-runners "$(jq -cn --arg next "$next" '{"bundle-26.stacked": $next}')" \
+  "$(jq -cn --arg next "$next" '{"bundle-26.stacked": $next}')"
+jq -e --arg base "$base" '.data == {"bundle-27.stacked": $base}' "$scratch/applied" >/dev/null
+
 rm "$scratch/existing"
 bash "$script" tuist-runners "$(jq -cn --arg base "$base" '{"bundle-26.stacked": $base}')"
 jq -e --arg base "$base" '.data == {"bundle-26.stacked": $base}' "$scratch/applied" >/dev/null

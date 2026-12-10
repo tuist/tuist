@@ -45,8 +45,19 @@ jobs:
         with:
           cluster: tuist-${{ matrix.environment }}
       - name: Announce published bases without waiting for runner overlays
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # The bases the latest published release is stacked on. Hosts hold
+          # them already, so only a base that differs is announced.
+          release="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 400 \
+            --json tagName,isDraft,publishedAt \
+            --jq '[.[] | select((.tagName | startswith("runner-image@")) and (.isDraft | not))]
+              | sort_by(.publishedAt) | last | .tagName // empty')"
+          [ -n "$release" ] || { echo "::error::No published runner-image release"; exit 1; }
+          released="$(gh release download "$release" --repo "$GITHUB_REPOSITORY" -p build-manifest.json -O - |
+            jq -c 'map({key: "\(.xcode).stacked", value: "ghcr.io/tuist/tuist-runner@\(.base_digest)"}) | from_entries')"
           namespace="$(kubectl get runnerpools.tuist.dev -A -l tuist.dev/runner-image-variant \
             -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | awk 'NR == 1')"
           [ -n "$namespace" ] || exit 0
@@ -59,4 +70,4 @@ jobs:
               echo "::warning::No published base for $profile yet; keeping its previous announcement"
             fi
           done
-          bash .github/scripts/runner-image-base-announce.sh "$namespace" "$bases"
+          bash .github/scripts/runner-image-base-announce.sh "$namespace" "$bases" "$released"

@@ -447,6 +447,18 @@ jobs:
       id-token: write
     uses: ./.github/workflows/runner-image-base-announce.yml
 
+  # Once the release is published and its staging wait is over, the bases it is
+  # stacked on are what hosts hold, so this pass withdraws them and GC drops
+  # the plain copies the prewarm pulled.
+  withdraw-released-bases:
+    name: Withdraw the bases this release carries
+    needs: [release, announce]
+    if: always() && needs.release.result == 'success'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
+
   carry:
     name: Re-tag unchanged runner images
     needs: plan
