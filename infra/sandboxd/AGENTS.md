@@ -130,7 +130,9 @@ memory image until they cold boot.
 - `resume {sandbox_id}`: recreate the netns with the same tap name and
   addresses, spawn jailer + Firecracker, `PUT /snapshot/load` with the
   sandbox's own `mem` (`File` backend, `resume_vm: true`; with
-  `UFFD_RESUMES`, served from it through userfaultfd), then `set_time`,
+  `UFFD_RESUMES`, served from it through userfaultfd, with the fill of the
+  rest held until the resume answers so the guest's faults do not queue
+  behind it on the disk), then `set_time`,
   `configure` (flushes ARP) and `ping`. Reports `restore_ms`. Resuming a
   sandbox that is already running succeeds without doing anything, so a
   retried resume whose first answer was lost is harmless. A restore that

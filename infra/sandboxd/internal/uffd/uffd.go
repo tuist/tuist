@@ -129,6 +129,13 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	}
 	for range opts.FillWorkers {
 		wg.Go(func() {
+			if opts.FillAfter != nil {
+				select {
+				case <-opts.FillAfter:
+				case <-ctx.Done():
+					return
+				}
+			}
 			for ctx.Err() == nil {
 				// A chunk the guest waits on goes ahead of the fill: a
 				// restored guest touches most of its memory while it boots,

@@ -241,7 +241,9 @@ func digest(b []byte) string {
 
 func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	src := newSource()
-	r := start(t, src, Options{FaultWorkers: 2})
+	// A held fill fetches nothing until it is let go, as while a resume
+	// waits for the guest.
+	r := start(t, src, Options{FaultWorkers: 2, FillWorkers: 2, FillAfter: make(chan struct{})})
 	// The page straddles nothing, but its chunk starts in the first region
 	// and ends in the second.
 	at := testSplit + 2*pageSize
@@ -267,7 +269,10 @@ func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 func TestFillInstallsEverythingBeforeTheGuestLooks(t *testing.T) {
 	src := newSource()
 	loaded := make(chan Stats, 1)
-	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, OnLoaded: func(s Stats) { loaded <- s }})
+	// The restore that held the fill has answered.
+	fillAfter := make(chan struct{})
+	close(fillAfter)
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: fillAfter, OnLoaded: func(s Stats) { loaded <- s }})
 	var stats Stats
 	select {
 	case stats = <-loaded:

@@ -795,9 +795,9 @@ const (
 // restoreServed is restore with the guest's memory served from the jail's
 // memory file through userfaultfd (Config.UffdResumes) instead of mapped
 // from it: Firecracker maps the guest's memory anonymously, a fault
-// installs its chunk ahead of the rest, and a fill installs everything else
-// at once. Once every chunk is in, the memory is released and the VM no
-// longer depends on this process; until then a handover pauses it
+// installs its chunk ahead of the rest, and once the restore answers a fill
+// installs everything else. Once every chunk is in, the memory is released
+// and the VM no longer depends on this process; until then a handover pauses it
 // (memoryServed). Pages that are zero in the file stay the kernel's zero
 // page, so the guest holds what it held at its pause, now as anonymous
 // memory charged to its cgroup rather than clean page cache of the file.
@@ -838,6 +838,11 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	}
 	serveCtx, stopServing := context.WithCancel(context.Background())
 	served := make(chan error, 1)
+	// The fill waits for the restore to answer: reading the whole image
+	// while the resuming guest faults queued its chunks behind the fill's
+	// on the disk, which took resumes of cold images from about 0.1 s to
+	// 0.3 s and more (2026-12-07 to 12-09).
+	restored := make(chan struct{})
 	started := time.Now()
 	// Set once the memory is released, which may come before the restore
 	// below returns; under sb.mu.
@@ -845,7 +850,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	go func() {
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
-			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, Release: true,
+			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
 				if stats.Released {
@@ -860,6 +865,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		})
 	}()
 	inst, agent, err := m.restoreWith(ctx, sb, log, memSocket, true, beforeAgent, formatWorkspace)
+	close(restored)
 	if err != nil {
 		stopServing()
 		server.Close()

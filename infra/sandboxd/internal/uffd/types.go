@@ -46,6 +46,10 @@ type Options struct {
 	// first. Zero FillWorkers leaves untouched chunks unfetched.
 	FaultWorkers int
 	FillWorkers  int
+	// FillAfter, when set, holds the fill until it closes, so the chunks
+	// the guest waits on meanwhile do not queue behind reads of the whole
+	// image on the same disk.
+	FillAfter <-chan struct{}
 	// Release unregisters the guest's memory from the userfaultfd once every
 	// chunk is installed, and Serve then returns: the process no longer
 	// depends on this server. A page the guest later frees (Firecracker's
