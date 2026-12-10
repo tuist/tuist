@@ -9,7 +9,8 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
   identical call then asks tuist-ops (`Atlas.TuistOps`) to sign that key, as
   that person, into a short-lived certificate for the host's `tuist-diag`
   user, or `tuist-ops-diag` for the `operator` tier, which may run diag VMs
-  on a cordoned macOS host through `tuist-diag-vm`. The approval's digest
+  on a cordoned macOS host through `tuist-diag-vm`, or kill an orphaned Kata
+  VM on an OVH Linux node through `tuist-kata-reap`. The approval's digest
   covers the key and the tier, so the certificate can only go to the key and
   access level the person approved. tuist-ops still requires an engineering
   tailnet role, and the orb reaches the host only through the
@@ -60,9 +61,11 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
           "enum" => ["diag", "operator"],
           "default" => "diag",
           "description" =>
-            "`diag` (default): read-only inspection as `tuist-diag`. `operator`: macOS only, as " <>
-              "`tuist-ops-diag`, internet access and `sudo -n /usr/local/libexec/tuist-diag-vm` to run " <>
-              "`diag-*` VMs; use it only on a host you have cordoned and drained."
+            "`diag` (default): read-only inspection as `tuist-diag`. `operator`: as `tuist-ops-diag`. " <>
+              "On macOS, internet access and `sudo -n /usr/local/libexec/tuist-diag-vm` to run `diag-*` VMs; " <>
+              "use it only on a host you have cordoned and drained. On OVH Linux, the diag commands plus " <>
+              "`sudo -n /usr/local/libexec/tuist-kata-reap list|kill <pod-uid>`, which kills only a Kata VM " <>
+              "whose Pod the API server no longer has."
         },
         "public_key" => %{
           "type" => "string",
@@ -113,7 +116,9 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
       "it in Atlas, and the same call with identical arguments then returns the certificate once. Connect through " <>
       "`infra/k8s/orb-host-ssh`, which makes the key and the tunnel. Never approve it yourself. Do only what the " <>
       "intent says. `tier: \"operator\"` instead logs in as `tuist-ops-diag`, which may reach the internet and run " <>
-      "`diag-*` VMs on a cordoned macOS host through `sudo -n /usr/local/libexec/tuist-diag-vm`."
+      "`diag-*` VMs on a cordoned macOS host through `sudo -n /usr/local/libexec/tuist-diag-vm`, or, on an OVH " <>
+      "Linux node, list Kata VMs and kill one whose Pod is gone through " <>
+      "`sudo -n /usr/local/libexec/tuist-kata-reap list|kill <pod-uid>`."
   end
 
   def execute(conn, args) do
