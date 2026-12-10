@@ -295,6 +295,14 @@
       "include_paths": ["mastra-sandbox/**/*"]
     },
     {
+      "name": "smolagents-sandbox",
+      "tag_prefix": "smolagents-sandbox@",
+      "tag_regex": "^smolagents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "smolagents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["smolagents-sandbox/**/*"]
+    },
+    {
       "name": "claude-agent-sdk-sandbox",
       "tag_prefix": "claude-agent-sdk-sandbox@",
       "tag_regex": "^claude-agent-sdk-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
