@@ -251,6 +251,11 @@ func (g *guestVolumes) mount(root *os.Root, directory string) (*guestVolume, err
 // attachLoop gives the image a free loop device that detaches itself once its
 // last user closes it.
 func attachLoop(image *os.File) (string, *os.File, error) {
+	// A privileged container's /dev in the Kata guest has the loop devices
+	// that existed when it started, but not the control node.
+	if err := unix.Mknod("/dev/loop-control", unix.S_IFCHR|0600, int(unix.Mkdev(10, 237))); err != nil && !errors.Is(err, unix.EEXIST) {
+		return "", nil, fmt.Errorf("create loop control device: %w", err)
+	}
 	control, err := os.OpenFile("/dev/loop-control", os.O_RDWR, 0)
 	if err != nil {
 		return "", nil, err
