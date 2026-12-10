@@ -24,6 +24,7 @@
       "coverage": { "text": "Coverage" },
       "data-retention": { "text": "Data retention" },
       "docker": { "text": "Docker" },
+      "e2e": { "text": "e2e" },
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir cache" },
       "entire": { "text": "Entire" },
