@@ -67,38 +67,15 @@ env:
   IMAGE_NAME: tuist/tuist
 
 jobs:
-  # Runs inside the stage's lock. Runs reach it in push order almost always,
-  # but a run whose builds were slower can arrive after a newer one; this
-  # keeps it from deploying an older commit over the newer one. A hotfix that
-  # overtook an older run is the usual case.
-  order:
-    name: Deploy only commits newer than the last
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      proceed: ${{ steps.guard.outputs.proceed }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.commit_sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_SHA: ${{ inputs.commit_sha }}
-        run: bash .github/scripts/cascade-order-guard.sh "Deploy to tuist"
-
+  # server-deployment.yml's guard job runs cascade-order-guard.sh here, inside
+  # the stage's lock. Runs reach it in push order almost always, but a run
+  # whose builds were slower can arrive after a newer one; the guard keeps it
+  # from deploying an older commit over the newer one, and `deployed` comes
+  # back false. A hotfix that overtook an older run is the usual case.
   production:
-    needs: order
-    if: needs.order.outputs.proceed == 'true'
     # See server-canary-stage.yml: grant the callee's full permission union.
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
@@ -116,6 +93,7 @@ jobs:
       install_platform: ${{ inputs.install_platform }}
       install_observability: ${{ inputs.install_observability }}
       install_tailscale_operator: ${{ inputs.install_tailscale_operator }}
+      order_guard: true
     secrets: inherit
 
   # Remote execution is its own Helm release. It runs after production so the
@@ -125,6 +103,7 @@ jobs:
   remote-execution:
     name: Remote execution (production)
     needs: production
+    if: needs.production.outputs.deployed == 'true'
     permissions:
       contents: read
       packages: write

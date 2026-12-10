@@ -136,6 +136,9 @@ on:
       macos_line_probes:
         description: JSON array of the macOS catalog lines this deploy moved to an image a host holds, for runner-image-line-probes.yml
         value: ${{ jobs.deploy.outputs.macos_line_probes }}
+      deployed:
+        description: Whether this call deployed; false when order_guard found a newer deploy already there
+        value: ${{ jobs.guard_production_source.outputs.proceed }}
     inputs:
       build_only:
         description: Build and publish only the server image, without deployment or cluster credentials
@@ -300,6 +303,15 @@ on:
         required: false
         type: boolean
         default: true
+      order_guard:
+        description: >-
+          Production cascade only, called inside its stage lock: touch the
+          cluster only when this environment's last deploy is an ancestor of
+          commit_sha (.github/scripts/cascade-order-guard.sh), so an older run
+          that reached the lock after a newer one does not roll it back.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -337,9 +349,14 @@ jobs:
     name: Guard production source
     runs-on: tuist-linux
     timeout-minutes: 5
+    # actions: read is for the order guard, which reads earlier cascade runs.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       server-debian-suites: ${{ steps.server-suites.outputs.suites }}
       server-required-suites: ${{ steps.server-suites.outputs.required }}
+      proceed: ${{ steps.order.outputs.proceed || 'true' }}
     steps:
       # Build both Debian suites of the server image, so an operator can flip
       # a running environment to the other one without a deploy
@@ -409,6 +426,19 @@ jobs:
             "linux_runner_image_tag=$LINUX_RUNNER_IMAGE_TAG" \
             "runners_controller_image_tag=$RUNNERS_CONTROLLER_IMAGE_TAG" \
             "egress_tree_agent_image_tag=$EGRESS_TREE_AGENT_IMAGE_TAG"
+      # Runs here rather than in a job of its own in the cascade's stage, which
+      # cost one more runner start (about 40 seconds) inside each stage lock.
+      # Every job that touches the cluster requires proceed.
+      - name: Deploy only commits newer than the last
+        id: order
+        if: inputs.order_guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ env.DEPLOY_SHA }}
+          DEPLOY_JOB: Deploy to ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
+        run: bash .github/scripts/cascade-order-guard.sh "$DEPLOY_JOB"
 
   build-sandbox-template:
     name: Publish sandbox template
@@ -829,7 +859,7 @@ jobs:
     name: Observability chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
     # `build` is skipped when image_tag is supplied - keep running.
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_observability != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_observability != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -905,7 +935,7 @@ jobs:
     # past runs without sharing a slot with the sibling install jobs.
     name: Tailscale operator chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_tailscale_operator != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_tailscale_operator != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -1019,7 +1049,7 @@ jobs:
     # past runs without sharing a slot with the sibling install jobs.
     name: Platform chart (${{ inputs.environment }})
     needs: [build, guard_production_source]
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_platform != false
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && inputs.install_platform != false
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}
@@ -1120,7 +1150,7 @@ jobs:
     # external-dns / ESO / metrics-server / cloudnative-pg so app-impacting
     # platform settings (including CNPG CRDs the Tuist chart consumes for
     # the in-cluster Postgres rollout) land before the app chart upgrade.
-    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') && (needs.build-sandbox-template.result == 'success' || needs.build-sandbox-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped') && (needs.build-kura-runtime.result == 'success' || needs.build-kura-runtime.result == 'skipped') && (needs.build-xcresult-processor-release.result == 'success' || needs.build-xcresult-processor-release.result == 'skipped') && (needs.observability-install.result == 'success' || (needs.observability-install.result == 'skipped' && inputs.install_observability == false)) && (needs.tailscale-operator-install.result == 'success' || (needs.tailscale-operator-install.result == 'skipped' && inputs.install_tailscale_operator == false)) && (needs.platform-install.result == 'success' || (needs.platform-install.result == 'skipped' && inputs.install_platform == false))
+    if: inputs.build_only != true && always() && needs.guard_production_source.result == 'success' && needs.guard_production_source.outputs.proceed == 'true' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.build-images.result == 'success' || needs.build-images.result == 'skipped') && (needs.build-sandbox-template.result == 'success' || needs.build-sandbox-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped') && (needs.build-kura-runtime.result == 'success' || needs.build-kura-runtime.result == 'skipped') && (needs.build-xcresult-processor-release.result == 'success' || needs.build-xcresult-processor-release.result == 'skipped') && (needs.observability-install.result == 'success' || (needs.observability-install.result == 'skipped' && inputs.install_observability == false)) && (needs.tailscale-operator-install.result == 'success' || (needs.tailscale-operator-install.result == 'skipped' && inputs.install_tailscale_operator == false)) && (needs.platform-install.result == 'success' || (needs.platform-install.result == 'skipped' && inputs.install_platform == false))
     runs-on: tuist-linux
     environment:
       name: server-k8s-${{ inputs.environment }}

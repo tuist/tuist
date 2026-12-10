@@ -1008,7 +1008,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        run: bash .github/scripts/cascade-queue-guard.sh "Canary / "
+        run: bash .github/scripts/cascade-queue-guard.sh "Canary / " "Queue for canary"
 
   canary:
     name: Canary

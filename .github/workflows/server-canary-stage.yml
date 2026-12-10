@@ -46,7 +46,7 @@ on:
     outputs:
       deployed:
         description: Whether this run deployed canary (false when a newer commit already had)
-        value: ${{ jobs.order.outputs.proceed }}
+        value: ${{ jobs.canary.outputs.deployed }}
 
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
@@ -71,40 +71,19 @@ env:
   IMAGE_NAME: tuist/tuist
 
 jobs:
-  # Runs inside the stage's lock. Runs reach it in push order almost always,
-  # but a run whose builds were slower can arrive after a newer one; this
-  # keeps it from deploying an older commit over the newer one. Production then
-  # skips the run too: the newer run carries its changes.
-  order:
-    name: Deploy only commits newer than the last
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  # server-deployment.yml's guard job runs cascade-order-guard.sh here, inside
+  # the stage's lock. Runs reach it in push order almost always, but a run
+  # whose builds were slower can arrive after a newer one; the guard keeps it
+  # from deploying an older commit over the newer one, and `deployed` comes
+  # back false. The gates and production then skip the run too: the newer run
+  # carries its changes.
+  canary:
+    # server-deployment.yml's build-kura-runtime job requests id-token: write
+    # and its order guard reads runs; a reusable workflow's permissions are
+    # validated against the caller at startup, so this leg must grant the
+    # callee's full permission union.
     permissions:
       actions: read
-      contents: read
-    outputs:
-      proceed: ${{ steps.guard.outputs.proceed }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.commit_sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_SHA: ${{ inputs.commit_sha }}
-        run: bash .github/scripts/cascade-order-guard.sh "Deploy to tuist-canary"
-
-  canary:
-    needs: order
-    if: needs.order.outputs.proceed == 'true'
-    # server-deployment.yml's build-kura-runtime job requests id-token: write;
-    # a reusable workflow's permissions are validated against the caller at
-    # startup, so this leg must grant the callee's full permission union.
-    permissions:
       contents: read
       packages: write
       id-token: write
@@ -122,12 +101,13 @@ jobs:
       install_platform: ${{ inputs.install_platform }}
       install_observability: ${{ inputs.install_observability }}
       install_tailscale_operator: ${{ inputs.install_tailscale_operator }}
+      order_guard: true
     secrets: inherit
 
   acceptance-tests:
     name: Acceptance Tests
     needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
+    if: ${{ always() && needs.canary.result == 'success' && needs.canary.outputs.deployed == 'true' }}
     runs-on: tuist-macos
     # A degraded remote cache can force a correct cold build, which must still
     # have enough time to complete before production promotion.
@@ -260,7 +240,7 @@ jobs:
   backward-compatibility-acceptance:
     name: Backward-Compatibility Acceptance
     needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
+    if: ${{ always() && needs.canary.result == 'success' && needs.canary.outputs.deployed == 'true' }}
     # Any Xcode 26 works for the build floor below. 26.6 keeps a warm runner;
     # the other Xcode 26 pools start cold. Pinned rather than `tuist-macos`,
     # which follows the newest Xcode (.github/AGENTS.md, "Runner profiles").
@@ -346,7 +326,7 @@ jobs:
   kura-canary-rollout-gate:
     name: Kura canary rollout gate
     needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
+    if: ${{ always() && needs.canary.result == 'success' && needs.canary.outputs.deployed == 'true' }}
     runs-on: tuist-linux
     timeout-minutes: 30
     steps:
@@ -430,7 +410,7 @@ jobs:
   runners-acceptance:
     name: Runners acceptance (macOS + Linux)
     needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
+    if: ${{ always() && needs.canary.result == 'success' && needs.canary.outputs.deployed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -463,7 +443,7 @@ jobs:
   remote-execution-canary:
     name: Remote execution (canary)
     needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
+    if: ${{ always() && needs.canary.result == 'success' && needs.canary.outputs.deployed == 'true' }}
     permissions:
       contents: read
       packages: write
