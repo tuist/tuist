@@ -38,10 +38,13 @@ defmodule Tuist.Runners.PromExPlugin do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Tuist.Accounts.Account
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
+  alias Tuist.Runners.AirShare
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
@@ -341,7 +344,7 @@ defmodule Tuist.Runners.PromExPlugin do
             @metric_prefix ++ [:queue, :oldest, :dispatchable, :age, :seconds],
             event_name: Telemetry.event_name_queue_length(),
             description:
-              "Age of the oldest still-queued workflow job per fleet that its account has the concurrency headroom to run, in seconds (0 when nothing queued is dispatchable).",
+              "Age of the oldest still-queued workflow job per fleet that its account can be given: it has the concurrency headroom, has not spent a free allowance, and is not an Air account while Air holds its fleet share. In seconds (0 when nothing queued is dispatchable).",
             measurement: :oldest_dispatchable_age_seconds,
             tags: [:fleet]
           ),
@@ -444,6 +447,8 @@ defmodule Tuist.Runners.PromExPlugin do
       current_fleets = stats |> universe_fleets() |> MapSet.new()
       fleet_resources = Map.new(current_fleets, &{&1, Catalog.resources_for_fleet(&1)})
       snapshots = concurrency_snapshots(stats, fleet_resources)
+      air = stats |> queued_account_ids() |> AirShare.air_account_ids()
+      spent = spent_allowance_account_ids(air)
 
       Enum.each(current_fleets, fn fleet ->
         %{count: count, oldest_enqueued_at: oldest_enqueued_at, by_account: by_account} =
@@ -457,7 +462,12 @@ defmodule Tuist.Runners.PromExPlugin do
             oldest_dispatchable_age_seconds:
               age_seconds(
                 now,
-                oldest_dispatchable_enqueued_at(by_account, Map.get(fleet_resources, fleet), snapshots)
+                oldest_dispatchable_enqueued_at(
+                  by_account,
+                  Map.get(fleet_resources, fleet),
+                  snapshots,
+                  account_holds(by_account, Map.get(fleet_resources, fleet), air, spent)
+                )
               )
           },
           %{fleet: fleet}
@@ -520,8 +530,43 @@ defmodule Tuist.Runners.PromExPlugin do
     end)
   end
 
+  defp queued_account_ids(stats) do
+    stats |> Map.values() |> Enum.flat_map(&Map.keys(&1.by_account)) |> Enum.uniq()
+  end
+
+  # `Allowance.exhausted?/1` is only ever true for an Air account, so only
+  # those are loaded and asked.
+  defp spent_allowance_account_ids(air) do
+    if MapSet.size(air) == 0 do
+      MapSet.new()
+    else
+      ids = MapSet.to_list(air)
+
+      from(a in Account, where: a.id in ^ids)
+      |> Repo.all()
+      |> Enum.filter(&Allowance.exhausted?/1)
+      |> MapSet.new(& &1.id)
+    end
+  end
+
+  # The accounts of one fleet that claims refuse for reasons of their own
+  # rather than the fleet's: a free allowance spent (refused at every
+  # claim), and, while Air accounts together hold their share of the
+  # platform, every Air account (`AirShare`). The share is only read for a
+  # fleet with Air work queued.
+  defp account_holds(by_account, resources, air, spent) do
+    air_queued = by_account |> Map.keys() |> Enum.filter(&MapSet.member?(air, &1))
+
+    air_full? =
+      match?({:ok, _}, resources) and air_queued != [] and
+        AirShare.remaining_jobs(elem(resources, 1)) == 0
+
+    if air_full?, do: MapSet.union(spent, MapSet.new(air_queued)), else: spent
+  end
+
   # The oldest arrival dispatch could actually hand out right now: the
-  # queue minus the accounts measured to have no concurrency headroom.
+  # queue minus the accounts measured to have no concurrency headroom,
+  # and minus the accounts `account_holds/4` names.
   #
   # Per account, not per job, because headroom is an account-level
   # budget — an account with headroom can be handed its own oldest
@@ -531,12 +576,13 @@ defmodule Tuist.Runners.PromExPlugin do
   # matching `Tuist.Runners.dispatchable_queued_count/1`: an
   # unrecognised fleet should report the signal it has rather than read
   # zero and mask a genuine stall behind a catalog gap.
-  defp oldest_dispatchable_enqueued_at(by_account, _resources, _snapshots) when map_size(by_account) == 0, do: nil
+  defp oldest_dispatchable_enqueued_at(by_account, _resources, _snapshots, _holds) when map_size(by_account) == 0, do: nil
 
-  defp oldest_dispatchable_enqueued_at(by_account, {:ok, resources}, snapshots) do
+  defp oldest_dispatchable_enqueued_at(by_account, {:ok, resources}, snapshots, holds) do
     case Map.fetch(snapshots, resources.platform) do
       {:ok, snapshot} ->
         by_account
+        |> Enum.reject(fn {account_id, _oldest} -> MapSet.member?(holds, account_id) end)
         |> Enum.filter(fn {account_id, _oldest} -> dispatchable_account?(snapshot, account_id, resources) end)
         |> Enum.map(fn {_account_id, oldest} -> oldest end)
         |> earliest()
@@ -546,7 +592,7 @@ defmodule Tuist.Runners.PromExPlugin do
     end
   end
 
-  defp oldest_dispatchable_enqueued_at(by_account, _resources, _snapshots) do
+  defp oldest_dispatchable_enqueued_at(by_account, _resources, _snapshots, _holds) do
     by_account |> Map.values() |> earliest()
   end
 
