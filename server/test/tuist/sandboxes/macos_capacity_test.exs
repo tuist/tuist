@@ -172,7 +172,29 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
     assert log =~ "sandboxes: macOS placement"
     assert log =~ "shape=8x8192"
-    assert log =~ "hosts=b04=warm:refused_no_capacity_no_slot b05=grant_stale b06=chosen"
+    assert log =~ "hosts=b04=warm:no_slot b05=grant_stale b06=chosen"
+  end
+
+  test "placement tries a host whose slot a warm VM of another template holds after a host with an idle slot",
+       %{node: node} do
+    # larch a03 on 2026-12-09: the grant counted its warm VM of another
+    # template as room, and the host waited 45 s for it to go before
+    # refusing. Here it has more granted room than the host already running
+    # a sandbox, which only the warm VM's slot takes back.
+    other = %{name: "macos-other", ready: true, tag: "image@sha256:def", warm: ["8x24576", "8x24576"]}
+    evicting = %{node | name: "evicting-#{System.unique_integer([:positive])}", templates: node.templates ++ [other]}
+    busy = %{node | name: "busy-#{System.unique_integer([:positive])}"}
+    nodes = [evicting, busy]
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+    sandbox(node_name: busy.name, node_uid: "node-uid", state: :running, resident: true, vcpus: 4)
+
+    for _attempt <- 1..5 do
+      created = sandbox(vcpus: 4)
+      assert {:ok, name} = Capacity.place(created)
+      assert name == busy.name
+      created |> Repo.reload!() |> Repo.delete!()
+    end
   end
 
   test "turns on a running VM need no grant, even when CI closed it during the restore", %{node: node} do
