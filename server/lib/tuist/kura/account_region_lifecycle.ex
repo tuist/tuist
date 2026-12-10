@@ -13,6 +13,10 @@ defmodule Tuist.Kura.AccountRegionLifecycle do
   account whose clients look up the cache without using it keeps a fresh
   demand clock and a stale traffic clock.
 
+  `last_cache_upload_at` is the latest cache write the activation gateway
+  admitted while the instance was draining as `:unused`. A write is what makes
+  an instance used, so it alone cancels that drain.
+
   The row outlives the `kura_servers` row it describes. That is the point:
   an archived account has no server, and its demand timestamp is what the
   next cache request compares against to decide whether to cold-provision.
@@ -41,6 +45,7 @@ defmodule Tuist.Kura.AccountRegionLifecycle do
     field :service_region, :string
     field :last_cache_demand_at, :utc_datetime
     field :last_cache_traffic_at, :utc_datetime
+    field :last_cache_upload_at, :utc_datetime
     field :keep_warm, :boolean, default: false
     field :drain_started_at, :utc_datetime
     field :teardown_started_at, :utc_datetime

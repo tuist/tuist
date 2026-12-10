@@ -1783,14 +1783,14 @@ defmodule Tuist.Kura.LifecycleTest do
       assert reload(server).status == :active
     end
 
-    test "archives a draining never-used instance even when the account asks for its cache mid-drain" do
+    test "archives a draining never-used instance even when the account reads its cache mid-drain" do
       account = account()
       server = unused_instance(account)
       assert :ok = Lifecycle.sweep()
       assert reload(server).status == :drain_pending
 
       elapse_drain(account)
-      Demand.record(account.id)
+      Demand.record(account.id, nil, traffic: true)
 
       ref = :telemetry_test.attach_event_handlers(self(), [[:tuist, :kura, :lifecycle, :archived]])
 
@@ -1798,6 +1798,23 @@ defmodule Tuist.Kura.LifecycleTest do
 
       assert reload(server).status == :archived
       assert_received {[:tuist, :kura, :lifecycle, :archived], ^ref, %{count: 1}, %{reason: "unused"}}
+    end
+
+    test "returns a draining never-used instance on a write and restarts its unused window" do
+      account = account(plan: :pro)
+      server = unused_instance(account)
+      assert :ok = Lifecycle.sweep()
+      assert reload(server).status == :drain_pending
+
+      elapse_drain(account)
+      assert :ok = Lifecycle.record_unused_drain_upload(account.id)
+
+      assert :ok = Lifecycle.reconcile()
+      assert reload(server).status == :active
+      assert reload_lifecycle(account).drain_reason == nil
+
+      assert :ok = Lifecycle.sweep()
+      assert reload(server).status == :active
     end
 
     test "does not return an archived never-used instance on the demand it already had" do

@@ -10,7 +10,9 @@ defmodule TuistWeb.Internal.KuraActivationController do
     conn = put_resp_header(conn, "cache-control", "no-store")
     token = Authentication.get_authorization_token_from_conn(conn)
 
-    case Activation.resolve(params["host"], token) do
+    write? = get_req_header(conn, "x-tuist-cache-activation-write") == ["1"]
+
+    case Activation.resolve(params["host"], token, write: write?) do
       {:ok, endpoint} ->
         json(conn, %{endpoint: endpoint})
 
