@@ -1076,8 +1076,17 @@ socket, the poller and the caller share a replica:
   `PauseSandboxWorker` work from any replica. A node with two presences
   (a reconnect racing its old socket) counts by the newest
   `connected_at`; the new socket's `hello` broadcasts
-  `:sandbox_node_superseded` on the node topic and the old socket
-  untracks and closes.
+  `:sandbox_node_superseded` (`{:sandbox_node_superseded, control_uid}`
+  from a macOS host) on the node topic and the old socket untracks and
+  closes. A macOS control Pod handover connects a new `control_uid` while
+  the old connection still runs commands, and the host answers them on
+  it, so that old socket closes only once they are answered (at most 11
+  minutes). A reconnect with the same `control_uid` followed a drop and
+  fails its pending commands at once.
+- `GET .../commands/:id/logs` reads the command's output again from its
+  offsets while the node reconnects (up to 20 s) instead of ending the
+  stream with `node_disconnected`: host agent rollouts drop every Mac's
+  connection for about 2 s.
 - Commands travel over `Tuist.PubSub`: the socket subscribes to
   `"sandbox_node:<name>"` on `hello`, `Nodes.call/4` broadcasts
   `{:sandbox_command, ref, op, args, from}` there and the socket answers

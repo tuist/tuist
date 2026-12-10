@@ -17,6 +17,10 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   require Logger
 
+  # A superseded connection's commands get this long to answer: the longest
+  # exec (10 minutes) plus the slack `Tuist.Sandboxes` waits beyond it.
+  @superseded_drain_ms to_timeout(minute: 11)
+
   @impl WebSock
   def init(%{node_name: node_name} = args) do
     {:ok,
@@ -24,6 +28,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
        identity: Map.get(args, :identity, %{platform: "linux"}),
        node_name: node_name,
        tracked?: false,
+       superseded?: false,
        pending: %{},
        next_id: 1,
        info: empty_info()
@@ -110,7 +115,11 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
       {{ref, from}, pending} ->
         send(from, {:sandbox_result, ref, result(frame)})
-        {:ok, %{state | pending: pending}}
+        state = %{state | pending: pending}
+
+        if state.superseded? and pending == %{},
+          do: {:stop, :normal, {1000, "superseded"}, state},
+          else: {:ok, state}
     end
   end
 
@@ -166,12 +175,37 @@ defmodule TuistWeb.SandboxNodeWebSock do
     end
   end
 
+  # A macOS host connects its new control Pod's connection while the old one
+  # still runs commands, and answers them on the old one. New commands go to
+  # the new connection; this one closes once its own are answered. A
+  # reconnect of the same connection follows a drop, so its pending commands
+  # will never be answered here and fail at once.
+  def handle_info({:sandbox_node_superseded, control_uid}, %{pending: pending, info: info} = state)
+      when map_size(pending) > 0 and is_binary(info.control_uid) and control_uid != info.control_uid do
+    drain_superseded(state)
+  end
+
+  def handle_info({:sandbox_node_superseded, _control_uid}, state), do: handle_info(:sandbox_node_superseded, state)
+
   def handle_info(:sandbox_node_superseded, state) do
     Logger.info("sandboxes: node connection superseded by a reconnect", node: state.node_name)
     {:stop, :normal, {1000, "superseded"}, state}
   end
 
+  def handle_info(:superseded_drain_expired, state), do: {:stop, :normal, {1000, "superseded"}, state}
+
   def handle_info(_message, state), do: {:ok, state}
+
+  defp drain_superseded(state) do
+    Logger.info("sandboxes: node connection superseded by a reconnect, answering its commands first",
+      node: state.node_name,
+      pending_commands: map_size(state.pending)
+    )
+
+    if state.tracked?, do: Nodes.untrack(state.node_name)
+    Process.send_after(self(), :superseded_drain_expired, @superseded_drain_ms)
+    {:ok, %{state | tracked?: false, superseded?: true}}
+  end
 
   @impl WebSock
   def terminate(reason, state) do

@@ -231,6 +231,71 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
     assert pid == replacement.pid
   end
 
+  defp macos_socket(node_name, control_uid) do
+    identity = %{platform: "darwin", generation: "node-uid", control_uid: control_uid}
+    {:ok, state} = SandboxNodeWebSock.init(%{node_name: node_name, identity: identity})
+    darwin = %{"platform" => "darwin", "generation" => "node-uid", "control_uid" => control_uid}
+    {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, darwin)), state)
+    state
+  end
+
+  # Runs a node connection in another process until it is told to stop.
+  defp replacement_socket(node_name, control_uid) do
+    test_pid = self()
+
+    {:ok, pid} =
+      Task.start(fn ->
+        macos_socket(node_name, control_uid)
+        send(test_pid, :replaced)
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive :replaced
+    pid
+  end
+
+  defp running_command(node_name, state) do
+    running = Task.async(fn -> Nodes.call(node_name, "exec", %{sandbox_id: "s1", cmd: ["sleep", "3"]}, []) end)
+    assert_receive {:sandbox_command, ref, "exec", args, from}
+    assert {:push, _frame, state} = SandboxNodeWebSock.handle_info({:sandbox_command, ref, "exec", args, from}, state)
+    {running, state}
+  end
+
+  # A macOS host hands its connection over to a new control Pod's: the new
+  # one connects while the old one still runs a command.
+  test "a control Pod handover answers the old connection's commands before it closes", %{node_name: node_name} do
+    {running, state} = running_command(node_name, macos_socket(node_name, "old-control"))
+    replacement = replacement_socket(node_name, "new-control")
+
+    assert_receive {:sandbox_node_superseded, "new-control"} = superseded
+    assert {:ok, state} = SandboxNodeWebSock.handle_info(superseded, state)
+    assert eventually(fn -> match?({:ok, ^replacement, _info}, Nodes.lookup(node_name)) end)
+
+    result = %{"type" => "result", "id" => "c1", "ok" => true, "data" => %{"exit_code" => 0}}
+    assert {:stop, :normal, {1000, "superseded"}, state} = SandboxNodeWebSock.handle_in(text(result), state)
+
+    assert {:ok, %{"exit_code" => 0}} = Task.await(running)
+    assert :ok = SandboxNodeWebSock.terminate(:normal, state)
+    assert {:ok, ^replacement, _info} = Nodes.lookup(node_name)
+    send(replacement, :stop)
+  end
+
+  # The same control Pod connects again after its connection dropped, so the
+  # old one will never answer.
+  test "a reconnect of the same connection fails its pending commands at once", %{node_name: node_name} do
+    {running, state} = running_command(node_name, macos_socket(node_name, "control"))
+    replacement = replacement_socket(node_name, "control")
+
+    assert_receive {:sandbox_node_superseded, "control"} = superseded
+    assert {:stop, :normal, {1000, "superseded"}, state} = SandboxNodeWebSock.handle_info(superseded, state)
+    assert :ok = SandboxNodeWebSock.terminate(:normal, state)
+    assert {:error, :node_disconnected} = Task.await(running)
+    send(replacement, :stop)
+  end
+
   test "events and reports are handed to the context", %{node_name: node_name, state: state} do
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name)), state)
     test_pid = self()

@@ -48,7 +48,16 @@ defmodule Tuist.Sandboxes.Nodes do
   """
   def track(node_name, info) when is_binary(node_name) and is_map(info) do
     :ok = PubSub.subscribe(@pubsub, topic(node_name))
-    :ok = PubSub.broadcast_from(@pubsub, self(), topic(node_name), :sandbox_node_superseded)
+    # A macOS connection names its control Pod, so an older socket can tell a
+    # control Pod handover, whose old connection still answers its commands,
+    # from a reconnect after a drop.
+    superseded =
+      case info do
+        %{control_uid: control_uid} when is_binary(control_uid) -> {:sandbox_node_superseded, control_uid}
+        _info -> :sandbox_node_superseded
+      end
+
+    :ok = PubSub.broadcast_from(@pubsub, self(), topic(node_name), superseded)
     meta = Map.merge(info, %{pid: self(), node: node(), connected_at: DateTime.utc_now()})
 
     case Tracker.track(NodePresence, self(), @presence_topic, node_name, meta) do
