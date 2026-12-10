@@ -13,6 +13,9 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias TuistWeb.API.Schemas.Tests.TestImpact.Baseline
   alias TuistWeb.API.Schemas.Tests.TestImpact.Run
 
+  # A skip list can name every skipped test, tens of MB at 200k tests.
+  plug(TuistWeb.Plugs.GzipResponsePlug when action in [:create_run])
+
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
     render_error: TuistWeb.RenderAPIErrorPlug
