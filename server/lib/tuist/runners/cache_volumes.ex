@@ -1242,8 +1242,7 @@ defmodule Tuist.Runners.CacheVolumes do
   # publishes the host's master.
   defp built_on_older_copy?(%Volume{key: key}, _usage) when key in @reserved_keys, do: false
 
-  defp built_on_older_copy?(volume, usage),
-    do: older_copy?(usage) and FeatureFlags.runner_cache_discard_older_copies_enabled?(%Account{id: volume.account_id})
+  defp built_on_older_copy?(_volume, usage), do: older_copy?(usage)
 
   # A host withholds a use that started empty although its lineage had a saved
   # head (`warm: false` with a base), so a cold start cannot replace a good head

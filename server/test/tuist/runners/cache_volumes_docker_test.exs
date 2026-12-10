@@ -316,7 +316,7 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
       assert {:ok, %{action: "seal"}} = CacheVolumes.report("linux-node", docker.id, report(%{}))
     end
 
-    test "a data root that mounted an older copy still seals while the account discards older copies", %{
+    test "a data root that mounted an older copy still seals", %{
       docker: docker,
       content: content,
       job: job
@@ -325,7 +325,6 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
       assert {:ok, %{generation: 1}} = rebase(docker.id, 1, content)
       Repo.update_all(from(u in Usage, where: u.id == ^docker.id), set: [mounted_generation: 0])
       assert CacheVolumes.older_copy?(Repo.get!(Usage, docker.id))
-      stub(FeatureFlags, :runner_cache_discard_older_copies_enabled?, fn _ -> true end)
 
       assert {:ok, %{action: "seal"}} = CacheVolumes.report("linux-node", docker.id, report(%{}))
     end
