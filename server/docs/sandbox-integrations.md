@@ -29,6 +29,7 @@ that SDK.
 | [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) (openai/openai-agents-js) | `TuistSandboxClient` in `@openai/agents-extensions/sandbox/tuist`, under `packages/agents-extensions/src/sandbox/tuist/` | openai/openai-agents-js, like the E2B and Modal clients, proposed through an issue since upstream takes pull requests only from collaborators; branch `tuist-sandbox-client` on tuist/openai-agents-js. The Python `openai-agents` client is not built | Their unit tests (`test/sandbox/tuist.test.ts`), plus a staging harness over the whole session surface and real `SandboxAgent` runs | Built, verified on Linux and macOS; not yet upstreamed |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
 | [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (TypeScript) | `@tuist/claude-agent-sdk-sandbox` in `claude-agent-sdk-sandbox/`: an in-process MCP server with Claude Code-shaped `Bash`, `Read`, `Write` and `Edit` tools over `@tuist/ai-sdk-sandbox`, plus `toolAliases` and the system prompt | Not upstream: the SDK has no sandbox slot, so tools are the integration | `aube run test:live` (tools through an MCP client), `examples/swift-agent.ts` (a real `query()` run) | Built; live tests pass on Linux and macOS, a real `query()` run with Claude Sonnet 5.5 built and tested a Swift package on macOS, and `query()` runs from the packed tarball (through an Anthropic-compatible proxy) ran `xcodebuild test` on an iOS Simulator and prepared a `repository` Mac of tuist/tuist; `repository` needs a token with the `ci` scope too, or the prebuild runs without the cache; not yet on npm |
+| [Harbor](https://harborframework.com/) (harbor-framework/harbor), the framework behind Terminal-Bench | `TuistEnvironment` in `src/harbor/environments/tuist.py` (`--env tuist`, `--ek platform=macos`), a Python client of the REST API over `httpx`, with no install extra | [harbor-framework/harbor#4733](https://github.com/harbor-framework/harbor/pull/4733), from tuist/harbor | Their unit tests (`tests/unit/environments/test_tuist.py`), plus `harbor trial start` and `harbor run` against staging | PR open. On Linux, example tasks with Docker Compose sidecars pass, and Terminal-Bench 2.0 `fix-git` with Claude Code scores 1.0; on macOS, a Swift task (`examples/tasks/hello-xcode`) passes with the oracle and with Claude Code. Linux runs every task under `docker compose` in the sandbox; macOS runs the task on the Mac without containers, so Compose tasks need Linux |
 
 The Python `claude-agent-sdk` has no Tuist adapter yet: Python has no
 Sandboxes API client to build its tools on, and file endpoints (gap 1) would
@@ -61,6 +62,10 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 - Environment variables are added to each command, since create takes none.
 - Mastra wraps each stdin command so it marks its own stdin closed on exit
   (gap 13), and cancels a command at its timeout itself (gap 14).
+- Harbor installs Docker in each Linux sandbox and runs the task's image
+  under `docker compose` (gap 15). On macOS it maps Harbor's root paths
+  (`/logs`, `/tests`, ...) into the runner's home with synthetic firmlinks,
+  since the system volume is read-only.
 - Snapshots, Linux ports, PTYs and network policy are declared unsupported.
 
 ## Gaps in the Sandboxes API
@@ -81,22 +86,26 @@ unblocks.
    opt-in public visibility would allow share links. Linux answers
    `ports_unsupported`, which also blocks bridge-backed AI SDK harnesses
    (Claude Code, Codex) on Linux.
-3. **Snapshots of any sandbox** (five). Create, restore and delete with an
+3. **Snapshots of any sandbox** (six). Create, restore and delete with an
    expiry, and create from a snapshot. Only repository prebuilds exist today.
    Unblocks snapshot capabilities, `from`/template options, AI SDK harness
-   templates, and Mastra checkpoints.
+   templates, Mastra checkpoints, and Harbor task images built once instead
+   of per trial.
 4. **`env` on create, and `env`, `cwd` and `args` on `exec`** (four;
    detached commands already take them). Removes the shell prelude adapters
    add to every command.
-5. **Client-chosen `id` on create** (two). Commands already take one; a create
-   whose answer is lost cannot be retried safely.
+5. **Client-chosen `id` on create** (three). Commands already take one; a
+   create whose answer is lost cannot be retried safely. When Harbor's start
+   timeout cancels a create in flight, the adapter waits a minute for its
+   answer; past that, the sandbox it made is never deleted.
 6. **`name` and `labels` on create** (OpenCore). Returned by show and list,
    filterable, names unique per account. Today keyed lookups run a command in
    every running sandbox and cannot find a paused one.
 7. **An `exec` that takes the script in the body or on stdin, and reports
    truncation** (two). Output past 1 MiB is dropped silently.
 8. **Egress policy and outbound header injection** (AI SDK, OpenCore, Claude
-   Agent SDK). For `setNetworkPolicy` and credential brokering instead of
+   Agent SDK, Harbor). For `setNetworkPolicy`, Harbor's `no-network` and
+   `allowlist` task policies, and credential brokering instead of
    forwarding real credentials into the guest, such as the `env` the Claude
    tools add to every command.
 9. **Idle behavior** (OpenCore, Claude Agent SDK). `idle_timeout_seconds` on
@@ -133,3 +142,11 @@ unblocks.
     rounds to whole seconds, so `timeout_ms: 100` lets `sleep 10` finish
     with exit 0. Enforcing the deadline in the guest would remove Mastra's
     client-side timer.
+15. **Docker and OCI images on Linux** (Harbor). Linux templates ship
+    without Docker, so Harbor installs it in every sandbox (about 15 s), and
+    the guest kernel has neither nf_tables nor the iptables `raw` table, so
+    `dockerd` starts only with legacy iptables and
+    `DOCKER_INSECURE_NO_IPTABLES_RAW=1`. A template with Docker, those
+    kernel modules, or a create that boots a task's OCI image directly would
+    remove the setup. Docker keeps its images on the workspace disk, so
+    container tasks also need large workspaces (gap 12).
