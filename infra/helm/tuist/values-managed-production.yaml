@@ -3102,17 +3102,20 @@ runnersFleetLinux:
       # Four protected warm runners (protectFloorFromSandboxes) hold four
       # hosts whole: they cover the p95 of this pool's concurrency over the
       # 14 days to 2026-12-01 (p95 4, p99 7, peak 14). Jobs past them wait
-      # for a host reservation.
+      # for a host reservation. Eight since 2026-12-10, when this pool's
+      # hourly p95 reached 10 and jobs past four protected runners waited
+      # 15 to 95 minutes for reservations held by agent sandbox turns.
       #
-      # Those four hosts are also kept from small runners: on 2026-12-10 a
+      # Four hosts are also kept from small runners: on 2026-12-10 a
       # 2 and 4 vCPU surge took the floor's hosts (their taint yields to
       # queued jobs) and this pool had 15 jobs queued and none running.
       # dedicatedHosts keeps four hosts, counting the ones its busy runners
       # hold, tainted through such a queue. Four leaves 11 hosts (341 CPUs)
       # for everything else: the small pools' p95 of 264 CPUs over the 7
       # days to 2026-12-10 and about 75 of sandboxes. Raise it as hosts join.
+      # The floor's other four runners yield to small pools' queued jobs.
       autoscaling:
-        minWarmPoolFloor: 4
+        minWarmPoolFloor: 8
         protectFloorFromSandboxes: true
         dedicatedHosts: 4
         maxLearnedWarmPoolFloor: 2

@@ -835,8 +835,15 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	need := unplacedFootprint(pool, pods)
 	sandboxExcessCPU := map[string]int64{}
+	// Agent sandboxes still above their floor once the reclaim has paused the
+	// idle ones are in a turn, which the reservation does not wait out
+	// (sandboxTurnReservationWait), while a CI job ends.
+	agentTurns := map[string]bool{}
 	for _, d := range daemons {
 		sandboxExcessCPU[d.node] += d.cpuMilli - d.floorCPUMilli
+		if !d.execution && d.cpuMilli > d.floorCPUMilli {
+			agentTurns[d.node] = true
+		}
 	}
 	clearsAtOnce := func(node *corev1.Node) bool {
 		available := nodeWithoutSandboxes(node, daemons)
@@ -924,6 +931,14 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		clearsA, clearsB := clearsAtOnce(candidates[a]), clearsAtOnce(candidates[b])
 		if clearsA != clearsB {
 			return clearsA
+		}
+		// A host whose agent sandboxes may be in a turn ranks below one that
+		// only has jobs to wait out: on 2026-12-10 from 11:42 to 12:00 the
+		// 16vcpu-32gb pool reserved six sandbox-held hosts in a row, each
+		// with no job on it, released each after the turn wait and seated
+		// nothing.
+		if turnsA, turnsB := agentTurns[candidates[a].Name], agentTurns[candidates[b].Name]; turnsA != turnsB {
+			return turnsB
 		}
 		if owned[candidates[a].Name] != owned[candidates[b].Name] {
 			return owned[candidates[a].Name] < owned[candidates[b].Name]

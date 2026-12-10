@@ -2241,6 +2241,73 @@ func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
 	}
 }
 
+// Agent sandboxes above their floor are mostly in a turn, which the
+// reservation does not wait out, while a CI job ends: on 2026-12-10 from
+// 11:42 to 12:00 the 16vcpu-32gb pool reserved six such hosts in a row ahead
+// of hosts running a job, released each after sandboxTurnReservationWait,
+// and seated nothing. A remote execution worker's VMs are waited out, so
+// they still rank as before.
+func TestReservation_PrefersAHostRunningAJobOverOneHeldByAgentSandboxes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		execution bool
+		want      string
+	}{
+		{name: "agent sandboxes", want: "rl-job"},
+		{name: "remote execution VMs", execution: true, want: "rl-sandbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxMidPool()
+			pool.Spec.PodCPUMilli = 30000
+			starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+			daemon := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "daemon-0", Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+				Spec: corev1.PodSpec{NodeName: "rl-sandbox", Containers: []corev1.Container{
+					{Name: sandboxdContainer, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    *resource.NewMilliQuantity(4250, resource.DecimalSI),
+						corev1.ResourceMemory: *resource.NewQuantity(gib, resource.BinarySI),
+					}}, Env: []corev1.EnvVar{
+						{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+						{Name: "CPU_FLOOR_MILLI", Value: "250"},
+					}},
+				}},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning},
+			}
+			if tc.execution {
+				daemon.Labels = map[string]string{executionDaemonLabel: "true"}
+			}
+
+			// rl-job sorts first by name too, so the sandbox host wins only on rank.
+			r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-sandbox"), riseLNode("rl-job"), starved, daemon,
+				kataPod(placedPod("job-0", linuxSmallPoolName, "rl-job", "acme"), 2000, 8192),
+			)
+			r.SandboxesNamespace = "tuist-sandboxes"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == http.MethodPost {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			for _, name := range []string{"rl-sandbox", "rl-job"} {
+				if got := isReserved(nodeByName(t, r, name)); got != (name == tc.want) {
+					t.Errorf("%s reserved = %t, want the reservation on %s", name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // Agent sandboxes still above their floor once the reclaim has had its time
 // are in a turn, which can outlast the reservation (2026-12-08 jdkg4,
 // 2026-12-10 lh6sp), so the host is rested and another one reserved. A

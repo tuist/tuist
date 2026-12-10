@@ -469,7 +469,10 @@ cancellable and leaves the reserve intact. See
     the 16vcpu-64gb pool took no reservation for nearly two hours). The RunnerPool reconciler
     then taints one eligible host
     `tuist.dev/reserved-for=<pool>:NoSchedule`, preferring a host that
-    clears at once, then the fewest running jobs and, among those, one
+    clears at once, then one with no agent sandbox above its floor (those
+    are in a turn the reservation does not wait out; 2026-12-10 reserved
+    six such hosts in a row and seated nothing), then the fewest running
+    jobs and, among those, one
     already holding the pool's golden image, then one the signals'
     `preferred_nodes` name as holding the queued jobs' cache volumes, so
     the job behind the reservation attaches them warm. Every runner Pod
