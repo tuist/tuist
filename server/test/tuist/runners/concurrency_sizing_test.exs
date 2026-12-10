@@ -133,14 +133,16 @@ defmodule Tuist.Runners.ConcurrencySizingTest do
   end
 
   test "honors the absolute ceiling without reducing existing grants", %{account: account, now: now} do
-    configure_macos(account, 120, 360, now)
-    for days_ago <- [1, 2], _ <- 1..16, do: session(account, now, days_ago, :macos, 8, 24)
-    assert {:ok, %{vcpus: 128, memory_gb: 384}} = ConcurrencySizing.grow(account, :macos, :daily, now)
+    # Forty guests a day ask for 400/1200 with headroom; 50% of 240/720 would
+    # allow 360/1080, so the ceiling is what stops it.
+    configure_macos(account, 240, 720, now)
+    for days_ago <- [1, 2], _ <- 1..40, do: session(account, now, days_ago, :macos, 8, 24)
+    assert {:ok, %{vcpus: 256, memory_gb: 768}} = ConcurrencySizing.grow(account, :macos, :daily, now)
 
     # A larger contract remains above the automatic ceiling, untouched.
-    configure_macos(account, 256, 768, now)
+    configure_macos(account, 384, 1152, now)
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :macos, :daily, now)
-    assert Concurrency.limits_for(account, :macos) == %{vcpus: 256, memory_gb: 768}
+    assert Concurrency.limits_for(account, :macos) == %{vcpus: 384, memory_gb: 1152}
   end
 
   test "grows a low limit hourly and past doubling, a high one at most 50% a day", %{account: account, now: now} do
@@ -168,8 +170,9 @@ defmodule Tuist.Runners.ConcurrencySizingTest do
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :macos, :queue, DateTime.add(now, 4, :hour))
 
     next_day = DateTime.add(now, 26, :hour)
+    # Ten more queued jobs ask for well past 50%; one step stops at 144/432.
     for _ <- 1..10, do: queue(account, next_day)
-    assert {:ok, %{vcpus: 128, memory_gb: 384}} = ConcurrencySizing.grow(account, :macos, :queue, next_day)
+    assert {:ok, %{vcpus: 144, memory_gb: 432}} = ConcurrencySizing.grow(account, :macos, :queue, next_day)
 
     # Past the threshold a step adds at most 50%, here 128 → 192 on Linux.
     {:ok, _} = Concurrency.update_limits(account, %{runner_linux_vcpus_limit: 128, runner_linux_memory_gb_limit: 512})
