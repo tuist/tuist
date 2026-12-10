@@ -239,6 +239,9 @@ class TuistProcessHandle extends ProcessHandle {
  */
 export class TuistProcessManager extends SandboxProcessManager<TuistSandbox> {
   async spawn(command: string, options: SpawnProcessOptions = {}): Promise<ProcessHandle> {
+    // A timeout of 0 means none, as in E2B and Daytona. Models pass it for
+    // dev servers, and as 0 ms it would kill them at once.
+    if (options.timeout !== undefined && options.timeout <= 0) options = { ...options, timeout: undefined };
     const stdin = options.stdinMode !== 'ignore';
     // An already fired signal never starts the command.
     if (options.abortSignal?.aborted) {

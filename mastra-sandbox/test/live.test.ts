@@ -66,8 +66,10 @@ describe.skipIf(!hasCredentials)(`TuistSandbox live (${platform})`, () => {
   }, 120_000);
 
   it('lists, finds and kills a long-running process', async () => {
-    const handle = await sandbox.processes.spawn('echo started; sleep 600');
+    // Models pass `timeout: 0` for servers; it must mean no timeout.
+    const handle = await sandbox.processes.spawn('echo started; sleep 600', { timeout: 0 });
     await expect.poll(() => handle.stdout, { timeout: 30_000 }).toContain('started');
+    await new Promise(resolve => setTimeout(resolve, 2_000));
     const listed = await sandbox.processes.list();
     expect(listed.find(p => p.pid === handle.pid)?.running).toBe(true);
     expect(await sandbox.processes.get(handle.pid)).toBeDefined();
