@@ -35,6 +35,7 @@ defmodule Tuist.Release do
     snapshot_images
     snapshot_commits
     clickhouse_inserts
+    coverage_receipts
   )
   @processor_read_tables ~w(
     accounts

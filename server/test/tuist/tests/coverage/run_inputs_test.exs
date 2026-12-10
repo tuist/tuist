@@ -9,8 +9,10 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
+  alias Tuist.Tests.CoverageReceipt
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -46,6 +48,42 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     assert RunInputs.status(project.id, "abc123") == :ready
     assert Enum.all?(Map.values(manifest(project, "abc123")), & &1.synced_at)
     assert manifest(project, "abc123")["test_runs"].key == "#{run.id}/0"
+  end
+
+  test "a run's report writes its receipt, which marks it replicated once the gate found its rows", %{
+    account: account,
+    project: project
+  } do
+    run =
+      CoverageFixtures.run_with_coverage(project, account, [CoverageFixtures.file("Sources/A.swift", [1, 0])], %{
+        recompute: false
+      })
+
+    key = "#{run.id}/0"
+    receipt = Repo.get_by!(CoverageReceipt, project_id: project.id, key: key)
+    assert %{"test_runs" => %{"rows" => 1}, "test_case_runs" => %{"rows" => _}} = receipt.receipts
+    assert receipt.written_at
+    assert is_nil(receipt.replicated_at)
+
+    assert RunInputs.status(project.id, "abc123") == :ready
+    assert Repo.get_by!(CoverageReceipt, project_id: project.id, key: key).replicated_at
+  end
+
+  test "a receipt holds the fold on its own, with no clickhouse_inserts record", %{project: project} do
+    run_id = UUIDv7.generate()
+    test = %Test{id: run_id, project_id: project.id}
+    handle = Receipts.open_report(test, 1, "r1")
+
+    # Open: the report is still being written.
+    assert RunInputs.status(project.id, "r1") == :wait
+    Receipts.put(handle, "test_case_runs", NaiveDateTime.utc_now(), 2, closes_with: ["test_case_runs"])
+
+    insert_rows("test_case_runs", [%{id: UUIDv7.generate(), test_run_id: run_id, project_id: project.id, shard_index: 1}])
+    assert RunInputs.status(project.id, "r1") == :wait
+
+    insert_rows("test_case_runs", [%{id: UUIDv7.generate(), test_run_id: run_id, project_id: project.id, shard_index: 1}])
+    assert RunInputs.status(project.id, "r1") == :ready
+    assert Repo.aggregate(from(i in Insert, where: i.project_id == ^project.id), :count) == 0
   end
 
   test "holds the fold until the replica holds every test case run the shard declared", %{project: project} do

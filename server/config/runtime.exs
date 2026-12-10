@@ -907,6 +907,9 @@ base_queues = [
   # worker for.
   coverage_totals: 10,
   coverage_reports_backfill: 1,
+  # Copies impact runs and diffs a server upgraded straight past their move
+  # to PostgreSQL still holds only in ClickHouse. New queue, as above.
+  test_impact_copies: 1,
   # Writes the test runs whose reports were answered before being written
   # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
   # of large runs doesn't hold `default`'s slots, and servers still on the

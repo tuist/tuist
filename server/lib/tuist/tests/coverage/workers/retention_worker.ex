@@ -35,6 +35,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Receipts
 
   require Logger
 
@@ -45,6 +46,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
     impact_runs = Storage.prune()
     impact_diffs = Storage.prune_diffs()
     Inserts.prune()
+    Receipts.prune()
     default_window = GitHistory.settings(nil).window_days
 
     git_commits =

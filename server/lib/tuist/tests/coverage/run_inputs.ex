@@ -37,6 +37,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Receipts
+  alias Tuist.Tests.CoverageReceipt
   alias Tuist.Tests.Test
 
   require Logger
@@ -57,9 +59,15 @@ defmodule Tuist.Tests.Coverage.RunInputs do
       run = %{project_id: test.project_id, sha: sha, key: Coverage.report_key(test.id, shard_index)}
       now = NaiveDateTime.utc_now()
 
+      receipt = Receipts.open_report(test, shard_index, sha)
+
       if Enum.all?(["test_runs", "test_case_runs"], &(record(&1, run.key, run.project_id, now, sha: sha) == :ok)) do
         attach_events(test.project_id, test.id, sha)
-        run
+        Receipts.attach_events(test.project_id, test.id, sha)
+        Map.put(run, :receipt, receipt)
+      else
+        # The legacy record failed; the receipt alone still holds the fold.
+        if receipt, do: Map.put(run, :receipt, receipt)
       end
     end
   end
@@ -74,17 +82,20 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   """
   def declare_report(project_id, sha, report_id, coverage, submission_auth) do
     if not is_nil(coverage) and is_binary(sha) and sha != "" and submission_auth != "network_trusted" and
-         Coverage.enabled_for_project?(project_id) and
-         record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha) == :ok do
-      sha
+         Coverage.enabled_for_project?(project_id) do
+      legacy = record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha)
+      receipt = Receipts.open_accepted(project_id, nil, report_id, sha)
+      if legacy == :ok or receipt, do: sha
     end
   end
 
   @doc "Clears what `declare_report/5` declared: there is nothing left to find under it."
   def report_written(_project_id, nil, _report_id), do: :ok
 
-  def report_written(project_id, sha, report_id),
-    do: record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha, rows: 0)
+  def report_written(project_id, sha, report_id) do
+    Receipts.close_accepted(project_id, report_id, sha)
+    record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha, rows: 0)
+  end
 
   @doc """
   Records that the declared rows of `table` were written: `rows` of them,
@@ -93,8 +104,11 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   """
   def written(nil, _table, _inserted_at, _rows), do: :ok
 
-  def written(run, table, inserted_at, rows),
-    do: record(table, run.key, run.project_id, inserted_at, sha: run.sha, rows: rows)
+  def written(run, table, inserted_at, rows) do
+    Receipts.put(Map.get(run, :receipt), table, inserted_at, rows, closes_with: ["test_runs", "test_case_runs"])
+    if Map.has_key?(run, :key), do: record(table, run.key, run.project_id, inserted_at, sha: run.sha, rows: rows)
+    :ok
+  end
 
   @doc """
   Records the command event of a run and the targets its graph stored
@@ -122,10 +136,15 @@ defmodule Tuist.Tests.Coverage.RunInputs do
       commit = if hit?, do: sha
       opts = [sha: commit, test_run_id: run_id]
 
+      Receipts.event(event, %{targets: targets, inserted_at: inserted_at}, run_id, commit)
+
       with :ok <- record("command_events", key, event.project_id, event.created_at, [rows: 1] ++ opts),
            :ok <- record("xcode_targets", key, event.project_id, inserted_at, [rows: targets] ++ opts),
            true <- is_nil(commit) and report_declared?(event.project_id, sha, run_id),
            do: attach_events(event.project_id, run_id, sha)
+
+      if is_nil(commit) and Receipts.report_opened?(event.project_id, sha, run_id),
+        do: Receipts.attach_events(event.project_id, run_id, sha)
     end
 
     :ok
@@ -182,15 +201,26 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   again by every later fold until they're found or pruned.
   """
   def status(project_id, sha) do
-    inserts =
+    legacy =
       Repo.all(from(i in Insert, where: i.project_id == ^project_id and i.git_commit_sha == ^sha and is_nil(i.synced_at)))
+
+    # Receipts (`coverage_receipts`) and, while servers of the previous
+    # release still write them, `clickhouse_inserts` describe the same rows:
+    # counting both waits for whatever either release declared.
+    receipts = Enum.map(Receipts.pending(project_id, sha), &{&1, as_inserts(&1)})
+    inserts = legacy ++ Enum.flat_map(receipts, &elem(&1, 1))
 
     # Recorded without rows: still being written. Recorded with none: nothing to find.
     {writing, recorded} = Enum.split_with(inserts, &is_nil(&1.row_count))
     {empty, counted} = Enum.split_with(recorded, &(&1.row_count == 0))
     found = empty ++ found(project_id, sha, counted)
     missing = Enum.reject(inserts, &(&1 in found))
-    Inserts.mark_synced(found)
+    Inserts.mark_synced(Enum.filter(found, &(&1 in legacy)))
+
+    receipts
+    |> Enum.filter(fn {_receipt, inserts} -> Enum.all?(inserts, &(&1 in found)) end)
+    |> Enum.map(&elem(&1, 0))
+    |> Receipts.mark_replicated()
 
     cond do
       missing == [] ->
@@ -247,12 +277,48 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   was checked, which the fold may have read part of.
   """
   def declared_since?(project_id, sha, since) do
-    Repo.exists?(
-      from(i in Insert,
-        where:
-          i.project_id == ^project_id and i.git_commit_sha == ^sha and is_nil(i.synced_at) and i.inserted_at >= ^since
+    Receipts.opened_since?(project_id, sha, since) or
+      Repo.exists?(
+        from(i in Insert,
+          where:
+            i.project_id == ^project_id and i.git_commit_sha == ^sha and is_nil(i.synced_at) and i.inserted_at >= ^since
+        )
       )
-    )
+  end
+
+  # The tables the gate counts, as `count_query/2` reaches them.
+  @gated_tables ~w(test_runs test_case_runs command_events xcode_targets)
+
+  # A receipt as the inserts the gate counts: one still being written while
+  # it is open, none to find when it records none of the gated tables.
+  defp as_inserts(%CoverageReceipt{} = receipt) do
+    insert = %Insert{
+      key: receipt.key,
+      project_id: receipt.project_id,
+      git_commit_sha: receipt.git_commit_sha,
+      test_run_id: receipt.test_run_id,
+      inserted_at: receipt.inserted_at
+    }
+
+    tables = Map.take(receipt.receipts, @gated_tables)
+
+    cond do
+      is_nil(receipt.written_at) ->
+        [%{insert | clickhouse_table: "receipt:" <> receipt.kind, rows_inserted_at: receipt.inserted_at}]
+
+      tables == %{} ->
+        [%{insert | clickhouse_table: "receipt:" <> receipt.kind, rows_inserted_at: receipt.inserted_at, row_count: 0}]
+
+      true ->
+        for {table, %{"at" => at, "rows" => rows}} <- tables do
+          %{
+            insert
+            | clickhouse_table: table,
+              rows_inserted_at: DateTime.from_unix!(at, :microsecond),
+              row_count: rows
+          }
+        end
+    end
   end
 
   defp expired?(insert), do: age(insert) > @give_up_seconds
