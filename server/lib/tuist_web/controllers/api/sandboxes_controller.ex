@@ -1252,7 +1252,7 @@ defmodule TuistWeb.API.SandboxesController do
 
       params =
         body_params
-        |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id])
+        |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id, :wait_seconds])
         |> Map.put(:started_by, TuistWeb.Authentication.authenticated_subject(conn))
         |> Map.put(:track_activation, Sandboxes.member_sandbox?(sandbox))
 
@@ -1265,9 +1265,11 @@ defmodule TuistWeb.API.SandboxesController do
     end)
   end
 
-  # The command started either way; a read that fails leaves the output to
-  # `GET .../logs`, as for a client that did not wait.
-  defp with_output(sandbox, command, wait) when is_integer(wait) and wait > 0 do
+  # The start's own exec reads a command it started (`complete` set). One sent
+  # again with the same id answers without output, so it is read here; a read
+  # that fails leaves the output to `GET .../logs`, as for a client that did
+  # not wait.
+  defp with_output(sandbox, command, wait) when is_integer(wait) and wait > 0 and not is_map_key(command, :complete) do
     case Commands.collect(sandbox, command.id, wait) do
       {:ok, read} ->
         {:ok,

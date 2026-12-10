@@ -428,6 +428,29 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     @tag :tmp_dir
+    test "a start with wait_seconds answers a short command's output and exit in one guest call", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      calls = :counters.new(1, [])
+
+      # Runs the real start and read scripts, as the guest would.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        :counters.add(calls, 1, 1)
+
+        {output, code} =
+          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      assert {:ok, %{status: "exited", exit_code: 3, complete: true, stdout: "a\nb\n"} = command} =
+               Commands.start(sandbox, %{command: "echo a; sleep 0.3; echo b; exit 3", wait_seconds: 5})
+
+      assert :counters.get(calls, 1) == 1
+      assert %SandboxCommand{status: :exited, exit_code: 3} = Repo.get!(SandboxCommand, command.id)
+    end
+
+    @tag :tmp_dir
     test "collect/3 waits in one guest read for a command that printed before it exits", %{tmp_dir: home} do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       command = running_command(sandbox)

@@ -49,6 +49,7 @@ defmodule Tuist.Sandboxes.Commands do
   @max_timeout_ms to_timeout(hour: 6)
   @max_wait_seconds 50
   @chunk_bytes 512 * 1024
+  @max_collect_seconds 10
   @max_stdin_bytes 256 * 1024
   # Linux caps each environment string at 128 KiB (MAX_ARG_STRLEN), so the
   # base64 of a stdin write travels in parts of at most this many bytes.
@@ -370,7 +371,7 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp launch_started(sandbox, command, env, params) do
     case hold_and_launch(sandbox, command, env, params) do
-      {:ok, held} ->
+      {:ok, held, read} ->
         {:ok, _job} =
           %{
             sandbox_id: held.id,
@@ -380,7 +381,7 @@ defmodule Tuist.Sandboxes.Commands do
           |> CommandWatchWorker.new(schedule_in: 15)
           |> Oban.insert()
 
-        {:ok, serialize(command)}
+        {:ok, with_read(held, command, read)}
 
       {:error, reason} ->
         Repo.delete!(command)
@@ -396,10 +397,29 @@ defmodule Tuist.Sandboxes.Commands do
 
     with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
          :ok <- Sandboxes.hold_host_residency(held, residency),
-         :ok <-
-           launch(held, command, Map.merge(tuist_env(held, command, params), env), await_setup?(held, command, params)) do
-      {:ok, held}
+         {:ok, read} <-
+           launch(
+             held,
+             command,
+             Map.merge(tuist_env(held, command, params), env),
+             await_setup?(held, command, params),
+             inline_wait(params)
+           ) do
+      {:ok, held, read}
     end
+  end
+
+  # `:wait_seconds` makes the start's own exec read the command until it ends,
+  # so a short command costs one guest call instead of a start and a read:
+  # each is a round trip from the server to the node and an exec in the guest.
+  defp inline_wait(%{wait_seconds: wait}) when is_integer(wait) and wait > 0, do: min(wait, @max_collect_seconds)
+  defp inline_wait(_params), do: nil
+
+  defp with_read(_sandbox, command, nil), do: serialize(command)
+
+  defp with_read(sandbox, command, read) do
+    command = record(sandbox, command, read.status, read.exit_code)
+    Map.merge(serialize(command), Map.drop(read, [:status, :exit_code]))
   end
 
   # Minted at each launch, on the node the sandbox runs on now, so a command
@@ -417,8 +437,10 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp await_setup?(_sandbox, _command, _params), do: false
 
-  defp launch(sandbox, command, env, await_setup?) do
+  defp launch(sandbox, command, env, await_setup?, wait) do
     script = if await_setup?, do: RepositoryBoot.wait_script(sandbox) <> command.command, else: command.command
+
+    {guest_script, timeout_ms} = guest_script(wait)
 
     exec_opts = [
       env:
@@ -428,16 +450,35 @@ defmodule Tuist.Sandboxes.Commands do
           "TUIST_CWD" => command.cwd || "",
           "TUIST_STDIN" => if(command.stdin, do: "1", else: "0")
         }),
-      timeout_ms: 30_000
+      timeout_ms: timeout_ms,
+      raw_output: wait != nil
     ]
 
-    case Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", @start_script], exec_opts) do
-      {:ok, %{exit_code: 0}} -> :ok
+    case Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", guest_script], exec_opts) do
+      {:ok, %{exit_code: 0}} when is_nil(wait) -> {:ok, nil}
+      # The command started either way; a read that fails leaves its output to `GET .../logs`.
+      {:ok, %{exit_code: 0} = result} -> {:ok, with_ok(parse(result, 0, 0))}
       {:ok, %{exit_code: @invalid_cwd_exit_code}} -> {:error, {:invalid_cwd, command.cwd}}
       {:ok, %{stderr: stderr}} -> {:error, String.trim("could not start the command: " <> stderr)}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # With a wait, the start's exec reads the command after launching it. The
+  # read's settings are plain shell variables, not the exec's environment, so
+  # the detached command does not inherit them.
+  defp guest_script(nil), do: {@start_script, 30_000}
+
+  defp guest_script(wait) do
+    {@start_script <>
+       """
+       set +eu
+       TUIST_WAIT=#{wait} TUIST_STDOUT_OFFSET=0 TUIST_STDERR_OFFSET=0 TUIST_CHUNK=#{@chunk_bytes} TUIST_UNTIL_EXIT=1
+       """ <> @read_script, 30_000 + wait * 1000}
+  end
+
+  defp with_ok({:ok, read}), do: read
+  defp with_ok(_error), do: nil
 
   defp script(%{command: command} = params) when is_binary(command) and command != "" do
     case Map.get(params, :args) do
@@ -536,8 +577,6 @@ defmodule Tuist.Sandboxes.Commands do
         {:error, reason}
     end
   end
-
-  @max_collect_seconds 10
 
   @doc """
   Reads the command's output from the start until it ends, for up to
