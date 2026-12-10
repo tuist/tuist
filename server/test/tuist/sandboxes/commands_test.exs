@@ -250,6 +250,23 @@ defmodule Tuist.Sandboxes.CommandsTest do
                Commands.read(sandbox, command.id, stdout_offset: 100, stderr_offset: 7)
     end
 
+    test "does not resume a sandbox that expired while a log stream followed it" do
+      past = DateTime.add(DateTime.utc_now(:second), -60)
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", expires_at: past)
+      command = running_command(sandbox)
+
+      # Expiry cancels the command and pauses the sandbox behind the stream's copy.
+      Repo.update!(Ecto.Changeset.change(command, status: :cancelled, finished_at: DateTime.utc_now(:second)))
+      Repo.update!(Ecto.Changeset.change(Repo.reload!(sandbox), state: :paused))
+
+      reject(&Nodes.call/4)
+
+      assert {:ok, %{status: "cancelled", complete: true, stdout_offset: 8}} =
+               Commands.read(sandbox, command.id, stdout_offset: 8)
+
+      assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
+    end
+
     test "keeps the residency until the last command ends" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
       first = running_command(sandbox)

@@ -804,7 +804,9 @@ defmodule Tuist.Sandboxes do
   counting it as a created and then failed sandbox made refusals look like
   crashes in the analytics. Its row is still kept in `error` like any failed
   create, since callers such as Amp Orbs and threads replace it on their
-  next attempt, and `Tuist.Runners.MacosSandboxWarmPools` counts it as demand.
+  next attempt. `discard_refused: true` deletes it instead, for API creates,
+  whose caller gets no id to act on: a `create --wait-timeout` retrying every
+  30 seconds left one failed sandbox in the list per attempt.
   A macOS create that fails otherwise is deleted from its host at once and
   keeps its row the same way, without a node (`release_failed_create/1`).
 
@@ -857,6 +859,10 @@ defmodule Tuist.Sandboxes do
 
       # Dated when the row was inserted, ahead of the boot's `started` event.
       if result != {:error, :no_capacity}, do: Events.record(sandbox, "created", %{inserted_at: created_at})
+
+      if result == {:error, :no_capacity} and Keyword.get(opts, :discard_refused, false),
+        do: Repo.delete_all(from(s in Sandbox, where: s.id == ^sandbox.id and s.state == :error and is_nil(s.node_name)))
+
       result
     end
   end

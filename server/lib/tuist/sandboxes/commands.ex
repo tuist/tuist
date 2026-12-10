@@ -541,6 +541,10 @@ defmodule Tuist.Sandboxes.Commands do
     }
 
     with {:ok, command} <- get(sandbox, id) do
+      # A log stream holds the sandbox it loaded when it started, which may
+      # have expired and paused since (canary, 2026-12-10).
+      sandbox = Sandboxes.get_sandbox_by_id(sandbox.id) || sandbox
+
       if expired_and_ended?(sandbox, command),
         do: {:ok, Map.merge(serialize(command), empty_read(stdout_offset, stderr_offset))},
         else: read_guest(sandbox, command, env, wait, stdout_offset, stderr_offset)

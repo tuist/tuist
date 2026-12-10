@@ -339,15 +339,28 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       account = account_fixture()
       alice = user_fixture()
       bob = user_fixture()
-      stub(Capacity, :place, fn _ -> {:error, :no_capacity} end)
+      test_pid = self()
+
+      stub(Capacity, :place, fn sandbox ->
+        send(test_pid, {:placing, sandbox.created_by_user_id})
+        {:error, :no_capacity}
+      end)
 
       created_by = fn subject, params ->
         Query.run(:create, account, params, subject)
 
-        from(s in Sandbox, where: s.account_id == ^account.id, order_by: [desc: s.inserted_at, desc: s.id], limit: 1)
-        |> Repo.one!()
-        |> tap(&Repo.delete!/1)
-        |> Map.fetch!(:created_by_user_id)
+        # A create waiting for room places the same sandbox several times.
+        drain = fn drain, seen ->
+          receive do
+            {:placing, user_id} -> drain.(drain, [user_id | seen])
+          after
+            0 -> seen
+          end
+        end
+
+        assert [user_id | _] = placed = drain.(drain, [])
+        assert Enum.uniq(placed) == [user_id]
+        user_id
       end
 
       assert created_by.(alice, %{"created_by_user_id" => bob.id}) == alice.id

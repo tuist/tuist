@@ -1096,6 +1096,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # It placed again while it waited instead of answering the first refusal.
       assert_received :placed
       assert_received :placed
+      # The caller got no id, so a refused create leaves no failed sandbox behind.
+      assert Sandboxes.list_sandboxes(account) == []
     end
 
     test "tells the account's limit apart from a busy fleet", %{conn: conn, account: account} do

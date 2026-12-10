@@ -484,7 +484,8 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, created} <-
            Sandboxes.create_sandbox(account, attrs,
              from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms()
+             capacity_wait_ms: capacity_wait_ms(),
+             discard_refused: true
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
       held = kept(created)

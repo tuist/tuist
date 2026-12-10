@@ -1409,7 +1409,9 @@ socket, the poller and the caller share a replica:
   is limited per account (10 a minute, `rate_limited` with its own
   `retry-after`) and, when every host refuses it for room, places the same
   row again every 2 s for 25 s (`create_sandbox/3`'s `capacity_wait_ms:`)
-  before it answers `fleet_busy`, which tells agents not to loop. The account's
+  before it answers `fleet_busy`, which tells agents not to loop, and
+  deletes the refused row (`discard_refused:`): the caller has no id for
+  it, and `create --wait-timeout` left one per attempt. The account's
   limits are a separate 429 (`account_limit`); API creates and resumes at a
   limit are admitted again every 2 s (`Concurrency.retry_at_limit/2`) before
   answering it. A create's two waits share one 25 s deadline, holding
