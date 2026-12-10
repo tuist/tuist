@@ -109,6 +109,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     params = %{
       project_id: project.id,
       run_ids: [run.test_run_id],
+      run_pins: Coverage.report_pins(project.id, [run.test_run_id]),
       run_id: run.test_run_id,
       scope: scope(run.scheme, run.platform),
       commit_sha: Map.get(run, :checkout_key) || run.git_commit_sha,
@@ -439,7 +440,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     line_report AS (
       SELECT DISTINCT path FROM coverage_run_files
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-        AND (test_run_id, shard_index, inserted_at) IN (#{Coverage.pinned_reports_sql()})
+        AND #{Coverage.pinned_reports_sql("run_pins")}
     )
     """
   end
@@ -549,10 +550,9 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   end
 
   # The blob of every repository file the pinned reports of the runs in
-  # `{param}` hold, as CTE `name` (`path`, `blob`, `is_test`).
+  # `{param}` hold, as CTE `name` (`path`, `blob`, `is_test`); the reports'
+  # pins are in `{param}_pins` (`Coverage.report_pins/2`).
   defp blobs_sql(name, param) do
-    pinned = String.replace(Coverage.pinned_reports_sql(), "{run_ids:Array(UUID)}", "{#{param}:Array(UUID)}")
-
     """
     #{name} AS (
       SELECT f.path AS path, any(l.git_blob_id) AS blob, max(f.is_test) AS is_test
@@ -565,7 +565,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         )
       ) AS l ON l.path = f.path AND l.layout_id = f.layout_id
       WHERE f.project_id = {project_id:Int64} AND f.test_run_id IN {#{param}:Array(UUID)} AND f.in_repository
-        AND (f.test_run_id, f.shard_index, f.inserted_at) IN (#{pinned})
+        AND #{Coverage.pinned_reports_sql(String.replace(param, "_ids", "_pins"), "f")}
       GROUP BY f.path
     )
     """
@@ -599,6 +599,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(request.diff, &(Map.get(&1, :blob) || "")))
     diff_sql = "arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})"
     diff_params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+    base_run_pins = Coverage.report_pins(project.id, baseline.test_run_ids)
 
     read = fn ids, refused ->
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", if(ids == :all, do: [], else: ids))
@@ -659,6 +660,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
             commits: @commits_per_test,
             baseline_sha: baseline.commit_sha,
             base_run_ids: baseline.test_run_ids,
+            base_run_pins: base_run_pins,
             all: ids == :all,
             refused: refused
           }),
@@ -941,7 +943,11 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     |> Storage.query!(
       paths_params
       |> Map.merge(diff_params)
-      |> Map.merge(%{project_id: project_id, base_run_ids: run.baseline_run_ids}),
+      |> Map.merge(%{
+        project_id: project_id,
+        base_run_ids: run.baseline_run_ids,
+        base_run_pins: Coverage.report_pins(project_id, run.baseline_run_ids)
+      }),
       settings: @settings
     )
     |> Map.fetch!(:rows)

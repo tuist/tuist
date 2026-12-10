@@ -102,6 +102,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   def enqueue_recompute(project_id, sha), do: CommitWorker.enqueue(project_id, sha)
 
   @publish_attempts 3
+  @run_ids_per_query 2_500
   @pending_completions "coverage_commit_completions"
   @signal_wait_ms 15_000
 
@@ -908,26 +909,26 @@ defmodule Tuist.Tests.Coverage.Commits do
   def runs(_project_id, []), do: []
 
   def runs(project_id, shas) when is_list(shas) do
-    # The ancestor window is thousands of commits wide, and ClickHouse binds one
-    # HTTP form field per parameter, so the shas are read in chunks and the
-    # ordering is restored here rather than by the query.
-    shas
-    |> Coverage.id_chunks()
-    |> Enum.flat_map(&runs_chunk(project_id, &1))
+    # The commits' runs are found through the coverage ledger
+    # (`coverage_reports`, PostgreSQL), which every run is in once all its
+    # coverage rows are on every replica, in one read however wide the
+    # ancestor window, and read from `test_runs` by id. ClickHouse takes each
+    # chunk of ids as one `Array(UUID)` parameter
+    # (`Tuist.ClickHouse.ArrayInParams`, about 3,000 UUIDs under its size
+    # cap), and the ordering is restored here rather than by the query.
+    totals = project_id |> Coverage.gathered_reports(shas: shas) |> Map.new(&{&1.test_run_id, &1})
+
+    totals
+    |> Map.keys()
+    |> Enum.chunk_every(@run_ids_per_query)
+    |> Enum.flat_map(&runs_by_id(project_id, &1, totals))
     |> Enum.sort_by(& &1.ran_at, NaiveDateTime)
   end
 
-  # The commits' runs are found through their coverage totals, which carry
-  # the SHA under an index, and joined to the runs by id: grouping every run
-  # of the project first made each commit read cost the project's history.
-  defp runs_chunk(project_id, shas) do
-    totals = Coverage.run_totals_query(project_id, shas: shas)
-
+  defp runs_by_id(project_id, ids, totals) do
     runs =
       from(t in Test.query(),
-        where:
-          t.project_id == ^project_id and t.git_commit_sha in ^shas and
-            t.id in subquery(from(c in subquery(totals), select: c.test_run_id)),
+        where: t.project_id == ^project_id and t.id in ^ids,
         group_by: t.id,
         having: fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted",
         select: %{
@@ -949,39 +950,27 @@ defmodule Tuist.Tests.Coverage.Commits do
         }
       )
 
-    ClickHouseRepo.all(
-      from(c in subquery(totals),
-        join: t in subquery(runs),
-        on: t.id == c.test_run_id,
-        select: %{
-          test_run_id: c.test_run_id,
-          git_dirty: t.git_dirty,
-          # The run's, not the published totals': a client that processed the bundle itself
-          # publishes its coverage with the run's creation, before the processor has read the
-          # scheme off the bundle, and the recompute that follows the processing reads it here.
-          # The run's rows are read by their latest version for the same reason: the row the
-          # creation wrote carries no scheme, and `any` could pick it.
-          scheme: t.scheme,
-          build_system: c.build_system,
-          partial: c.partial,
-          git_commit_sha: t.git_commit_sha,
-          git_repository_id: t.git_repository_id,
-          git_branch: t.git_branch,
-          is_pull_request: t.is_pull_request,
-          pull_request_number: t.pull_request_number,
-          base_branch: t.base_branch,
-          coverage_evidence_status: t.coverage_evidence_status,
-          only_test_identifiers: t.only_test_identifiers,
-          skip_test_identifiers: t.skip_test_identifiers,
-          test_impact_run_id: t.test_impact_run_id,
-          ran_at: t.ran_at,
-          covered_lines: c.covered_lines,
-          executable_lines: c.executable_lines
-        },
-        order_by: [asc: t.ran_at]
-      ),
-      settings: [select_sequential_consistency: 1]
-    )
+    # The run's scheme, not the published totals': a client that processed the
+    # bundle itself publishes its coverage with the run's creation, before the
+    # processor has read the scheme off the bundle, and the recompute that
+    # follows the processing reads it here. The run's rows are read by their
+    # latest version for the same reason: the row the creation wrote carries
+    # no scheme, and `any` could pick it.
+    runs
+    |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+    |> Enum.map(fn run ->
+      total = Map.fetch!(totals, run.id)
+
+      run
+      |> Map.drop([:id, :build_system])
+      |> Map.merge(%{
+        test_run_id: run.id,
+        build_system: total.build_system,
+        partial: total.partial,
+        covered_lines: total.covered_lines,
+        executable_lines: total.executable_lines
+      })
+    end)
   end
 
   @newest_run_first [desc: :ran_at, desc: :id]
@@ -1189,9 +1178,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
     totals =
       project_id
-      |> Coverage.run_totals_query()
-      |> where([c], c.test_run_id in ^ids)
-      |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+      |> Coverage.gathered_reports(ids: ids)
       |> Map.new(&{&1.test_run_id, &1})
 
     Enum.map(rows, fn row ->

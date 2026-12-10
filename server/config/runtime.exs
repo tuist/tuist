@@ -901,11 +901,12 @@ base_queues = [
   coverage_deltas: 2,
   # Copies coverage rows into a new layout once per release that changes it.
   coverage_backfills: 1,
-  # Coverage totals waiting for every ClickHouse replica, and the pins of the
-  # totals published before them. New queues, so servers still on the release
-  # before them never claim a job they have no worker for.
+  # Coverage totals waiting for every ClickHouse replica, and the copy of the
+  # totals published before the `coverage_reports` ledger. New queues, so
+  # servers still on the release before them never claim a job they have no
+  # worker for.
   coverage_totals: 10,
-  coverage_pins_backfill: 1,
+  coverage_reports_backfill: 1,
   # Writes the test runs whose reports were answered before being written
   # (`Tuist.Tests.Workers.IngestTestReportWorker`). Its own queue, so a burst
   # of large runs doesn't hold `default`'s slots, and servers still on the

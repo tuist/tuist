@@ -7,15 +7,15 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   """
   import Ecto.Query
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.Storage
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.TestCase
+  alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
   @doc """
@@ -139,10 +139,9 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   # holding the decided tests when it has none.
   defp baseline_run_ids(project_id, baseline_sha, scheme, tests) do
     existing =
-      ClickHouseRepo.all(
-        from(r in CoverageRun,
+      Repo.all(
+        from(r in CoverageReport,
           where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha and r.scheme == ^scheme,
-          distinct: true,
           select: r.test_run_id
         )
       )
@@ -309,7 +308,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       )
     end
 
-    IngestRepo.insert_all(CoverageRun, [
+    CoverageFixtures.coverage_runs([
       %{
         project_id: project_id,
         test_run_id: test_run.id,

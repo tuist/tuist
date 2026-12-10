@@ -41,7 +41,6 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.Instrumentation
-  alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
 
@@ -163,29 +162,17 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   # `coverage_files` time-to-live), deleted part by part as merges reach it,
   # so a run past that age may have lost any of it, and a snapshot built from
   # what's left would read its tests as without evidence or with fewer files.
-  # A report's rows share one `inserted_at`, which the run's totals pin
-  # (`coverage_runs.report_inserted_at`) and outlive the evidence, so a run's
-  # oldest pinned report is read there; a run whose totals pin none counts
+  # A report's rows share one `inserted_at`, which the run's ledger row pins
+  # (`coverage_reports.report_inserted_at`) and outlives the evidence, so a
+  # run's oldest pinned report is read there; a run whose totals pin none counts
   # from when it ran. The margin covers a write's minutes and the clocks.
   defp whole_evidence(project_id, runs) do
     cutoff = DateTime.add(DateTime.utc_now(), @evidence_margin_seconds - Evidence.retention_days() * 86_400, :second)
 
     reported =
-      runs
-      |> Enum.map(& &1.test_run_id)
-      |> Coverage.id_chunks(1)
-      |> Enum.flat_map(fn ids ->
-        ClickHouseRepo.all(
-          from(c in CoverageRun,
-            where: c.project_id == ^project_id and c.test_run_id in ^ids,
-            group_by: c.test_run_id,
-            having: fragment("notEmpty(argMax(?, ?))", c.report_inserted_at, c.version),
-            select: {c.test_run_id, fragment("arrayMin(argMax(?, ?))", c.report_inserted_at, c.version)}
-          ),
-          settings: [select_sequential_consistency: 1]
-        )
-      end)
-      |> Map.new()
+      for {id, %{report_inserted_at: [_ | _] = ats}} <- Coverage.reports(project_id, Enum.map(runs, & &1.test_run_id)),
+          into: %{},
+          do: {id, Enum.min(ats, DateTime)}
 
     for run <- runs,
         reported_at = Map.get(reported, run.test_run_id, run.ran_at),
@@ -219,19 +206,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   defp details(_project_id, []), do: %{}
 
   defp details(project_id, run_ids) do
-    platforms =
-      run_ids
-      |> Coverage.id_chunks(1)
-      |> Enum.flat_map(fn ids ->
-        ClickHouseRepo.all(
-          from(r in CoverageRun,
-            where: r.project_id == ^project_id and r.test_run_id in ^ids,
-            group_by: r.test_run_id,
-            select: {r.test_run_id, fragment("argMax(?, ?)", r.platform, r.version)}
-          )
-        )
-      end)
-      |> Map.new()
+    platforms = project_id |> Coverage.reports(run_ids) |> Map.new(fn {id, report} -> {id, report.platform} end)
 
     tests =
       run_ids

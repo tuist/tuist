@@ -50,6 +50,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     assert totals(run.test_run_id) == []
     [job] = all_enqueued(worker: TotalsWorker)
     assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+    refute ledger(run.test_run_id)
 
     Evidence.record(%{id: run.test_run_id, project_id: project.id, git_commit_sha: "c1"}, %{
       paths: ["Sources/A.swift"],
@@ -58,6 +59,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
 
     assert perform_job(TotalsWorker, job.args) == :ok
     assert [%{version: 7}] = totals(run.test_run_id)
+    assert %{version: 7, covered_lines: 1, executable_lines: 2} = ledger(run.test_run_id)
     assert_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
   end
 
@@ -159,15 +161,19 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     # Totals that pin nothing: no report of the run is read.
     unpinned_run_id = UUIDv7.generate()
     {_key, row} = run_row(project)
-    IngestRepo.insert_all(CoverageRun, [%{row | test_run_id: unpinned_run_id}])
+    CoverageFixtures.coverage_runs([%{row | test_run_id: unpinned_run_id}])
     insert_report_row(project, unpinned_run_id, 0, ~N[2026-11-24 10:00:01.000000], executable_lines: 9)
 
     run_ids = [run.id, unpinned_run_id]
 
     %{rows: raw} =
       IngestRepo.query!(
-        "SELECT toString(test_run_id), shard_index, report_inserted_at FROM (#{Coverage.pinned_reports_sql()})",
-        %{project_id: project.id, run_ids: run_ids}
+        """
+        SELECT DISTINCT toString(test_run_id), shard_index, inserted_at FROM coverage_run_files
+        WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
+          AND #{Coverage.pinned_reports_sql("run_pins")}
+        """,
+        %{project_id: project.id, run_ids: run_ids, run_pins: Coverage.report_pins(project.id, run_ids)}
       )
 
     read =
@@ -233,4 +239,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
   end
 
   defp totals(test_run_id), do: ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^test_run_id))
+
+  defp ledger(test_run_id), do: Repo.one(from(r in Tuist.Tests.CoverageReport, where: r.test_run_id == ^test_run_id))
 end

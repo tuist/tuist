@@ -953,7 +953,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       [totals] =
         ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^run.id, order_by: [desc: c.version], limit: 1))
 
-      IngestRepo.insert_all(CoverageRun, [
+      CoverageFixtures.coverage_runs([
         %{
           Map.take(totals, CoverageRun.__schema__(:fields))
           | version: totals.version + 1,

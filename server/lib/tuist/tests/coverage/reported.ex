@@ -72,7 +72,6 @@ defmodule Tuist.Tests.Coverage.Reported do
   alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.Instrumentation
   alias Tuist.Tests.Coverage.Xcode
-  alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRun
@@ -843,18 +842,9 @@ defmodule Tuist.Tests.Coverage.Reported do
   defp platforms(_project_id, []), do: %{}
 
   defp platforms(project_id, run_ids) do
-    run_ids
-    |> Enum.chunk_every(@run_id_chunk)
-    |> Enum.flat_map(fn ids ->
-      ClickHouseRepo.all(
-        from(r in CoverageRun,
-          where: r.project_id == ^project_id and r.test_run_id in ^ids,
-          group_by: r.test_run_id,
-          select: {fragment("toString(?)", r.test_run_id), fragment("argMax(?, ?)", r.platform, r.version)}
-        )
-      )
-    end)
-    |> Map.new()
+    project_id
+    |> Coverage.reports(run_ids)
+    |> Map.new(fn {id, report} -> {id, report.platform} end)
   end
 
   # The baseline run each skipped target's tests are taken from, and why the

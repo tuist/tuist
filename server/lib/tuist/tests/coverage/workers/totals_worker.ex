@@ -8,16 +8,19 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   report's key (`Tuist.Tests.Coverage.report_key/2`). Readers take each
   shard's rows at the pinned `inserted_at`.
 
-  `coverage_runs` is how readers find a run's coverage, so a run shows up
-  there only with all of its rows on every replica, whichever one a reader
-  hits. The totals go in with a quorum of every replica, so the fold this
-  queues finds them on whichever replica it reads.
+  Readers find a run's coverage through the PostgreSQL ledger,
+  `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
+  after the ClickHouse row, so a run shows up there only with all of its
+  rows on every replica, whichever one a reader hits. `coverage_runs` keeps
+  the analytics copy, inserted with a quorum of every replica so the run
+  lists that still read it agree.
 
   `publish/4` checks at once, which on a single server always succeeds, and
   otherwise leaves the check to this job, which snoozes until the replicas
   caught up. A quorum the other replicas don't confirm within its timeout
   snoozes the same way and inserts again. Past ten minutes it inserts the
-  totals anyway, without the quorum, and logs the replica that lagged. A report replaced by a newer
+  totals anyway, without the quorum, records them in the ledger, and logs
+  the replica that lagged. A report replaced by a newer
   report of the same shard publishes nothing: the newer one's totals rank
   above it.
   """
@@ -109,6 +112,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
         )
 
         insert(run, quorum: 0)
+        Coverage.record_reports([run])
         :published
 
       true ->
@@ -119,6 +123,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   defp publish_synced(run, inserts) do
     case insert(run, quorum: Inserts.replicas()) do
       :ok ->
+        Coverage.record_reports([run])
         Inserts.mark_synced(inserts)
         :published
 

@@ -11,6 +11,7 @@ defmodule Tuist.Tests.CoverageTest do
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Workers.CommitWorker
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.CoverageRunFile
   alias Tuist.Tests.TestCaseRun
@@ -94,16 +95,12 @@ defmodule Tuist.Tests.CoverageTest do
     end
   end
 
+  # The run's totals in the ledger every reader finds them through.
   defp published_totals(project, test) do
-    ClickHouseRepo.one(
-      from(c in CoverageRun,
+    Tuist.Repo.one(
+      from(c in CoverageReport,
         where: c.project_id == ^project.id and c.test_run_id == ^test.id,
-        group_by: c.test_run_id,
-        select: %{
-          covered_lines: fragment("argMax(?, ?)", c.covered_lines, c.version),
-          executable_lines: fragment("argMax(?, ?)", c.executable_lines, c.version),
-          partial: fragment("argMax(?, ?)", c.partial, c.version)
-        }
+        select: %{covered_lines: c.covered_lines, executable_lines: c.executable_lines, partial: c.partial}
       )
     )
   end
@@ -708,7 +705,7 @@ defmodule Tuist.Tests.CoverageTest do
       [first_computation | _] =
         ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^test.id, order_by: [asc: c.version]))
 
-      IngestRepo.insert_all(CoverageRun, [
+      CoverageFixtures.coverage_runs([
         first_computation |> Map.from_struct() |> Map.delete(:__meta__) |> Map.put(:inserted_at, NaiveDateTime.utc_now())
       ])
 

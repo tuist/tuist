@@ -30,7 +30,7 @@ defmodule Tuist.Tests.Selections do
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
@@ -691,7 +691,7 @@ defmodule Tuist.Tests.Selections do
 
     if run_ids,
       do: where(query, [c], c.test_run_id in ^run_ids),
-      else: where(query, [c], c.test_run_id in subquery(baseline_test_runs(run)))
+      else: where(query, [c], c.test_run_id in ^baseline_test_runs(run))
   end
 
   # The tests the decision read: those of its baseline runs
@@ -712,17 +712,21 @@ defmodule Tuist.Tests.Selections do
     from(c in subquery(numbered))
   end
 
+  # The baseline commit's runs with coverage, from the ledger.
   defp baseline_test_runs(%Run{project_id: project_id, baseline_sha: baseline_sha, build_context: context}) do
     query =
-      from(r in CoverageRun,
+      from(r in CoverageReport,
         where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha,
         select: r.test_run_id
       )
 
-    case Map.get(context || %{}, "scheme", "") do
-      "" -> query
-      scheme -> where(query, [r], r.scheme == ^scheme)
-    end
+    case_result =
+      case Map.get(context || %{}, "scheme", "") do
+        "" -> query
+        scheme -> where(query, [r], r.scheme == ^scheme)
+      end
+
+    Repo.all(case_result)
   end
 
   @doc """
@@ -1087,13 +1091,7 @@ defmodule Tuist.Tests.Selections do
   def coverage?(_project_id, sha) when sha in [nil, ""], do: false
 
   def coverage?(project_id, sha) do
-    from(r in CoverageRun,
-      where: r.project_id == ^project_id and r.git_commit_sha == ^sha,
-      select: 1,
-      limit: 1
-    )
-    |> ClickHouseRepo.one()
-    |> is_integer()
+    Repo.exists?(from(r in CoverageReport, where: r.project_id == ^project_id and r.git_commit_sha == ^sha))
   end
 
   defp filter_test_search(query, search) when search in [nil, ""], do: query

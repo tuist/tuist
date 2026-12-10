@@ -2,7 +2,9 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   @moduledoc """
   The daily PostgreSQL retention of coverage and of the Git history it is
   measured against (the ClickHouse tables expire by time-to-live): drops the
-  commits' coverage past its retention (`Tuist.Tests.Coverage.Commits.prune/1`),
+  commits' coverage past its retention (`Tuist.Tests.Coverage.Commits.prune/1`)
+  and the runs' coverage ledger past the run totals'
+  (`Tuist.Tests.Coverage.prune_reports/1`),
   the impact runs and their diffs past theirs (`Tuist.TestImpactAnalysis.Storage.prune/1`,
   `prune_diffs/1`),
   the records of ClickHouse inserts no write waits for (`Tuist.ClickHouse.Inserts.prune/0`)
@@ -31,6 +33,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
 
   require Logger
@@ -38,6 +41,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   @impl Oban.Worker
   def perform(_job) do
     coverage_commits = Commits.prune()
+    coverage_reports = Coverage.prune_reports()
     impact_runs = Storage.prune()
     impact_diffs = Storage.prune_diffs()
     Inserts.prune()
@@ -52,7 +56,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
       end)
 
     Logger.info(
-      "Coverage retention dropped #{coverage_commits} coverage commits, #{impact_runs} impact runs, #{impact_diffs} impact diffs and #{git_commits} Git commits"
+      "Coverage retention dropped #{coverage_commits} coverage commits, #{coverage_reports} coverage reports, #{impact_runs} impact runs, #{impact_diffs} impact diffs and #{git_commits} Git commits"
     )
 
     file_changes = FileChanges.delete_expired()

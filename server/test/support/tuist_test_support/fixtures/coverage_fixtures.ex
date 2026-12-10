@@ -291,6 +291,39 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   end
 
   @doc """
+  Publishes run totals as `Tuist.Tests.Coverage.Workers.TotalsWorker` does:
+  the `coverage_runs` analytics row and the `coverage_reports` ledger row
+  readers find a run's coverage through. Missing fields take the schema's
+  defaults.
+  """
+  def coverage_runs(rows) do
+    rows =
+      Enum.map(rows, fn row ->
+        Map.merge(
+          %{
+            build_system: "xcode",
+            coverage_tool: "",
+            coverage_tool_version: "",
+            git_object_format: "",
+            scheme: "",
+            platform: "",
+            paths: [],
+            git_commit_sha: "",
+            partial: false,
+            files: 0,
+            report_shards: [],
+            report_inserted_at: []
+          },
+          row
+        )
+      end)
+
+    IngestRepo.insert_all(CoverageRun, rows)
+    Coverage.record_reports(rows)
+    :ok
+  end
+
+  @doc """
   Stores a commit's coverage as its fold would leave it, without going
   through ingestion: the measured set, one `coverage_runs` row per entry of
   `:runs` (each a keyword list of `id`, `scheme`, `platform` and `partial`;
@@ -330,8 +363,7 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
 
     now = NaiveDateTime.utc_now()
 
-    IngestRepo.insert_all(
-      CoverageRun,
+    coverage_runs(
       for run <- runs do
         %{
           project_id: project.id,
