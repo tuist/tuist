@@ -2352,15 +2352,21 @@ rackLinuxFleet:
     # so the ber1-runners caches move to it without a visit. Declared without
     # bootMAC so it announces its product and installs resident: / on the
     # M.2, the Kioxia as /data. It takes publicAddress from ber1-store-a at
-    # the cutover, not before. The data LV is 5120G, like larch-store-a's,
-    # so the rest of the Kioxia can hold a second VM image cache.
+    # the cutover, not before. The data LV is 7T: it holds a 4 TiB VM image
+    # cache, the size of larch-store-a's, beside the ber1-runners claims,
+    # which stay on /data until both of the region's storage nodes are
+    # lvm-v1 and it enrolls in the Kura thin pool. The rest of the Kioxia,
+    # about 4.6 TiB, is that pool. At 5120G the cache and the claims did not
+    # fit together. Generation 1 is that reinstall, made before the node
+    # held any data.
     - uuid: b0ee2f56-27c2-7696-bf02-a0ad9f268485
       hostname: alder-store-a
       role: storage
       tpmCheckCode: 4080-7b11-7c81-c0b9
       address: 10.10.0.12
       kuraStorageLayout: lvm-v1
-      kuraDataLVSize: 5120G
+      kuraDataLVSize: 7T
+      reinstallGeneration: 1
     # Rack 2 (larch). The ASUS RS501A benched on 25 Oct 2026 (S/N
     # TAS0CG000177), which holds the production preinstall image (6 Nov
     # handover), racked on 11 Nov. Its check code is the SHA-256 of the TPM
