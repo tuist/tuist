@@ -64,6 +64,9 @@ type Server struct {
 
 	chunks, installed, faulted, filled atomic.Int64
 	zero, faults, bytes                atomic.Int64
+	// faultedAt holds, by chunk, when a fault claimed it (Unix ns).
+	faultedAt                                      []atomic.Int64
+	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -94,6 +97,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	s.src, s.opts = src, opts
 	chunks := int((src.Size() + src.ChunkSize() - 1) / src.ChunkSize())
 	s.state = make([]atomic.Uint32, chunks)
+	s.faultedAt = make([]atomic.Int64, chunks)
 	s.removed = make([]atomic.Uint64, (src.Size()/pageSize+63)/64)
 	s.chunks.Store(int64(chunks))
 	s.faultQ = make(chan int, chunks)
@@ -180,7 +184,11 @@ func (s *Server) Stats() Stats {
 	return Stats{
 		Chunks: int(s.chunks.Load()), Faulted: int(s.faulted.Load()), Filled: int(s.filled.Load()),
 		Zero: int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
-		Released: s.released.Load(),
+		Released:     s.released.Load(),
+		FaultWait:    time.Duration(s.faultWait.Load()),
+		FaultQueue:   time.Duration(s.faultQueue.Load()),
+		FaultRead:    time.Duration(s.faultRead.Load()),
+		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
 	}
 }
 
@@ -285,6 +293,7 @@ func (s *Server) events(ctx context.Context) error {
 			}
 			i := int(offset / uint64(s.src.ChunkSize()))
 			if s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+				s.faultedAt[i].Store(time.Now().UnixNano())
 				s.faultQ <- i
 			} else if s.state[i].Load() == chunkInstalled {
 				if err := s.zeroPage(addr); err != nil {
@@ -323,6 +332,7 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
 	var data []byte
 	var err error
+	readStart := time.Now()
 	for attempt := 1; ; attempt++ {
 		data, err = s.src.Chunk(ctx, i)
 		if err == nil || ctx.Err() != nil || attempt == fetchAttempts {
@@ -339,10 +349,23 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		}
 		return fmt.Errorf("fetching memory chunk %d: %w", i, err)
 	}
+	readEnd := time.Now()
 	if err := s.install(i, data); err != nil {
 		return err
 	}
 	s.state[i].Store(chunkInstalled)
+	if at := s.faultedAt[i].Load(); at != 0 {
+		wait := time.Since(time.Unix(0, at))
+		s.faultWait.Add(int64(wait))
+		s.faultQueue.Add(int64(readStart.Sub(time.Unix(0, at))))
+		s.faultRead.Add(int64(readEnd.Sub(readStart)))
+		for {
+			longest := s.faultWaitMax.Load()
+			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {
+				break
+			}
+		}
+	}
 	counter.Add(1)
 	if data == nil {
 		s.zero.Add(1)

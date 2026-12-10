@@ -253,6 +253,10 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	if stats := r.srv.Stats(); stats.Faulted != 1 || stats.Filled != 0 || src.calls.Load() != 1 {
 		t.Fatalf("stats %+v after %d fetches, expected one faulted chunk", stats, src.calls.Load())
 	}
+	if s := r.srv.Stats(); s.FaultWait <= 0 || s.FaultRead <= 0 || s.FaultQueue < 0 ||
+		s.FaultQueue+s.FaultRead > s.FaultWait || s.FaultWaitMax != s.FaultWait {
+		t.Fatalf("fault timing %+v, expected the one chunk's wait split into queue and read", s)
+	}
 }
 
 func TestEveryPageReadsBackThroughFaults(t *testing.T) {
@@ -279,7 +283,7 @@ func TestFillInstallsEverythingBeforeTheGuestLooks(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("fill never finished")
 	}
-	if stats.Filled != 9 || stats.Faulted != 0 || stats.Bytes != testSize-2*testChunk {
+	if stats.Filled != 9 || stats.Faulted != 0 || stats.Bytes != testSize-2*testChunk || stats.FaultWait != 0 {
 		t.Fatalf("stats %+v", stats)
 	}
 	src.fail.Store(true)

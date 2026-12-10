@@ -16,6 +16,7 @@ package uffd
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrProcessGone means the process whose memory this served has exited.
@@ -71,4 +72,12 @@ type Stats struct {
 	Bytes int64 `json:"bytes"`
 	// Released reports that the memory is no longer registered (Release).
 	Released bool `json:"released"`
+	// Over the chunks the guest faulted on: summed from each chunk's first
+	// fault to its install (FaultWait), the part spent waiting for a worker
+	// (FaultQueue) and reading the source (FaultRead), and the longest
+	// single wait. Guest threads waiting on one chunk count once.
+	FaultWait    time.Duration `json:"fault_wait"`
+	FaultQueue   time.Duration `json:"fault_queue"`
+	FaultRead    time.Duration `json:"fault_read"`
+	FaultWaitMax time.Duration `json:"fault_wait_max"`
 }

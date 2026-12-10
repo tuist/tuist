@@ -788,7 +788,10 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 // finished sooner (0.3 to 0.5 s against 0.6 to 1 s).
 const (
 	resumeChunkSize    = 64 << 10
-	resumeFaultWorkers = 2
+	// A resume waits on about 9,000 faults at the median (production,
+	// 2026-12-08 to 12-10), from guests of up to 16 vCPUs faulting at once;
+	// two workers left them queued behind each other.
+	resumeFaultWorkers = 8
 	resumeFillWorkers  = 4
 )
 
@@ -872,6 +875,12 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		<-served
 		return nil, nil, err
 	}
+	// What the guest waited on before it answered, split into waiting for
+	// a fault worker and reading the image, so a slow resume says which.
+	stats := server.Stats()
+	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
+		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
+		"fault_wait_max", stats.FaultWaitMax)
 	// The memory server lives as long as this Firecracker process.
 	go func() {
 		select {
