@@ -11,7 +11,12 @@ Use a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localiz
 
 ## Set up the adapter {#setup}
 
-The adapter requires Node.js 22.19 or later. Create an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `account:sandboxes:write` scope. Set `TUIST_TOKEN` to that token and `TUIST_ACCOUNT_HANDLE` to the account handle. The adapter does not pass the host's environment variables to Pi's remote shell.
+The adapter requires Node.js 22.19 or later. It authenticates the same way as the Tuist CLI:
+
+- **Sign in from Pi.** Run `/tuist-login` in a session, or start Pi with `--tuist-login`. Pi shows a short code to approve in the browser. The session is stored with the Tuist CLI's, so signing in with Pi, `tuist auth login`, or `mix tuist.login` signs in all of them, and they refresh it without conflicting. The first time you use a sandbox, Pi asks which of your accounts to use and remembers the choice for the conversation.
+- **Use an account token.** For CI or a Pi Durable worker, create an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `account:sandboxes:write` scope and set `TUIST_TOKEN` to it and `TUIST_ACCOUNT_HANDLE` to its account. `TUIST_TOKEN` takes precedence over a stored session.
+
+The adapter does not pass the host's environment variables or credentials to Pi's remote shell.
 
 ## Run Pi on a Mac sandbox {#cli}
 
@@ -19,10 +24,10 @@ With Pi 1.9 installed and `@tuist/pi-sandbox` 0.1.0 or later available on npm, i
 
 ```bash
 pi install npm:@tuist/pi-sandbox
-pi --tuist-sandbox macos
+pi --tuist-login --tuist-sandbox macos
 ```
 
-Ask Pi to run `xcodebuild -version`. Its `bash`, `read`, `write`, and `edit` tools, as well as `!` and `!!` shell commands, use the sandbox. Use `--tuist-sandbox linux` for Linux, or start plain `pi` and use `/tuist-sandbox` to choose a sandbox at runtime.
+Leave out `--tuist-login` once you're signed in. Ask Pi to run `xcodebuild -version`. Its `bash`, `read`, `write`, and `edit` tools, as well as `!` and `!!` shell commands, use the sandbox. Use `--tuist-sandbox linux` for Linux, or start plain `pi` and use `/tuist-sandbox` to choose a sandbox at runtime. When the model reads a PNG, JPEG, GIF, or WebP file from the sandbox, such as a simulator screenshot, Pi passes it to the model as an image and shows it inline in terminals that support images.
 
 Other extensions and MCP tools can still run on the host. To load only this extension and disable MCP, run:
 

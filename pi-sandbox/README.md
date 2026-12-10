@@ -6,9 +6,9 @@ Requires Node.js 22.19 or later, Pi 1.9, and `python3` inside the sandbox (inclu
 
 ## Run Pi with the package
 
-Create a Tuist account token with `account:sandboxes:write` and export it as `TUIST_TOKEN`, alongside `TUIST_ACCOUNT_HANDLE` for that account. `TUIST_URL` can point to a different Tuist server.
+Sign in with `/tuist-login` in Pi or `pi --tuist-login`. The session lives with the Tuist CLI's (`~/.config/tuist/credentials/<host>.json`) and refreshes under the same lock (`~/.local/state/tuist/auth-locks/`), so `tuist auth login` works too. Pi asks which account to use and remembers it per conversation. For CI or Pi Durable, set `TUIST_TOKEN` to an account token with `account:sandboxes:write` and `TUIST_ACCOUNT_HANDLE` to its account; `TUIST_TOKEN` wins over the stored session. `TUIST_URL` can point to a different Tuist server. Without a `token` option, `createTuistPiSandbox` uses the same lookup.
 
-Once `0.1.0` is live, install the Pi package once, then opt in when you want a sandbox:
+Install the Pi package once, then opt in when you want a sandbox:
 
 ```sh
 pi install npm:@tuist/pi-sandbox

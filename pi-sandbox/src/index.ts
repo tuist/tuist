@@ -8,6 +8,7 @@ import {
   type TuistNetworkSandboxSessionCreateOptions,
   type TuistNetworkSandboxSessionResumeOptions,
 } from '@tuist/ai-sdk-sandbox';
+import { tuistServerURL, tuistToken } from './auth.js';
 import { daemonTransport, quote } from './transport.js';
 
 type Session = Awaited<ReturnType<typeof createTuistNetworkSandboxSession>>;
@@ -26,7 +27,7 @@ export interface TuistPiSandbox {
 }
 
 export async function createTuistPiSandbox({ cwd, ...options }: TuistPiSandboxCreateOptions = {}): Promise<TuistPiSandbox> {
-  const session = await createTuistNetworkSandboxSession(options);
+  const session = await createTuistNetworkSandboxSession(authenticated(options));
   try {
     return await connect(session, cwd ?? (options.repository && posix.basename(options.repository)), options);
   } catch (error) {
@@ -36,7 +37,15 @@ export async function createTuistPiSandbox({ cwd, ...options }: TuistPiSandboxCr
 }
 
 export async function resumeTuistPiSandbox({ cwd, ...options }: TuistPiSandboxResumeOptions): Promise<TuistPiSandbox> {
-  return connect(await resumeTuistNetworkSandboxSession(options), cwd, options);
+  return connect(await resumeTuistNetworkSandboxSession(authenticated(options)), cwd, options);
+}
+
+// Without an explicit token, use TUIST_TOKEN or the session `tuist auth login` and /tuist-login
+// store, read before each request so a refreshed access token is picked up.
+function authenticated<T extends { token?: string | (() => PromiseLike<string>); baseURL?: string }>(options: T): T {
+  if (options.token) return options;
+  const baseURL = (options.baseURL ?? tuistServerURL()).replace(/\/+$/, '');
+  return { ...options, token: () => tuistToken(baseURL) };
 }
 
 async function connect(session: Session, cwd: string | undefined, options: {
@@ -101,3 +110,4 @@ async function connect(session: Session, cwd: string | undefined, options: {
   };
 }
 
+export { tuistLogin, tuistToken, TuistAuthenticationError } from './auth.js';
