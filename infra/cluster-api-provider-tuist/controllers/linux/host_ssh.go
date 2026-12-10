@@ -27,19 +27,31 @@ import (
 // kube-impersonator's `/orb-ssh/<machine>` tunnel, which for these hosts dials
 // the Node's InternalIP from the Pomerium pod, so sshd sees a pod address in
 // the cluster's 192.168.0.0/16 (the certificate's source-address).
+//
+// The operator tier adds `tuist-ops-diag` (principal `ops@<machine>`), held
+// by every rule tuist-diag is, which may also run tuist-kata-reap: it lists
+// the host's Kata VMs and kills one whose Pod the API server no longer has
+// (hostSSHReapBody).
 const (
-	hostSSHUser           = "tuist-diag"
-	hostSSHUID            = 480
-	hostSSHHome           = "/var/lib/tuist-diag"
-	hostSSHDropIn         = "/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
-	hostSSHCAFile         = "/etc/ssh/tuist-host-ssh-ca.pub"
-	hostSSHPrincipalsDir  = "/etc/ssh/tuist-principals"
-	hostSSHSudoers        = "/etc/sudoers.d/tuist-diag"
-	hostSSHProbeAddress   = "192.168.0.1"
-	hostSSHRejectedStatus = 3
-	hostSSHGuard          = "/usr/local/sbin/tuist-diag-guard"
-	hostSSHGuardUnit      = "tuist-diag-guard"
-	hostSSHEgressRules    = "/etc/tuist/tuist-diag-egress.nft"
+	hostSSHUser    = "tuist-diag"
+	hostSSHUID     = 480
+	hostSSHHome    = "/var/lib/tuist-diag"
+	hostSSHOpsUser = "tuist-ops-diag"
+	hostSSHOpsUID  = 481
+	hostSSHOpsHome = "/var/lib/tuist-ops-diag"
+	hostSSHReap    = "/usr/local/libexec/tuist-kata-reap"
+	// hostSSHReapMinAgeSeconds keeps tuist-kata-reap off a VM whose Pod the
+	// API server may not list yet.
+	hostSSHReapMinAgeSeconds = 10 * 60
+	hostSSHDropIn            = "/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
+	hostSSHCAFile            = "/etc/ssh/tuist-host-ssh-ca.pub"
+	hostSSHPrincipalsDir     = "/etc/ssh/tuist-principals"
+	hostSSHSudoers           = "/etc/sudoers.d/tuist-diag"
+	hostSSHProbeAddress      = "192.168.0.1"
+	hostSSHRejectedStatus    = 3
+	hostSSHGuard             = "/usr/local/sbin/tuist-diag-guard"
+	hostSSHGuardUnit         = "tuist-diag-guard"
+	hostSSHEgressRules       = "/etc/tuist/tuist-diag-egress.nft"
 	// hostSSHMaxSessionSeconds bounds how long anything of tuist-diag's
 	// runs: tuist-ops' longest certificate (an hour) plus its clock skew.
 	// sshd checks a certificate's expiry only at login.
@@ -102,13 +114,21 @@ func hostSSHCAKey(key string) string {
 // login is off at once even without a reload, and exits
 // hostSSHRejectedStatus. A reload keeps established sessions.
 //
-// Without a CA key it removes the drop-in, CA, principals file, sudo
-// allowlist and guard, and kills tuist-diag's processes. The account stays;
-// without a certificate it cannot log in.
-func renderHostSSHScript(caKey, machine string) string {
+// Without a CA key it removes the drop-in, CA, principals files, sudo
+// allowlist, guard and tuist-kata-reap, and kills both users' processes. The
+// accounts stay; without a certificate they cannot log in.
+//
+// Everything above holds tuist-ops-diag the same way; the operator tier only
+// adds tuist-kata-reap to its sudo. node is the Node's name, which the helper
+// asks the API server for the Pods of.
+func renderHostSSHScript(caKey, machine, node string) string {
 	vars := fmt.Sprintf(`DIAG_USER=%s
 DIAG_UID=%d
 DIAG_HOME=%s
+OPS_USER=%s
+OPS_UID=%d
+OPS_HOME=%s
+REAP=%s
 DROPIN=%s
 CA_FILE=%s
 PRINCIPALS_DIR=%s
@@ -119,12 +139,18 @@ EGRESS_RULES=%s
 MAX_SESSION_SECONDS=%d
 PROBE_ADDRESS=%s
 REJECTED=%d
-`, hostSSHUser, hostSSHUID, hostSSHHome, hostSSHDropIn, hostSSHCAFile, hostSSHPrincipalsDir, hostSSHSudoers,
+`, hostSSHUser, hostSSHUID, hostSSHHome, hostSSHOpsUser, hostSSHOpsUID, hostSSHOpsHome, hostSSHReap,
+		hostSSHDropIn, hostSSHCAFile, hostSSHPrincipalsDir, hostSSHSudoers,
 		hostSSHGuard, hostSSHGuardUnit, hostSSHEgressRules, hostSSHMaxSessionSeconds, hostSSHProbeAddress, hostSSHRejectedStatus)
 	body := hostSSHRemoveScript
 	if caKey != "" {
-		vars = fmt.Sprintf("CA_KEY=%s\nMACHINE=%s\n", shellSingleQuote(caKey), shellSingleQuote(machine)) + vars
-		body = strings.NewReplacer("@DROPIN_CONFIG@\n", hostSSHDropInConfig(), "@GUARD_BODY@\n", hostSSHGuardBody).Replace(hostSSHInstallScript)
+		vars = fmt.Sprintf("CA_KEY=%s\nMACHINE=%s\nNODE=%s\nREAP_MIN_AGE_SECONDS=%d\n",
+			shellSingleQuote(caKey), shellSingleQuote(machine), shellSingleQuote(node), hostSSHReapMinAgeSeconds) + vars
+		body = strings.NewReplacer(
+			"@DROPIN_CONFIG@\n", hostSSHDropInConfig(),
+			"@GUARD_BODY@\n", hostSSHGuardBody,
+			"@REAP_BODY@\n", hostSSHReapBody,
+		).Replace(hostSSHInstallScript)
 	}
 	return "#!/usr/bin/env bash\nset -euo pipefail\nsudo bash -s <<'TUIST_ROOT'\nset -euo pipefail\n" + vars + body + "TUIST_ROOT\n"
 }
@@ -138,10 +164,10 @@ func hostSSHDropInConfig() string {
 	return fmt.Sprintf(`# Managed by cluster-api-provider-tuist (host_ssh.go).
 TrustedUserCAKeys %s
 AuthorizedPrincipalsFile %s/%%u
-# tuist-diag logs in with a tuist-ops certificate and nothing else, and
-# gets a shell and nothing else: no port, socket or agent forwarding, no
-# tunnel and no ~/.ssh/rc.
-Match User %s
+# tuist-diag and tuist-ops-diag log in with a tuist-ops certificate and
+# nothing else, and get a shell and nothing else: no port, socket or agent
+# forwarding, no tunnel and no ~/.ssh/rc.
+Match User %s,%s
 	AuthorizedKeysFile none
 	PasswordAuthentication no
 	KbdInteractiveAuthentication no
@@ -150,13 +176,15 @@ Match User %s
 	PermitTunnel no
 	PermitUserRC no
 Match all
-`, hostSSHCAFile, hostSSHPrincipalsDir, hostSSHUser)
+`, hostSSHCAFile, hostSSHPrincipalsDir, hostSSHUser, hostSSHOpsUser)
 }
 
 const hostSSHRemoveScript = `pkill -KILL -u "$DIAG_UID" 2>/dev/null || true
-rm -f "$DROPIN" "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$SUDOERS" "$SUDOERS.tmp"
+pkill -KILL -u "$OPS_UID" 2>/dev/null || true
+rm -f "$DROPIN" "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$PRINCIPALS_DIR/$OPS_USER" "$SUDOERS" "$SUDOERS.tmp"
 systemctl disable --now "$GUARD_UNIT.timer" "$GUARD_UNIT.service" >/dev/null 2>&1 || true
 rm -f "/etc/systemd/system/$GUARD_UNIT.timer" "/etc/systemd/system/$GUARD_UNIT.service" "$GUARD" "$GUARD.tmp" "$EGRESS_RULES" "$EGRESS_RULES.tmp"
+rm -f "$REAP" "$REAP.tmp"
 systemctl daemon-reload || true
 nft delete table inet tuist_diag 2>/dev/null || true
 if systemctl is-active --quiet ssh.service; then systemctl reload ssh.service; fi
@@ -173,8 +201,9 @@ cert_login_off() {
   rc=$?
   trap - EXIT
   [ "$rc" -eq 0 ] && exit 0
-  rm -f "$DROPIN" "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$SUDOERS.tmp"
+  rm -f "$DROPIN" "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$PRINCIPALS_DIR/$OPS_USER" "$SUDOERS.tmp"
   pkill -KILL -u "$DIAG_UID" 2>/dev/null || true
+  pkill -KILL -u "$OPS_UID" 2>/dev/null || true
   echo "host ssh: certificate login is off on this host" >&2
   exit "$REJECTED"
 }
@@ -186,43 +215,70 @@ case "$MACHINE" in
 esac
 command -v nft >/dev/null || fail "nft is not installed, so tuist-diag's egress cannot be blocked"
 
-# The user: a system account with no password (not locked, which sshd
-# refuses) and no privileged group.
-if ! getent passwd "$DIAG_USER" >/dev/null; then
-  if getent passwd "$DIAG_UID" >/dev/null; then
-    fail "UID $DIAG_UID belongs to another account"
+# The users (tuist-diag, and tuist-ops-diag for the operator tier): system
+# accounts with no password (not locked, which sshd refuses) and no
+# privileged group.
+create_user() {
+  user=$1 uid=$2 home=$3 comment=$4
+  if ! getent passwd "$user" >/dev/null; then
+    if getent passwd "$uid" >/dev/null; then
+      fail "UID $uid belongs to another account"
+    fi
+    useradd --system --uid "$uid" --user-group --home-dir "$home" \
+      --shell /bin/bash --comment "$comment" "$user"
   fi
-  useradd --system --uid "$DIAG_UID" --user-group --home-dir "$DIAG_HOME" \
-    --shell /bin/bash --comment "Tuist diagnostics" "$DIAG_USER"
-fi
-[ "$(id -u "$DIAG_USER")" = "$DIAG_UID" ] || fail "$DIAG_USER is not UID $DIAG_UID"
-usermod -p '*' "$DIAG_USER"
-# The home is root's and empty. Recreating it also drops whatever a session
-# wrote there while the user owned it (authorized_keys, rc files).
-rm -rf "$DIAG_HOME"
-install -d -m 0755 -o root -g root "$DIAG_HOME"
-for group in $(id -nG "$DIAG_USER"); do
-  case "$group" in
-    "$DIAG_USER") ;;
-    *) fail "$DIAG_USER is in group $group" ;;
-  esac
-done
-# No scheduled jobs. cron and at read the deny files only when there is no
-# allow file, and an allow file without the user refuses it as well.
-for deny in /etc/cron.deny /etc/at.deny; do
-  touch "$deny"
-  grep -qxF "$DIAG_USER" "$deny" || printf '%s\n' "$DIAG_USER" >>"$deny"
-done
+  [ "$(id -u "$user")" = "$uid" ] || fail "$user is not UID $uid"
+  usermod -p '*' "$user"
+  # The home is root's and empty. Recreating it also drops whatever a
+  # session wrote there while the user owned it (authorized_keys, rc files).
+  rm -rf "$home"
+  install -d -m 0755 -o root -g root "$home"
+  for group in $(id -nG "$user"); do
+    case "$group" in
+      "$user") ;;
+      *) fail "$user is in group $group" ;;
+    esac
+  done
+  # No scheduled jobs. cron and at read the deny files only when there is
+  # no allow file, and an allow file without the user refuses it as well.
+  for deny in /etc/cron.deny /etc/at.deny; do
+    touch "$deny"
+    grep -qxF "$user" "$deny" || printf '%s\n' "$user" >>"$deny"
+  done
+}
+create_user "$DIAG_USER" "$DIAG_UID" "$DIAG_HOME" "Tuist diagnostics"
+create_user "$OPS_USER" "$OPS_UID" "$OPS_HOME" "Tuist operator diagnostics"
+
+# tuist-kata-reap, the operator tier's one write, written aside and renamed
+# like the guard.
+install -d -m 0755 -o root -g root "$(dirname "$REAP")"
+{
+  printf '#!/bin/bash\n# Managed by cluster-api-provider-tuist (host_ssh.go).\n'
+  printf 'NODE=%s\nMIN_AGE_SECONDS=%s\nPROC=/proc\nKUBELET_DIR=/var/lib/kubelet\n' "$NODE" "$REAP_MIN_AGE_SECONDS"
+  cat <<'REAP'
+@REAP_BODY@
+REAP
+} >"$REAP.tmp"
+chown root:root "$REAP.tmp"
+chmod 0755 "$REAP.tmp"
+mv -f "$REAP.tmp" "$REAP"
 
 # The sudo allowlist, checked by visudo before it replaces the live file.
 cat >"$SUDOERS.tmp" <<'SUDOERS'
 # Managed by cluster-api-provider-tuist (host_ssh.go). Read-only inspection
-# for the certificate-only tuist-diag user. du takes short options and
-# absolute paths only: GNU du's --files0-from prints the file it reads.
+# for the certificate-only tuist-diag and tuist-ops-diag users. du takes
+# short options and absolute paths only: GNU du's --files0-from prints the
+# file it reads. tuist-ops-diag may also list Kata VMs and kill an orphaned
+# one by its Pod's UID; the helper decides what is orphaned.
 Defaults:tuist-diag always_set_home
+Defaults:tuist-ops-diag always_set_home
 tuist-diag ALL=(root) NOPASSWD: /usr/bin/ls, /usr/bin/df, /usr/bin/lsof
 tuist-diag ALL=(root) NOPASSWD: /usr/bin/du ^(-[A-Za-z0-9]+ )*/[^ ]*( /[^ ]*)*$
 tuist-diag ALL=(root) NOPASSWD: /usr/bin/ctr -n k8s.io images ls, /usr/bin/ctr -n k8s.io containers ls, /usr/bin/ctr -n k8s.io tasks ls
+tuist-ops-diag ALL=(root) NOPASSWD: /usr/bin/ls, /usr/bin/df, /usr/bin/lsof
+tuist-ops-diag ALL=(root) NOPASSWD: /usr/bin/du ^(-[A-Za-z0-9]+ )*/[^ ]*( /[^ ]*)*$
+tuist-ops-diag ALL=(root) NOPASSWD: /usr/bin/ctr -n k8s.io images ls, /usr/bin/ctr -n k8s.io containers ls, /usr/bin/ctr -n k8s.io tasks ls
+tuist-ops-diag ALL=(root) NOPASSWD: /usr/local/libexec/tuist-kata-reap list, /usr/local/libexec/tuist-kata-reap ^kill [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 SUDOERS
 chown root:root "$SUDOERS.tmp"
 chmod 0440 "$SUDOERS.tmp"
@@ -236,13 +292,15 @@ install -d -m 0755 -o root -g root "$(dirname "$EGRESS_RULES")"
 # a partial one can apply its delete table without the rule.
 cat >"$EGRESS_RULES.tmp" <<NFT
 # Managed by cluster-api-provider-tuist (host_ssh.go). Nothing tuist-diag
-# runs may open a connection, to the network or to this host.
+# or tuist-ops-diag runs may open a connection, to the network or to this
+# host.
 table inet tuist_diag
 delete table inet tuist_diag
 table inet tuist_diag {
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid $DIAG_UID counter reject
+		meta skuid $OPS_UID counter reject
 	}
 }
 NFT
@@ -251,8 +309,8 @@ chmod 0644 "$EGRESS_RULES.tmp"
 mv -f "$EGRESS_RULES.tmp" "$EGRESS_RULES"
 {
   printf '#!/bin/bash\n# Managed by cluster-api-provider-tuist (host_ssh.go).\n'
-  printf 'DIAG_USER=%s\nDIAG_UID=%s\nEGRESS_RULES=%s\nMAX_SESSION_SECONDS=%s\n' \
-    "$DIAG_USER" "$DIAG_UID" "$EGRESS_RULES" "$MAX_SESSION_SECONDS"
+  printf 'DIAG_USER=%s\nDIAG_UID=%s\nOPS_USER=%s\nOPS_UID=%s\nEGRESS_RULES=%s\nMAX_SESSION_SECONDS=%s\n' \
+    "$DIAG_USER" "$DIAG_UID" "$OPS_USER" "$OPS_UID" "$EGRESS_RULES" "$MAX_SESSION_SECONDS"
   cat <<'GUARD'
 @GUARD_BODY@
 GUARD
@@ -289,8 +347,10 @@ systemctl daemon-reload || fail "systemctl daemon-reload failed"
 systemctl enable "$GUARD_UNIT.service" "$GUARD_UNIT.timer" >/dev/null 2>&1 || fail "could not enable $GUARD_UNIT"
 systemctl restart "$GUARD_UNIT.timer" || fail "could not start $GUARD_UNIT.timer"
 "$GUARD" || fail "$GUARD failed"
-nft -n list table inet tuist_diag 2>/dev/null | grep -qE "skuid $DIAG_UID .*reject" ||
-  fail "nftables does not reject tuist-diag's egress"
+for uid in "$DIAG_UID" "$OPS_UID"; do
+  nft -n list table inet tuist_diag 2>/dev/null | grep -qE "skuid $uid .*reject" ||
+    fail "nftables does not reject UID $uid's egress"
+done
 
 # The CA, this host's principal, then the drop-in that turns them on. Apart
 # from the CA and principals, the drop-in must leave every other user's
@@ -302,24 +362,27 @@ OTHER_BEFORE="$(other_config)" || fail "sshd -T failed before the drop-in"
 install -d -m 0755 -o root -g root "$PRINCIPALS_DIR" "$(dirname "$DROPIN")"
 printf '%s\n' "$CA_KEY" >"$CA_FILE"
 printf 'diag@%s\n' "$MACHINE" >"$PRINCIPALS_DIR/$DIAG_USER"
+printf 'ops@%s\n' "$MACHINE" >"$PRINCIPALS_DIR/$OPS_USER"
 cat >"$DROPIN" <<'DROPIN'
 @DROPIN_CONFIG@
 DROPIN
-chown root:root "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$DROPIN"
-chmod 0644 "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$DROPIN"
+chown root:root "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$PRINCIPALS_DIR/$OPS_USER" "$DROPIN"
+chmod 0644 "$CA_FILE" "$PRINCIPALS_DIR/$DIAG_USER" "$PRINCIPALS_DIR/$OPS_USER" "$DROPIN"
 
 /usr/sbin/sshd -t || fail "sshd -t rejected the drop-in"
-EFFECTIVE="$(/usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=$PROBE_ADDRESS")" || fail "sshd -T failed"
-for want in "trustedusercakeys $CA_FILE" "authorizedprincipalsfile $PRINCIPALS_DIR/%u" \
-  "authorizedkeysfile none" "disableforwarding yes" "permituserrc no"; do
-  if ! printf '%s\n' "$EFFECTIVE" | grep -qxF "$want"; then
-    CONFIG_LINES="$(grep -nIiE '^[[:space:]]*(include|match|trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | tr '\n' ';' || true)"
-    fail "sshd does not apply \"$want\" from $DROPIN to $DIAG_USER (config: ${CONFIG_LINES:-none})"
+for user in "$DIAG_USER" "$OPS_USER"; do
+  EFFECTIVE="$(/usr/sbin/sshd -T -C "user=$user,host=$MACHINE,addr=$PROBE_ADDRESS")" || fail "sshd -T failed"
+  for want in "trustedusercakeys $CA_FILE" "authorizedprincipalsfile $PRINCIPALS_DIR/%u" \
+    "authorizedkeysfile none" "disableforwarding yes" "permituserrc no"; do
+    if ! printf '%s\n' "$EFFECTIVE" | grep -qxF "$want"; then
+      CONFIG_LINES="$(grep -nIiE '^[[:space:]]*(include|match|trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | tr '\n' ';' || true)"
+      fail "sshd does not apply \"$want\" from $DROPIN to $user (config: ${CONFIG_LINES:-none})"
+    fi
+  done
+  if printf '%s\n' "$EFFECTIVE" | grep -qE '^(allowusers|allowgroups) '; then
+    fail "sshd_config limits logins with AllowUsers or AllowGroups"
   fi
 done
-if printf '%s\n' "$EFFECTIVE" | grep -qE '^(allowusers|allowgroups) '; then
-  fail "sshd_config limits logins with AllowUsers or AllowGroups"
-fi
 OTHER_AFTER="$(other_config)" || fail "sshd -T failed"
 if [ "$OTHER_BEFORE" != "$OTHER_AFTER" ]; then
   fail "$DROPIN changes sshd's config for other users: $(diff <(printf '%s\n' "$OTHER_BEFORE") <(printf '%s\n' "$OTHER_AFTER") | grep '^[<>]' | tr '\n' ';')"
@@ -348,7 +411,7 @@ func (r *OVHDedicatedMachineReconciler) reconcileHostSSH(ctx context.Context, ma
 	if caKey == "" && !installed {
 		return
 	}
-	script := renderHostSSHScript(caKey, machine.Name)
+	script := renderHostSSHScript(caKey, machine.Name, node.Name)
 	hash := hostSSHScriptHash(script)
 	if applied == hash || node.Annotations[hostSSHFailedAnnotation] == hash {
 		return
@@ -396,37 +459,176 @@ func (r *OVHDedicatedMachineReconciler) reconcileHostSSH(ctx context.Context, ma
 }
 
 // hostSSHGuardBody is tuist-diag-guard after its variables (see the install
-// script), run every 30 seconds as root.
+// script), run every 30 seconds as root. It holds tuist-diag and
+// tuist-ops-diag alike, each on its own sessions.
 const hostSSHGuardBody = `set -u
 status=0
 # Reloaded every pass, so a flushed ruleset is back within the interval.
 nft -f "$EGRESS_RULES" || status=1
-loginctl disable-linger "$DIAG_USER" 2>/dev/null || true
-rm -f "/var/lib/systemd/linger/$DIAG_USER" "/var/spool/cron/crontabs/$DIAG_USER"
-find /var/spool/cron/atjobs -maxdepth 1 -type f -user "$DIAG_UID" -delete 2>/dev/null || true
-# A session is a tuist-diag process whose parent is root's sshd for that
+for user in "$DIAG_USER" "$OPS_USER"; do
+  loginctl disable-linger "$user" 2>/dev/null || true
+  rm -f "/var/lib/systemd/linger/$user" "/var/spool/cron/crontabs/$user"
+done
+find /var/spool/cron/atjobs -maxdepth 1 -type f \( -user "$DIAG_UID" -o -user "$OPS_UID" \) -delete 2>/dev/null || true
+# A session is a process of the user's whose parent is root's sshd for that
 # connection ("sshd: tuist-diag [priv]"), and the session is as old as that
-# parent. Titles and ages of tuist-diag's own processes prove nothing: it can
+# parent. Titles and ages of the user's own processes prove nothing: it can
 # name a process sshd and respawn it. It cannot give one a root sshd parent:
 # an orphan goes to PID 1, sudo runs only root commands, and an sshd it
-# starts itself runs as tuist-diag. sshd checks a certificate's expiry only
+# starts itself runs as the user. sshd checks a certificate's expiry only
 # at login, so a session ends at the longest certificate's lifetime here,
 # and anything it started ends with it.
-live="$(ps -e -o pid=,ppid=,uid=,etimes=,comm= | awk -v uid="$DIAG_UID" -v max="$MAX_SESSION_SECONDS" '
-  { ppid[$1] = $2; user[$1] = $3; age[$1] = $4; comm[$1] = $5 }
-  END {
-    live = 0; old = 0
-    for (pid in user) {
-      if (user[pid] != uid) continue
-      parent = ppid[pid]
-      if (!(parent in user) || user[parent] != 0 || comm[parent] !~ /(^|\/)sshd(-session)?$/) continue
-      live = 1
-      if (age[parent] + 0 > max) old = 1
-    }
-    print (live && !old) ? 1 : 0
-  }')"
-if [ "$live" != 1 ]; then
-  pkill -KILL -u "$DIAG_UID" || true
-fi
+PS="$(ps -e -o pid=,ppid=,uid=,etimes=,comm=)"
+for uid in "$DIAG_UID" "$OPS_UID"; do
+  live="$(printf '%s\n' "$PS" | awk -v uid="$uid" -v max="$MAX_SESSION_SECONDS" '
+    NF { ppid[$1] = $2; user[$1] = $3; age[$1] = $4; comm[$1] = $5 }
+    END {
+      live = 0; old = 0
+      for (pid in user) {
+        if (user[pid] != uid) continue
+        parent = ppid[pid]
+        if (!(parent in user) || user[parent] != 0 || comm[parent] !~ /(^|\/)sshd(-session)?$/) continue
+        live = 1
+        if (age[parent] + 0 > max) old = 1
+      }
+      print (live && !old) ? 1 : 0
+    }')"
+  if [ "$live" != 1 ]; then
+    pkill -KILL -u "$uid" || true
+  fi
+done
 exit "$status"
+`
+
+// hostSSHReapBody is tuist-kata-reap after its variables (NODE,
+// MIN_AGE_SECONDS, PROC and KUBELET_DIR, see the install script), which tuist-ops-diag runs as
+// root through sudo.
+//
+// `list` prints every Kata QEMU on the host with its Pod's UID (from its
+// cgroup), its age, the CPUs it may run on and whether the API server still
+// has that Pod. `kill <uid>` stops the VM of a Pod the API server does not
+// have: every process in that Pod's cgroup, then the containerd tasks
+// labelled with its UID. It decides on its own, so an approved session
+// cannot kill a live job:
+//
+//   - the API server, asked with the kubelet's own credential for the Pods
+//     bound to this Node, must answer with a PodList that does not name the
+//     UID (a Pod being deleted is still listed). Anything else refuses;
+//   - every VM of that UID must be older than MIN_AGE_SECONDS, so a Pod the
+//     API server has just bound and the list missed is never touched.
+//
+// The kubeconfig carries either a client certificate (paths, possibly
+// relative to /var/lib/kubelet) or a token; the token goes to curl in a
+// root-only header file, never in its arguments, which every user's ps sees.
+const hostSSHReapBody = `set -euo pipefail
+umask 077
+log() { logger -t tuist-kata-reap -- "$*" 2>/dev/null || true; }
+fail() { echo "tuist-kata-reap: $1" >&2; log "refused: $1"; exit 1; }
+usage() { echo "usage: tuist-kata-reap list | kill <pod-uid>" >&2; exit 2; }
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# One line per Kata VM: pid, Pod UID, age in seconds, allowed CPUs.
+vms() {
+  for pid in $(pgrep -x qemu-system-x86 || true); do
+    uid="$(grep -o 'pod[0-9a-f_]\{36\}' "$PROC/$pid/cgroup" 2>/dev/null | head -n1 | sed 's/^pod//; s/_/-/g')" || continue
+    [ -n "$uid" ] || continue
+    age="$(ps -o etimes= -p "$pid" | tr -d ' ')" || continue
+    cpus="$(awk '/^Cpus_allowed_list/ { print $2 }' "$PROC/$pid/status" 2>/dev/null)" || continue
+    printf '%s %s %s %s\n' "$pid" "$uid" "$age" "$cpus"
+  done
+}
+
+# The UIDs the API server names in this Node's PodList. Owner references'
+# UIDs come along, which only makes it refuse more.
+api_uids() {
+  kc="$KUBELET_DIR/kubeconfig"
+  [ -r "$kc" ] || fail "no kubelet kubeconfig at $kc"
+  field() { awk -v k="$1:" '$1 == k { print $2; exit }' "$kc"; }
+  abs() { case "$1" in /*) printf '%s' "$1" ;; ?*) printf '%s/%s' "$KUBELET_DIR" "$1" ;; esac; }
+  server="$(field server)"
+  [ -n "$server" ] || fail "the kubelet kubeconfig names no server"
+  set -- --fail --silent --show-error --max-time 20 \
+    "$server/api/v1/pods?fieldSelector=spec.nodeName%3D$NODE"
+  if [ -s "$KUBELET_DIR/ca.crt" ]; then
+    set -- --cacert "$KUBELET_DIR/ca.crt" "$@"
+  else
+    field certificate-authority-data | base64 -d >"$TMP/ca.crt" 2>/dev/null || fail "no cluster CA"
+    set -- --cacert "$TMP/ca.crt" "$@"
+  fi
+  cert="$(field client-certificate)" key="$(field client-key)" token="$(field token)"
+  if [ -n "$cert" ] && [ -n "$key" ]; then
+    set -- --cert "$(abs "$cert")" --key "$(abs "$key")" "$@"
+  elif [ -n "$token" ]; then
+    printf 'Authorization: Bearer %s\n' "$token" >"$TMP/auth"
+    set -- -H "@$TMP/auth" "$@"
+  else
+    fail "the kubelet kubeconfig has no credential"
+  fi
+  body="$(curl "$@")" || fail "the API server did not list this Node's Pods"
+  case "$body" in
+    *'"kind":"PodList"'*) ;;
+    *) fail "the API server's answer is not a PodList" ;;
+  esac
+  printf '%s' "$body" | grep -o '"uid":"[0-9a-f-]\{36\}"' | cut -d'"' -f4 | sort -u
+}
+
+case "${1:-}" in
+  list)
+    [ $# -eq 1 ] || usage
+    known="$(api_uids)"
+    printf '%-10s %-36s %10s %-24s %s\n' PID POD_UID AGE_S CPUS POD
+    vms | while read -r pid uid age cpus; do
+      if printf '%s\n' "$known" | grep -qxF "$uid"; then pod=known; else pod=ORPHAN; fi
+      printf '%-10s %-36s %10s %-24s %s\n' "$pid" "$uid" "$age" "$cpus" "$pod"
+    done
+    ;;
+  kill)
+    [ $# -eq 2 ] || usage
+    uid="$2"
+    [[ "$uid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || usage
+    known="$(api_uids)"
+    if printf '%s\n' "$known" | grep -qxF "$uid"; then
+      fail "the API server still has Pod $uid on $NODE"
+    fi
+    found=0
+    while read -r pid vuid age cpus; do
+      [ "$vuid" = "$uid" ] || continue
+      found=1
+      [ "$age" -ge "$MIN_AGE_SECONDS" ] || fail "VM $pid of Pod $uid is ${age}s old, under ${MIN_AGE_SECONDS}s"
+    done < <(vms)
+    [ "$found" = 1 ] || fail "no Kata VM of Pod $uid on this host"
+    slice="pod${uid//-/_}"
+    # Live processes in the Pod's cgroup, never this one.
+    pids() {
+      for f in $(grep -l -- "$slice" "$PROC"/[0-9]*/cgroup 2>/dev/null || true); do
+        p="${f%/cgroup}" p="${p##*/}"
+        [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && echo "$p"
+      done
+      true
+    }
+    targets="$(pids | tr '\n' ' ')"
+    log "killing Pod $uid's processes on $NODE: $targets"
+    echo "killing $targets"
+    [ -z "$targets" ] || kill -TERM $targets 2>/dev/null || true
+    for _ in $(seq 10); do
+      [ -n "$(pids)" ] || break
+      sleep 1
+    done
+    left="$(pids | tr '\n' ' ')"
+    [ -z "$left" ] || kill -KILL $left 2>/dev/null || true
+    for id in $(ctr -n k8s.io containers ls -q 2>/dev/null); do
+      if ctr -n k8s.io containers info "$id" 2>/dev/null | grep -qE "\"io.kubernetes.pod.uid\": *\"$uid\""; then
+        echo "deleting containerd task $id"
+        ctr -n k8s.io tasks delete -f "$id" >/dev/null 2>&1 || true
+      fi
+    done
+    sleep 1
+    left="$(pids | tr '\n' ' ')"
+    [ -z "$left" ] || fail "processes of Pod $uid outlived SIGKILL: $left"
+    log "killed Pod $uid's VM on $NODE"
+    echo "Pod $uid's VM is gone"
+    ;;
+  *) usage ;;
+esac
 `
