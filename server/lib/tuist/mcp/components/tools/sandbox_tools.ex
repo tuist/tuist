@@ -334,6 +334,24 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxAnalytics do
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:analytics, conn, args)
 end
 
+defmodule Tuist.MCP.Components.Tools.GetSandboxUsage do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_usage",
+    title: "Get Sandbox Usage",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:usage)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:usage))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get what an account's sandboxes cost this billing period: Mac minutes and Linux vCPU- and GiB-hours, their value, what early access, a runner trial and the free runner minutes cover, what is billed, the value per day, and the projection for the period. Amounts are in cents."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:usage, conn, args)
+end
+
 defmodule Tuist.MCP.Components.Tools.GetSandboxSettings do
   @moduledoc false
   use Tuist.MCP.Tool,

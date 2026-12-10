@@ -233,6 +233,7 @@ defmodule Tuist.MCP.WebMCP do
       Tools.GetSandbox,
       Tools.ListSandboxPorts,
       Tools.GetSandboxAnalytics,
+      Tools.GetSandboxUsage,
       Tools.ListSimulators,
       Tools.GetSandboxSettings,
       Tools.ListPrebuilds,

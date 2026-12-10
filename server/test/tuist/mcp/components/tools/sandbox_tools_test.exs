@@ -21,6 +21,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
   alias Tuist.MCP.Components.Tools.GetSandboxSettings
+  alias Tuist.MCP.Components.Tools.GetSandboxUsage
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListPrebuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
@@ -66,6 +67,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     assert %{"structuredContent" => %{"bucket" => "day", "concurrency" => %{"limits" => %{"vcpus" => 32}}}} =
              GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+
+    assert %{"structuredContent" => %{"currency" => "USD", "macos" => %{"cents_per_minute" => 5}}} =
+             GetSandboxUsage.call(conn, %{"account_handle" => account.name})
   end
 
   test "members read the sandbox settings; only admins change them", %{account: account, conn: conn} do

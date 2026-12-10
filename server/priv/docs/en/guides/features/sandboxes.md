@@ -60,6 +60,7 @@ The command runs detached from `tuist`, so it survives a dropped connection. To 
 | Copy files out or in | `tuist sandbox cp <id>:<path> <local-path>`, `tuist sandbox cp <local-path> <id>:<path>` |
 | Delete | `tuist sandbox delete <id> --yes` |
 | See usage | `tuist sandbox analytics` |
+| See this billing period's cost, credits and billed amount | `tuist sandbox usage`, or `GET /api/accounts/{handle}/sandboxes/usage` |
 
 Add `--json` for machine-readable output. See the <.localized_link href="/cli/sandbox">CLI reference</.localized_link> for every option. To drive sandboxes from code instead, use the same operations through the [Tuist API](https://tuist.dev/api/docs) under `/api/accounts/{account_handle}/sandboxes`, or let an agent use them through <.localized_link href="/guides/features/agentic-coding/mcp">MCP</.localized_link>.
 

@@ -387,6 +387,66 @@ defmodule Tuist.Sandboxes.Schemas do
     })
   end
 
+  def response(:usage) do
+    cents = fn description -> %Schema{type: :integer, description: description} end
+
+    charges = %{
+      value_cents: cents.("What the platform's usage is worth at its rate, before credits."),
+      early_access_credit_cents: cents.("Usage from before sandbox billing started, covered as early access."),
+      trial_credit_cents: cents.("Usage a runner trial covered."),
+      free_minutes_credit_cents: cents.("Usage the free monthly runner minutes covered."),
+      billed_cents: cents.("What is billed: the value less the three credits.")
+    }
+
+    object("SandboxUsage", %{
+      period:
+        object("SandboxUsagePeriod", %{
+          start: %Schema{type: :string, format: "date", description: "The billing period's first day."},
+          end: %Schema{type: :string, format: "date", description: "The day after the billing period's last day."}
+        }),
+      currency: %Schema{type: :string, description: "The currency of every `_cents` amount, such as `USD`."},
+      value_cents: cents.("What both platforms' usage is worth, before credits."),
+      billed_cents: cents.("What both platforms bill this period."),
+      macos:
+        object(
+          "SandboxUsageMacOS",
+          Map.merge(charges, %{
+            minutes: %{integer() | description: "Minutes Macs ran this period."},
+            previous_period_minutes: %{integer() | description: "Minutes Macs ran in the period before."},
+            projected_minutes: %{
+              integer()
+              | nullable: true,
+                description: "Where the period lands at its rate so far; null before a tenth of it has passed."
+            },
+            cents_per_minute: %{number() | description: "What a Mac minute costs, whatever its shape."}
+          })
+        ),
+      linux:
+        object(
+          "SandboxUsageLinux",
+          Map.merge(charges, %{
+            vcpu_hours: %{number() | description: "vCPU-hours Linux sandboxes were billed for this period."},
+            memory_gib_hours: %{number() | description: "GiB-hours of memory Linux sandboxes were billed for."},
+            previous_period_vcpu_hours: %{number() | description: "vCPU-hours in the period before."},
+            projected_vcpu_hours: %{
+              integer()
+              | nullable: true,
+                description: "Where the period lands at its rate so far; null before a tenth of it has passed."
+            },
+            cents_per_vcpu_hour: number(),
+            cents_per_gib_hour: number()
+          })
+        ),
+      days:
+        array(
+          object("SandboxUsageDay", %{
+            date: %Schema{type: :string, format: "date"},
+            value_cents: cents.("What that day's usage is worth, before credits.")
+          })
+        )
+    })
+  end
+
   def device,
     do:
       object("SandboxDevice", %{
@@ -567,6 +627,8 @@ defmodule Tuist.Sandboxes.Schemas do
   defp fields(:analytics) do
     %{start: timestamp(), end: timestamp()}
   end
+
+  defp fields(:usage), do: %{}
 
   defp fields(:create), do: create()
 
@@ -802,7 +864,7 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   defp required(action)
-       when action in [:list, :analytics, :create, :list_prebuilds, :simulators, :settings, :update_settings],
+       when action in [:list, :analytics, :usage, :create, :list_prebuilds, :simulators, :settings, :update_settings],
        do: [:account_handle]
 
   defp required(:create_simulator), do: [:account_handle, :device]

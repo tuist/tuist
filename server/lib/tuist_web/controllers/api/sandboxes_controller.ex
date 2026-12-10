@@ -44,6 +44,7 @@ defmodule TuistWeb.API.SandboxesController do
   @member_actions [
     :index,
     :analytics,
+    :usage,
     :show_settings,
     :create,
     :show,
@@ -626,6 +627,18 @@ defmodule TuistWeb.API.SandboxesController do
 
   def analytics(%{assigns: %{selected_account: account}} = conn, params),
     do: respond(conn, Query.run(:analytics, account, string_keys(params)))
+
+  operation(:usage,
+    tags: ["Sandboxes"],
+    summary: "Get sandbox usage and charges for the current billing period.",
+    description:
+      "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.",
+    operation_id: "getSandboxUsage",
+    parameters: SandboxSchemas.parameters(:usage),
+    responses: Map.put(@error_responses, :ok, {"Sandbox usage", "application/json", SandboxSchemas.response(:usage)})
+  )
+
+  def usage(%{assigns: %{selected_account: account}} = conn, _params), do: respond(conn, Query.run(:usage, account, %{}))
 
   operation(:show_settings,
     tags: ["Sandboxes"],

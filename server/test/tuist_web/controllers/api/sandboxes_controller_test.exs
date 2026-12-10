@@ -2587,6 +2587,108 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end
   end
 
+  describe "usage" do
+    setup do
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-20 00:00:00.000000Z] end)
+      stub(Tuist.Billing, :current_billing_period, fn _account -> nil end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-10-10 00:00:00Z] end)
+
+      # Runners spent 60 of the 100 free macOS minutes.
+      stub(Tuist.Runners.Billing, :compute_units_by_platform, fn _account_id, _from, _to ->
+        [%{platform: :macos, total_units: 60 * 60_000}]
+      end)
+
+      :ok
+    end
+
+    defp ran_mac(account, from, to) do
+      sandbox_id = Ecto.UUID.generate()
+
+      SandboxEvent.Buffer.insert_all(
+        for {event, at} <- [{"started", from}, {"paused", to}] do
+          %{
+            id: UUIDv7.generate(),
+            account_id: account.id,
+            sandbox_id: sandbox_id,
+            event: event,
+            source: "api",
+            vcpus: 8,
+            memory_mb: 8192,
+            workspace_gb: 10,
+            boot_source: "",
+            duration_ms: 0,
+            wait_ms: 0,
+            guaranteed_cpu_milli: 8000,
+            error_message: "",
+            node_name: "",
+            template: "",
+            repository: "",
+            platform: "darwin",
+            inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
+          }
+        end
+      )
+    end
+
+    test "answers the current period's value, credits, billed amount, days and projection", %{
+      conn: conn,
+      account: account
+    } do
+      # Two hours before billing started ($6.00 of early access), one after:
+      # 40 free minutes are left, so 40 minutes ($2.00) are free and 20 ($1.00) billed.
+      ran_mac(account, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z])
+      ran_mac(account, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
+
+      assert conn |> get(~p"/api/accounts/#{account.name}/sandboxes/usage") |> json_response(:ok) == %{
+               "period" => %{"start" => "2026-10-01", "end" => "2026-11-01"},
+               "currency" => "USD",
+               "value_cents" => 900,
+               "billed_cents" => 100,
+               "macos" => %{
+                 "minutes" => 180,
+                 "previous_period_minutes" => 0,
+                 # 180 minutes in 19 of October's 31 days.
+                 "projected_minutes" => 293,
+                 "cents_per_minute" => 5,
+                 "value_cents" => 900,
+                 "early_access_credit_cents" => 600,
+                 "trial_credit_cents" => 0,
+                 "free_minutes_credit_cents" => 200,
+                 "billed_cents" => 100
+               },
+               "linux" => %{
+                 "vcpu_hours" => 0.0,
+                 "memory_gib_hours" => 0.0,
+                 "previous_period_vcpu_hours" => 0.0,
+                 "projected_vcpu_hours" => 0,
+                 "cents_per_vcpu_hour" => 4.8,
+                 "cents_per_gib_hour" => 0.6,
+                 "value_cents" => 0,
+                 "early_access_credit_cents" => 0,
+                 "trial_credit_cents" => 0,
+                 "free_minutes_credit_cents" => 0,
+                 "billed_cents" => 0
+               },
+               "days" => [
+                 %{"date" => "2026-10-05", "value_cents" => 600},
+                 %{"date" => "2026-10-12", "value_cents" => 300}
+               ]
+             }
+    end
+
+    test "is readable with account:sandboxes:write and not with other scopes", %{account: account} do
+      account
+      |> token_conn(["account:sandboxes:write"])
+      |> get(~p"/api/accounts/#{account.name}/sandboxes/usage")
+      |> json_response(:ok)
+
+      account
+      |> token_conn(["account:runners:read"])
+      |> get(~p"/api/accounts/#{account.name}/sandboxes/usage")
+      |> json_response(:forbidden)
+    end
+  end
+
   describe "sandbox settings" do
     test "members read them, admins change them, and invalid settings change nothing", %{conn: conn} do
       admin = AccountsFixtures.user_fixture()

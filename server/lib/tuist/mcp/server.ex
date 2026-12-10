@@ -73,6 +73,7 @@ defmodule Tuist.MCP.Server do
     Tools.UnexposeSandboxPort,
     Tools.CreateSandbox,
     Tools.GetSandboxAnalytics,
+    Tools.GetSandboxUsage,
     Tools.GetSandboxSettings,
     Tools.UpdateSandboxSettings,
     Tools.PauseSandbox,
@@ -226,7 +227,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.102.0",
+      version: "1.103.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

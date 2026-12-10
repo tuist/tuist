@@ -1108,6 +1108,7 @@ defmodule TuistWeb.Router do
         post "/prebuilds", SandboxesController, :create_prebuild
         get "/prebuilds/:prebuild_id", SandboxesController, :show_prebuild
         get "/analytics", SandboxesController, :analytics
+        get "/usage", SandboxesController, :usage
         get "/simulators", SandboxesController, :index_simulators
         post "/simulators", SandboxesController, :create_simulator
         delete "/simulators/:simulator_id", SandboxesController, :delete_simulator

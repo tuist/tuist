@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Ports
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
@@ -299,6 +300,48 @@ defmodule Tuist.Sandboxes.Query do
 
         {:error, {:invalid_input, message}}
     end
+  end
+
+  # The dashboard's Sandbox usage card for the current billing period.
+  def run(:usage, account, _params) do
+    usage = Pricing.period_breakdown(account, hd(Tuist.Billing.recent_billing_periods(account, 1)))
+    macos = Enum.find(usage.platforms, &(&1.platform == :macos))
+    linux = Enum.find(usage.platforms, &(&1.platform == :linux))
+
+    charges = fn row ->
+      %{
+        value_cents: row.gross.amount,
+        early_access_credit_cents: row.early_access_credit.amount,
+        trial_credit_cents: row.trial_covered.amount,
+        free_minutes_credit_cents: row.included_credit.amount,
+        billed_cents: row.billed.amount
+      }
+    end
+
+    {:ok,
+     %{
+       period: %{start: Date.to_iso8601(usage.period_start), end: Date.to_iso8601(usage.period_end)},
+       currency: Atom.to_string(usage.billed.currency),
+       value_cents: usage.gross.amount,
+       billed_cents: usage.billed.amount,
+       macos:
+         Map.merge(charges.(macos), %{
+           minutes: trunc(macos.minutes),
+           previous_period_minutes: macos.previous_minutes,
+           projected_minutes: macos.projected_minutes,
+           cents_per_minute: Pricing.cents_per_macos_minute()
+         }),
+       linux:
+         Map.merge(charges.(linux), %{
+           vcpu_hours: linux.vcpu_hours,
+           memory_gib_hours: linux.memory_gib_hours,
+           previous_period_vcpu_hours: linux.previous_vcpu_hours,
+           projected_vcpu_hours: linux.projected_vcpu_hours,
+           cents_per_vcpu_hour: Pricing.cents_per_vcpu_hour(),
+           cents_per_gib_hour: Pricing.cents_per_gib_hour()
+         }),
+       days: Enum.map(usage.days, &%{date: Date.to_iso8601(&1.date), value_cents: round(&1.dollars * 100)})
+     }}
   end
 
   def run(:analytics, account, params) do
