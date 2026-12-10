@@ -135,7 +135,9 @@ An agent with only the MCP server, and no Tuist CLI, can still run commands on t
 
 A Mac created for a repository can boot ready to build: the default branch cloned to `~/work/<name>`, your prebuild script run there, and its build products in place. Any agent that asks for a Mac with the repository gets one, whether it uses the MCP server's `create_sandbox` with `repository`, the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link> for Amp, or `tuist sandbox create --repository owner/name`.
 
-1. Connect the repository to one of your Tuist projects (Project settings → Integrations). Tuist reads and clones it with your GitHub App installation.
+1. Give Tuist access to the repository:
+   - **GitHub**: connect the repository to one of your Tuist projects (Project settings → Integrations). Tuist reads and clones it with your GitHub App installation.
+   - **GitLab** (GitLab.com or self-managed): add an API access token to your account's <.localized_link href="/guides/features/runners/ci-providers/gitlab-ci">GitLab CI connection</.localized_link> (Settings → Integrations). Create it in GitLab as a project or group access token with the **Reporter** role and the `read_api` and `read_repository` scopes. Tuist reads `tuist.toml`, and its builder Macs clone the default branch, with that token. See [GitLab repositories](#gitlab-repositories).
 2. Commit the scripts and name them in the <.localized_link href="/references/tuist-toml#sandbox">`tuist.toml`</.localized_link> at the root of the repository's default branch:
 
    ```toml
@@ -169,6 +171,16 @@ The first `tuist sandbox sync` to a prepared Mac sends only the files that diffe
 
 Each prebuild runs on a builder Mac, typically for 5 to 10 minutes, and is billed as ordinary macOS sandbox minutes, like a Mac created for the repository.
 
+### GitLab repositories {#gitlab-repositories}
+
+Name a GitLab project by its host and path, such as `gitlab.com/group/subgroup/app` or `gitlab.example.com/ios/app`, or by its clone URL. The host must be the one of your account's GitLab CI connection. Tuist needs the connection's API access token to read the project; the GitLab runner itself isn't involved.
+
+Some things differ from GitHub:
+
+- **The token only reaches builder Macs.** It's a long-lived credential for every project it can read, so Tuist hands it to the builder Macs that run prebuilds, which only account administrators can reach into, and never to Macs created for people or agents. A project or group access token limited to the projects you prepare keeps that exposure small.
+- **A Mac without a prebuild starts without a clone.** It still runs `boot` once `tuist sandbox sync` has sent the checkout, but it doesn't run `prebuild` itself. Run a prebuild first, for example from CI.
+- **There's no prebuild schedule.** GitLab projects don't connect to Tuist projects, so run prebuilds [from CI](#prebuilds-from-ci), for example from a scheduled pipeline. Tuist still runs one when the `prebuild` script changes.
+
 ### Run prebuilds from CI {#prebuilds-from-ci}
 
 Run a prebuild from your CI when it suits you: after merges to the default branch, nightly, or after changing the prebuild script. With `--wait`, the job prints the prebuild script's output and fails when the prebuild fails, so a broken script shows up as a failed CI job. For example, on GitHub Actions, with an account token that has the `account:sandboxes:write` scope:
@@ -194,12 +206,33 @@ jobs:
           TUIST_TOKEN: ${{ secrets.TUIST_TOKEN }}
 ```
 
-`tuist sandbox prebuilds` and `tuist sandbox create --repository` need Tuist 4.220 or later. Members of the account and account tokens with the `account:sandboxes:write` scope can start a prebuild anywhere:
+On GitLab CI, name the project with `$CI_SERVER_HOST/$CI_PROJECT_PATH` and run the job on the default branch, for example from a scheduled pipeline:
+
+```yaml
+# .gitlab-ci.yml
+sandbox-prebuild:
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - tuist sandbox prebuilds create "$CI_SERVER_HOST/$CI_PROJECT_PATH" --account my-account --xcode 27.2 --wait
+```
+
+Set `TUIST_TOKEN` as a masked CI/CD variable. On Buildkite, pass the pipeline's repository URL, which works for repositories on GitHub and GitLab:
+
+```yaml
+# .buildkite/pipeline.yml
+steps:
+  - label: "Sandbox prebuild"
+    if: build.branch == pipeline.default_branch
+    command: tuist sandbox prebuilds create "$BUILDKITE_REPO" --account my-account --xcode 27.2 --wait
+```
+
+`tuist sandbox prebuilds` and `tuist sandbox create --repository` need Tuist 4.220 or later. Naming a GitLab project or a clone URL, as in these GitLab CI and Buildkite examples, needs Tuist 4.221 or later. Members of the account and account tokens with the `account:sandboxes:write` scope can start a prebuild anywhere:
 
 | Where | How |
 | --- | --- |
-| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--os macos-26`, `--wait`) |
-| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` and `"os_version"` |
+| CLI | `tuist sandbox prebuilds create owner/name` or `gitlab.com/group/app` (`--xcode 27.2`, `--os macos-26`, `--wait`) |
+| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}` (or a GitLab `<host>/<path>`), and optionally `"xcode_version"` and `"os_version"` |
 | MCP | `create_prebuild` |
 
 Without an Xcode or a macOS, a prebuild is of the pair the repository [pins](#repository-toolchain), or of the default Xcode when it pins none. An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.

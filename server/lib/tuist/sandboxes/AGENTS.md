@@ -651,8 +651,22 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
 - `Tuist.Sandboxes.RepositorySetups`: a repository's committed sandbox
   setup, the `[sandbox.macos]` table (`prebuild`, `boot`: executable paths
   relative to the root) of the `tuist.toml` at the root of its default
-  branch, read through the account's GitHub App installation (`config/2`,
-  cached a minute; errors are not cached). Never add a server-stored script
+  branch, read through the account's GitHub App installation, or for a
+  GitLab project the API token of the account's GitLab runner connection
+  (`Tuist.Sandboxes.Repositories`; `config/2`, cached a minute; errors are
+  not cached). A GitLab repository is stored as `<host>/<path>` (the
+  connection URL without its scheme, then GitLab's `path_with_namespace`);
+  `owner/name` stays github.com. Inputs may be clone URLs
+  (`Repositories.normalize/1`), so CI passes `$CI_PROJECT_URL` or
+  `$BUILDKITE_REPO`. "Prebuilds in Buildkite" means triggering them from a
+  pipeline step with the CLI: Buildkite holds no Git credentials, so its
+  repositories are read through GitHub or GitLab like any other. The GitLab
+  token is long-lived and spans every project it reads, so it goes only to
+  prebuild builders (admin-only, `member_sandbox?/1` is false) and never to
+  a member's Mac: one without a ready prebuild boots without a clone
+  (`Repositories.member_clone?/1`). Keep it that way. GitLab projects have
+  no Tuist project connection, so they have no prebuild schedule; CI runs
+  them. Never add a server-stored script
   again: the setup lives in the repository (Marek's decision, 2026-12).
   `sync/3` keeps an agent environment of kind `:repository_setup`
   (`repository`, `macos_setup_script` = `prebuild_command/1`, the command

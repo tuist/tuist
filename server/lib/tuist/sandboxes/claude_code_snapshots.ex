@@ -24,8 +24,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   script from building the repository again for an hour.
 
   Only the clone gets a credential: the token `Router.credentials/3` mints
-  for that repository, in the command's environment, unset before the
-  script runs. The script gets the Tuist environment
+  for that repository, or for a GitLab project the account's GitLab
+  connection's API token (`Repositories.clone/2`), in the command's
+  environment, unset before the script runs. The script gets the Tuist environment
   (`Sandboxes.tuist_env/2`), which holds none, so the snapshot holds none.
   A Mac build's script also gets an identity token with the CI preset on the
   account's cache (`Tuist.Sandboxes.CommandCredentials`), valid only while
@@ -52,8 +53,6 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
-  alias Tuist.GitHub.Client, as: GitHubClient
-  alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
@@ -62,13 +61,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
-  alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Xcode
-  alias Tuist.VCS
 
   require Logger
 
@@ -351,7 +349,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
     cond do
-      not Regex.match?(@repository, repository) ->
+      not Repositories.valid?(repository) ->
         {:error, :invalid_parameters}
 
       Map.get(Sandboxes.platform_defaults(attrs), :platform) not in [:darwin, "darwin"] ->
@@ -602,19 +600,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  # The default branch's head as GitHub reports it through the account's
-  # installation, which the build clones.
-  defp default_branch_head(account_id, repository) do
-    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
-         {:ok, %{"default_branch" => default}} when is_binary(default) <-
-           GitHubClient.get_repository(installation, repository),
-         {:ok, %{"commit" => %{"sha" => head}}} when is_binary(head) <-
-           GitHubClient.get_branch(installation, repository, default) do
-      {:ok, head}
-    else
-      _ -> {:error, :unavailable}
-    end
-  end
+  # The default branch's head as the repository's host reports it, which
+  # the build clones.
+  defp default_branch_head(account_id, repository), do: Repositories.default_branch_head(account_id, repository)
 
   # A Linux environment's Mac snapshots age out after six hours; a committed
   # setup's on its projects' schedule, if any.
@@ -845,7 +833,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # (`Tuist.Sandboxes.RepositorySetups`) replaces the environments' scripts
   # for it, and its row, when it names a `prebuild`, is the one environment.
   # Without one, the enabled Linux Claude Code environments with a macOS
-  # setup script, oldest first, and no config. When GitHub cannot be read,
+  # setup script, oldest first, and no config. When the host cannot be read,
   # the row the last read left stands in, without `boot`.
   defp mac_environments(%Account{} = account, repository) do
     {config, environments} =
@@ -892,15 +880,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   @doc false
   # Any account member can name the repository, and the build clones it with
-  # the account's GitHub installation: only a github.com repository one of
-  # the account's projects is connected to is built, under its connected name.
-  def connected_repository(account, repository) do
-    repository
-    |> Projects.projects_by_vcs_repository_full_handle(preload: [:vcs_connection], client_url: "https://github.com")
-    |> Enum.find_value(fn project ->
-      if project.account_id == account.id, do: project.vcs_connection.repository_full_handle
-    end)
-  end
+  # the account's credentials: only a github.com repository one of the
+  # account's projects is connected to, or a GitLab project the account's
+  # GitLab connection reads, is built, under its canonical name
+  # (`Repositories.connected/2`).
+  def connected_repository(account, repository), do: Repositories.connected(account, repository)
 
   # A Mac build of a Linux environment runs its macOS setup script for the
   # Macs its sessions create; every other build runs its own platform's.
@@ -1030,8 +1014,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   end
 
   defp start_command(build, agent_environment, sandbox) do
-    url = "https://github.com/" <> build.repository
-    {git_env, _secret} = Router.credentials(agent_environment.account, url, :account)
+    {url, git_env} = Repositories.clone(agent_environment.account, build.repository)
     path = clone_path(build, agent_environment, sandbox)
 
     env =

@@ -10,6 +10,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   alias Tuist.GitHub
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Runners.GitLab.Client
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Capacity
@@ -534,6 +535,83 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert [script] = for({:exec, %{env: %{"TUIST_COMMAND" => script}}} <- node_calls(), do: script)
     assert script =~ ~s|d="$HOME/.cache/tuist/commands/#{id}"|
     assert String.ends_with?(script, "tuist build")
+  end
+
+  test "a GitLab project's prebuild is read and cloned with the account's GitLab connection, never in members' Macs", %{
+    account: account,
+    test_pid: test_pid
+  } do
+    url = "https://gitlab.example.com"
+
+    Repo.insert!(%Tuist.Runners.GitLab.Connection{
+      account_id: account.id,
+      url: url,
+      runner_token: "glrt-runner",
+      api_token: "glpat-secret"
+    })
+
+    project = %{"id" => 42, "path_with_namespace" => "iOS/App", "default_branch" => "main"}
+    toml = Base.encode64(~s([sandbox.macos]\nprebuild = "bin/prebuild"\nboot = "bin/boot"\n))
+
+    stub(Client, :get_project, fn
+      ^url, "glpat-secret", "ios/app" -> {:ok, project}
+      _url, _token, _path -> {:error, :not_found}
+    end)
+
+    stub(Client, :get_file, fn
+      ^url, "glpat-secret", 42, "tuist.toml", "main" -> {:ok, %{"content" => toml, "encoding" => "base64"}}
+      _url, _token, _project, _path, _ref -> {:error, :not_found}
+    end)
+
+    stub(Client, :get_branch, fn ^url, "glpat-secret", 42, "main" ->
+      {:ok, %{"commit" => %{"id" => "g1"}}}
+    end)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    # A CI job names the project by its clone URL; it is kept under GitLab's own path.
+    assert {:ok, %{state: "building", repository: "gitlab.example.com/iOS/App", platform: "darwin"} = prebuild} =
+             Query.run(:create_prebuild, account, %{"repository" => "https://gitlab.example.com/ios/app.git"})
+
+    build = Repo.get!(DiskSnapshot, prebuild.id)
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, _create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
+
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/Users/runner/work/App' 'https://gitlab.example.com/iOS/App.git'"
+    assert start.env["GIT_CONFIG_KEY_0"] == "http.https://gitlab.example.com/.extraheader"
+    assert start.env["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic " <> Base.encode64("oauth2:glpat-secret")
+    refute command =~ "glpat-secret"
+    assert %DiskSnapshot{commit_sha: "g1"} = Repo.get!(DiskSnapshot, build.id)
+
+    # A member's Mac without a ready prebuild runs `boot` but neither clones
+    # nor gets the token.
+    assert {:ok, %{id: id}} =
+             Query.run(
+               :create,
+               account,
+               %{"platform" => "darwin", "repository" => "gitlab.example.com/ios/app"},
+               {:mcp_user, user_fixture()}
+             )
+
+    assert %Sandbox{repository: "gitlab.example.com/iOS/App"} = Sandboxes.get_sandbox_by_id(id)
+    assert Repo.get!(SandboxCommand, id).command =~ "'' '0' '' 'bin/boot'"
+
+    setup_env =
+      Enum.find_value(node_calls(), fn
+        {:exec, %{env: %{"TUIST_COMMAND_ID" => ^id} = env}} -> env
+        _call -> nil
+      end)
+
+    refute Map.has_key?(setup_env, "GIT_CONFIG_VALUE_0")
+
+    # Another account, without a GitLab connection, cannot name the project.
+    assert {:error, :no_repository_setup} =
+             Query.run(:create_prebuild, account_fixture(), %{"repository" => "gitlab.example.com/ios/app"})
   end
 
   test "only a Mac for a repository connected to the account's projects has a snapshot source", %{

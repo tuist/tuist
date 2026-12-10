@@ -548,7 +548,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_repository_setup),
     do:
       {:unprocessable_entity, "no_repository_setup",
-       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
+       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or Tuist cannot read it: a github.com repository must be connected to one of the account's projects, and a GitLab project (`<host>/<path>`) readable by the API token of the account's GitLab connection for that instance."}
 
   defp describe(:prebuild_in_progress),
     do:

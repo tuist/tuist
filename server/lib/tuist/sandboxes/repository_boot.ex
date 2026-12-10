@@ -16,6 +16,10 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   does, so the first `tuist sandbox sync` sends only what differs from its
   commit. `prebuild` is the same script a snapshot build runs, without
   `TUIST_SANDBOX_SNAPSHOT`.
+  Only a github.com repository is cloned that way: a GitLab project's
+  credential is the account's long-lived API token, which never enters a
+  member's Mac (`Repositories.member_clone?/1`), so such a Mac starts with
+  no checkout until `tuist sandbox sync` sends one.
 
   Every later command on a Mac (`Tuist.Sandboxes.Commands`, which `tuist
   sandbox sync` also is) runs `wait_script/1` first. `Commands.start/2`
@@ -32,6 +36,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
 
@@ -136,7 +141,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
         %{config: %{} = config, repository: repository} = source,
         created_by
       ) do
-    clone? = is_nil(source.snapshot)
+    clone? = is_nil(source.snapshot) and Repositories.member_clone?(repository)
 
     if clone? or config.boot do
       Commands.start(sandbox, setup_params(account, sandbox, repository, config, clone?, created_by))
@@ -148,8 +153,14 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   def start(_account, _sandbox, _source, _created_by), do: :ok
 
   defp setup_params(account, sandbox, repository, config, clone?, created_by) do
-    url = "https://github.com/" <> repository
-    {git_env, _secret} = if clone?, do: Router.credentials(account, url, :account), else: {%{}, nil}
+    {url, git_env} =
+      if clone? do
+        url = "https://github.com/" <> repository
+        {git_env, _secret} = Router.credentials(account, url, :account)
+        {url, git_env}
+      else
+        {"", %{}}
+      end
 
     {record, flag, prebuild} =
       if clone?, do: {ClaudeCodeSnapshots.record_clone_script(), "1", config.prebuild}, else: {"", "0", nil}

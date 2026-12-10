@@ -36,9 +36,13 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   own is an account decision, since every build is billed as macOS sandbox
   minutes: a project connected to the repository sets it in its settings
   (`rebuild_interval_hours/2`), off unless set, so a committed `prebuild`
-  opts into its first build and nothing recurring.
+  opts into its first build and nothing recurring. No project connects to a
+  GitLab project, so its prebuilds run only when asked (CI) or when the
+  `prebuild` script changes.
 
-  The server reads the file through the account's GitHub installation and
+  The server reads the file through the account's GitHub installation, or
+  for a GitLab project through its GitLab connection's API token
+  (`Tuist.Sandboxes.Repositories`), and
   keeps what `prebuild` names as an agent environment of kind
   `:repository_setup` (`sync/2`), whose `macos_setup_script` is the command
   that runs it: the snapshots, their builds, their history and their refresh
@@ -49,8 +53,6 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
-  alias Tuist.GitHub.App
-  alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Projects
   alias Tuist.Repo
@@ -58,7 +60,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
-  alias Tuist.VCS
+  alias Tuist.Sandboxes.Repositories
 
   @config_path "tuist.toml"
   @script_path ~r"\A[A-Za-z0-9_.][A-Za-z0-9_./-]*\z"
@@ -106,11 +108,12 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   end
 
   @doc """
-  The `[sandbox.macos]` setup of `repository` (its connected `owner/name`)
+  The `[sandbox.macos]` setup of `repository` (its connected `owner/name`,
+  or `<host>/<path>` on GitLab)
   on its default branch: `{:ok, %{prebuild: path | nil, boot: path | nil,
   xcode: version | nil, os: release | nil}}` (a `[sandbox.linux]` one has no
   `xcode` or `os`), `{:ok, nil}` when its `tuist.toml` has none, or
-  `{:error, reason}` when GitHub could not be read or the table is
+  `{:error, reason}` when the host could not be read or the table is
   malformed. Cached for a minute.
   """
   def config(%Account{id: account_id}, repository, platform \\ :macos) do
@@ -131,31 +134,15 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     end
   end
 
-  # `path` at `reference` of the repository: `{:ok, content}`, `{:ok, nil}`
-  # when it is missing or a directory, or `{:error, :unavailable}`.
-  defp read_file(account_id, repository, path, reference) do
-    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
-         {:ok, %{token: token}} <- App.get_installation_token(installation) do
-      case GitHubClient.get_repository_content(%{repository_full_handle: repository, token: token},
-             path: path,
-             reference: reference
-           ) do
-        {:ok, %{content: content}} when is_binary(content) -> {:ok, content}
-        {:ok, _directory} -> {:ok, nil}
-        {:error, :not_found} -> {:ok, nil}
-        {:error, _reason} -> {:error, :unavailable}
-      end
-    else
-      _ -> {:error, :unavailable}
-    end
-  end
+  defp read_file(account_id, repository, path, reference),
+    do: Repositories.read_file(account_id, repository, path, reference)
 
   @doc """
   Whether the `prebuild` script at `path` differs between `commit_sha` (what
   a snapshot was built from) and the default branch's head. The snapshot's
   key hashes the path, not the script, so an edited script needs this to be
   rebuilt. Only the named file is compared, not what it calls. Unreadable
-  GitHub answers false.
+  host answers false.
   """
   def prebuild_changed?(%Account{id: account_id}, repository, path, commit_sha)
       when is_binary(path) and is_binary(commit_sha) do
@@ -272,7 +259,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   with its snapshots when it does not. A changed `prebuild` makes the
   snapshots of the old one unused: the next Mac of each Xcode has its own
   built. The row also keeps the Xcode and macOS the macOS table pins
-  (`xcode_version`, `os_version`), which the refresh reads without GitHub.
+  (`xcode_version`, `os_version`), which the refresh reads without the host.
   Answers the row, or nil.
   """
   # `platform` (`:macos`, the default, or `:linux`) picks the table `config`
