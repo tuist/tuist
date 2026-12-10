@@ -232,6 +232,35 @@ func TestImageSourcesWaitsForASyncingMirrorThenGivesUp(t *testing.T) {
 	}
 }
 
+func TestImageSourcesWaitsLessForAnOverlay(t *testing.T) {
+	srv := fakeMirror(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	now := time.Date(2026, 12, 8, 13, 45, 0, 0, time.UTC)
+	s := &ImageSources{
+		Mirrors:     []ImageMirror{mirrorFor(t, srv)},
+		HTTP:        &http.Client{Timeout: 100 * time.Millisecond},
+		SyncTimeout: 30 * time.Minute,
+		now:         func() time.Time { return now },
+	}
+	overlay := overlayPull(context.Background())
+
+	if _, err := s.sources(overlay, mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("first probe: err = %v, want errMirrorSyncing", err)
+	}
+	now = now.Add(4 * time.Minute)
+	if _, err := s.sources(overlay, mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("overlay probe after 4 minutes: err = %v, want errMirrorSyncing", err)
+	}
+	// A whole-image pull of the same image still waits out SyncTimeout.
+	now = now.Add(time.Minute)
+	if _, err := s.sources(context.Background(), mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("whole-image probe after 5 minutes: err = %v, want errMirrorSyncing", err)
+	}
+	pulls, err := s.sources(overlay, mirroredImage)
+	if err != nil || len(pulls) != 0 {
+		t.Fatalf("overlay probe after 5 minutes = %+v, %v; want the upstream", pulls, err)
+	}
+}
+
 // fakeTartForGolden is a tart that has no golden yet, records every
 // invocation, and fails pulls over plain HTTP when failInsecure is set.
 func fakeTartForGolden(t *testing.T, failInsecure bool) (bin, log string) {

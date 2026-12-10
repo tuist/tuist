@@ -21,6 +21,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `--insecure`, and falls back to the image's own registry when the mirror is
   down, lacks the image or fails the pull. A mirror still fetching the image
   requeues the Pod (`ImageCacheSyncing`) for up to `--image-mirror-sync-timeout`.
+  Staging and following a stacked line whose base the host holds wait at most
+  5 minutes (`overlayPull`): the upstream pull is then only the overlay, and on
+  2026-12-08 hosts waited the full 30 on overlays the cache had queued behind a
+  new base.
   The golden keeps the Pod
   image's name and the GC keeps mirror-pulled OCI entries as their upstream's.
 - The Pod controller has one reconcile worker, so nothing slow may run inside

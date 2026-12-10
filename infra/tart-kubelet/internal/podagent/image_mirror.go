@@ -80,6 +80,14 @@ const (
 	// one mini today. Past this the host stops waiting and pulls from the
 	// upstream itself.
 	defaultMirrorSyncTimeout = 30 * time.Minute
+	// An overlay pull (overlayPull) waits this long instead. The host already
+	// holds the base, so the upstream pull is about 2 GB, a minute or two,
+	// while the cache can hold an image back far longer: it fetches two
+	// images at a time, and on 2026-12-08 hosts waited the full 30 minutes on
+	// overlays queued behind a new 100 GB base, then pulled them upstream in
+	// about 5 minutes (p90). A healthy cache fetches an overlay in about a
+	// minute (release 0.86.0), well inside this.
+	overlayMirrorSyncTimeout = 5 * time.Minute
 	ociManifestMediaType     = "application/vnd.oci.image.manifest.v1+json"
 	maxManifestBytes         = 4 << 20
 )
@@ -146,7 +154,7 @@ func (s *ImageSources) sources(ctx context.Context, image string) ([]imagePull, 
 	// fetching the image cost one sync timeout, not one each.
 	var waiting []string
 	for _, mirror := range syncing {
-		if s.waitedTooLong(mirror, image) {
+		if s.waitedTooLong(mirror, image, isOverlayPull(ctx)) {
 			recordImageMirrorProbe("sync_timeout")
 			continue
 		}
@@ -249,7 +257,7 @@ func isTimeout(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
-func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string) bool {
+func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string, overlay bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -269,7 +277,24 @@ func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string) bool {
 	if timeout <= 0 {
 		timeout = defaultMirrorSyncTimeout
 	}
+	if overlay && timeout > overlayMirrorSyncTimeout {
+		timeout = overlayMirrorSyncTimeout
+	}
 	return now.Sub(since) >= timeout
+}
+
+type overlayPullKey struct{}
+
+// overlayPull marks a pull that writes only a stacked image's overlay because
+// the host holds its base (sharesHeldBase), so a mirror still fetching it is
+// waited for only overlayMirrorSyncTimeout.
+func overlayPull(ctx context.Context) context.Context {
+	return context.WithValue(ctx, overlayPullKey{}, true)
+}
+
+func isOverlayPull(ctx context.Context) bool {
+	overlay, _ := ctx.Value(overlayPullKey{}).(bool)
+	return overlay
 }
 
 func (s *ImageSources) doneSyncing(mirror ImageMirror, image string) {

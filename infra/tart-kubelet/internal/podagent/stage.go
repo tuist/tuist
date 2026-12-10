@@ -214,7 +214,11 @@ func (p *Prewarmer) stage(ctx context.Context) {
 			}
 			continue
 		}
-		name, materialized, err := p.Goldens.ensureGolden(tart.InBackground(ctx), image)
+		pullCtx := tart.InBackground(ctx)
+		if overlay {
+			pullCtx = overlayPull(pullCtx)
+		}
+		name, materialized, err := p.Goldens.ensureGolden(pullCtx, image)
 		switch {
 		case errors.Is(err, errMirrorSyncing):
 			recordGoldenStaged("syncing")
