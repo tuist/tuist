@@ -57,13 +57,13 @@ try {
       headers: { ...headers, ...extra }, method: body === undefined ? 'GET' : 'POST', body,
       signal: AbortSignal.timeout(10000),
     });
-    if (response.status !== 200) throw new Error();
+    if (response.status !== 200) throw Object.assign(new Error(), { status: response.status });
     return response;
   };
   const sqlResult = async query => {
     const response = await request(`/v1/sql?${new URLSearchParams({ sql: query })}`);
     const result = await response.json();
-    if (result.code !== undefined && result.code !== 0) throw new Error();
+    if (result.code !== undefined && result.code !== 0) throw Object.assign(new Error(), { code: result.code });
     if (!result.output) throw new Error();
     return result;
   };
@@ -71,7 +71,23 @@ try {
   // Never mistake HTTP 200 for SQL success or impose the trial TTL on production.
   enter('database TTL');
   if (process.env.SMOKE_READ_ONLY !== 'true') await sqlResult(`ALTER DATABASE public SET 'ttl' = '${ttl}'`);
-  const database = await sqlResult('SHOW CREATE DATABASE public');
+  // The read-only reread starts as soon as the frontends finish rolling, and
+  // its first query can still hit a frontend that is not serving yet. Retry
+  // only failed requests, for at most a minute; a rejected credential, a
+  // missing endpoint or a wrong TTL still fails at once.
+  let database;
+  for (const deadline = performance.now() + 60000; ;) {
+    try {
+      database = await sqlResult('SHOW CREATE DATABASE public');
+      break;
+    } catch (error) {
+      if (process.env.SMOKE_READ_ONLY !== 'true' || [401, 403, 404].includes(error.status) ||
+        performance.now() >= deadline) throw error;
+      const reason = error.status ? `HTTP ${error.status}` : error.code ? `SQL code ${error.code}` : 'request failed';
+      console.log(`${elapsed()}: database not readable yet (${reason}), retrying`);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
   const ddl = database.output[0]?.records?.rows?.[0]?.[1];
   const expected = ttl === 'forever' ? /ttl\s*=\s*'forever'/i : /ttl\s*=\s*'7(?:d|days)'/i;
   if (typeof ddl !== 'string' || !expected.test(ddl)) throw new Error();
