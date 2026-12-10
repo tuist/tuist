@@ -1634,12 +1634,13 @@ rackFleet:
   # 64 GiB cache there off: zot stages a whole image before writing it, so a
   # fetch needs about twice its size, plus the previous tag while it ages out).
   #
-  # Served at larch-store-a's tailnet address until the inter-site link routes
-  # the machines segments to each other: alder's minis have no route to
-  # 10.20.0.11 and accept no subnet routes, but reach a tailnet peer, which
-  # the tailnet policy grants them on tcp:5000 (infra/tailscale/acls.json).
-  # Their VMs are refused the tailnet range by the hosts' pf. Once the link
-  # carries 10.10.0.0/24 <-> 10.20.0.0/24, move it to 10.20.0.11.
+  # Served at larch-store-a's machines address, 10.20.0.11, to larch's minis
+  # only (`site: larch`); alder's minis pull from their own cache below. Until
+  # 2026-12-10 it was served at its tailnet address (100.66.71.20) to both
+  # racks, and a mini's tailscaled encrypts in userspace: on larch-runner-b02
+  # a pull at 220 MB/s held 3.3 host cores in tailscaled plus 1.4 in `tart
+  # pull`, and a sandbox guest's fork+exec took twice as long meanwhile. The
+  # machines segment is one hop (0.4 ms from b02) and costs the host nothing.
   #
   # Route hosts one deploy at a time in `routeHosts`, after the prewarm set has
   # synced; each one re-pushes that mini's launchd config. Taking a host out is
@@ -1673,11 +1674,12 @@ rackFleet:
     routeHosts: ["*"]
     nodes:
       - name: larch-store-a
-        address: 100.66.71.20
+        address: 10.20.0.11
+        site: larch
       # Alder's own cache, at alder-store-a's machines address, which only
-      # alder's minis reach, so they try it before larch's and larch's minis
-      # never see it. Not its tailnet address: that changes on every
-      # reinstall.
+      # alder's minis reach, as larch's is only larch's: each rack pulls from
+      # its own cache, then ghcr.io. Not its tailnet address: that changes on
+      # every reinstall.
       - name: alder-store-a
         address: 10.10.0.12
         site: ber1

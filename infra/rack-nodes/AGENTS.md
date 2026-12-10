@@ -772,16 +772,16 @@ rack.
 (the full image; the minimal one has no sync), one Deployment per entry of
 `nodes`, pinned to that storage node, on the host network at `address` and
 `port`, in plain HTTP. `address` is the node's machines address, or its
-tailnet address when hosts of another site pull from it. Production runs
-larch-store-a's at `100.66.71.20:5000` for both racks, because alder's minis
-have no route to larch's machines segment until the inter-site link carries
-it (`tag:tuist-macmini-production` is granted `tag:tuist-rack-node` on
-tcp:5000 in `infra/tailscale/acls.json`; the minis accept no subnet routes,
-but reach a tailnet peer). It also runs alder-store-a's at its machines
-address, `10.10.0.12:5000`, with `site: ber1`: only alder's minis reach it,
-and they try it before larch's, which stays their fallback. A node's tailnet
-address changes when it is reinstalled, so a cache only its own site uses
-binds the machines address. Its storage is a
+tailnet address when hosts of another site pull from it. Production runs one
+cache per rack, each at its storage node's machines address and with its
+`site`: larch-store-a's at `10.20.0.11:5000` (`site: larch`) and
+alder-store-a's at `10.10.0.12:5000` (`site: ber1`). A mini reaches only its
+own rack's machines segment, so neither rack falls back to the other's cache,
+only to ghcr.io. Prefer the machines address: a mini's tailscaled encrypts in
+userspace, and until 2026-12-10, when both racks pulled from larch-store-a's
+tailnet address, a pull at 220 MB/s held 3.3 of larch-runner-b02's cores in
+tailscaled and doubled a sandbox guest's process-launch time meanwhile. A
+node's tailnet address also changes when it is reinstalled. Its storage is a
 `scw-local-nvme` volume of `sizeGi` on the node's XFS `/data`, under a
 project quota, and the pod requests the same as `ephemeral-storage`, so the
 Kura region on that node, whose placement reads every pod's request on the
