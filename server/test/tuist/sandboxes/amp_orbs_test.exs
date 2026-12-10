@@ -430,7 +430,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
         platform: :darwin
       )
 
-    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, filter ->
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, filter, [disk_snapshot: _] ->
       assert filter.(%{name: "mac-a"})
       refute filter.(%{name: "mac-b"})
       {:ok, "mac-a"}
@@ -471,7 +471,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     params =
       Map.merge(spawn_params(), %{snapshot_id: "proj-1", platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192})
 
-    expect(Capacity, :place, fn %Sandbox{}, _held -> {:error, :no_capacity} end)
+    expect(Capacity, :place, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:error, :no_capacity} end)
     expect(Capacity, :place, fn %Sandbox{} -> {:ok, "mac-b"} end)
 
     expect(Nodes, :call, fn "mac-b", "create", args, _opts ->
@@ -486,7 +486,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     assert [%{boot_source: "template_fallback"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
 
     # A clone the host fails keeps that host out of the template boot.
-    expect(Capacity, :place, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
+    expect(Capacity, :place, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:ok, "mac-a"} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, "clone failed"} end)
 
     expect(Capacity, :place, fn %Sandbox{node_name: nil}, filter ->
@@ -508,7 +508,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     # is back and deleted what the create left, rather than restoring the
     # archive elsewhere, which that create's reservation would refuse.
     expect(Nodes, :await_lookup, fn "mac-a", _wait_ms -> {:ok, self(), %{name: "mac-a"}} end)
-    expect(Capacity, :place, 2, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
+    expect(Capacity, :place, 2, fn %Sandbox{}, _held, [disk_snapshot: _] -> {:ok, "mac-a"} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, :node_disconnected} end)
     expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: _}, _opts -> {:ok, %{}} end)
     expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:ok, %{"boot_ms" => 19_000}} end)

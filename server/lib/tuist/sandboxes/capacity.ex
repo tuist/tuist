@@ -1277,7 +1277,12 @@ defmodule Tuist.Sandboxes.Capacity do
   The nodes in `avoid:` take the sandbox only when no other can, even by
   pausing idle sandboxes or growing a carve-out, such as the node an
   archived sandbox was moved off.
+
+  A macOS sandbox goes to `Tuist.Sandboxes.MacosCapacity.place/3`, whose
+  `disk_snapshot:` prefers hosts with a warm VM of that snapshot.
   """
+  def place(%Sandbox{platform: :darwin} = sandbox, node_filter, opts), do: MacosCapacity.place(sandbox, node_filter, opts)
+
   def place(%Sandbox{node_name: nil, template: template} = sandbox, node_filter, opts) do
     ready =
       fn ->

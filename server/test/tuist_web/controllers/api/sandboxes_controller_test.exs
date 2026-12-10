@@ -2064,7 +2064,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         [%{name: "mac-a", templates: [%{name: "macos", ready: true, tag: "sha-mac"}]}]
       end)
 
-      stub(Capacity, :place, fn sandbox, _filter ->
+      stub(Capacity, :place, fn sandbox, _filter, _opts ->
         sandbox |> Ecto.Changeset.change(node_name: "mac-a", node_uid: "node-uid", resident: true) |> Repo.update!()
         {:ok, "mac-a"}
       end)
