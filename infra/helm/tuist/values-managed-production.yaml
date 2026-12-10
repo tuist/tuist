@@ -870,6 +870,15 @@ clickhouse:
       # between members wants.
       nodeSelector:
         node.cluster.x-k8s.io/pool: general
+      # Above the 100m default because a saturated node shares CPU by
+      # request: at 100m a member gets a fraction of what it uses beside the
+      # server and controllers on the general pool. The member holding the
+      # ClickHouse sessions uses 0.14 cores at the median and peaked at 0.5;
+      # starved of CPU, its request latency tripled and quorum inserts timed
+      # out. No CPU limit, which would throttle it instead.
+      resources:
+        requests:
+          cpu: 500m
     # Reachable over the tailnet as well as in-cluster, because the
     # xcresult-processor is not on the pod network: it runs in a Tart VM on
     # the macOS fleet, so the Service name every other writer resolves does
