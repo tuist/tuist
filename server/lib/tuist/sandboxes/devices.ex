@@ -145,6 +145,12 @@ defmodule Tuist.Sandboxes.Devices do
                    name="$TUIST_DEVICE"; [ "$count" -eq 0 ] || name="$TUIST_DEVICE #$((count + 1))"
                    if [ -n "$src" ]; then
                      udid="$(xcrun simctl clone "$src" "$name" ${set_dir:+"$set_dir"})" || exit 1
+                     # The image warmed its devices as `admin`, so the clone's
+                     # LaunchServices database names app containers under
+                     # /Users/admin. Safari then lists a nil URL at launch and
+                     # aborts (production, 2026-12-10). The device rebuilds the
+                     # database at boot, so drop the stale copy.
+                     rm -rf "${set_dir:-$devices}/$udid/data/var/db/lsd"
                    else
                      err="$(mktemp /tmp/tuist-create.XXXXXX)"; trap 'rm -f "$err"' EXIT
                      udid="$(sim create "$name" "$TUIST_DEVICE" 2>"$err")" || {
