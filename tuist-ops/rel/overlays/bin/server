@@ -1,3 +1,0 @@
-#!/bin/sh
-set -eu
-PHX_SERVER=true exec "$(dirname "$0")/tuist_ops" start

@@ -1,3 +1,0 @@
-import ReproCore
-
-print(reproValue())

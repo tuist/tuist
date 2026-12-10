@@ -1,6 +1,0 @@
-apiVersion: v2
-name: pulse-grafana
-description: Private staging Grafana for Pulse
-type: application
-version: 0.1.0
-appVersion: "13.3.0"

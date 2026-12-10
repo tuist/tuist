@@ -1,1 +1,0 @@
-Stres kapısı, dalınızın eklediği test senaryolarını her birini yeni bir süreçte birkaç kez yeniden çalıştırır ve kararsız çıkanları bildirir. Yeni bir kararsız testi bunu tanıtan çekme isteğinde görürsünüz, haftalar sonra değil.

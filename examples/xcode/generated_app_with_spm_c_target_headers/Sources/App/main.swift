@@ -1,2 +1,0 @@
-import CLib
-print("hi")

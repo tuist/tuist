@@ -1,3 +1,0 @@
-{$ATLAS_HOST:localhost} {
-  reverse_proxy atlas:4000
-}

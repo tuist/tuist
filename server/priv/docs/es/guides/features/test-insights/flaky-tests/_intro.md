@@ -1,1 +1,0 @@
-Los tests inestables son tests que producen resultados diferentes (aprobados o fallidos) cuando se ejecutan varias veces con el mismo código. Minan la confianza en tu suite de tests y hacen perder tiempo a los desarrolladores investigando fallos falsos. Tuist detecta automáticamente los tests inestables y te ayuda a seguirlos a lo largo del tiempo.

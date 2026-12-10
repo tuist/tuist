@@ -1,6 +1,0 @@
-ExUnit.start()
-Credo.Application.start([], [])
-Mimic.copy(Req)
-Mimic.copy(Sentry)
-Mimic.copy(Task.Supervisor)
-Mimic.copy(TuistCommon.Repo.PoolMetrics)

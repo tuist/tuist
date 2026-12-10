@@ -1,4 +1,0 @@
-<svg class="icon icon-tabler icons-tabler-outline icon-tabler-device-laptop" stroke-linejoin="round" stroke-linecap="round" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M21 18C21.552 18 22 18.448 22 19C22 19.552 21.552 20 21 20H3C2.448 20 2 19.552 2 19C2 18.448 2.448 18 3 18H21Z" fill="currentColor"/>
-<path fill-rule="evenodd" clip-rule="evenodd" d="M18 5C18.53 5 19.039 5.211 19.414 5.586C19.789 5.961 20 6.47 20 7V15C20 15.53 19.789 16.039 19.414 16.414C19.039 16.789 18.53 17 18 17H6C5.47 17 4.961 16.789 4.586 16.414C4.211 16.039 4 15.53 4 15V7C4 6.47 4.211 5.961 4.586 5.586C4.961 5.211 5.47 5 6 5H18ZM6 15H18V7H6V15Z" fill="currentColor"/>
-</svg>

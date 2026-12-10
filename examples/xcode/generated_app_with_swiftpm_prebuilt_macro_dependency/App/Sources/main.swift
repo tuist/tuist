@@ -1,3 +1,0 @@
-import MacroDependency
-
-print(prebuiltMessage)

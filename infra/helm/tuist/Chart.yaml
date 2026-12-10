@@ -1,6 +1,0 @@
-apiVersion: v2
-name: tuist
-description: Umbrella Helm chart for deploying Tuist services and optional infrastructure dependencies.
-type: application
-version: 0.2.0
-appVersion: "0.2.0"

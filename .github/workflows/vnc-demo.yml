@@ -1,0 +1,33 @@
+name: VNC demo
+on:
+  push:
+    branches: [vnc-demo]
+jobs:
+  demo:
+    runs-on: shape-macos-ber1-b27-macos-27
+    timeout-minutes: 95
+    steps:
+      - name: Check the desktop skipped onboarding
+        continue-on-error: true
+        run: |
+          sw_vers
+          echo "runner: $RUNNER_NAME"
+          echo "console owner: $(stat -f %Su /dev/console)"
+          echo "Finder: $(pgrep -x Finder || echo not running)"
+          if pgrep -fl 'Setup Assistant'; then echo "RESULT: Setup Assistant is running"; else echo "RESULT: no Setup Assistant"; fi
+          /usr/sbin/screencapture -x -t png "$RUNNER_TEMP/desktop.png" && ls -l "$RUNNER_TEMP/desktop.png"
+      - name: Upload the desktop screenshot
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop
+          path: ${{ runner.temp }}/desktop.png
+      - name: Boot a simulator so the screen has something on it
+        continue-on-error: true
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in d for x in d[r] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true
+          open "$(xcode-select -p)/Applications/Simulator.app"
+          xcrun simctl list devices booted
+      - name: Keep the machine around for 90 minutes
+        run: sleep 5400

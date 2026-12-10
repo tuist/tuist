@@ -1,6 +1,0 @@
-dependencies:
-- name: k8s-monitoring
-  repository: https://grafana.github.io/helm-charts
-  version: 4.0.3
-digest: sha256:97ac38bd78c49e442ce5a8852f16b3a26a7e6a81045fa9e25ca3c345d7031c6a
-generated: "2026-11-05T19:03:06.504091+01:00"

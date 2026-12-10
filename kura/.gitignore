@@ -1,8 +1,0 @@
-# Temporary files and local runtime state.
-/tmp/
-/log/
-/data/
-/target/
-
-/bazel-*
-/.bazelrc.tuist

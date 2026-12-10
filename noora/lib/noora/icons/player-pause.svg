@@ -1,4 +1,0 @@
-<svg class="icon icon-tabler icons-tabler-outline icon-tabler-player-pause" stroke-linejoin="round" stroke-linecap="round" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M9 4C9.53 4 10.039 4.211 10.414 4.586C10.789 4.961 11 5.47 11 6V18C11 18.53 10.789 19.039 10.414 19.414C10.039 19.789 9.53 20 9 20H7C6.47 20 5.961 19.789 5.586 19.414C5.211 19.039 5 18.53 5 18V6C5 5.47 5.211 4.961 5.586 4.586C5.961 4.211 6.47 4 7 4H9ZM7 18H9V6H7V18Z" fill="currentColor"/>
-<path d="M17 4C17.53 4 18.039 4.211 18.414 4.586C18.789 4.961 19 5.47 19 6V18C19 18.53 18.789 19.039 18.414 19.414C18.039 19.789 17.53 20 17 20H15C14.47 20 13.961 19.789 13.586 19.414C13.211 19.039 13 18.53 13 18V6C13 5.47 13.211 4.961 13.586 4.586C13.961 4.211 14.47 4 15 4H17ZM15 18H17V6H15V18Z" fill="currentColor"/>
-</svg>
