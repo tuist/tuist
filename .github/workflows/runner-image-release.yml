@@ -773,6 +773,8 @@ jobs:
       id-token: write
     environment:
       name: server-k8s-production
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
     outputs:
       body: ${{ steps.lines.outputs.body }}
       probes: ${{ steps.lines.outputs.probes }}
