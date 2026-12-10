@@ -207,9 +207,9 @@ func latestOOMKill(log string) (oomKill, bool) {
 // and containers, so every value keeps only characters safe in a vitals line,
 // a GitHub annotation and the sampler's JSON. describe names a container by ID.
 //
-// The kernel cannot name the victim's container: Docker's cgroups here have no
-// memory controller of their own, so its log gives the dind sidecar's cgroup,
-// and a PID from a namespace this sidecar cannot see. The victim is instead
+// The kernel log does not name the victim's container in a form this sidecar
+// can use: it gives a PID from a namespace this sidecar cannot see, and a
+// VM-wide OOM names no container cgroup at all. The victim is instead
 // the process with its name that a sweep before the kill saw and a sweep after
 // it no longer does; of several, the largest, as the kernel kills the largest.
 // Memory alone cannot pick it: a runaway process grows by gigabytes in the

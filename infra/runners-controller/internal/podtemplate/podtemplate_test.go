@@ -1822,12 +1822,43 @@ func TestDockerCacheOffKeepsTheSidecarCommand(t *testing.T) {
 	pool.Spec.CacheVolumeRoot = "/var/lib/cache"
 	pool.Spec.CacheVolumeURL = "http://agent:8090"
 	dind := initContainer(t, build(t, pool), "dind")
-	want := "set -e && ulimit -n 1048576 && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
+	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
 		"until [ -x /home/runner/actions-runner/externals/tuist-cache-volume ]; do sleep 0.1; done && " +
 		"rm -f " + workPath + "/.tuist-cache-mount.sock && (/home/runner/actions-runner/externals/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " +
 		"exec dockerd --host=unix:///var/run/docker.sock --group=123 --default-ulimit nofile=1048576:1048576"
 	if got := dind.Args[0]; got != want {
 		t.Fatalf("sidecar command changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The sidecar replaces docker:dind's entrypoint, so it must do the image's
+// cgroup v2 nesting itself before anything else starts: with the sidecar's
+// processes left in its cgroup root, runc turns /docker threaded on the first
+// container and then refuses every container with a memory or CPU limit.
+func TestDindNestsItsProcessesBeforeStartingDocker(t *testing.T) {
+	nesting := "mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && "
+	plain := basePool("linux")
+	cacheVolumes := basePool("linux")
+	cacheVolumes.Spec.CacheVolumeRoot = "/var/lib/cache"
+	cacheVolumes.Spec.CacheVolumeURL = "http://agent:8090"
+	dockerCache := basePool("linux")
+	dockerCache.Spec.CacheVolumeRoot = "/var/lib/cache"
+	dockerCache.Spec.CacheVolumeURL = "http://agent:8090"
+	dockerCache.Spec.DockerCache = true
+	nested := basePool("linux")
+	nested.Spec.NestedVirtualization = true
+	for name, pool := range map[string]*tuistv1.RunnerPool{"plain": plain, "cache volumes": cacheVolumes, "docker cache": dockerCache, "nested virtualization": nested} {
+		command := initContainer(t, build(t, pool), "dind").Args[0]
+		at := strings.Index(command, nesting)
+		if at < 0 {
+			t.Errorf("%s: sidecar does not delegate cgroup controllers: %s", name, command)
+			continue
+		}
+		for _, process := range []string{"dockerd", "tuist-cache-volume"} {
+			if started := strings.Index(command, process); started >= 0 && started < at {
+				t.Errorf("%s: %s starts before the nesting and stays in the cgroup root: %s", name, process, command)
+			}
+		}
 	}
 }
 

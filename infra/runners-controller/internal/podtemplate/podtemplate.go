@@ -616,7 +616,13 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				// Entrypoint stages, in order:
 				//   1. lift nofile rlimit (kata kernel default
 				//      1024 starves dockerd + buildkit on heavy
-				//      node_modules trees)
+				//      node_modules trees), then do the cgroup v2
+				//      nesting of docker:dind's entrypoint, which
+				//      this command replaces: move the sidecar's
+				//      processes into /init and delegate every
+				//      controller. Left in the cgroup root, runc
+				//      turns /docker threaded on the first container
+				//      and refuses any with a memory or CPU limit.
 				//   2. install e2fsprogs (Alpine docker:*-dind
 				//      ships without mkfs.ext4)
 				//   3. truncate a sparse 100 GiB disk.img on the
@@ -643,6 +649,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				Args: []string{
 					"set -e && " +
 						"ulimit -n 1048576 && " +
+						"mkdir -p /sys/fs/cgroup/init && " +
+						"(xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && " +
+						"sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && " +
 						"apk add --no-cache " + dindPackages + " >/dev/null && " +
 						"mkdir -p /mnt/dind-disk && " +
 						"truncate -s 100G /mnt/dind-disk/disk.img && " +

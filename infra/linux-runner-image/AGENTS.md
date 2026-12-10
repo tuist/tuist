@@ -114,9 +114,9 @@ a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
 - The same `tuist-cache-volume` sidecar modes raise every process in
   dockerd's cgroup tree (`0::/docker/...`: job and service containers,
   BuildKit steps) to `oom_score_adj` 1000, sweeping every second. The
-  kernel log cannot name a victim's container (Docker's cgroups here
-  have no memory controller, and its PIDs are from a namespace the
-  sidecar cannot see), so the sweep remembers each container process's
+  kernel log cannot name a victim's container (a VM-wide OOM names no
+  container cgroup, and its PIDs are from a namespace the sidecar
+  cannot see), so the sweep remembers each container process's
   name and memory, and the victim is the same-named process that a
   sweep before the kill saw and one after it does not. Never match by
   memory size alone: a runaway process grows by gigabytes per second.
