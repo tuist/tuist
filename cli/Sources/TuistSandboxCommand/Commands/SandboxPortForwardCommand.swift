@@ -19,6 +19,10 @@ public struct SandboxPortForwardCommand: AsyncParsableCommand, NooraReadyCommand
         to HOST:PORT. Pass SANDBOX_PORT:HOST:PORT, such as 8443:test-env.internal:443, or SANDBOX_PORT:PORT for a \
         port on this machine's loopback; an IPv6 host goes in brackets. Everything travels over HTTPS to the Tuist \
         server, and the sandbox reaches nothing but the targets you name.
+
+        A sandbox with a lifetime is paused when it ends, which stops the forwarded application. The command says \
+        when that is; with --keep-alive it extends the sandbox shortly before each end instead, for as long as it \
+        runs.
         """
     )
 
@@ -29,6 +33,9 @@ public struct SandboxPortForwardCommand: AsyncParsableCommand, NooraReadyCommand
 
     @Flag(name: .customShort("R"), help: "Forward connections made in the sandbox to a host this machine reaches.")
     var reverse: Bool = false
+
+    @Flag(help: "Extend the sandbox before its lifetime ends, for as long as this command runs.")
+    var keepAlive: Bool = false
 
     @OptionGroup var options: SandboxOptions
 
@@ -43,10 +50,16 @@ public struct SandboxPortForwardCommand: AsyncParsableCommand, NooraReadyCommand
             try await SandboxCommandService().reversePortForward(
                 options: options.values,
                 sandboxID: sandbox.sandboxID,
-                target: ports
+                target: ports,
+                keepAlive: keepAlive
             )
         } else {
-            try await SandboxCommandService().portForward(options: options.values, sandboxID: sandbox.sandboxID, ports: ports)
+            try await SandboxCommandService().portForward(
+                options: options.values,
+                sandboxID: sandbox.sandboxID,
+                ports: ports,
+                keepAlive: keepAlive
+            )
         }
     }
 }

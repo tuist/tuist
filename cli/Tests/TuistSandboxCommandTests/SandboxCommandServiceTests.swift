@@ -79,6 +79,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL),
             sandboxID: .value(Self.id), port: .value(3200)
         ).willReturn(exposure)
+        given(sandboxesService).getSandbox(
+            accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
+        ).willReturn(try Self.decode(Self.sandbox(status: "active")))
 
         try await subject().expose(options: Self.values(json: json), sandboxID: Self.id, port: 3200)
 
@@ -88,6 +91,20 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         } else {
             #expect(ui().contains(exposure.url))
         }
+    }
+
+    @Test(arguments: [
+        // Ten minutes before a two-hour lifetime ends.
+        (7200.0, 6600.0),
+        // Halfway through a five-minute one, so keep-alive extends every two and a half minutes, not continuously.
+        (300.0, 150.0),
+        // An ended lifetime is acted on at once.
+        (-30.0, 0.0),
+    ])
+    func actsOnALifetimeShortlyBeforeItEnds(remaining: Double, expected: Double) {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let wait = SandboxLifetime.secondsBeforeActing(expiresAt: now.addingTimeInterval(remaining), now: now)
+        #expect(wait == expected)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

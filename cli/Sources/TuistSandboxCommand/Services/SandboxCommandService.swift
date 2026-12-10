@@ -159,6 +159,17 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         } else {
             Noora.current.passthrough("\(exposure.url)\n")
         }
+        // The URL works only while the sandbox runs; say when its lifetime ends it, on stderr so the URL stays
+        // the only output.
+        if let sandbox = try? await sandboxesService.getSandbox(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID
+        ), let expiresAt = sandbox.expires_at {
+            Self.note(
+                "The URL serves the application while sandbox \(sandboxID) runs. It pauses when its lifetime ends at "
+                    + "\(Formatters.formatDate(expiresAt)), which stops the application; run `tuist sandbox extend "
+                    + "\(sandboxID)` to keep it running."
+            )
+        }
     }
 
     func ports(options: SandboxOptions.Values, sandboxID: String) async throws {
@@ -511,7 +522,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     }
 
     /// Forwards connections to a local port to a port on the sandbox's loopback until the process ends.
-    func portForward(options: SandboxOptions.Values, sandboxID: String, ports: String) async throws {
+    func portForward(options: SandboxOptions.Values, sandboxID: String, ports: String, keepAlive: Bool = false) async throws {
         let (localPort, sandboxPort) = try SandboxPortForward.ports(ports)
         let (accountHandle, serverURL) = try await resolve(options)
         // Fail before listening when the sandbox is missing or cannot forward; servers that send no platform try.
@@ -549,12 +560,19 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(SandboxPortForwarding(localPort: listener.port, port: sandboxPort), options: options) {
             "Forwarding 127.0.0.1:\($0.localPort) to port \($0.port) of sandbox \(sandboxID). Press Ctrl-C to stop."
         }
+        let lifetime = watchLifetime(sandbox, keepAlive: keepAlive, accountHandle: accountHandle, serverURL: serverURL)
+        defer { lifetime?.cancel() }
         try await forward.serve(listener: listener.socket)
     }
 
     /// Forwards connections made to a port on the sandbox's loopback to a target this machine reaches, until the
     /// process ends.
-    func reversePortForward(options: SandboxOptions.Values, sandboxID: String, target: String) async throws {
+    func reversePortForward(
+        options: SandboxOptions.Values,
+        sandboxID: String,
+        target: String,
+        keepAlive: Bool = false
+    ) async throws {
         let (sandboxPort, host, port) = try SandboxPortForward.reverseTarget(target)
         let (accountHandle, serverURL) = try await resolve(options)
         let sandbox = try await sandboxesService.getSandbox(
@@ -588,6 +606,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             )
         )
         let json = options.json
+        let lifetime = watchLifetime(sandbox, keepAlive: keepAlive, accountHandle: accountHandle, serverURL: serverURL)
+        defer { lifetime?.cancel() }
         try await forward.serveReverse(
             connectURL: { connection in
                 SandboxPortForward.connectURL(
@@ -656,6 +676,65 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         )
         remote.onWait = { Self.note($0) }
         return remote
+    }
+
+    /// When the sandbox's lifetime ends, it is paused and the forwarded application stops.
+    /// Says so when forwarding starts and shortly before the end, or, with `keepAlive`, extends the sandbox shortly
+    /// before each end for as long as this process forwards. Sandboxes without a lifetime need neither.
+    private func watchLifetime(
+        _ sandbox: ServerSandbox,
+        keepAlive: Bool,
+        accountHandle: String,
+        serverURL: URL
+    ) -> Task<Void, Never>? {
+        guard var expiresAt = sandbox.expires_at else { return nil }
+        let id = sandbox.id
+        let service = sandboxesService
+        Self.note(
+            keepAlive
+                ? "Extending sandbox \(id) before its lifetime ends, while this forward runs."
+                : "Sandbox \(id) pauses when its lifetime ends at \(Formatters.formatDate(expiresAt)), which stops "
+                + "the forwarded application. Pass --keep-alive to extend it while forwarding."
+        )
+        return Task {
+            while !Task.isCancelled {
+                let wait = SandboxLifetime.secondsBeforeActing(expiresAt: expiresAt, now: Date())
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                if Task.isCancelled { return }
+                do {
+                    if keepAlive {
+                        let extended = try await service.extendSandbox(
+                            accountHandle: accountHandle, serverURL: serverURL, sandboxID: id, lifetimeSeconds: nil
+                        )
+                        guard let next = extended.expires_at, next > expiresAt else { return }
+                        expiresAt = next
+                        Self.note("Extended sandbox \(id) until \(Formatters.formatDate(next)).")
+                    } else {
+                        // Someone may have extended it, or a resume started a new lifetime, since forwarding began.
+                        let current = try await service.getSandbox(
+                            accountHandle: accountHandle, serverURL: serverURL, sandboxID: id
+                        )
+                        if let next = current.expires_at, next > expiresAt {
+                            expiresAt = next
+                            continue
+                        }
+                        // Already paused: the next connection resumes it with a new lifetime, so look again later.
+                        if expiresAt <= Date() {
+                            try? await Task.sleep(nanoseconds: 60_000_000_000)
+                            continue
+                        }
+                        Self.note(
+                            "Sandbox \(id) pauses at \(Formatters.formatDate(expiresAt)) when its lifetime ends, "
+                                + "which stops the forwarded application. Run `tuist sandbox extend \(id)` to keep it running."
+                        )
+                        return
+                    }
+                } catch {
+                    Self.note("Could not check sandbox \(id)'s lifetime: \(error.localizedDescription) Trying again in a minute.")
+                    try? await Task.sleep(nanoseconds: 60_000_000_000)
+                }
+            }
+        }
     }
 
     /// Progress notes go to stderr, so they never mix with a command's output on stdout.
@@ -889,5 +968,17 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             throw SandboxCommandError.missingAccount
         }
         return (accountHandle, try serverEnvironmentService.url(configServerURL: config.url))
+    }
+}
+
+/// When a forward acts on the sandbox's lifetime: ten minutes before it ends, or halfway through what is left when
+/// that is shorter, so a five-minute lifetime is extended every two and a half minutes rather than continuously.
+enum SandboxLifetime {
+    static let lead: TimeInterval = 600
+
+    static func secondsBeforeActing(expiresAt: Date, now: Date) -> TimeInterval {
+        let remaining = expiresAt.timeIntervalSince(now)
+        guard remaining > 0 else { return 0 }
+        return remaining - min(lead, remaining / 2)
     }
 }

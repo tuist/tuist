@@ -19,6 +19,11 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
         continue it (with --json: status `running`, `command_id` and the offsets), and exits with 75. Continuing with \
         --attach streams the output from those offsets and ends like the original would have, so a long build fits \
         into tool calls that have a time limit.
+
+        Without --timeout, the command is killed after an hour, or when the sandbox's lifetime ends if you extend \
+        the sandbox with `tuist sandbox extend`: extending moves such a command's deadline to the new end. That keeps \
+        a server, such as serve-sim behind `tuist sandbox expose` or `port-forward`, running for as long as the \
+        sandbox does. A command stopped by its timeout or by the end of the lifetime says so on stderr.
         """
     )
 
@@ -31,7 +36,10 @@ public struct SandboxExecCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, parsing: .singleValue, help: "An environment variable as NAME=VALUE. Repeatable. Never stored.")
     var env: [String] = []
 
-    @Option(name: .long, help: "Kill the command after this many seconds (1–21600). Defaults to one hour.")
+    @Option(
+        name: .long,
+        help: "Kill the command after this many seconds (1–21600). Defaults to one hour, or the sandbox's end once extended."
+    )
     var timeout: Int?
 
     @Option(
