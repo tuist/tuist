@@ -430,6 +430,22 @@ func main() {
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
 			"Flows from the chart's rackFleet.imageCache.routeHosts.")
+	rackHostSiteImageMirrors := map[string][]string{}
+	flag.Func("rackhost-site-image-mirror",
+		"<site>=<upstream>=<endpoint>: a VM image cache only rack hosts at <site> reach, such as one at a machines address. "+
+			"Those of the --rackhost-image-mirror-hosts it names try their site's, in flag order, before --rackhost-image-mirrors. "+
+			"Repeatable. Flows from the chart's rackFleet.imageCache.nodes[].site.",
+		func(v string) error {
+			site, mirror, ok := strings.Cut(v, "=")
+			if !ok || site == "" {
+				return fmt.Errorf("want <site>=<upstream>=<endpoint>, got %q", v)
+			}
+			if err := bootstrap.ValidateImageMirror(mirror); err != nil {
+				return err
+			}
+			rackHostSiteImageMirrors[site] = append(rackHostSiteImageMirrors[site], mirror)
+			return nil
+		})
 	rackHostActionsCacheStores := map[string]string{}
 	flag.Func("rackhost-actions-cache-store",
 		"<site>=<url>: the store holding the GitHub Actions cache entries of rack hosts at <site>. Each such host's tart-kubelet "+
@@ -1027,6 +1043,7 @@ func main() {
 		VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 		ImageMirrors:                  rackHostImageMirrors,
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
+		SiteImageMirrors:              rackHostSiteImageMirrors,
 		ActionsCacheStores:            rackHostActionsCacheStores,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		TartKubeletBinarySHA:          binarySHA,

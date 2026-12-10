@@ -2230,8 +2230,13 @@ rackFleet:
     # Each storage node that runs a cache, by Node name, and the address the
     # cache binds and the minis pull from: its address on the machines
     # segment, or its tailnet address when another site's minis pull from it.
+    # A node with a `site` (`rackFleet.site` or a key of `rackFleet.sites`)
+    # serves only that site's hosts, which try it before the unsited caches:
+    # set it on a cache at a machines address. `route: false` runs a cache
+    # without routing any host to it, so it can prewarm first.
     #   - name: ber1-store-a
     #     address: 10.10.0.11
+    #     site: ber1
     nodes: []
     port: 5000
     # The cache's volume on the node's XFS /data (a quota-bounded local-path

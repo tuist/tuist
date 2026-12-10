@@ -731,8 +731,9 @@ mode behind it:
   `rackFleet.imageCache` renders `--rackhost-image-mirrors`, which the manager
   validates at startup, and `routeHosts` renders `--rackhost-image-mirror-hosts`.
   `rackFleetConfig` overlays the mirrors as `ImageMirrors` on the hosts named
-  there (`*` for all): one `--image-mirror` per cache in tart-kubelet's launchd
-  plist. tart-kubelet refuses to start on a malformed one, which is why the
+  there (`*` for all), after their site's `--rackhost-site-image-mirror`
+  caches (`SiteImageMirrors`, a cache only that site's hosts reach): one
+  `--image-mirror` per cache in tart-kubelet's launchd plist. tart-kubelet refuses to start on a malformed one, which is why the
   operator checks first. It is in the plist, so in the hash, and routing a
   host drifts that host only. See "The rack's VM image cache" in
   `infra/rack-nodes/AGENTS.md`.

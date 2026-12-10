@@ -105,6 +105,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// hosts it names drift when it changes.
 	ImageMirrorHosts []string
 
+	// SiteImageMirrors are, by site, the image caches only the rack hosts
+	// there reach, such as one at its storage node's machines address. A host
+	// ImageMirrorHosts names tries its site's before ImageMirrors.
+	SiteImageMirrors map[string][]string
+
 	// ActionsCacheStores is, by site, the store holding the GitHub Actions
 	// cache entries of the rack hosts there. A host at a site with one serves
 	// the Actions cache to its VMs, unless it is lent to another env.
@@ -1217,7 +1222,7 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	cfg.SSHIngressAllowCIDRs = append(slices.Clone(r.FleetConfig.SSHIngressAllowCIDRs), host.Spec.SSHIngressAllowCIDRs...)
 	cfg.VMCacheGatewayCIDRs = slices.Clone(r.VMCacheGatewayCIDRs)
 	if slices.Contains(r.ImageMirrorHosts, "*") || slices.Contains(r.ImageMirrorHosts, host.Name) {
-		cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
+		cfg.ImageMirrors = append(slices.Clone(r.SiteImageMirrors[host.Spec.Location.Site]), r.ImageMirrors...)
 	}
 	// A lent host's custom cache volumes are the other cluster's server's,
 	// which keeps no Actions cache in this env's stores.

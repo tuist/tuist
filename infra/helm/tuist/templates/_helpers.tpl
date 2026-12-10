@@ -2594,10 +2594,12 @@ may run a pod on a rack node (see infra/rack-nodes/AGENTS.md).
 {{- end -}}
 
 {{/*
-The rack's VM image caches as tart-kubelet's `--image-mirror` entries,
-comma-separated in the order of `rackFleet.imageCache.nodes`: empty unless
-the caches run and the hosts are routed through them. The rack-nodes chart
-runs each cache at the same address and port.
+The rack's VM image caches every site's hosts reach as tart-kubelet's
+`--image-mirror` entries, comma-separated in the order of
+`rackFleet.imageCache.nodes`: empty unless the caches run and the hosts are
+routed through them. A node with a `site` is left to
+`tuist.rackSiteImageMirrors`, and one with `route: false` runs unrouted. The
+rack-nodes chart runs each cache at the same address and port.
 */}}
 {{- define "tuist.rackImageMirrors" -}}
 {{- $cache := .Values.rackFleet.imageCache | default dict -}}
@@ -2606,7 +2608,33 @@ runs each cache at the same address and port.
 {{- $upstream := required "rackFleet.imageCache.upstream is required" $cache.upstream -}}
 {{- range $node := (required "rackFleet.imageCache.nodes needs a node to route the hosts to" $cache.nodes) -}}
 {{- $address := required (printf "rackFleet.imageCache.nodes[%s].address is required" $node.name) $node.address -}}
+{{- if and (not $node.site) (ne (toString $node.route) "false") -}}
 {{- $mirrors = append $mirrors (printf "%s=http://%s:%d" $upstream $address (int $cache.port)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $mirrors -}}
+{{- end -}}
+
+{{/*
+The rack's VM image caches only one site's hosts reach, at a storage node's
+machines address (`rackFleet.imageCache.nodes[].site`), as
+`--rackhost-site-image-mirror` values, `<site>=<upstream>=<endpoint>`,
+comma-separated in the order of `nodes`. The operator puts a site's ahead of
+`tuist.rackImageMirrors` on that site's routed hosts.
+*/}}
+{{- define "tuist.rackSiteImageMirrors" -}}
+{{- $cache := .Values.rackFleet.imageCache | default dict -}}
+{{- $sites := append (keys (.Values.rackFleet.sites | default dict)) .Values.rackFleet.site -}}
+{{- $mirrors := list -}}
+{{- if and $cache.enabled $cache.routeHosts -}}
+{{- range $node := $cache.nodes -}}
+{{- if and $node.site (ne (toString $node.route) "false") -}}
+{{- if not (has $node.site $sites) -}}
+{{- fail (printf "rackFleet.imageCache.nodes[%s].site is %q, which is neither rackFleet.site nor a key of rackFleet.sites" $node.name $node.site) -}}
+{{- end -}}
+{{- $mirrors = append $mirrors (printf "%s=%s=http://%s:%d" $node.site $cache.upstream $node.address (int $cache.port)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- join "," $mirrors -}}

@@ -772,12 +772,16 @@ rack.
 (the full image; the minimal one has no sync), one Deployment per entry of
 `nodes`, pinned to that storage node, on the host network at `address` and
 `port`, in plain HTTP. `address` is the node's machines address, or its
-tailnet address when hosts of another site pull from it: production runs one
-cache, on larch-store-a at `100.66.71.20:5000`, for both racks, because
-alder's minis have no route to larch's machines segment until the inter-site
-link carries it (`tag:tuist-macmini-production` is granted
-`tag:tuist-rack-node` on tcp:5000 in `infra/tailscale/acls.json`; the minis
-accept no subnet routes, but reach a tailnet peer). Its storage is a
+tailnet address when hosts of another site pull from it. Production runs
+larch-store-a's at `100.66.71.20:5000` for both racks, because alder's minis
+have no route to larch's machines segment until the inter-site link carries
+it (`tag:tuist-macmini-production` is granted `tag:tuist-rack-node` on
+tcp:5000 in `infra/tailscale/acls.json`; the minis accept no subnet routes,
+but reach a tailnet peer). It also runs alder-store-a's at its machines
+address, `10.10.0.12:5000`, with `site: ber1`: only alder's minis reach it,
+and they try it before larch's, which stays their fallback. A node's tailnet
+address changes when it is reinstalled, so a cache only its own site uses
+binds the machines address. Its storage is a
 `scw-local-nvme` volume of `sizeGi` on the node's XFS `/data`, under a
 project quota, and the pod requests the same as `ephemeral-storage`, so the
 Kura region on that node, whose placement reads every pod's request on the
@@ -889,7 +893,9 @@ theirs, through the drift loop.
 `tart_kubelet_image_mirror_probe_total{result}` and
 `tart_kubelet_image_pull_seconds{source}` show what the hosts did; the
 `upstream` and `mirror` pull times on the same hosts are the before and after.
-Taking a host out of `routeHosts` is its rollback. `mise run rack:fleet-test` checks
+Taking a host out of `routeHosts` is its rollback. A further cache waits with
+`route: false` on its node until its prewarm has fetched the set; removing that
+routes it, and drifts only the hosts of its `site`. `mise run rack:fleet-test` checks
 that every cache and cache gateway is a storage node of a rack site at its
 RackLinuxHost's address (or, for a cache, a tailnet address, which the repo
 does not record).

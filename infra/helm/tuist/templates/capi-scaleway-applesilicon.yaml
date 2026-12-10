@@ -727,8 +727,14 @@ spec:
             - --rackhost-actions-cache-store={{ $name }}={{ . }}
             {{- end }}
             {{- end }}
+            {{- $siteMirrors := include "tuist.rackSiteImageMirrors" . }}
             {{- with include "tuist.rackImageMirrors" . }}
             - --rackhost-image-mirrors={{ . }}
+            {{- end }}
+            {{- range $mirror := splitList "," $siteMirrors | compact }}
+            - --rackhost-site-image-mirror={{ $mirror }}
+            {{- end }}
+            {{- if or (include "tuist.rackImageMirrors" .) $siteMirrors }}
             - --rackhost-image-mirror-hosts={{ include "tuist.rackImageMirrorHosts" $ }}
             {{- end }}
             {{- if .Values.rackFleet.cardRootKey.enabled }}
