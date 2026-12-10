@@ -35,6 +35,9 @@ defmodule TuistCommon.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:db_connection, "~> 2.0"},
       {:ecto, "~> 3.13"},
+      # The ch and ecto_ch forks keep ecto at 3.13, which asks for decimal 2.
+      # decimal 3 fixes EEF-CVE-2026-32686 and runs with them, as it does in server.
+      {:decimal, "~> 3.1", override: true},
       {:ecto_ch,
        git: "https://github.com/tuist/ecto_ch.git", branch: "codex/experimental-transactions"},
       {:ex_aws, "~> 2.8"},
