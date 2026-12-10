@@ -169,6 +169,65 @@ defmodule Symptoms.Sources.PromMetricsTest do
     assert_received {:read, "Q"}
   end
 
+  test "a refresh reads only what the previous one lacked, and a full read once a day" do
+    definitions = [%{key: "pg.lag", phenomenon: :latency, role: :resource, split: nil, units: "", promql: "LAG"}]
+    test = self()
+
+    stub_reads = fn series ->
+      Mimic.stub(Req, :request, fn request ->
+        send(test, {:range, request.options.params[:start], request.options.params[:end]})
+        {:ok, %Req.Response{status: 200, body: matrix(series)}}
+      end)
+    end
+
+    # One refresh with a fresh table seeded like `Symptoms.Baselines` does.
+    # Unsplit series are summed per timestamp.
+    refresh = fn stored, at ->
+      table = :ets.new(:history_reads, [:set, :private])
+      for {query, data} <- stored, do: :ets.insert(table, {{:stored, query}, data})
+      opts = prom_opts(definitions: definitions, history_reads: table)
+      {:ok, points} = PromMetrics.history("pg.lag", "metric.robust_residual", at, opts)
+      fetched = for [query, data] <- :ets.match(table, {{:fetched, :"$1"}, :"$2"}), do: {query, data}
+      {Enum.map(points, &{DateTime.to_unix(&1.window_start), &1.statistic}), fetched}
+    end
+
+    # at - 28 days = 1_760_882_450, so the first 300 s step at or after it is
+    # 1_760_882_700; the last step at or before at is 1_763_301_600.
+    at = 1_763_301_650
+
+    stub_reads.([
+      {%{}, [{1_760_882_700, 1}, {1_760_889_900, 2}, {1_763_298_000, 10}, {1_763_301_300, 3}]},
+      {%{"pod" => "gone"}, [{1_760_889_900, 100}, {1_763_301_300, 100}]}
+    ])
+
+    {_, stored} = refresh.([], at)
+    assert_received {:range, 1_760_882_700, 1_763_301_600}
+
+    # An hour later the read starts an hour before the stored end
+    # (1_763_301_600 - 3600 = 1_763_298_000) and ends at 1_763_305_200. It
+    # replaces every stored sample from its start: 1_763_298_000 is 20, not
+    # 10 + 20, and the vanished pod's 1_763_301_300 is gone while its older
+    # sample stays. 1_760_882_700 left the 28 days (now from 1_760_886_300).
+    stub_reads.([
+      {%{}, [{1_763_298_000, 20}, {1_763_301_300, 4}, {1_763_305_200, 5}]},
+      {%{"pod" => "new"}, [{1_763_305_200, 1000}]}
+    ])
+
+    {points, stored} = refresh.(stored, at + 3600)
+    assert_received {:range, 1_763_298_000, 1_763_305_200}
+    assert points == [{1_760_889_900, 102.0}, {1_763_298_000, 20.0}, {1_763_301_300, 4.0}, {1_763_305_200, 1005.0}]
+
+    # Within two days the daily full read is due: it starts at the window again.
+    stub_reads.([{%{}, [{1_763_474_400, 6}]}])
+    {points, _} = refresh.(stored, at + 2 * 86_400)
+    assert_received {:range, 1_761_055_500, 1_763_474_400}
+    assert points == [{1_763_474_400, 6.0}]
+
+    # An undecodable stored read is replaced by a full read.
+    {_, [{"LAG", _}]} = refresh.([{"LAG", "not a term"}], at)
+    assert_received {:range, 1_760_882_700, 1_763_301_600}
+  end
+
   test "inapplicable history streams are empty without making a query; real errors remain errors" do
     # The baseline worker requests its three known streams for each entity.
     # A standalone level has no share/growth; a paired numerator no level.

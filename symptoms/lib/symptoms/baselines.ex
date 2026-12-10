@@ -29,6 +29,7 @@ defmodule Symptoms.Baselines do
   alias Symptoms.Evidence.Statistics
   alias Symptoms.Repo
   alias Symptoms.Store
+  alias Symptoms.Store.HistoryRead
   alias Symptoms.Store.SourceBaseline
   alias Symptoms.Store.StreamWindow
 
@@ -79,16 +80,25 @@ defmodule Symptoms.Baselines do
 
   defp histories(source, name, now, opts) do
     entities = Store.expected_entities(name, now)
-    # Reads shared by entities of one refresh (see `PromMetrics.history/4`).
+    # Reads shared by entities of one refresh, seeded with the previous
+    # refresh's results so the source reads only newer samples (see
+    # `PromMetrics.history/4`).
     reads = :ets.new(:history_reads, [:set, :private])
     opts = Keyword.put(opts, :history_reads, reads)
 
     {baselines, errors} =
       try do
-        Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
-          {streams, failed_reads} = entity_history(source, name, entity, now, opts)
-          {Map.put(baselines, entity, streams), failed_reads ++ errors}
-        end)
+        for read <- Repo.all(from(r in HistoryRead, where: r.source == ^name)),
+            do: :ets.insert(reads, {{:stored, read.query}, read.data})
+
+        result =
+          Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
+            {streams, failed_reads} = entity_history(source, name, entity, now, opts)
+            {Map.put(baselines, entity, streams), failed_reads ++ errors}
+          end)
+
+        save_reads(name, reads, now)
+        result
       after
         :ets.delete(reads)
       end
@@ -97,6 +107,21 @@ defmodule Symptoms.Baselines do
     # response is not an empty history and must not replace last good data
     # (or advance computed_at). A successful empty history remains valid.
     if errors == [], do: {:ok, baselines}, else: {:error, {:history_failed, Enum.reverse(errors)}}
+  end
+
+  # Every successful read is kept, even when another failed. A read not
+  # repeated for 28 days, such as a changed definition's, holds nothing a
+  # later read could use. Reads not made for a shorter while are kept: when
+  # their entities return, a full read of every query at once is the load
+  # this cache prevents.
+  defp save_reads(name, reads, now) do
+    rows =
+      for [query, data] <- :ets.match(reads, {{:fetched, :"$1"}, :"$2"}),
+          do: %{source: name, query: query, data: data, read_at: now}
+
+    Repo.insert_all(HistoryRead, rows, on_conflict: {:replace, [:data, :read_at]}, conflict_target: [:source, :query])
+    expired = DateTime.shift(now, week: -4)
+    Repo.delete_all(from(r in HistoryRead, where: r.source == ^name and r.read_at < ^expired))
   end
 
   defp entity_history(source, name, entity, now, opts) do

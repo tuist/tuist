@@ -45,6 +45,8 @@ defmodule Symptoms.Sources.PromMetrics do
   @max_drain 86_400.0
   @history_days 28
   @history_step 300
+  @history_overlap 3600
+  @full_read_every 86_400
 
   @impl true
   def name, do: "metric"
@@ -301,12 +303,10 @@ defmodule Symptoms.Sources.PromMetrics do
 
   # Many entities split one grouped query (`sum by (host)`), and one baseline
   # refresh reads all their histories at the same `at`. With the refresh's
-  # `:history_reads` ETS table each distinct 28-day read reaches Pulse once,
-  # failures included: an hourly ~90 reads of 19 queries OOM-killed Pulse
-  # datanodes in December 2026.
+  # `:history_reads` ETS table each distinct read reaches Pulse once, failures
+  # included, and reads only what the previous refresh lacked. Rereading 28
+  # days of every query hourly OOM-killed Pulse datanodes in December 2026.
   defp cached_query_range(promql, start, finish, opts) do
-    read = fn -> Prometheus.query_range(promql, start, finish, @history_step, opts) end
-
     case Keyword.fetch(opts, :history_reads) do
       {:ok, table} ->
         key = {promql, start, finish}
@@ -316,14 +316,75 @@ defmodule Symptoms.Sources.PromMetrics do
             result
 
           [] ->
-            result = read.()
+            result = incremental_range(table, promql, start, finish, opts)
             :ets.insert(table, {key, result})
             result
         end
 
       :error ->
-        read.()
+        Prometheus.query_range(promql, start, finish, @history_step, opts)
     end
+  end
+
+  # `{:stored, promql}` holds the previous refresh's result (`Symptoms.
+  # Baselines` keeps it in PostgreSQL), and a successful read writes
+  # `{:fetched, promql}`. Reads stay on a step grid of absolute time so a
+  # stored result and a newer read line up. The newer read starts
+  # @history_overlap before the stored end, replacing samples that arrived
+  # late. Once a day per query, at an offset derived from the query so they
+  # spread over the day, the read is full instead, so a sample later than the
+  # overlap is missing for at most a day rather than 28.
+  defp incremental_range(table, promql, start, finish, opts) do
+    first = align(start + @history_step - 1)
+    finish = align(finish)
+
+    {from, kept, next_full} =
+      case :ets.lookup(table, {:stored, promql}) do
+        [{_, data}] ->
+          case stored(data) do
+            %{step: @history_step, until: until, next_full: next_full, series: series}
+            when until >= first and until <= finish and finish < next_full ->
+              from = max(until - @history_overlap, first)
+              {from, trim(series, first, from), next_full}
+
+            _ ->
+              {first, [], finish + @full_read_every}
+          end
+
+        [] ->
+          {first, [], finish + :erlang.phash2(promql, div(@full_read_every, @history_step)) * @history_step}
+      end
+
+    with {:ok, read} <- Prometheus.query_range(promql, from, finish, @history_step, opts) do
+      series = merge(kept, read)
+      stored = %{step: @history_step, until: finish, next_full: next_full, series: series}
+      :ets.insert(table, {{:fetched, promql}, :erlang.term_to_binary(stored, [:compressed])})
+      {:ok, series}
+    end
+  end
+
+  # An undecodable read is one to replace, not one to fail every refresh on.
+  defp stored(data) do
+    :erlang.binary_to_term(data)
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp align(t), do: div(t, @history_step) * @history_step
+
+  defp trim(series, first, before) do
+    for %{values: values} = s <- series,
+        values = for({t, _} = sample <- values, t >= first and t < before, do: sample),
+        values != [],
+        do: %{s | values: values}
+  end
+
+  defp merge(kept, read) do
+    fresh = Map.new(read, &{&1.metric, &1.values})
+    kept = Map.new(kept, &{&1.metric, &1.values})
+
+    for metric <- Enum.uniq(Map.keys(kept) ++ Map.keys(fresh)),
+        do: %{metric: metric, values: Map.get(kept, metric, []) ++ Map.get(fresh, metric, [])}
   end
 
   defp point(t, value), do: %{window_start: DateTime.from_unix!(t), statistic: value}
