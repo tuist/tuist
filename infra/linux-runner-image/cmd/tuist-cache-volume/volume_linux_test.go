@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -129,5 +130,70 @@ func TestRealGuestVolumeMountsBindsAndReportsItsImage(t *testing.T) {
 	}
 	if report := teardownVolumes(t, root); !report.Clean || report.Changed {
 		t.Fatalf("unchanged job reported %+v", report)
+	}
+}
+
+// guestVolumeClient is a job's client in its own PID and mount namespaces, as
+// the runner container is: it attaches the volume, writes to it and tears it
+// down, then checks the teardown removed its binds.
+func guestVolumeClient(root, workspace string) error {
+	if err := os.Chdir(workspace); err != nil {
+		return err
+	}
+	if err := attachUsing("gradle", []string{"caches"}, root, func() (string, string, bool, error) {
+		return digest("scope"), "lease", true, nil
+	}, bindDirectory); err != nil {
+		return err
+	}
+	if err := os.WriteFile("caches/build.bin", []byte("saved"), 0644); err != nil {
+		return err
+	}
+	ns, err := os.Open("/proc/self/ns/mnt")
+	if err != nil {
+		return err
+	}
+	defer ns.Close()
+	data, _ := json.Marshal(volumeMessage{Teardown: true})
+	if err := sendRequest(filepath.Join(filepath.Dir(root), ".tuist-cache-mount.sock"), data, guestTeardownTimeout, int(ns.Fd())); err != nil {
+		return err
+	}
+	if _, err := os.Stat("caches/build.bin"); !os.IsNotExist(err) {
+		return errors.New("teardown left the volume bound at the job's path")
+	}
+	return nil
+}
+
+func TestRealGuestVolumeTearsDownAClientInItsOwnPIDNamespace(t *testing.T) {
+	if os.Getenv("TUIST_TEST_BIND_MOUNTS") != "1" {
+		t.Skip("requires privileged Linux test container")
+	}
+	root := filepath.Join(t.TempDir(), "_tuist_cache")
+	scope := filepath.Join(root, digest("scope"))
+	if err := os.MkdirAll(filepath.Join(scope, guestVolumeRoot), 0755); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(scope, guestVolumeImage)
+	if out, err := exec.Command("sh", "-c", "truncate -s 256M "+image+" && mkfs.ext4 -q -F "+image).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(scope, ".tuist-volume"), []byte("lease"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	serveVolumes(t, root)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("unshare", "--mount", "--pid", "--fork", "--mount-proc", executable, "test-guest-volume", root, t.TempDir())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("client in its own namespaces: %s %v", output, err)
+	}
+	var report guestReport
+	raw, err := os.ReadFile(filepath.Join(scope, guestVolumeReport))
+	if err != nil || json.Unmarshal(raw, &report) != nil {
+		t.Fatalf("report %s: %v", raw, err)
+	}
+	if !report.Clean || !report.Changed {
+		t.Fatalf("reported %+v", report)
 	}
 }

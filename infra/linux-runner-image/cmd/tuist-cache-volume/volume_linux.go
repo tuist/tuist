@@ -532,16 +532,25 @@ func volumeUnmount(args []string) error {
 	}
 	own, devices := args[0], args[1:]
 	runtime.LockOSThread()
+	// The target namespace's /proc belongs to a PID namespace this process is
+	// not in, where /proc/self resolves to nothing. This one's /proc, opened
+	// first, describes the thread's mounts as of the read, so after the switch.
+	proc, err := os.Open("/proc")
+	if err != nil {
+		return err
+	}
+	defer proc.Close()
 	if err := unix.Unshare(unix.CLONE_FS); err != nil {
 		return err
 	}
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter mount namespace: %w", err)
 	}
-	mountinfo, err := os.Open("/proc/self/mountinfo")
+	fd, err := unix.Openat(int(proc.Fd()), "thread-self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("read mounts: %w", err)
 	}
+	mountinfo := os.NewFile(uintptr(fd), "mountinfo")
 	var targets []string
 	scanner := bufio.NewScanner(mountinfo)
 	for scanner.Scan() {

@@ -30,6 +30,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) == 4 && os.Args[1] == "test-guest-volume" {
+		if err := guestVolumeClient(os.Args[2], os.Args[3]); err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 5 && os.Args[1] == "test-bind" {
 		target := os.Args[4]
 		if err := unix.Mount("none", target, "tmpfs", 0, ""); err != unix.EPERM {
