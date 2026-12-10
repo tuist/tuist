@@ -1,0 +1,92 @@
+[
+  {
+    "uid": "runner-pool-stalled",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Runners",
+    "title": "Runner pool stalled",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, env, fleet) (tuist_runners_queue_oldest_dispatchable_age_seconds{env=\"production\"}) unless on (fleet) (sum by (fleet) (increase(tuist_runners_dispatch_request_count{env=\"production\", outcome=\"served\"}[30m])) > 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1800
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "critical",
+      "affected_service": "Runners"
+    },
+    "notification_settings": {
+      "receiver": "Incidents"
+    },
+    "annotations": {
+      "summary": "{{ $labels.fleet }}: no runner has taken a job for 30 minutes while a dispatchable job has waited {{ $values.A.Value | humanizeDuration }}",
+      "description": "The pool's oldest job that its account has headroom to run has waited over 30 minutes, and no polling runner in the pool has been served a job in the last 30 minutes. Jobs on this pool are not starting. Jobs its account cannot be given (at its concurrency limit, free allowance spent, or Air while Air holds its fleet share) are excluded, and a pool that is slow but still starting jobs does not count.\n\nCheck, in order: the pool's runner Pods and their phase (Pending with Insufficient cpu or memory means no host has room for the shape; no Pods at all means the allocator granted nothing, see tuist_runners_autoscaler_allocated_replicas and _queued_jobs); the runners-controller logs for host reservations on the pool; Pods that run but never poll (tuist_runners_dispatch_request_count by outcome for the pool).",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#runner-pool-stalled"
+    }
+  }
+]

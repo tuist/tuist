@@ -3101,6 +3101,15 @@ a queue that is completely stuck, which is the exact failure this rule
 exists to catch. The autoscaler still flattens it to 0 and fails closed,
 because there under-provisioning is the safe direction.
 
+**Two other account-side refusals are excluded the same way.** A free account
+whose allowance is spent (`Allowance.exhausted?/1`) is refused at every claim,
+and while Air accounts together hold their share of the platform
+(`AirShare.remaining_jobs/1` is 0 for the fleet's shape) every Air account is
+refused. Both wait on the account rather than the fleet, so the gauge leaves
+them out. Allowance refusals happen most nights (up to about 120 an hour
+between 01:00 and 09:00 UTC in early December 2026), so leaving them in would
+page on a quiet pool where a free account is the only one queued.
+
 Keep `tuist_runners_queue_length` and `tuist_runners_queue_oldest_age_seconds`
 on the dashboard: they still report the truth about what customers are
 waiting on.
@@ -3474,6 +3483,63 @@ fires:
    work only when no other host can and empty for the pool's unseated floor;
    if they still hold sessions, the rest of the fleet is out of sandbox room
    (usually the disk budget).
+
+### Runner pool stalled
+
+A pool's oldest dispatchable job has waited over 30 minutes and no runner in
+the pool has taken a job in that time. Rule `runner-pool-stalled`, folder
+`Alerts`, group `Runners`, recorded in
+[`runner-pool-stalled-alert-rules.json`](runner-pool-stalled-alert-rules.json)
+and created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+max by (cluster, env, fleet) (
+  tuist_runners_queue_oldest_dispatchable_age_seconds{env="production"}
+) unless on (fleet) (
+  sum by (fleet) (increase(
+    tuist_runners_dispatch_request_count{env="production", outcome="served"}[30m]
+  )) > 0
+) > 1800
+```
+
+- Pending period 10 minutes; severity critical; `affected_service: Runners`.
+- Pinned to the `Incidents` contact point (simplified routing), like the other
+  paging rules: it opens a Grafana IRM incident.
+- `noDataState` OK: a pool with no queue has no series.
+- `test-runner-pool-stalled-alert.sh` checks the expression with promtool.
+- Publish it only on a server that leaves spent free allowances and a full
+  Air share out of the dispatchable age (see
+  [Runner queue not draining](#runner-queue-not-draining)); before that, a
+  free account queued alone on a quiet pool pages.
+
+Every other runner queue rule is a warning or reaches only Slack through the
+policy tree. On 2026-12-10 Carousell's `linux-16vcpu-32gb` jobs started nothing
+from about 10:30 to 11:28 UTC, with waits up to 95 minutes. [Runner 16 vCPU job
+waiting over 5 minutes](#runner-16-vcpu-job-waiting-over-5-minutes) fired from
+09:38, [Runner queue not draining](#runner-queue-not-draining) from 11:08 and
+the queue-time p90 rule from 09:18, all into `#notifications` beside a day's
+worth of other queue warnings, and no incident opened. The customer reported
+it at 11:48. [Runner pool starved](#runner-pool-starved) is critical but did
+not fire: it requires zero Pods, and the pool had Pending ones.
+
+The served leg separates a stall from a slow pool. Waiting over 30 minutes
+alone held on macOS bundle pools during busy evenings while runners kept
+taking jobs; requiring no serve at all for 30 minutes leaves those out.
+Backtested over 2026-11-26 to 12-10 at one-minute steps, the condition held
+for 10 minutes or more in about nine episodes: `linux-16vcpu-32gb` on 12-10
+(it would have opened an incident around 11:14), `linux-16vcpu-64gb` for
+145 minutes on 12-03, `macos-ber1-bundle-26` for 57 minutes on 12-01,
+`macos-ber1-bundle-27` twice on 12-09, `macos-ber1-26-0-1` twice on 11-27 and
+`macos-ber1-26-5` for 23 hours from 11-26. Each was a pool starting nothing
+for a customer.
+
+When it fires, work through the causes under
+[Runner 16 vCPU job waiting over 5 minutes](#runner-16-vcpu-job-waiting-over-5-minutes)
+for Linux 16 vCPU pools and [Runner queue not draining](#runner-queue-not-draining)
+for the rest. Pods that run but never poll show as no `served` and no `empty`
+outcomes for the pool on `tuist_runners_dispatch_request_count`.
 
 ### Linux sandboxes refused for room fleet-wide
 
