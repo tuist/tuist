@@ -6,6 +6,8 @@ defmodule Atlas.MCP.ToolApprovalTest do
   alias Atlas.MCP.Proxy
   alias Atlas.MCP.Proxy.Config
   alias Atlas.MCP.Proxy.StripeCallPolicy
+  alias Atlas.MCP.ToolApproval
+  alias Atlas.Repo
 
   setup :verify_on_exit!
 
@@ -85,6 +87,37 @@ defmodule Atlas.MCP.ToolApprovalTest do
 
     assert {:error, _} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
     refute_received {:tools_call, _}
+  end
+
+  test "a request stays approvable for a day, and an approval must be spent within the hour" do
+    owner = insert_user!()
+    conn = agent_conn(owner)
+
+    assert {:error, _} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
+    [%{id: id}] = MCP.list_pending_tool_approvals(owner)
+
+    # The person comes back 23 hours later.
+    age_approval(id, 23 * 3600)
+    assert [%{id: ^id}] = MCP.list_pending_tool_approvals(owner)
+    assert {:ok, %{expires_at: expires_at}} = MCP.decide_tool_approval(owner, id, "approved")
+    assert_in_delta DateTime.diff(expires_at, DateTime.utc_now()), 3600, 5
+
+    # The agent comes back more than an hour after the approval.
+    age_approval(id, 3601)
+    assert {:error, _} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
+    refute_received {:tools_call, _}
+  end
+
+  test "an unanswered request lapses after a day" do
+    owner = insert_user!()
+    conn = agent_conn(owner)
+
+    assert {:error, _} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
+    [%{id: id}] = MCP.list_pending_tool_approvals(owner)
+
+    age_approval(id, 24 * 3600 + 1)
+    assert MCP.list_pending_tool_approvals(owner) == []
+    assert {:error, :not_found} = MCP.decide_tool_approval(owner, id, "approved")
   end
 
   test "callers that act as a fixed operator cannot reach a gated tool" do
@@ -206,6 +239,15 @@ defmodule Atlas.MCP.ToolApprovalTest do
   end
 
   defp agent_conn(user), do: %{assigns: %{current_user: user, audit_interface: "mcp"}}
+
+  # Moves the approval's clock back, as if `seconds` had passed.
+  defp age_approval(id, seconds) do
+    approval = Repo.get!(ToolApproval, id)
+
+    approval
+    |> Ecto.Changeset.change(expires_at: DateTime.add(approval.expires_at, -seconds, :second))
+    |> Repo.update!()
+  end
 
   defp upstream(%Req.Request{} = request) do
     json = request.options.json

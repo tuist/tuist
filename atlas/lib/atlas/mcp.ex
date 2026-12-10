@@ -434,7 +434,11 @@ defmodule Atlas.MCP do
     )
   end
 
-  @tool_approval_ttl_seconds 3600
+  # A pending request stays approvable for a day, so a person who returns to
+  # a thread hours later can still approve it. Approving restarts the clock at
+  # an hour, so an approved call is spent soon or not at all.
+  @tool_approval_pending_ttl_seconds 24 * 3600
+  @tool_approval_approved_ttl_seconds 3600
 
   @doc """
   Spends the caller's approval for this exact call, or files a request for one.
@@ -495,7 +499,7 @@ defmodule Atlas.MCP do
         arguments: arguments,
         arguments_digest: digest,
         context: if(context, do: context.(), else: %{}),
-        expires_at: DateTime.add(now, @tool_approval_ttl_seconds, :second)
+        expires_at: DateTime.add(now, @tool_approval_pending_ttl_seconds, :second)
       })
       |> Repo.insert()
 
@@ -554,6 +558,11 @@ defmodule Atlas.MCP do
         {"approved", %{} = arguments} -> [arguments: arguments, arguments_digest: arguments_digest(arguments)]
         _ -> []
       end
+
+    changes =
+      if decision == "approved",
+        do: [expires_at: DateTime.add(now, @tool_approval_approved_ttl_seconds, :second)] ++ changes,
+        else: changes
 
     case Repo.update_all(query, set: [status: decision, decided_at: now, updated_at: now] ++ changes) do
       {1, [approval]} ->
