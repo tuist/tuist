@@ -579,7 +579,9 @@ defmodule Tuist.Runners.Buildkite do
 
     :ok =
       ready
-      |> Enum.map(&lifecycle_attrs(account, target, &1, Map.fetch!(ids_by_uuid, &1.job_uuid)))
+      |> Enum.map(
+        &lifecycle_attrs(account, target, &1, Map.fetch!(ids_by_uuid, &1.job_uuid), runnable_since(installation))
+      )
       |> WorkflowJobs.enqueue_many_if_missing()
 
     length(ready)
@@ -632,7 +634,7 @@ defmodule Tuist.Runners.Buildkite do
   # generically, so the Buildkite lane shows up in the existing job list
   # and detail views with no per-provider branch, and the provider column
   # is what tells them apart where it matters.
-  defp lifecycle_attrs(account, target, job, workflow_job_id) do
+  defp lifecycle_attrs(account, target, job, workflow_job_id, runnable_since) do
     %{
       workflow_job_id: workflow_job_id,
       provider: "buildkite",
@@ -650,8 +652,29 @@ defmodule Tuist.Runners.Buildkite do
       job_name: job.step_key,
       head_branch: job.build_branch,
       head_sha: "",
-      enqueued_at: usec(job.scheduled_at) || DateTime.utc_now()
+      enqueued_at: usec(enqueued_at(job.scheduled_at, runnable_since)) || DateTime.utc_now()
     }
+  end
+
+  # Buildkite stamps `scheduled_at` once for the whole build, so a step that
+  # `depends_on` another keeps the build's time while it waits for that step,
+  # and only appears in the scheduled-jobs list once it can run. Taking
+  # `scheduled_at` alone counted the upstream step's whole run as queue time:
+  # on 2026-12-09 one account's shard steps reported 800 to 1,100 s while each
+  # was claimed 10 to 25 s after the step it depends on finished. A job this
+  # pass reserves for the first time was not runnable at the previous
+  # successful pass, or that pass would have reserved it, so that pass bounds
+  # when it became runnable. The exceptions undercount by one poll interval at
+  # most: a job past the list limit, or one another stack held. After a failed
+  # pass nothing may have been listed, so `scheduled_at` stands.
+  defp runnable_since(%Installation{last_error: nil, last_polled_at: %DateTime{} = polled_at}), do: polled_at
+  defp runnable_since(%Installation{}), do: nil
+
+  defp enqueued_at(nil, _runnable_since), do: nil
+  defp enqueued_at(scheduled_at, nil), do: scheduled_at
+
+  defp enqueued_at(scheduled_at, runnable_since) do
+    if DateTime.before?(scheduled_at, runnable_since), do: runnable_since, else: scheduled_at
   end
 
   # `runner_workflow_jobs.enqueued_at` is `:utc_datetime_usec`, and the

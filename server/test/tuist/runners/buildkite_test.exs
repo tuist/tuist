@@ -388,6 +388,56 @@ defmodule Tuist.Runners.BuildkiteTest do
       assert DateTime.compare(lifecycle.enqueued_at, millisecond_precision) == :eq
     end
 
+    test "counts a dependent step's queue time from when it could run, not from the build", %{
+      installation: installation,
+      queue_key: queue_key
+    } do
+      # Buildkite stamps `scheduled_at` once per build, so a step that
+      # depends on another keeps the build's time until it is listed.
+      installation =
+        installation
+        |> Ecto.Changeset.change(last_polled_at: ~U[2026-12-09 22:16:00Z])
+        |> Repo.update!()
+
+      dependent = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:01:11.000000Z]})
+      independent = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:16:03.500000Z]})
+
+      stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
+        {:ok, %{jobs: [dependent, independent], dispatch_paused: false}}
+      end)
+
+      stub(Client, :reserve, fn _installation, _stack, uuids, _expiry -> {:ok, uuids} end)
+
+      assert {:ok, 2} = Buildkite.poll(installation)
+
+      enqueued_at = fn job ->
+        mapping = Repo.one(from(j in Job, where: j.job_uuid == ^job.job_uuid))
+        Repo.get(WorkflowJob, mapping.workflow_job_id).enqueued_at
+      end
+
+      assert DateTime.compare(enqueued_at.(dependent), ~U[2026-12-09 22:16:00Z]) == :eq
+      assert DateTime.compare(enqueued_at.(independent), independent.scheduled_at) == :eq
+    end
+
+    test "keeps the build's timestamp when the previous pass failed", %{
+      installation: installation,
+      queue_key: queue_key
+    } do
+      {:ok, installation} = Buildkite.record_poll_result(installation, {:error, :unauthorized})
+      job = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:01:11.000000Z]})
+
+      stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
+        {:ok, %{jobs: [job], dispatch_paused: false}}
+      end)
+
+      stub(Client, :reserve, fn _installation, _stack, uuids, _expiry -> {:ok, uuids} end)
+
+      assert {:ok, 1} = Buildkite.poll(installation)
+
+      mapping = Repo.one(from(j in Job, where: j.job_uuid == ^job.job_uuid))
+      assert DateTime.compare(Repo.get(WorkflowJob, mapping.workflow_job_id).enqueued_at, job.scheduled_at) == :eq
+    end
+
     test "stops the pass when the agent token is rejected", %{installation: installation} do
       stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
         {:error, :unauthorized}
