@@ -294,12 +294,19 @@ RUN apt-get update \
 WORKDIR /build
 # Launchpad keeps every published version but goes down at times; the
 # archive pool serves the same files until a version is superseded for a
-# while. The pins check either source.
+# while. The pins check either source. Both answered 502/503 for minutes at
+# once on 2026-12-09, failing every build and its retry, so the download
+# alternates between them for up to four rounds.
 RUN set -eu; \
     for pin in ${OPENSSH_NOBLE_SOURCE_SHA256S}; do \
       sha="${pin%%:*}"; file="${pin#*:}"; \
-      curl -fsSL --max-time 120 -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}" \
-        || curl -fsSL -o "${file}" "http://archive.ubuntu.com/ubuntu/pool/main/o/openssh/${file}"; \
+      for round in 1 2 3 4; do \
+        curl -fsSL --max-time 60 -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}" \
+          || curl -fsSL --max-time 60 -o "${file}" "http://archive.ubuntu.com/ubuntu/pool/main/o/openssh/${file}" \
+          && break; \
+        [ "${round}" -lt 4 ] || exit 1; \
+        sleep 20; \
+      done; \
       echo "${sha}  ${file}" | sha256sum -c -; \
     done; \
     dpkg-source --no-check -x openssh_*.dsc src; \
