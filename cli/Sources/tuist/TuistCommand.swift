@@ -128,6 +128,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                     TestCommand.self,
                     InspectCommand.self,
                     CoverageCommand.self,
+                    RemoteXcodeBuildCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
@@ -187,6 +188,16 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
         let processedArguments = Array(processArguments(arguments)?.dropFirst() ?? [])
 
         #if os(macOS)
+            // `xcodebuild --remote` builds on Tuist's runners, so none of the local xcodebuild setup applies. On Linux
+            // `xcodebuild` is always the remote command.
+            if let remoteArguments = RemoteXcodeBuildCommand.delegatedArguments(in: processedArguments) {
+                do {
+                    var command = try RemoteXcodeBuildCommand.parse(remoteArguments)
+                    try await command.run()
+                } catch { RemoteXcodeBuildCommand.exit(withError: error) }
+                return
+            }
+
             try await CacheDirectoriesProvider.bootstrap()
 
             let executeCommand: () async throws -> Void

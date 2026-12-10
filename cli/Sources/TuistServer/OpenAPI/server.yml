@@ -1140,12 +1140,12 @@ components:
           x-validate:
       required:
         - page
+        - end_at
         - page_size
         - total_count
         - total_pages
-        - has_previous_page
         - has_next_page
-        - end_at
+        - has_previous_page
       title: PulsePagination
       type: object
       x-struct:
@@ -3176,6 +3176,24 @@ components:
         - base_url
         - updated_at
       title: OrganizationAIProvider
+      type: object
+      x-struct:
+      x-validate:
+    RemoteBuildSource:
+      properties:
+        source_id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        upload_url:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - source_id
+        - upload_url
+      title: RemoteBuildSource
       type: object
       x-struct:
       x-validate:
@@ -7583,8 +7601,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -7918,12 +7936,12 @@ components:
               x-validate:
           required:
             - page
+            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -8719,8 +8737,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - status_code
               - mnemonic
+              - status_code
               - execution_path
               - cached_result
               - queued_at
@@ -11259,8 +11277,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - status_code
         - mnemonic
+        - status_code
         - execution_path
         - cached_result
         - queued_at
@@ -11291,8 +11309,9 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: The github.com repository (`owner/name`), connected to one of the account's projects.
-          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+          description: "The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too."
+          maxLength: 500
+          minLength: 3
           type: string
           x-struct:
           x-validate:
@@ -12075,6 +12094,162 @@ components:
       type: object
       x-struct:
       x-validate:
+    RemoteBuild:
+      properties:
+        action:
+          enum:
+            - build
+            - test
+          type: string
+          x-struct:
+          x-validate:
+        job:
+          properties:
+            claimed_at:
+              format: date-time
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            completed_at:
+              format: date-time
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            conclusion:
+              type: string
+              x-struct:
+              x-validate:
+            enqueued_at:
+              format: date-time
+              type: string
+              x-struct:
+              x-validate:
+            head_branch:
+              type: string
+              x-struct:
+              x-validate:
+            head_sha:
+              type: string
+              x-struct:
+              x-validate:
+            job_name:
+              type: string
+              x-struct:
+              x-validate:
+            log_archived_at:
+              format: date-time
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            memory_gb:
+              type: integer
+              x-struct:
+              x-validate:
+            platform:
+              type: string
+              x-struct:
+              x-validate:
+            repository:
+              type: string
+              x-struct:
+              x-validate:
+            requested_dispatch_label:
+              type: string
+              x-struct:
+              x-validate:
+            run_attempt:
+              type: integer
+              x-struct:
+              x-validate:
+            started_at:
+              format: date-time
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            status:
+              type: string
+              x-struct:
+              x-validate:
+            updated_at:
+              format: date-time
+              type: string
+              x-struct:
+              x-validate:
+            vcpus:
+              type: integer
+              x-struct:
+              x-validate:
+            workflow_job_id:
+              type: integer
+              x-struct:
+              x-validate:
+            workflow_name:
+              type: string
+              x-struct:
+              x-validate:
+            workflow_run_id:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - workflow_job_id
+            - repository
+            - workflow_run_id
+            - workflow_name
+            - run_attempt
+            - job_name
+            - head_branch
+            - head_sha
+            - status
+            - conclusion
+            - platform
+            - vcpus
+            - memory_gb
+            - requested_dispatch_label
+            - enqueued_at
+            - updated_at
+          title: RunnerJob
+          type: object
+          x-struct:
+          x-validate:
+        job_url:
+          description: The job's dashboard page.
+          type: string
+          x-struct:
+          x-validate:
+        preview_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        preview_url:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        project:
+          description: The project's full handle.
+          type: string
+          x-struct:
+          x-validate:
+        scheme:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - job
+        - project
+        - action
+        - scheme
+        - job_url
+      title: RemoteBuild
+      type: object
+      x-struct:
+      x-validate:
     BuildTargetsIndexPageSize:
       default: 20
       description: The maximum number of targets to return in a single page.
@@ -12723,6 +12898,19 @@ components:
           x-validate:
         channel_name:
           description: Slack channel name for display.
+          type: string
+          x-struct:
+          x-validate:
+        delivery:
+          description: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+          enum:
+            - immediate
+            - grouped
+          type: string
+          x-struct:
+          x-validate:
+        digest_message:
+          description: For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
           type: string
           x-struct:
           x-validate:
@@ -15962,12 +16150,12 @@ components:
               x-validate:
           required:
             - page
+            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -17427,8 +17615,9 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
-          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+          description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+          maxLength: 500
+          minLength: 3
           type: string
           x-struct:
           x-validate:
@@ -18611,8 +18800,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -20319,45 +20508,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - errors
-        - environment
         - tool_version
-        - stdout_size_bytes
-        - arguments_truncated
-        - status_code
         - stderr_truncated
-        - queue_ms
-        - tool_name
-        - execution_path
-        - arguments
-        - input_fetch_ms
-        - output_upload_ms
-        - duration_ms
-        - platform
-        - stderr
+        - output_paths
+        - errors
+        - invocation_id
         - worker
-        - target
         - execution_ms
-        - configuration_id
-        - stdout
-        - sandbox_id
+        - mnemonic
+        - arguments_truncated
         - stderr_size_bytes
-        - memory_gb
-        - cached_result
-        - output_count
-        - id
+        - queued_at
+        - duration_ms
+        - output_upload_ms
+        - stderr
+        - execution_path
+        - stdout_size_bytes
         - timeout_ms
         - timestamps
-        - stdout_truncated
-        - mnemonic
-        - status_message
-        - invocation_id
-        - queued_at
-        - action_digest
-        - output_paths
-        - do_not_cache
-        - working_directory
         - exit_code
+        - target
+        - stdout
+        - environment
+        - output_count
+        - status_message
+        - arguments
+        - input_fetch_ms
+        - id
+        - tool_name
+        - platform
+        - cached_result
+        - queue_ms
+        - sandbox_id
+        - configuration_id
+        - working_directory
+        - do_not_cache
+        - stdout_truncated
+        - memory_gb
+        - status_code
+        - action_digest
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22285,6 +22474,89 @@ components:
       minimum: 1
       title: BuildIssuesIndexPageSize
       type: integer
+      x-struct:
+      x-validate:
+    CreateRemoteBuild:
+      properties:
+        action:
+          enum:
+            - build
+            - test
+          type: string
+          x-struct:
+          x-validate:
+        commit_sha:
+          description: The full commit SHA to build.
+          type: string
+          x-struct:
+          x-validate:
+        configuration:
+          description: Defaults to Debug.
+          type: string
+          x-struct:
+          x-validate:
+        destination:
+          description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+          type: string
+          x-struct:
+          x-validate:
+        idempotency_key:
+          maxLength: 255
+          type: string
+          x-struct:
+          x-validate:
+        only_testing:
+          description: Test identifiers passed to -only-testing. Tests only.
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 100
+          type: array
+          x-struct:
+          x-validate:
+        preview:
+          description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+          type: boolean
+          x-struct:
+          x-validate:
+        project:
+          description: The project's handle in the account.
+          type: string
+          x-struct:
+          x-validate:
+        project_path:
+          description: The .xcodeproj to build, relative to the repository root.
+          type: string
+          x-struct:
+          x-validate:
+        ref:
+          description: The ref the commit belongs to, such as refs/heads/main.
+          type: string
+          x-struct:
+          x-validate:
+        scheme:
+          type: string
+          x-struct:
+          x-validate:
+        source_id:
+          description: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        workspace:
+          description: The .xcworkspace to build, relative to the repository root.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - project
+        - action
+        - scheme
+        - commit_sha
+      title: CreateRemoteBuild
+      type: object
       x-struct:
       x-validate:
     CoverageTargetRow:
@@ -26439,7 +26711,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel:
     get:
       callbacks: {}
-      description: "Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{\"session\": \"new\"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{\"session\": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
+      description: "Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{\"session\": \"new\"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{\"session\": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `\"early\": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
       operationId: tunnelSandboxPort
       parameters:
         - description: The account handle.
@@ -27534,8 +27806,9 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+                  description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+                  maxLength: 500
+                  minLength: 3
                   type: string
                   x-struct:
                   x-validate:
@@ -35017,8 +35290,9 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: The github.com repository (`owner/name`), connected to one of the account's projects.
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+                  description: "The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too."
+                  maxLength: 500
+                  minLength: 3
                   type: string
                   x-struct:
                   x-validate:
@@ -35747,8 +36021,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -44786,12 +45060,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -47492,45 +47766,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - errors
-                  - environment
                   - tool_version
-                  - stdout_size_bytes
-                  - arguments_truncated
-                  - status_code
                   - stderr_truncated
-                  - queue_ms
-                  - tool_name
-                  - execution_path
-                  - arguments
-                  - input_fetch_ms
-                  - output_upload_ms
-                  - duration_ms
-                  - platform
-                  - stderr
+                  - output_paths
+                  - errors
+                  - invocation_id
                   - worker
-                  - target
                   - execution_ms
-                  - configuration_id
-                  - stdout
-                  - sandbox_id
+                  - mnemonic
+                  - arguments_truncated
                   - stderr_size_bytes
-                  - memory_gb
-                  - cached_result
-                  - output_count
-                  - id
+                  - queued_at
+                  - duration_ms
+                  - output_upload_ms
+                  - stderr
+                  - execution_path
+                  - stdout_size_bytes
                   - timeout_ms
                   - timestamps
-                  - stdout_truncated
-                  - mnemonic
-                  - status_message
-                  - invocation_id
-                  - queued_at
-                  - action_digest
-                  - output_paths
-                  - do_not_cache
-                  - working_directory
                   - exit_code
+                  - target
+                  - stdout
+                  - environment
+                  - output_count
+                  - status_message
+                  - arguments
+                  - input_fetch_ms
+                  - id
+                  - tool_name
+                  - platform
+                  - cached_result
+                  - queue_ms
+                  - sandbox_id
+                  - configuration_id
+                  - working_directory
+                  - do_not_cache
+                  - stdout_truncated
+                  - memory_gb
+                  - status_code
+                  - action_digest
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -49518,8 +49792,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - status_code
                         - mnemonic
+                        - status_code
                         - execution_path
                         - cached_result
                         - queued_at
@@ -52613,6 +52887,406 @@ paths:
       summary: Time-bucketed build duration percentiles for a project.
       tags:
         - Metrics
+  /api/accounts/{account_handle}/runners/remote-builds:
+    post:
+      callbacks: {}
+      description: |
+        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+
+        The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+      operationId: createRemoteBuild
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                action:
+                  enum:
+                    - build
+                    - test
+                  type: string
+                  x-struct:
+                  x-validate:
+                commit_sha:
+                  description: The full commit SHA to build.
+                  type: string
+                  x-struct:
+                  x-validate:
+                configuration:
+                  description: Defaults to Debug.
+                  type: string
+                  x-struct:
+                  x-validate:
+                destination:
+                  description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                  type: string
+                  x-struct:
+                  x-validate:
+                idempotency_key:
+                  maxLength: 255
+                  type: string
+                  x-struct:
+                  x-validate:
+                only_testing:
+                  description: Test identifiers passed to -only-testing. Tests only.
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 100
+                  type: array
+                  x-struct:
+                  x-validate:
+                preview:
+                  description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                project:
+                  description: The project's handle in the account.
+                  type: string
+                  x-struct:
+                  x-validate:
+                project_path:
+                  description: The .xcodeproj to build, relative to the repository root.
+                  type: string
+                  x-struct:
+                  x-validate:
+                ref:
+                  description: The ref the commit belongs to, such as refs/heads/main.
+                  type: string
+                  x-struct:
+                  x-validate:
+                scheme:
+                  type: string
+                  x-struct:
+                  x-validate:
+                source_id:
+                  description: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+                  format: uuid
+                  type: string
+                  x-struct:
+                  x-validate:
+                workspace:
+                  description: The .xcworkspace to build, relative to the repository root.
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - project
+                - action
+                - scheme
+                - commit_sha
+              title: CreateRemoteBuild
+              type: object
+              x-struct:
+              x-validate:
+        description: Remote build
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  claimed_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  completed_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  conclusion:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  enqueued_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  head_branch:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  head_sha:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  job_name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  log_archived_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  memory_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  platform:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  requested_dispatch_label:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  run_attempt:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workflow_job_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workflow_name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workflow_run_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - workflow_job_id
+                  - repository
+                  - workflow_run_id
+                  - workflow_name
+                  - run_attempt
+                  - job_name
+                  - head_branch
+                  - head_sha
+                  - status
+                  - conclusion
+                  - platform
+                  - vcpus
+                  - memory_gb
+                  - requested_dispatch_label
+                  - enqueued_at
+                  - updated_at
+                title: RunnerJob
+                type: object
+                x-struct:
+                x-validate:
+          description: The job created earlier with the same idempotency key
+        '201':
+          content:
+            application/json:
+              schema:
+                properties:
+                  claimed_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  completed_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  conclusion:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  enqueued_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  head_branch:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  head_sha:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  job_name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  log_archived_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  memory_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  platform:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  requested_dispatch_label:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  run_attempt:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workflow_job_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  workflow_name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workflow_run_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - workflow_job_id
+                  - repository
+                  - workflow_run_id
+                  - workflow_name
+                  - run_attempt
+                  - job_name
+                  - head_branch
+                  - head_sha
+                  - status
+                  - conclusion
+                  - platform
+                  - vcpus
+                  - memory_gb
+                  - requested_dispatch_label
+                  - enqueued_at
+                  - updated_at
+                title: RunnerJob
+                type: object
+                x-struct:
+                x-validate:
+          description: Created runner job
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Missing or malformed fields
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The account's runner allowance is exhausted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled, or no such project
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The project has no connected GitHub repository or the account no macOS profile, or a field is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The repository's tuist.toml could not be read
+      summary: Build or test an Apple project on a macOS runner.
+      tags:
+        - Runners
   /api/accounts/{account_handle}/ai/default-model:
     put:
       callbacks: {}
@@ -55087,12 +55761,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -61905,6 +62579,163 @@ paths:
       summary: List webhook endpoints for an account.
       tags:
         - Webhooks
+    post:
+      callbacks: {}
+      description: Creates an endpoint. Pass signing_secret (at least 32 characters) to use a secret you already hold; otherwise Tuist generates one and returns it once as signing_secret.
+      operationId: createWebhookEndpoint
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                event_types:
+                  description: Events to deliver.
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
+                  x-struct:
+                  x-validate:
+                name:
+                  description: How the endpoint is listed in the dashboard (1 to 100 characters).
+                  type: string
+                  x-struct:
+                  x-validate:
+                signing_secret:
+                  description: Optional signing secret. When omitted, Tuist generates one.
+                  minLength: 32
+                  type: string
+                  x-struct:
+                  x-validate:
+                url:
+                  description: HTTPS URL Tuist POSTs signed events to.
+                  format: uri
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - name
+                - url
+                - event_types
+              type: object
+              x-struct:
+              x-validate:
+        description: Webhook endpoint
+        required: false
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                properties:
+                  endpoint:
+                    properties:
+                      event_types:
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                      id:
+                        format: uuid
+                        type: string
+                        x-struct:
+                        x-validate:
+                      inserted_at:
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      name:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      signing_secret_last_four:
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      updated_at:
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      url:
+                        format: uri
+                        type: string
+                        x-struct:
+                        x-validate:
+                    required:
+                      - id
+                      - name
+                      - url
+                      - event_types
+                      - inserted_at
+                      - updated_at
+                    title: WebhookEndpoint
+                    type: object
+                    x-struct:
+                    x-validate:
+                  signing_secret:
+                    description: The generated secret, shown once. Null when the caller supplied the secret.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - endpoint
+                type: object
+                x-struct:
+                x-validate:
+          description: Created webhook endpoint
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Validation error
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create a webhook endpoint.
+      tags:
+        - Webhooks
   /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}:
     delete:
       callbacks: {}
@@ -63189,6 +64020,225 @@ paths:
       summary: Get a Cargo build with compiler diagnostics and decoded cache measurements.
       tags:
         - Cargo
+  /api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}:
+    get:
+      callbacks: {}
+      description: The remote build's runner job, and the Preview its app was shared as once the job uploaded it (`preview_id` and `preview_url`, null until then and for tests or builds of other products).
+      operationId: getRemoteBuild
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The remote build's job ID.
+          in: path
+          name: workflow_job_id
+          required: true
+          schema:
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  action:
+                    enum:
+                      - build
+                      - test
+                    type: string
+                    x-struct:
+                    x-validate:
+                  job:
+                    properties:
+                      claimed_at:
+                        format: date-time
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      completed_at:
+                        format: date-time
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      conclusion:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      enqueued_at:
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      head_branch:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      head_sha:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      job_name:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      log_archived_at:
+                        format: date-time
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      memory_gb:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      platform:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      repository:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      requested_dispatch_label:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      run_attempt:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      started_at:
+                        format: date-time
+                        nullable: true
+                        type: string
+                        x-struct:
+                        x-validate:
+                      status:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      updated_at:
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      vcpus:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      workflow_job_id:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      workflow_name:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      workflow_run_id:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - workflow_job_id
+                      - repository
+                      - workflow_run_id
+                      - workflow_name
+                      - run_attempt
+                      - job_name
+                      - head_branch
+                      - head_sha
+                      - status
+                      - conclusion
+                      - platform
+                      - vcpus
+                      - memory_gb
+                      - requested_dispatch_label
+                      - enqueued_at
+                      - updated_at
+                    title: RunnerJob
+                    type: object
+                    x-struct:
+                    x-validate:
+                  job_url:
+                    description: The job's dashboard page.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  preview_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  preview_url:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  project:
+                    description: The project's full handle.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  scheme:
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - job
+                  - project
+                  - action
+                  - scheme
+                  - job_url
+                title: RemoteBuild
+                type: object
+                x-struct:
+                x-validate:
+          description: Remote build
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such remote build
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get a remote build.
+      tags:
+        - Runners
   /api/cache/multipart/start:
     post:
       callbacks: {}
@@ -65860,6 +66910,79 @@ paths:
       summary: Create a new build.
       tags:
         - Builds
+  /api/accounts/{account_handle}/runners/remote-builds/sources:
+    post:
+      callbacks: {}
+      description: Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+      operationId: createRemoteBuildSource
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                properties:
+                  source_id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  upload_url:
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - source_id
+                  - upload_url
+                title: RemoteBuildSource
+                type: object
+                x-struct:
+                x-validate:
+          description: Reserved upload
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Reserve the upload of a remote build's working-tree patch.
+      tags:
+        - Runners
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete_artifacts_uploads:
     put:
       callbacks: {}
@@ -75669,6 +76792,68 @@ paths:
       tags:
         - Bazel
   /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}:
+    delete:
+      callbacks: {}
+      operationId: deleteWebhookEndpoint
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The webhook endpoint identifier.
+          in: path
+          name: webhook_endpoint_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          content:
+            application/json: {}
+          description: Deleted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Webhook endpoint not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a webhook endpoint.
+      tags:
+        - Webhooks
     get:
       callbacks: {}
       operationId: getWebhookEndpoint
@@ -75779,6 +76964,154 @@ paths:
                 x-validate:
               style: simple
       summary: Get a webhook endpoint.
+      tags:
+        - Webhooks
+    put:
+      callbacks: {}
+      operationId: updateWebhookEndpoint
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The webhook endpoint identifier.
+          in: path
+          name: webhook_endpoint_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                event_types:
+                  description: Events to deliver.
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
+                  x-struct:
+                  x-validate:
+                name:
+                  description: How the endpoint is listed in the dashboard (1 to 100 characters).
+                  type: string
+                  x-struct:
+                  x-validate:
+                url:
+                  description: HTTPS URL Tuist POSTs signed events to.
+                  format: uri
+                  type: string
+                  x-struct:
+                  x-validate:
+              type: object
+              x-struct:
+              x-validate:
+        description: Webhook endpoint update
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  event_types:
+                    items:
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  signing_secret_last_four:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  url:
+                    format: uri
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - name
+                  - url
+                  - event_types
+                  - inserted_at
+                  - updated_at
+                title: WebhookEndpoint
+                type: object
+                x-struct:
+                x-validate:
+          description: Updated webhook endpoint
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Webhook endpoint not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Validation error
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Update a webhook endpoint.
       tags:
         - Webhooks
   /api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing:

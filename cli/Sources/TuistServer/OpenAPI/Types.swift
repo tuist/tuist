@@ -43,7 +43,7 @@ public protocol APIProtocol: Sendable {
     func createSimulator(_ input: Operations.createSimulator.Input) async throws -> Operations.createSimulator.Output
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -924,6 +924,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/metrics/duration/get(buildDurationMetrics)`.
     func buildDurationMetrics(_ input: Operations.buildDurationMetrics.Input) async throws -> Operations.buildDurationMetrics.Output
+    /// Build or test an Apple project on a macOS runner.
+    ///
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    ///
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)`.
+    func createRemoteBuild(_ input: Operations.createRemoteBuild.Input) async throws -> Operations.createRemoteBuild.Output
     /// Selects the default model
     ///
     /// Tasks without a route use the default. Null clears it, so only routed tasks send requests.
@@ -1269,6 +1279,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/get(listWebhookEndpoints)`.
     func listWebhookEndpoints(_ input: Operations.listWebhookEndpoints.Input) async throws -> Operations.listWebhookEndpoints.Output
+    /// Create a webhook endpoint.
+    ///
+    /// Creates an endpoint. Pass signing_secret (at least 32 characters) to use a secret you already hold; otherwise Tuist generates one and returns it once as signing_secret.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/webhooks`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)`.
+    func createWebhookEndpoint(_ input: Operations.createWebhookEndpoint.Input) async throws -> Operations.createWebhookEndpoint.Output
     /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
@@ -1298,6 +1315,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}/get(getCargoBuild)`.
     func getCargoBuild(_ input: Operations.getCargoBuild.Input) async throws -> Operations.getCargoBuild.Output
+    /// Get a remote build.
+    ///
+    /// The remote build's runner job, and the Preview its app was shared as once the job uploaded it (`preview_id` and `preview_url`, null until then and for tests or builds of other products).
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)`.
+    func getRemoteBuild(_ input: Operations.getRemoteBuild.Input) async throws -> Operations.getRemoteBuild.Output
     /// It initiates a multipart upload in the cache.
     ///
     /// The endpoint returns an upload ID that can be used to generate URLs for the individual parts and complete the upload.
@@ -1369,6 +1393,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/builds`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/post(createBuild (2))`.
     func createBuild_space__lpar_2_rpar_(_ input: Operations.createBuild_space__lpar_2_rpar_.Input) async throws -> Operations.createBuild_space__lpar_2_rpar_.Output
+    /// Reserve the upload of a remote build's working-tree patch.
+    ///
+    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
+    func createRemoteBuildSource(_ input: Operations.createRemoteBuildSource.Input) async throws -> Operations.createRemoteBuildSource.Output
     /// Completes artifacts uploads for a given run
     ///
     /// Given a run, it marks all artifact uploads as finished and does extra processing of a given command run, such as test flakiness detection.
@@ -1742,6 +1773,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/get(getWebhookEndpoint)`.
     func getWebhookEndpoint(_ input: Operations.getWebhookEndpoint.Input) async throws -> Operations.getWebhookEndpoint.Output
+    /// Update a webhook endpoint.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)`.
+    func updateWebhookEndpoint(_ input: Operations.updateWebhookEndpoint.Input) async throws -> Operations.updateWebhookEndpoint.Output
+    /// Delete a webhook endpoint.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)`.
+    func deleteWebhookEndpoint(_ input: Operations.deleteWebhookEndpoint.Input) async throws -> Operations.deleteWebhookEndpoint.Output
     /// Find which commits' files the server lacks, and where to upload them.
     ///
     /// Given commit SHAs, returns the ones whose files the server doesn't know, each with the commits it may upload them as a diff from (`bases`, nearest first: commits whose files it knows) and a short-lived URL to PUT the upload to. The client diffs against the base it has that changes the fewest files, or lists the whole tree when it has none, uploads Git's output raw-DEFLATE compressed, and finishes with `uploadCommitFiles`. Replaces `findMissingCommitListings` and `uploadCommitListing`, without a file limit.
@@ -2092,7 +2133,7 @@ extension APIProtocol {
     }
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -4237,6 +4278,26 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Build or test an Apple project on a macOS runner.
+    ///
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    ///
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)`.
+    public func createRemoteBuild(
+        path: Operations.createRemoteBuild.Input.Path,
+        headers: Operations.createRemoteBuild.Input.Headers = .init(),
+        body: Operations.createRemoteBuild.Input.Body? = nil
+    ) async throws -> Operations.createRemoteBuild.Output {
+        try await createRemoteBuild(Operations.createRemoteBuild.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Selects the default model
     ///
     /// Tasks without a route use the default. Null clears it, so only routed tasks send requests.
@@ -5062,6 +5123,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Create a webhook endpoint.
+    ///
+    /// Creates an endpoint. Pass signing_secret (at least 32 characters) to use a secret you already hold; otherwise Tuist generates one and returns it once as signing_secret.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/webhooks`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)`.
+    public func createWebhookEndpoint(
+        path: Operations.createWebhookEndpoint.Input.Path,
+        headers: Operations.createWebhookEndpoint.Input.Headers = .init(),
+        body: Operations.createWebhookEndpoint.Input.Body? = nil
+    ) async throws -> Operations.createWebhookEndpoint.Output {
+        try await createWebhookEndpoint(Operations.createWebhookEndpoint.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
@@ -5132,6 +5210,21 @@ extension APIProtocol {
         try await getCargoBuild(Operations.getCargoBuild.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// Get a remote build.
+    ///
+    /// The remote build's runner job, and the Preview its app was shared as once the job uploaded it (`preview_id` and `preview_url`, null until then and for tests or builds of other products).
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)`.
+    public func getRemoteBuild(
+        path: Operations.getRemoteBuild.Input.Path,
+        headers: Operations.getRemoteBuild.Input.Headers = .init()
+    ) async throws -> Operations.getRemoteBuild.Output {
+        try await getRemoteBuild(Operations.getRemoteBuild.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -5306,6 +5399,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Reserve the upload of a remote build's working-tree patch.
+    ///
+    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
+    public func createRemoteBuildSource(
+        path: Operations.createRemoteBuildSource.Input.Path,
+        headers: Operations.createRemoteBuildSource.Input.Headers = .init()
+    ) async throws -> Operations.createRemoteBuildSource.Output {
+        try await createRemoteBuildSource(Operations.createRemoteBuildSource.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Completes artifacts uploads for a given run
@@ -6201,6 +6309,34 @@ extension APIProtocol {
         headers: Operations.getWebhookEndpoint.Input.Headers = .init()
     ) async throws -> Operations.getWebhookEndpoint.Output {
         try await getWebhookEndpoint(Operations.getWebhookEndpoint.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Update a webhook endpoint.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)`.
+    public func updateWebhookEndpoint(
+        path: Operations.updateWebhookEndpoint.Input.Path,
+        headers: Operations.updateWebhookEndpoint.Input.Headers = .init(),
+        body: Operations.updateWebhookEndpoint.Input.Body? = nil
+    ) async throws -> Operations.updateWebhookEndpoint.Output {
+        try await updateWebhookEndpoint(Operations.updateWebhookEndpoint.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a webhook endpoint.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)`.
+    public func deleteWebhookEndpoint(
+        path: Operations.deleteWebhookEndpoint.Input.Path,
+        headers: Operations.deleteWebhookEndpoint.Input.Headers = .init()
+    ) async throws -> Operations.deleteWebhookEndpoint.Output {
+        try await deleteWebhookEndpoint(Operations.deleteWebhookEndpoint.Input(
             path: path,
             headers: headers
         ))
@@ -11566,6 +11702,29 @@ public enum Components {
                 case kind
                 case name
                 case updated_at
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RemoteBuildSource`.
+        public struct RemoteBuildSource: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RemoteBuildSource/source_id`.
+            public var source_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RemoteBuildSource/upload_url`.
+            public var upload_url: Swift.String
+            /// Creates a new `RemoteBuildSource`.
+            ///
+            /// - Parameters:
+            ///   - source_id:
+            ///   - upload_url:
+            public init(
+                source_id: Swift.String,
+                upload_url: Swift.String
+            ) {
+                self.source_id = source_id
+                self.upload_url = upload_url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case source_id
+                case upload_url
             }
         }
         /// - Remark: Generated from `#/components/schemas/CoverageRunRow`.
@@ -23811,7 +23970,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
             public var platform: Components.Schemas.CreatePrebuild.platformPayload?
-            /// The github.com repository (`owner/name`), connected to one of the account's projects.
+            /// The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/repository`.
             public var repository: Swift.String
@@ -23824,7 +23983,7 @@ public enum Components {
             /// - Parameters:
             ///   - os_version: `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
             ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-            ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+            ///   - repository: The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too.
             ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
             public init(
                 os_version: Swift.String? = nil,
@@ -24922,6 +25081,199 @@ public enum Components {
                 case xcode_version
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RemoteBuild`.
+        public struct RemoteBuild: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/action`.
+            @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case build = "build"
+                case test = "test"
+            }
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/action`.
+            public var action: Components.Schemas.RemoteBuild.actionPayload
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/job`.
+            public struct jobPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/claimed_at`.
+                public var claimed_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/completed_at`.
+                public var completed_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/conclusion`.
+                public var conclusion: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/enqueued_at`.
+                public var enqueued_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/head_branch`.
+                public var head_branch: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/head_sha`.
+                public var head_sha: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/job_name`.
+                public var job_name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/log_archived_at`.
+                public var log_archived_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/memory_gb`.
+                public var memory_gb: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/platform`.
+                public var platform: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/repository`.
+                public var repository: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/requested_dispatch_label`.
+                public var requested_dispatch_label: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/run_attempt`.
+                public var run_attempt: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/started_at`.
+                public var started_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/status`.
+                public var status: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/updated_at`.
+                public var updated_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/vcpus`.
+                public var vcpus: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/workflow_job_id`.
+                public var workflow_job_id: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/workflow_name`.
+                public var workflow_name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RemoteBuild/job/workflow_run_id`.
+                public var workflow_run_id: Swift.Int
+                /// Creates a new `jobPayload`.
+                ///
+                /// - Parameters:
+                ///   - claimed_at:
+                ///   - completed_at:
+                ///   - conclusion:
+                ///   - enqueued_at:
+                ///   - head_branch:
+                ///   - head_sha:
+                ///   - job_name:
+                ///   - log_archived_at:
+                ///   - memory_gb:
+                ///   - platform:
+                ///   - repository:
+                ///   - requested_dispatch_label:
+                ///   - run_attempt:
+                ///   - started_at:
+                ///   - status:
+                ///   - updated_at:
+                ///   - vcpus:
+                ///   - workflow_job_id:
+                ///   - workflow_name:
+                ///   - workflow_run_id:
+                public init(
+                    claimed_at: Foundation.Date? = nil,
+                    completed_at: Foundation.Date? = nil,
+                    conclusion: Swift.String,
+                    enqueued_at: Foundation.Date,
+                    head_branch: Swift.String,
+                    head_sha: Swift.String,
+                    job_name: Swift.String,
+                    log_archived_at: Foundation.Date? = nil,
+                    memory_gb: Swift.Int,
+                    platform: Swift.String,
+                    repository: Swift.String,
+                    requested_dispatch_label: Swift.String,
+                    run_attempt: Swift.Int,
+                    started_at: Foundation.Date? = nil,
+                    status: Swift.String,
+                    updated_at: Foundation.Date,
+                    vcpus: Swift.Int,
+                    workflow_job_id: Swift.Int,
+                    workflow_name: Swift.String,
+                    workflow_run_id: Swift.Int
+                ) {
+                    self.claimed_at = claimed_at
+                    self.completed_at = completed_at
+                    self.conclusion = conclusion
+                    self.enqueued_at = enqueued_at
+                    self.head_branch = head_branch
+                    self.head_sha = head_sha
+                    self.job_name = job_name
+                    self.log_archived_at = log_archived_at
+                    self.memory_gb = memory_gb
+                    self.platform = platform
+                    self.repository = repository
+                    self.requested_dispatch_label = requested_dispatch_label
+                    self.run_attempt = run_attempt
+                    self.started_at = started_at
+                    self.status = status
+                    self.updated_at = updated_at
+                    self.vcpus = vcpus
+                    self.workflow_job_id = workflow_job_id
+                    self.workflow_name = workflow_name
+                    self.workflow_run_id = workflow_run_id
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case claimed_at
+                    case completed_at
+                    case conclusion
+                    case enqueued_at
+                    case head_branch
+                    case head_sha
+                    case job_name
+                    case log_archived_at
+                    case memory_gb
+                    case platform
+                    case repository
+                    case requested_dispatch_label
+                    case run_attempt
+                    case started_at
+                    case status
+                    case updated_at
+                    case vcpus
+                    case workflow_job_id
+                    case workflow_name
+                    case workflow_run_id
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/job`.
+            public var job: Components.Schemas.RemoteBuild.jobPayload
+            /// The job's dashboard page.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/job_url`.
+            public var job_url: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/preview_id`.
+            public var preview_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/preview_url`.
+            public var preview_url: Swift.String?
+            /// The project's full handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/project`.
+            public var project: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RemoteBuild/scheme`.
+            public var scheme: Swift.String
+            /// Creates a new `RemoteBuild`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - job:
+            ///   - job_url: The job's dashboard page.
+            ///   - preview_id:
+            ///   - preview_url:
+            ///   - project: The project's full handle.
+            ///   - scheme:
+            public init(
+                action: Components.Schemas.RemoteBuild.actionPayload,
+                job: Components.Schemas.RemoteBuild.jobPayload,
+                job_url: Swift.String,
+                preview_id: Swift.String? = nil,
+                preview_url: Swift.String? = nil,
+                project: Swift.String,
+                scheme: Swift.String
+            ) {
+                self.action = action
+                self.job = job
+                self.job_url = job_url
+                self.preview_id = preview_id
+                self.preview_url = preview_url
+                self.project = project
+                self.scheme = scheme
+            }
+            public enum CodingKeys: String, CodingKey {
+                case action
+                case job
+                case job_url
+                case preview_id
+                case preview_url
+                case project
+                case scheme
+            }
+        }
         /// The maximum number of targets to return in a single page.
         ///
         /// - Remark: Generated from `#/components/schemas/BuildTargetsIndexPageSize`.
@@ -25872,6 +26224,21 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/channel_name`.
             public var channel_name: Swift.String?
+            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/delivery`.
+            @frozen public enum deliveryPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case immediate = "immediate"
+                case grouped = "grouped"
+            }
+            /// For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/delivery`.
+            public var delivery: Components.Schemas.AutomationAlertAction.deliveryPayload?
+            /// For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/digest_message`.
+            public var digest_message: Swift.String?
             /// Label name. Required for add_label and remove_label actions.
             ///
             /// - Remark: Generated from `#/components/schemas/AutomationAlertAction/label`.
@@ -25914,6 +26281,8 @@ public enum Components {
             /// - Parameters:
             ///   - channel: Slack channel ID. Required for send_slack actions.
             ///   - channel_name: Slack channel name for display.
+            ///   - delivery: For send_slack actions. immediate (the default) sends message for each test; grouped waits 5 minutes after the first match, then sends one message with every test the automation matched for the channel, grouped by module.
+            ///   - digest_message: For send_slack actions with grouped delivery. Template of each test's line in the grouped message, with the message variables plus {{event}} (what happened to the test). Defaults to *<{{test_case.url}}|{{test_case.name}}>*  has been {{event}}.
             ///   - label: Label name. Required for add_label and remove_label actions.
             ///   - message: Message template. Required for send_slack actions. Supports {{variable}} interpolation.
             ///   - state: Required for change_state actions.
@@ -25923,6 +26292,8 @@ public enum Components {
             public init(
                 channel: Swift.String? = nil,
                 channel_name: Swift.String? = nil,
+                delivery: Components.Schemas.AutomationAlertAction.deliveryPayload? = nil,
+                digest_message: Swift.String? = nil,
                 label: Swift.String? = nil,
                 message: Swift.String? = nil,
                 state: Components.Schemas.AutomationAlertAction.statePayload? = nil,
@@ -25932,6 +26303,8 @@ public enum Components {
             ) {
                 self.channel = channel
                 self.channel_name = channel_name
+                self.delivery = delivery
+                self.digest_message = digest_message
                 self.label = label
                 self.message = message
                 self.state = state
@@ -25942,6 +26315,8 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case channel
                 case channel_name
+                case delivery
+                case digest_message
                 case label
                 case message
                 case state
@@ -33588,7 +33963,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
             public var platform: Components.Schemas.CreateSandbox.platformPayload?
-            /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            /// macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
@@ -33622,7 +33997,7 @@ public enum Components {
             ///   - memory_mb:
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-            ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - workspace_gb:
@@ -40437,6 +40812,120 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/BuildIssuesIndexPageSize`.
         public typealias BuildIssuesIndexPageSize = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild`.
+        public struct CreateRemoteBuild: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/action`.
+            @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case build = "build"
+                case test = "test"
+            }
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/action`.
+            public var action: Components.Schemas.CreateRemoteBuild.actionPayload
+            /// The full commit SHA to build.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/commit_sha`.
+            public var commit_sha: Swift.String
+            /// Defaults to Debug.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/configuration`.
+            public var configuration: Swift.String?
+            /// An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/destination`.
+            public var destination: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/idempotency_key`.
+            public var idempotency_key: Swift.String?
+            /// Test identifiers passed to -only-testing. Tests only.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/only_testing`.
+            public var only_testing: [Swift.String]?
+            /// Builds only. False skips sharing the app as a Preview. Defaults to true.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/preview`.
+            public var preview: Swift.Bool?
+            /// The project's handle in the account.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/project`.
+            public var project: Swift.String
+            /// The .xcodeproj to build, relative to the repository root.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/project_path`.
+            public var project_path: Swift.String?
+            /// The ref the commit belongs to, such as refs/heads/main.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/ref`.
+            public var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/scheme`.
+            public var scheme: Swift.String
+            /// The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/source_id`.
+            public var source_id: Swift.String?
+            /// The .xcworkspace to build, relative to the repository root.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/workspace`.
+            public var workspace: Swift.String?
+            /// Creates a new `CreateRemoteBuild`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - commit_sha: The full commit SHA to build.
+            ///   - configuration: Defaults to Debug.
+            ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+            ///   - idempotency_key:
+            ///   - only_testing: Test identifiers passed to -only-testing. Tests only.
+            ///   - preview: Builds only. False skips sharing the app as a Preview. Defaults to true.
+            ///   - project: The project's handle in the account.
+            ///   - project_path: The .xcodeproj to build, relative to the repository root.
+            ///   - ref: The ref the commit belongs to, such as refs/heads/main.
+            ///   - scheme:
+            ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+            ///   - workspace: The .xcworkspace to build, relative to the repository root.
+            public init(
+                action: Components.Schemas.CreateRemoteBuild.actionPayload,
+                commit_sha: Swift.String,
+                configuration: Swift.String? = nil,
+                destination: Swift.String? = nil,
+                idempotency_key: Swift.String? = nil,
+                only_testing: [Swift.String]? = nil,
+                preview: Swift.Bool? = nil,
+                project: Swift.String,
+                project_path: Swift.String? = nil,
+                ref: Swift.String? = nil,
+                scheme: Swift.String,
+                source_id: Swift.String? = nil,
+                workspace: Swift.String? = nil
+            ) {
+                self.action = action
+                self.commit_sha = commit_sha
+                self.configuration = configuration
+                self.destination = destination
+                self.idempotency_key = idempotency_key
+                self.only_testing = only_testing
+                self.preview = preview
+                self.project = project
+                self.project_path = project_path
+                self.ref = ref
+                self.scheme = scheme
+                self.source_id = source_id
+                self.workspace = workspace
+            }
+            public enum CodingKeys: String, CodingKey {
+                case action
+                case commit_sha
+                case configuration
+                case destination
+                case idempotency_key
+                case only_testing
+                case preview
+                case project
+                case project_path
+                case ref
+                case scheme
+                case source_id
+                case workspace
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CoverageTargetRow`.
         public struct CoverageTargetRow: Codable, Hashable, Sendable {
             /// Line coverage, in percent. Null when not measured.
@@ -48138,7 +48627,7 @@ public enum Operations {
     }
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -51048,7 +51537,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
                     public var platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload?
-                    /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    /// macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
@@ -51082,7 +51571,7 @@ public enum Operations {
                     ///   - memory_mb:
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-                    ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - workspace_gb:
@@ -74899,7 +75388,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
                     public var platform: Operations.createPrebuild.Input.Body.jsonPayload.platformPayload?
-                    /// The github.com repository (`owner/name`), connected to one of the account's projects.
+                    /// The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/repository`.
                     public var repository: Swift.String
@@ -74912,7 +75401,7 @@ public enum Operations {
                     /// - Parameters:
                     ///   - os_version: `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
                     ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-                    ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+                    ///   - repository: The repository: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too.
                     ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
                     public init(
                         os_version: Swift.String? = nil,
@@ -124811,6 +125300,964 @@ public enum Operations {
             }
         }
     }
+    /// Build or test an Apple project on a macOS runner.
+    ///
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    ///
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)`.
+    public enum createRemoteBuild {
+        public static let id: Swift.String = "createRemoteBuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createRemoteBuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRemoteBuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRemoteBuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createRemoteBuild.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/action`.
+                    @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case build = "build"
+                        case test = "test"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/action`.
+                    public var action: Operations.createRemoteBuild.Input.Body.jsonPayload.actionPayload
+                    /// The full commit SHA to build.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/commit_sha`.
+                    public var commit_sha: Swift.String
+                    /// Defaults to Debug.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/configuration`.
+                    public var configuration: Swift.String?
+                    /// An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/destination`.
+                    public var destination: Swift.String?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/idempotency_key`.
+                    public var idempotency_key: Swift.String?
+                    /// Test identifiers passed to -only-testing. Tests only.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/only_testing`.
+                    public var only_testing: [Swift.String]?
+                    /// Builds only. False skips sharing the app as a Preview. Defaults to true.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/preview`.
+                    public var preview: Swift.Bool?
+                    /// The project's handle in the account.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/project`.
+                    public var project: Swift.String
+                    /// The .xcodeproj to build, relative to the repository root.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/project_path`.
+                    public var project_path: Swift.String?
+                    /// The ref the commit belongs to, such as refs/heads/main.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/ref`.
+                    public var ref: Swift.String?
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/scheme`.
+                    public var scheme: Swift.String
+                    /// The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/source_id`.
+                    public var source_id: Swift.String?
+                    /// The .xcworkspace to build, relative to the repository root.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/workspace`.
+                    public var workspace: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - action:
+                    ///   - commit_sha: The full commit SHA to build.
+                    ///   - configuration: Defaults to Debug.
+                    ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                    ///   - idempotency_key:
+                    ///   - only_testing: Test identifiers passed to -only-testing. Tests only.
+                    ///   - preview: Builds only. False skips sharing the app as a Preview. Defaults to true.
+                    ///   - project: The project's handle in the account.
+                    ///   - project_path: The .xcodeproj to build, relative to the repository root.
+                    ///   - ref: The ref the commit belongs to, such as refs/heads/main.
+                    ///   - scheme:
+                    ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
+                    ///   - workspace: The .xcworkspace to build, relative to the repository root.
+                    public init(
+                        action: Operations.createRemoteBuild.Input.Body.jsonPayload.actionPayload,
+                        commit_sha: Swift.String,
+                        configuration: Swift.String? = nil,
+                        destination: Swift.String? = nil,
+                        idempotency_key: Swift.String? = nil,
+                        only_testing: [Swift.String]? = nil,
+                        preview: Swift.Bool? = nil,
+                        project: Swift.String,
+                        project_path: Swift.String? = nil,
+                        ref: Swift.String? = nil,
+                        scheme: Swift.String,
+                        source_id: Swift.String? = nil,
+                        workspace: Swift.String? = nil
+                    ) {
+                        self.action = action
+                        self.commit_sha = commit_sha
+                        self.configuration = configuration
+                        self.destination = destination
+                        self.idempotency_key = idempotency_key
+                        self.only_testing = only_testing
+                        self.preview = preview
+                        self.project = project
+                        self.project_path = project_path
+                        self.ref = ref
+                        self.scheme = scheme
+                        self.source_id = source_id
+                        self.workspace = workspace
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case action
+                        case commit_sha
+                        case configuration
+                        case destination
+                        case idempotency_key
+                        case only_testing
+                        case preview
+                        case project
+                        case project_path
+                        case ref
+                        case scheme
+                        case source_id
+                        case workspace
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/content/application\/json`.
+                case json(Operations.createRemoteBuild.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createRemoteBuild.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createRemoteBuild.Input.Path,
+                headers: Operations.createRemoteBuild.Input.Headers = .init(),
+                body: Operations.createRemoteBuild.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/claimed_at`.
+                        public var claimed_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/completed_at`.
+                        public var completed_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/conclusion`.
+                        public var conclusion: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/enqueued_at`.
+                        public var enqueued_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/head_branch`.
+                        public var head_branch: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/head_sha`.
+                        public var head_sha: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/job_name`.
+                        public var job_name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/log_archived_at`.
+                        public var log_archived_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/memory_gb`.
+                        public var memory_gb: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/platform`.
+                        public var platform: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/repository`.
+                        public var repository: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/requested_dispatch_label`.
+                        public var requested_dispatch_label: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/run_attempt`.
+                        public var run_attempt: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/status`.
+                        public var status: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/workflow_job_id`.
+                        public var workflow_job_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/workflow_name`.
+                        public var workflow_name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/json/workflow_run_id`.
+                        public var workflow_run_id: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - claimed_at:
+                        ///   - completed_at:
+                        ///   - conclusion:
+                        ///   - enqueued_at:
+                        ///   - head_branch:
+                        ///   - head_sha:
+                        ///   - job_name:
+                        ///   - log_archived_at:
+                        ///   - memory_gb:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - requested_dispatch_label:
+                        ///   - run_attempt:
+                        ///   - started_at:
+                        ///   - status:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        ///   - workflow_job_id:
+                        ///   - workflow_name:
+                        ///   - workflow_run_id:
+                        public init(
+                            claimed_at: Foundation.Date? = nil,
+                            completed_at: Foundation.Date? = nil,
+                            conclusion: Swift.String,
+                            enqueued_at: Foundation.Date,
+                            head_branch: Swift.String,
+                            head_sha: Swift.String,
+                            job_name: Swift.String,
+                            log_archived_at: Foundation.Date? = nil,
+                            memory_gb: Swift.Int,
+                            platform: Swift.String,
+                            repository: Swift.String,
+                            requested_dispatch_label: Swift.String,
+                            run_attempt: Swift.Int,
+                            started_at: Foundation.Date? = nil,
+                            status: Swift.String,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int,
+                            workflow_job_id: Swift.Int,
+                            workflow_name: Swift.String,
+                            workflow_run_id: Swift.Int
+                        ) {
+                            self.claimed_at = claimed_at
+                            self.completed_at = completed_at
+                            self.conclusion = conclusion
+                            self.enqueued_at = enqueued_at
+                            self.head_branch = head_branch
+                            self.head_sha = head_sha
+                            self.job_name = job_name
+                            self.log_archived_at = log_archived_at
+                            self.memory_gb = memory_gb
+                            self.platform = platform
+                            self.repository = repository
+                            self.requested_dispatch_label = requested_dispatch_label
+                            self.run_attempt = run_attempt
+                            self.started_at = started_at
+                            self.status = status
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                            self.workflow_job_id = workflow_job_id
+                            self.workflow_name = workflow_name
+                            self.workflow_run_id = workflow_run_id
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case claimed_at
+                            case completed_at
+                            case conclusion
+                            case enqueued_at
+                            case head_branch
+                            case head_sha
+                            case job_name
+                            case log_archived_at
+                            case memory_gb
+                            case platform
+                            case repository
+                            case requested_dispatch_label
+                            case run_attempt
+                            case started_at
+                            case status
+                            case updated_at
+                            case vcpus
+                            case workflow_job_id
+                            case workflow_name
+                            case workflow_run_id
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/200/content/application\/json`.
+                    case json(Operations.createRemoteBuild.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRemoteBuild.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The job created earlier with the same idempotency key
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.createRemoteBuild.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.createRemoteBuild.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/claimed_at`.
+                        public var claimed_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/completed_at`.
+                        public var completed_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/conclusion`.
+                        public var conclusion: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/enqueued_at`.
+                        public var enqueued_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/head_branch`.
+                        public var head_branch: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/head_sha`.
+                        public var head_sha: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/job_name`.
+                        public var job_name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/log_archived_at`.
+                        public var log_archived_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/memory_gb`.
+                        public var memory_gb: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/platform`.
+                        public var platform: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/repository`.
+                        public var repository: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/requested_dispatch_label`.
+                        public var requested_dispatch_label: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/run_attempt`.
+                        public var run_attempt: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/status`.
+                        public var status: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/workflow_job_id`.
+                        public var workflow_job_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/workflow_name`.
+                        public var workflow_name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/json/workflow_run_id`.
+                        public var workflow_run_id: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - claimed_at:
+                        ///   - completed_at:
+                        ///   - conclusion:
+                        ///   - enqueued_at:
+                        ///   - head_branch:
+                        ///   - head_sha:
+                        ///   - job_name:
+                        ///   - log_archived_at:
+                        ///   - memory_gb:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - requested_dispatch_label:
+                        ///   - run_attempt:
+                        ///   - started_at:
+                        ///   - status:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        ///   - workflow_job_id:
+                        ///   - workflow_name:
+                        ///   - workflow_run_id:
+                        public init(
+                            claimed_at: Foundation.Date? = nil,
+                            completed_at: Foundation.Date? = nil,
+                            conclusion: Swift.String,
+                            enqueued_at: Foundation.Date,
+                            head_branch: Swift.String,
+                            head_sha: Swift.String,
+                            job_name: Swift.String,
+                            log_archived_at: Foundation.Date? = nil,
+                            memory_gb: Swift.Int,
+                            platform: Swift.String,
+                            repository: Swift.String,
+                            requested_dispatch_label: Swift.String,
+                            run_attempt: Swift.Int,
+                            started_at: Foundation.Date? = nil,
+                            status: Swift.String,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int,
+                            workflow_job_id: Swift.Int,
+                            workflow_name: Swift.String,
+                            workflow_run_id: Swift.Int
+                        ) {
+                            self.claimed_at = claimed_at
+                            self.completed_at = completed_at
+                            self.conclusion = conclusion
+                            self.enqueued_at = enqueued_at
+                            self.head_branch = head_branch
+                            self.head_sha = head_sha
+                            self.job_name = job_name
+                            self.log_archived_at = log_archived_at
+                            self.memory_gb = memory_gb
+                            self.platform = platform
+                            self.repository = repository
+                            self.requested_dispatch_label = requested_dispatch_label
+                            self.run_attempt = run_attempt
+                            self.started_at = started_at
+                            self.status = status
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                            self.workflow_job_id = workflow_job_id
+                            self.workflow_name = workflow_name
+                            self.workflow_run_id = workflow_run_id
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case claimed_at
+                            case completed_at
+                            case conclusion
+                            case enqueued_at
+                            case head_branch
+                            case head_sha
+                            case job_name
+                            case log_archived_at
+                            case memory_gb
+                            case platform
+                            case repository
+                            case requested_dispatch_label
+                            case run_attempt
+                            case started_at
+                            case status
+                            case updated_at
+                            case vcpus
+                            case workflow_job_id
+                            case workflow_name
+                            case workflow_run_id
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/201/content/application\/json`.
+                    case json(Operations.createRemoteBuild.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRemoteBuild.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Created runner job
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createRemoteBuild.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createRemoteBuild.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Missing or malformed fields
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createRemoteBuild.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createRemoteBuild.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Code402: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/402/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/402/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.Code402.Body
+                /// Creates a new `Code402`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.Code402.Body) {
+                    self.body = body
+                }
+            }
+            /// The account's runner allowance is exhausted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/402`.
+            ///
+            /// HTTP response code: `402 code402`.
+            case code402(Operations.createRemoteBuild.Output.Code402)
+            /// The associated value of the enum case if `self` is `.code402`.
+            ///
+            /// - Throws: An error if `self` is not `.code402`.
+            /// - SeeAlso: `.code402`.
+            public var code402: Operations.createRemoteBuild.Output.Code402 {
+                get throws {
+                    switch self {
+                    case let .code402(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "code402",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createRemoteBuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createRemoteBuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Runners are not enabled, or no such project
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createRemoteBuild.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createRemoteBuild.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The project has no connected GitHub repository or the account no macOS profile, or a field is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createRemoteBuild.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createRemoteBuild.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createRemoteBuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createRemoteBuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createRemoteBuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createRemoteBuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createRemoteBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuild.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuild.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository's tuist.toml could not be read
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.createRemoteBuild.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.createRemoteBuild.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Selects the default model
     ///
     /// Tasks without a route use the default. Null clears it, so only routed tasks send requests.
@@ -152098,6 +153545,451 @@ public enum Operations {
             }
         }
     }
+    /// Create a webhook endpoint.
+    ///
+    /// Creates an endpoint. Pass signing_secret (at least 32 characters) to use a secret you already hold; otherwise Tuist generates one and returns it once as signing_secret.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/webhooks`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)`.
+    public enum createWebhookEndpoint {
+        public static let id: Swift.String = "createWebhookEndpoint"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createWebhookEndpoint.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createWebhookEndpoint.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createWebhookEndpoint.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createWebhookEndpoint.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Events to deliver.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/json/event_types`.
+                    public var event_types: [Swift.String]
+                    /// How the endpoint is listed in the dashboard (1 to 100 characters).
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/json/name`.
+                    public var name: Swift.String
+                    /// Optional signing secret. When omitted, Tuist generates one.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/json/signing_secret`.
+                    public var signing_secret: Swift.String?
+                    /// HTTPS URL Tuist POSTs signed events to.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/json/url`.
+                    public var url: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - event_types: Events to deliver.
+                    ///   - name: How the endpoint is listed in the dashboard (1 to 100 characters).
+                    ///   - signing_secret: Optional signing secret. When omitted, Tuist generates one.
+                    ///   - url: HTTPS URL Tuist POSTs signed events to.
+                    public init(
+                        event_types: [Swift.String],
+                        name: Swift.String,
+                        signing_secret: Swift.String? = nil,
+                        url: Swift.String
+                    ) {
+                        self.event_types = event_types
+                        self.name = name
+                        self.signing_secret = signing_secret
+                        self.url = url
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case event_types
+                        case name
+                        case signing_secret
+                        case url
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/requestBody/content/application\/json`.
+                case json(Operations.createWebhookEndpoint.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createWebhookEndpoint.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createWebhookEndpoint.Input.Path,
+                headers: Operations.createWebhookEndpoint.Input.Headers = .init(),
+                body: Operations.createWebhookEndpoint.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint`.
+                        public struct endpointPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/event_types`.
+                            public var event_types: [Swift.String]
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/signing_secret_last_four`.
+                            public var signing_secret_last_four: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint/url`.
+                            public var url: Swift.String
+                            /// Creates a new `endpointPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - event_types:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - name:
+                            ///   - signing_secret_last_four:
+                            ///   - updated_at:
+                            ///   - url:
+                            public init(
+                                event_types: [Swift.String],
+                                id: Swift.String,
+                                inserted_at: Foundation.Date,
+                                name: Swift.String,
+                                signing_secret_last_four: Swift.String? = nil,
+                                updated_at: Foundation.Date,
+                                url: Swift.String
+                            ) {
+                                self.event_types = event_types
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.name = name
+                                self.signing_secret_last_four = signing_secret_last_four
+                                self.updated_at = updated_at
+                                self.url = url
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case event_types
+                                case id
+                                case inserted_at
+                                case name
+                                case signing_secret_last_four
+                                case updated_at
+                                case url
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/endpoint`.
+                        public var endpoint: Operations.createWebhookEndpoint.Output.Created.Body.jsonPayload.endpointPayload
+                        /// The generated secret, shown once. Null when the caller supplied the secret.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/json/signing_secret`.
+                        public var signing_secret: Swift.String?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - endpoint:
+                        ///   - signing_secret: The generated secret, shown once. Null when the caller supplied the secret.
+                        public init(
+                            endpoint: Operations.createWebhookEndpoint.Output.Created.Body.jsonPayload.endpointPayload,
+                            signing_secret: Swift.String? = nil
+                        ) {
+                            self.endpoint = endpoint
+                            self.signing_secret = signing_secret
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case endpoint
+                            case signing_secret
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/201/content/application\/json`.
+                    case json(Operations.createWebhookEndpoint.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createWebhookEndpoint.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createWebhookEndpoint.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createWebhookEndpoint.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Created webhook endpoint
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createWebhookEndpoint.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createWebhookEndpoint.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createWebhookEndpoint.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createWebhookEndpoint.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createWebhookEndpoint.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createWebhookEndpoint.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createWebhookEndpoint.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createWebhookEndpoint.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation error
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createWebhookEndpoint.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createWebhookEndpoint.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createWebhookEndpoint.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createWebhookEndpoint.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createWebhookEndpoint.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createWebhookEndpoint.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/post(createWebhookEndpoint)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createWebhookEndpoint.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createWebhookEndpoint.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
@@ -155098,6 +156990,523 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.getCargoBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get a remote build.
+    ///
+    /// The remote build's runner job, and the Preview its app was shared as once the job uploaded it (`preview_id` and `preview_url`, null until then and for tests or builds of other products).
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)`.
+    public enum getRemoteBuild {
+        public static let id: Swift.String = "getRemoteBuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The remote build's job ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/path/workflow_job_id`.
+                public var workflow_job_id: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - workflow_job_id: The remote build's job ID.
+                public init(
+                    account_handle: Swift.String,
+                    workflow_job_id: Swift.Int
+                ) {
+                    self.account_handle = account_handle
+                    self.workflow_job_id = workflow_job_id
+                }
+            }
+            public var path: Operations.getRemoteBuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRemoteBuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRemoteBuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getRemoteBuild.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getRemoteBuild.Input.Path,
+                headers: Operations.getRemoteBuild.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/action`.
+                        @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case build = "build"
+                            case test = "test"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/action`.
+                        public var action: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.actionPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job`.
+                        public struct jobPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/claimed_at`.
+                            public var claimed_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/completed_at`.
+                            public var completed_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/conclusion`.
+                            public var conclusion: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/enqueued_at`.
+                            public var enqueued_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/head_branch`.
+                            public var head_branch: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/head_sha`.
+                            public var head_sha: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/job_name`.
+                            public var job_name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/log_archived_at`.
+                            public var log_archived_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/memory_gb`.
+                            public var memory_gb: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/platform`.
+                            public var platform: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/repository`.
+                            public var repository: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/requested_dispatch_label`.
+                            public var requested_dispatch_label: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/run_attempt`.
+                            public var run_attempt: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/started_at`.
+                            public var started_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/status`.
+                            public var status: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/vcpus`.
+                            public var vcpus: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/workflow_job_id`.
+                            public var workflow_job_id: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/workflow_name`.
+                            public var workflow_name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job/workflow_run_id`.
+                            public var workflow_run_id: Swift.Int
+                            /// Creates a new `jobPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - claimed_at:
+                            ///   - completed_at:
+                            ///   - conclusion:
+                            ///   - enqueued_at:
+                            ///   - head_branch:
+                            ///   - head_sha:
+                            ///   - job_name:
+                            ///   - log_archived_at:
+                            ///   - memory_gb:
+                            ///   - platform:
+                            ///   - repository:
+                            ///   - requested_dispatch_label:
+                            ///   - run_attempt:
+                            ///   - started_at:
+                            ///   - status:
+                            ///   - updated_at:
+                            ///   - vcpus:
+                            ///   - workflow_job_id:
+                            ///   - workflow_name:
+                            ///   - workflow_run_id:
+                            public init(
+                                claimed_at: Foundation.Date? = nil,
+                                completed_at: Foundation.Date? = nil,
+                                conclusion: Swift.String,
+                                enqueued_at: Foundation.Date,
+                                head_branch: Swift.String,
+                                head_sha: Swift.String,
+                                job_name: Swift.String,
+                                log_archived_at: Foundation.Date? = nil,
+                                memory_gb: Swift.Int,
+                                platform: Swift.String,
+                                repository: Swift.String,
+                                requested_dispatch_label: Swift.String,
+                                run_attempt: Swift.Int,
+                                started_at: Foundation.Date? = nil,
+                                status: Swift.String,
+                                updated_at: Foundation.Date,
+                                vcpus: Swift.Int,
+                                workflow_job_id: Swift.Int,
+                                workflow_name: Swift.String,
+                                workflow_run_id: Swift.Int
+                            ) {
+                                self.claimed_at = claimed_at
+                                self.completed_at = completed_at
+                                self.conclusion = conclusion
+                                self.enqueued_at = enqueued_at
+                                self.head_branch = head_branch
+                                self.head_sha = head_sha
+                                self.job_name = job_name
+                                self.log_archived_at = log_archived_at
+                                self.memory_gb = memory_gb
+                                self.platform = platform
+                                self.repository = repository
+                                self.requested_dispatch_label = requested_dispatch_label
+                                self.run_attempt = run_attempt
+                                self.started_at = started_at
+                                self.status = status
+                                self.updated_at = updated_at
+                                self.vcpus = vcpus
+                                self.workflow_job_id = workflow_job_id
+                                self.workflow_name = workflow_name
+                                self.workflow_run_id = workflow_run_id
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case claimed_at
+                                case completed_at
+                                case conclusion
+                                case enqueued_at
+                                case head_branch
+                                case head_sha
+                                case job_name
+                                case log_archived_at
+                                case memory_gb
+                                case platform
+                                case repository
+                                case requested_dispatch_label
+                                case run_attempt
+                                case started_at
+                                case status
+                                case updated_at
+                                case vcpus
+                                case workflow_job_id
+                                case workflow_name
+                                case workflow_run_id
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job`.
+                        public var job: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.jobPayload
+                        /// The job's dashboard page.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/job_url`.
+                        public var job_url: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/preview_id`.
+                        public var preview_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/preview_url`.
+                        public var preview_url: Swift.String?
+                        /// The project's full handle.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/project`.
+                        public var project: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/scheme`.
+                        public var scheme: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - action:
+                        ///   - job:
+                        ///   - job_url: The job's dashboard page.
+                        ///   - preview_id:
+                        ///   - preview_url:
+                        ///   - project: The project's full handle.
+                        ///   - scheme:
+                        public init(
+                            action: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.actionPayload,
+                            job: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.jobPayload,
+                            job_url: Swift.String,
+                            preview_id: Swift.String? = nil,
+                            preview_url: Swift.String? = nil,
+                            project: Swift.String,
+                            scheme: Swift.String
+                        ) {
+                            self.action = action
+                            self.job = job
+                            self.job_url = job_url
+                            self.preview_id = preview_id
+                            self.preview_url = preview_url
+                            self.project = project
+                            self.scheme = scheme
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case action
+                            case job
+                            case job_url
+                            case preview_id
+                            case preview_url
+                            case project
+                            case scheme
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getRemoteBuild.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRemoteBuild.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRemoteBuild.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Remote build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getRemoteBuild.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getRemoteBuild.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRemoteBuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRemoteBuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getRemoteBuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getRemoteBuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRemoteBuild.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRemoteBuild.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such remote build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getRemoteBuild.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getRemoteBuild.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getRemoteBuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRemoteBuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getRemoteBuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getRemoteBuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/get(getRemoteBuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getRemoteBuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getRemoteBuild.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -162121,6 +164530,344 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.createBuild_space__lpar_2_rpar_.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Reserve the upload of a remote build's working-tree patch.
+    ///
+    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
+    public enum createRemoteBuildSource {
+        public static let id: Swift.String = "createRemoteBuildSource"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createRemoteBuildSource.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRemoteBuildSource.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRemoteBuildSource.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createRemoteBuildSource.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.createRemoteBuildSource.Input.Path,
+                headers: Operations.createRemoteBuildSource.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json/source_id`.
+                        public var source_id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json/upload_url`.
+                        public var upload_url: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - source_id:
+                        ///   - upload_url:
+                        public init(
+                            source_id: Swift.String,
+                            upload_url: Swift.String
+                        ) {
+                            self.source_id = source_id
+                            self.upload_url = upload_url
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case source_id
+                            case upload_url
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/application\/json`.
+                    case json(Operations.createRemoteBuildSource.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRemoteBuildSource.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuildSource.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuildSource.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Reserved upload
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createRemoteBuildSource.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createRemoteBuildSource.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuildSource.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuildSource.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createRemoteBuildSource.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createRemoteBuildSource.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuildSource.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRemoteBuildSource.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createRemoteBuildSource.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createRemoteBuildSource.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createRemoteBuildSource.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRemoteBuildSource.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createRemoteBuildSource.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createRemoteBuildSource.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createRemoteBuildSource.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createRemoteBuildSource.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -190895,6 +193642,798 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.getWebhookEndpoint.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update a webhook endpoint.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)`.
+    public enum updateWebhookEndpoint {
+        public static let id: Swift.String = "updateWebhookEndpoint"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The webhook endpoint identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/path/webhook_endpoint_id`.
+                public var webhook_endpoint_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - webhook_endpoint_id: The webhook endpoint identifier.
+                public init(
+                    account_handle: Swift.String,
+                    webhook_endpoint_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.webhook_endpoint_id = webhook_endpoint_id
+                }
+            }
+            public var path: Operations.updateWebhookEndpoint.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateWebhookEndpoint.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateWebhookEndpoint.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateWebhookEndpoint.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Events to deliver.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody/json/event_types`.
+                    public var event_types: [Swift.String]?
+                    /// How the endpoint is listed in the dashboard (1 to 100 characters).
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody/json/name`.
+                    public var name: Swift.String?
+                    /// HTTPS URL Tuist POSTs signed events to.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody/json/url`.
+                    public var url: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - event_types: Events to deliver.
+                    ///   - name: How the endpoint is listed in the dashboard (1 to 100 characters).
+                    ///   - url: HTTPS URL Tuist POSTs signed events to.
+                    public init(
+                        event_types: [Swift.String]? = nil,
+                        name: Swift.String? = nil,
+                        url: Swift.String? = nil
+                    ) {
+                        self.event_types = event_types
+                        self.name = name
+                        self.url = url
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case event_types
+                        case name
+                        case url
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/requestBody/content/application\/json`.
+                case json(Operations.updateWebhookEndpoint.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateWebhookEndpoint.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateWebhookEndpoint.Input.Path,
+                headers: Operations.updateWebhookEndpoint.Input.Headers = .init(),
+                body: Operations.updateWebhookEndpoint.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/event_types`.
+                        public var event_types: [Swift.String]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/signing_secret_last_four`.
+                        public var signing_secret_last_four: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/json/url`.
+                        public var url: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - event_types:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - name:
+                        ///   - signing_secret_last_four:
+                        ///   - updated_at:
+                        ///   - url:
+                        public init(
+                            event_types: [Swift.String],
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            name: Swift.String,
+                            signing_secret_last_four: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            url: Swift.String
+                        ) {
+                            self.event_types = event_types
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.name = name
+                            self.signing_secret_last_four = signing_secret_last_four
+                            self.updated_at = updated_at
+                            self.url = url
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case event_types
+                            case id
+                            case inserted_at
+                            case name
+                            case signing_secret_last_four
+                            case updated_at
+                            case url
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/200/content/application\/json`.
+                    case json(Operations.updateWebhookEndpoint.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.updateWebhookEndpoint.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateWebhookEndpoint.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateWebhookEndpoint.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Updated webhook endpoint
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.updateWebhookEndpoint.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.updateWebhookEndpoint.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateWebhookEndpoint.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateWebhookEndpoint.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateWebhookEndpoint.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateWebhookEndpoint.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateWebhookEndpoint.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateWebhookEndpoint.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Webhook endpoint not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.updateWebhookEndpoint.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.updateWebhookEndpoint.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateWebhookEndpoint.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateWebhookEndpoint.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation error
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.updateWebhookEndpoint.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.updateWebhookEndpoint.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateWebhookEndpoint.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateWebhookEndpoint.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateWebhookEndpoint.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateWebhookEndpoint.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/put(updateWebhookEndpoint)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateWebhookEndpoint.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateWebhookEndpoint.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a webhook endpoint.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)`.
+    public enum deleteWebhookEndpoint {
+        public static let id: Swift.String = "deleteWebhookEndpoint"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The webhook endpoint identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/path/webhook_endpoint_id`.
+                public var webhook_endpoint_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - webhook_endpoint_id: The webhook endpoint identifier.
+                public init(
+                    account_handle: Swift.String,
+                    webhook_endpoint_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.webhook_endpoint_id = webhook_endpoint_id
+                }
+            }
+            public var path: Operations.deleteWebhookEndpoint.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteWebhookEndpoint.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteWebhookEndpoint.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteWebhookEndpoint.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteWebhookEndpoint.Input.Path,
+                headers: Operations.deleteWebhookEndpoint.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/204/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/204/content/application\/json`.
+                    case json(OpenAPIRuntime.OpenAPIValueContainer)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: OpenAPIRuntime.OpenAPIValueContainer {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteWebhookEndpoint.Output.NoContent.Body
+                /// Creates a new `NoContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteWebhookEndpoint.Output.NoContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteWebhookEndpoint.Output.NoContent)
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteWebhookEndpoint.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteWebhookEndpoint.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteWebhookEndpoint.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteWebhookEndpoint.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteWebhookEndpoint.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteWebhookEndpoint.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteWebhookEndpoint.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Webhook endpoint not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteWebhookEndpoint.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteWebhookEndpoint.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteWebhookEndpoint.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteWebhookEndpoint.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteWebhookEndpoint.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteWebhookEndpoint.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delete(deleteWebhookEndpoint)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteWebhookEndpoint.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteWebhookEndpoint.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):

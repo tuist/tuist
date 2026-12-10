@@ -1,0 +1,362 @@
+import Foundation
+import TuistConfigLoader
+import TuistEnvironment
+import TuistHTTP
+import TuistServer
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
+
+enum RemoteXcodeBuildError: LocalizedError, Equatable {
+    case missingProject
+    case missingAction
+    case missingScheme
+    case unsupportedArgument(String)
+    case notAGitRepository
+    case noPushedBase
+    case git(String)
+    case jobFailed(conclusion: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingProject:
+            "Remote builds need the project's full handle: set `project` in tuist.toml or `fullHandle` in Tuist.swift."
+        case .missingAction:
+            "Pass `build` or `test`, such as `tuist xcodebuild build -scheme App --remote`."
+        case .missingScheme: "Pass the scheme to build with -scheme."
+        case let .unsupportedArgument(argument):
+            "Remote builds don't support \(argument) yet. They take -scheme, -configuration, -destination, -workspace, -project and -only-testing."
+        case .notAGitRepository: "Remote builds send the repository's changes, so run them inside a Git repository."
+        case .noPushedBase:
+            "None of this branch's history is on the connected repository's remote. Push a commit, or fetch the default branch, and try again."
+        case let .git(message): "Git failed: \(message)"
+        case let .jobFailed(conclusion): "The remote job finished as \(conclusion)."
+        }
+    }
+}
+
+/// `tuist xcodebuild build|test --remote`: sends the worktree's changes against a pushed commit to Tuist, which builds
+/// or tests the scheme on a macOS runner (`Tuist.Runners.RemoteBuilds`), and follows the job.
+struct RemoteXcodeBuildService {
+    struct Request: Equatable {
+        var action: String
+        var scheme: String
+        var configuration: String?
+        var destination: String?
+        var workspace: String?
+        var project: String?
+        var onlyTesting: [String] = []
+    }
+
+    struct Options: Equatable {
+        var detach = false
+        var preview = true
+        var path: String?
+    }
+
+    private let configLoader: ConfigLoading
+    private let serverEnvironmentService: ServerEnvironmentServicing
+    private let fullHandleService: FullHandleServicing
+    private let remoteBuildsService: RemoteBuildsServicing
+
+    init(
+        configLoader: ConfigLoading = ConfigLoader(),
+        serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
+        fullHandleService: FullHandleServicing = FullHandleService(),
+        remoteBuildsService: RemoteBuildsServicing = RemoteBuildsService()
+    ) {
+        self.configLoader = configLoader
+        self.serverEnvironmentService = serverEnvironmentService
+        self.fullHandleService = fullHandleService
+        self.remoteBuildsService = remoteBuildsService
+    }
+
+    /// Parses xcodebuild's own arguments, which remote builds pass on as fields rather than as a command line.
+    static func request(from arguments: [String]) throws -> Request {
+        var action: String?
+        var values: [String: String] = [:]
+        var onlyTesting: [String] = []
+        var index = 0
+        let valued = ["-scheme", "-configuration", "-destination", "-workspace", "-project"]
+        while index < arguments.count {
+            let argument = arguments[index]
+            if ["build", "test"].contains(argument), action == nil {
+                action = argument
+            } else if valued.contains(argument), index + 1 < arguments.count {
+                values[argument] = arguments[index + 1]
+                index += 1
+            } else if argument == "-only-testing", index + 1 < arguments.count {
+                onlyTesting.append(arguments[index + 1])
+                index += 1
+            } else if argument.hasPrefix("-only-testing:") {
+                onlyTesting.append(String(argument.dropFirst("-only-testing:".count)))
+            } else {
+                throw RemoteXcodeBuildError.unsupportedArgument(argument)
+            }
+            index += 1
+        }
+        guard let action else { throw RemoteXcodeBuildError.missingAction }
+        guard let scheme = values["-scheme"] else { throw RemoteXcodeBuildError.missingScheme }
+        return Request(
+            action: action,
+            scheme: scheme,
+            configuration: values["-configuration"],
+            destination: values["-destination"],
+            workspace: values["-workspace"],
+            project: values["-project"],
+            onlyTesting: onlyTesting
+        )
+    }
+
+    func run(_ request: Request, options: Options) async throws {
+        let directory = try await Environment.current.pathRelativeToWorkingDirectory(options.path)
+        let config = try await configLoader.loadConfig(path: directory)
+        guard let fullHandle = config.fullHandle else { throw RemoteXcodeBuildError.missingProject }
+        let handle = try fullHandleService.parse(fullHandle)
+        let serverURL = try serverEnvironmentService.url(configServerURL: config.url)
+
+        let git = RemoteGit(directory: directory.pathString)
+        let root = try git.root()
+        let snapshot = try git.snapshot(root: root)
+        defer { try? FileManager.default.removeItem(atPath: snapshot.patch.path) }
+
+        var sourceID: String?
+        if snapshot.changedFiles > 0 {
+            sourceID = try await remoteBuildsService.uploadSource(
+                accountHandle: handle.accountHandle,
+                serverURL: serverURL,
+                patch: snapshot.patch
+            )
+        }
+        note(
+            "✔ Sent \(snapshot.changedFiles) changed files (\(Self.bytes(snapshot.patchBytes))) on top of \(snapshot.base.prefix(10))"
+        )
+
+        let jobID = try await remoteBuildsService.createRemoteBuild(
+            accountHandle: handle.accountHandle,
+            serverURL: serverURL,
+            request: .init(
+                action: request.action == "test" ? .test : .build,
+                commit_sha: snapshot.base,
+                configuration: request.configuration,
+                destination: request.destination,
+                idempotency_key: UUID().uuidString,
+                only_testing: request.onlyTesting.isEmpty ? nil : request.onlyTesting,
+                preview: options.preview ? nil : false,
+                project: handle.projectHandle,
+                project_path: try request.project.map { try git.relative($0, root: root) },
+                ref: snapshot.ref,
+                scheme: request.scheme,
+                source_id: sourceID,
+                workspace: try request.workspace.map { try git.relative($0, root: root) }
+            )
+        )
+        let remoteBuild = try await remoteBuildsService.getRemoteBuild(
+            accountHandle: handle.accountHandle,
+            serverURL: serverURL,
+            jobID: jobID
+        )
+        note("✔ Queued job \(jobID)")
+
+        if options.detach {
+            print("""
+
+            Dashboard  \(remoteBuild.job_url)
+            Terminal   tuist runner job logs \(jobID) --follow
+            """)
+            return
+        }
+
+        let follower = RemoteJobFollower(
+            remoteBuildsService: remoteBuildsService,
+            accountHandle: handle.accountHandle,
+            serverURL: serverURL,
+            jobID: jobID,
+            pathRewrite: (from: "/Users/runner/work/", to: root)
+        )
+        let conclusion = try await follower.follow(cancelOnInterrupt: true)
+        let finished = try await remoteBuildsService.getRemoteBuild(
+            accountHandle: handle.accountHandle,
+            serverURL: serverURL,
+            jobID: jobID
+        )
+
+        print("")
+        if let previewURL = finished.preview_url, let previewID = finished.preview_id {
+            print("Preview    \(previewURL)")
+            print("Dashboard  \(finished.job_url)")
+            print("\nNext: tuist simulator install <simulator> --preview \(previewID)")
+        } else {
+            print("Dashboard  \(finished.job_url)")
+        }
+        guard conclusion == "success" else { throw RemoteXcodeBuildError.jobFailed(conclusion: conclusion) }
+    }
+
+    static func bytes(_ count: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
+    }
+
+    private func note(_ message: String) {
+        FileHandle.standardError.write(Data("\(message)\n".utf8))
+    }
+}
+
+/// Streams a runner job's log until it completes. Ctrl-C cancels the job.
+struct RemoteJobFollower {
+    let remoteBuildsService: RemoteBuildsServicing
+    let accountHandle: String
+    let serverURL: URL
+    let jobID: Int
+    /// The remote checkout's prefix and the local root, so compiler paths open in a local editor.
+    var pathRewrite: (from: String, to: String)?
+
+    /// Returns the job's conclusion.
+    func follow(cancelOnInterrupt: Bool) async throws -> String {
+        let interrupts = cancelOnInterrupt ? onInterrupt() : []
+        defer { interrupts.forEach { $0.cancel() } }
+
+        var offset = 0
+        while true {
+            let job = try await remoteBuildsService.getRunnerJob(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                jobID: jobID
+            )
+            let lines = try await remoteBuildsService.listRunnerJobLogs(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                jobID: jobID,
+                offset: offset
+            )
+            for line in lines {
+                print(rewrite(line.message))
+            }
+            offset += lines.count
+            if job.status == "completed", lines.isEmpty {
+                return job.conclusion
+            }
+            if lines.count < 500 {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    private func rewrite(_ message: String) -> String {
+        guard let pathRewrite, let range = message.range(of: pathRewrite.from) else { return message }
+        // /Users/runner/work/<name>/<name>/Sources/... → <root>/Sources/...
+        let rest = message[range.upperBound...].split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+        guard rest.count == 3 else { return message }
+        return message[..<range.lowerBound] + pathRewrite.to + "/" + rest[2]
+    }
+
+    private func onInterrupt() -> [any DispatchSourceSignal] {
+        let service = remoteBuildsService
+        let (accountHandle, serverURL, jobID) = (accountHandle, serverURL, jobID)
+        return [SIGINT, SIGTERM].map { signalNumber in
+            signal(signalNumber, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+            source.setEventHandler {
+                Task {
+                    FileHandle.standardError.write(Data("\nCancelling job \(jobID)...\n".utf8))
+                    try? await service.cancelRunnerJob(accountHandle: accountHandle, serverURL: serverURL, jobID: jobID)
+                    exit(128 + signalNumber)
+                }
+            }
+            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
+            source.resume()
+            return source
+        }
+    }
+}
+
+/// The Git a remote build needs: a pushed commit to start from and a binary patch from it to the worktree, untracked
+/// files included, made with a scratch index so the user's staging area is untouched.
+struct RemoteGit {
+    struct Snapshot {
+        let base: String
+        let ref: String?
+        let patch: URL
+        let patchBytes: Int
+        let changedFiles: Int
+    }
+
+    let directory: String
+
+    func root() throws -> String {
+        do {
+            return try run(["rev-parse", "--show-toplevel"], in: directory)
+        } catch { throw RemoteXcodeBuildError.notAGitRepository }
+    }
+
+    func relative(_ path: String, root: String) throws -> String {
+        let absolute = path.hasPrefix("/") ? path : URL(fileURLWithPath: directory).appendingPathComponent(path).standardized.path
+        guard absolute.hasPrefix(root + "/") else { return path }
+        return String(absolute.dropFirst(root.count + 1))
+    }
+
+    func snapshot(root: String) throws -> Snapshot {
+        _ = try? run(["fetch", "--quiet", "origin"], in: root)
+        let base = try pushedBase(root: root)
+        let branch = try? run(["symbolic-ref", "--quiet", "--short", "HEAD"], in: root)
+
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-remote-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let index = scratch.appendingPathComponent("index").path
+        let environment = ["GIT_INDEX_FILE": index]
+        _ = try run(["read-tree", "HEAD"], in: root, environment: environment)
+        _ = try run(["add", "-A"], in: root, environment: environment)
+        let names = try run(["diff", "--cached", "--name-only", base], in: root, environment: environment)
+        let patch = scratch.appendingPathComponent("changes.patch")
+        let data = try runData(
+            ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", base],
+            in: root,
+            environment: environment
+        )
+        try data.write(to: patch)
+        try? FileManager.default.removeItem(atPath: index)
+        return Snapshot(
+            base: base,
+            ref: branch.map { "refs/heads/\($0)" },
+            patch: patch,
+            patchBytes: data.count,
+            changedFiles: names.split(separator: "\n").count
+        )
+    }
+
+    /// The newest commit of HEAD's history that the remote has: the upstream's merge base, else the default branch's.
+    private func pushedBase(root: String) throws -> String {
+        for candidate in ["@{upstream}", "origin/HEAD", "origin/main", "origin/master"] {
+            if let base = try? run(["merge-base", "HEAD", candidate], in: root), !base.isEmpty { return base }
+        }
+        throw RemoteXcodeBuildError.noPushedBase
+    }
+
+    private func run(_ arguments: [String], in directory: String, environment: [String: String] = [:]) throws -> String {
+        let data = try runData(arguments, in: directory, environment: environment)
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func runData(_ arguments: [String], in directory: String, environment: [String: String] = [:]) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git", "-C", directory] + arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+        let output = Pipe()
+        let error = Pipe()
+        process.standardOutput = output
+        process.standardError = error
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        let errorData = error.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw RemoteXcodeBuildError
+                .git(String(decoding: errorData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return data
+    }
+}
