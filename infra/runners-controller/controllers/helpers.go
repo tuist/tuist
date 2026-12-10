@@ -6,6 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 )
 
@@ -52,6 +53,18 @@ var runnerToleratedTaintKeys = map[string]bool{
 	"tuist.dev/macos":               true,
 	podtemplate.ReservationTaintKey: true,
 	podtemplate.FloorTaintKey:       true,
+}
+
+// isLargeShapeHost reports whether the node is kept for pools with
+// spec.largeShapeHosts (podtemplate.LargeShapeHostLabel).
+func isLargeShapeHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.LargeShapeHostLabel] == "true"
+}
+
+// poolMayUseNode reports whether the pool's Pods can schedule on the node as
+// far as the large-shape label goes: other pools' Pods require it absent.
+func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	return pool.Spec.OS != "linux" || pool.Spec.LargeShapeHosts || !isLargeShapeHost(node)
 }
 
 // hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod

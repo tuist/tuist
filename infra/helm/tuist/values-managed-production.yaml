@@ -3093,6 +3093,14 @@ runnersFleetLinux:
       # system. Needs cpu0-only reservedSystemCPUs (31 allocatable) on every
       # runner host.
       guestVCPUs: 15
+      # Shares the hosts labelled tuist.dev/large-shape-host=true with
+      # 16vcpu-64gb: no other pool or agent sandbox lands there, so either
+      # shape seats on any of them without a drain. Five hosts while the
+      # fleet has 17 (341 CPUs left for the rest, about the small pools'
+      # p95 plus sandboxes over the 7 days to 2026-12-10), six at 18.
+      # Inert until an operator labels hosts; the floor and dedicatedHosts
+      # below come down once they are.
+      largeShapeHosts: true
       # At 30 of a host's 31 CPUs a runner seats only on a host whose
       # sandboxes request under one CPU, and sandbox growth reclaims idle
       # runners, so on 2026-12-01 this shape had no seat for 17 minutes.
@@ -3172,6 +3180,8 @@ runnersFleetLinux:
       memoryGb: 64
       exclusiveCPUs: true
       guestVCPUs: 15
+      # Shares the large-shape hosts with 16vcpu-32gb (see above).
+      largeShapeHosts: true
       # Two protected warm runners hold two hosts whole for this shape (see
       # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
       # The learned floor above them yields to sandboxes.

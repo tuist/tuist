@@ -165,6 +165,14 @@ type RunnerPoolSpec struct {
 	// +optional
 	NestedVirtualization bool `json:"nestedVirtualization,omitempty"`
 
+	// LargeShapeHosts lets a Linux pool use the hosts labelled
+	// tuist.dev/large-shape-host=true, and prefer them. Pools without it
+	// never schedule there, and agent sandboxes are reclaimed from them, so
+	// those hosts stay free for shapes that need nearly a whole host (16
+	// vCPU on a RISE-L). Such a pool still runs on the rest of the fleet.
+	// +optional
+	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
+
 	// ExclusiveCPUs gives each runner Pod whole physical cores to itself.
 	// The Pod carries one Guaranteed Pod-level budget (`spec.resources`,
 	// requests equal to limits at podCPUMilli and podMemoryMB) instead of

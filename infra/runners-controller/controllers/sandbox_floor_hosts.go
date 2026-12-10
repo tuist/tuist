@@ -10,6 +10,7 @@ import (
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
@@ -114,7 +115,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		var candidates []*corev1.Node
 		for i := range nodes {
 			node := &nodes[i]
-			if avoided[node.Name] != "" || nodeFilterReason(node) != "" {
+			if avoided[node.Name] != "" || nodeFilterReason(node) != "" || !poolMayUseNode(pool, node) {
 				continue
 			}
 			if isReserved(node) && !reservedFor(node, name) {
@@ -138,6 +139,11 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			x, y := candidates[a], candidates[b]
 			if rx, ry := reservedFor(x, name), reservedFor(y, name); rx != ry {
 				return rx
+			}
+			// A large-shape host stays free of small runners and sandboxes,
+			// so a floor seated there never has to drain one.
+			if lx, ly := isLargeShapeHost(x) && pool.Spec.LargeShapeHosts, isLargeShapeHost(y) && pool.Spec.LargeShapeHosts; lx != ly {
+				return lx
 			}
 			if ax, ay := x.Annotations[sandboxAvoidForAnnotation] == name, y.Annotations[sandboxAvoidForAnnotation] == name; ax != ay {
 				return ax
@@ -393,10 +399,45 @@ func (r *RunnerPoolReconciler) retireIdlePodsOnFloorHosts(ctx context.Context, p
 	}
 	value := podtemplate.ReservationValue(pool.Name)
 	var errs []error
+	large := map[string]bool{}
 	for i := range nodes {
 		if floorTaintValue(&nodes[i]) == value {
 			errs = append(errs, r.retireIdlePodsOnReservedNode(ctx, &nodes[i], pool, r.now()))
 		}
+		if !poolMayUseNode(pool, &nodes[i]) {
+			large[nodes[i].Name] = true
+		}
+	}
+	if len(large) > 0 {
+		errs = append(errs, r.retireOwnIdlePodsOnLargeShapeHosts(ctx, pool, large))
 	}
 	return errors.Join(errs...)
+}
+
+// retireOwnIdlePodsOnLargeShapeHosts retires the pool's idle runners left on
+// hosts labelled podtemplate.LargeShapeHostLabel after the label went on.
+// The pool's new Pods can no longer schedule there, and an idle one left
+// behind would claim the next job and keep the host from a whole-host shape.
+// Each pool retires only its own, so the large shapes never retire each
+// other's warm runners.
+func (r *RunnerPoolReconciler) retireOwnIdlePodsOnLargeShapeHosts(ctx context.Context, pool *tuistv1.RunnerPool, nodes map[string]bool) error {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(pool.Namespace), client.MatchingLabels{"tuist.dev/runner-pool": pool.Name}); err != nil {
+		return fmt.Errorf("list %s pods on large-shape hosts: %w", pool.Name, err)
+	}
+	now := r.now()
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !nodes[pod.Spec.NodeName] || !pod.DeletionTimestamp.IsZero() || !isRunnerPod(pod) {
+			continue
+		}
+		if !isIdle(pod) || seatInFlight(pod, now) {
+			continue
+		}
+		if err := r.reapRunner(ctx, pod); err != nil {
+			return fmt.Errorf("retire idle pod %s on large-shape host %s: %w", pod.Name, pod.Spec.NodeName, err)
+		}
+		log.FromContext(ctx).Info("retired idle pod on a large-shape host", "pod", pod.Name, "node", pod.Spec.NodeName)
+	}
+	return nil
 }

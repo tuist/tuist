@@ -264,7 +264,15 @@ cancellable and leaves the reserve intact. See
     through a surge of small jobs and yields the rest. Hosts with a remote
     execution worker are picked after the others and never exempt. A host
     marked for another floor is picked last, so the 16 vCPU floors do not
-    trade half-emptied hosts. The host's
+    trade half-emptied hosts. Hosts an operator labels
+    `tuist.dev/large-shape-host=true` are fixed whole hosts for pools with
+    `spec.largeShapeHosts` (both 16 vCPU shapes): those pools prefer them,
+    every other Linux pool's Pods require the label absent (a label, not a
+    taint, so the host DaemonSets stay), shape caps and reservations count
+    them only for those pools, each other pool retires its own idle runners
+    left there (`retireOwnIdlePodsOnLargeShapeHosts`), the agent sandboxd
+    grant is reclaimed there as under maintenance, and a floor picks them
+    first. Keep remote execution hosts unlabelled. The host's
     DaemonSets tolerate the taint. Annotation and taint stay 10 minutes after
     the host was last picked, while it could still seat the floor
     (`steadySandboxFloorHosts`): a floor counts as seated once its runner

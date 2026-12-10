@@ -516,10 +516,13 @@ func (r *AutoscalerReconciler) allocate(
 type podShape struct {
 	cpuMilli int32
 	memoryMB int32
+	// largeShapeHosts is the pool's spec.largeShapeHosts: whether the
+	// shape may seat on hosts labelled podtemplate.LargeShapeHostLabel.
+	largeShapeHosts bool
 }
 
 func podShapeOf(pool *tuistv1.RunnerPool) podShape {
-	return podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB}
+	return podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB, largeShapeHosts: pool.Spec.LargeShapeHosts}
 }
 
 // placementShapeOf is podShapeOf plus the RuntimeClass overhead the
@@ -574,6 +577,9 @@ func (r *AutoscalerReconciler) runtimeClassOverhead(ctx context.Context, pool *t
 }
 
 func (s podShape) key() string {
+	if s.largeShapeHosts {
+		return fmt.Sprintf("%dm-%dMi-large", s.cpuMilli, s.memoryMB)
+	}
 	return fmt.Sprintf("%dm-%dMi", s.cpuMilli, s.memoryMB)
 }
 
@@ -680,6 +686,15 @@ func (r *AutoscalerReconciler) emptyFleetSeats(
 // per-node seat count: per shape, the seats summed over `eligible`, plus one
 // shared cap for each group of whole-host shapes.
 func placementCaps(eligible []*corev1.Node, shapes map[string]podShape, seatsOn func(*corev1.Node, podShape) int32) (map[string]int32, map[string]string) {
+	// A shape without largeShapeHosts has no seat on a large-shape host:
+	// its Pods carry required anti-affinity to the label.
+	countSeats := seatsOn
+	seatsOn = func(node *corev1.Node, shape podShape) int32 {
+		if isLargeShapeHost(node) && !shape.largeShapeHosts {
+			return 0
+		}
+		return countSeats(node, shape)
+	}
 	caps := make(map[string]int32, len(shapes))
 	var wholeHost []string
 	for key, shape := range shapes {

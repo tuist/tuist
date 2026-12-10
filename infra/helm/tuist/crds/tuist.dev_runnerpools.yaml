@@ -152,6 +152,16 @@ spec:
                     sidecar to every Linux runner Pod. The microVM keeps
                     the sidecar's privileged surface off the bare-metal
                     host.
+                largeShapeHosts:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. Lets the pool use the hosts labelled
+                    tuist.dev/large-shape-host=true, and prefer them. Pools
+                    without it never schedule there, and agent sandboxes are
+                    reclaimed from those hosts, so they stay free for shapes
+                    that need nearly a whole host. The pool still runs on the
+                    rest of the fleet.
                 nestedVirtualization:
                   type: boolean
                   description: |

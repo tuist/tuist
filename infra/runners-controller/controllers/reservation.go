@@ -864,6 +864,10 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			excluded[node.Name] = reason
 			continue
 		}
+		if !poolMayUseNode(pool, node) {
+			excluded[node.Name] = "large_shape_host"
+			continue
+		}
 		if isReserved(node) {
 			excluded[node.Name] = "reserved"
 			continue

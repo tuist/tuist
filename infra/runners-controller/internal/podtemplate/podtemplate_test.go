@@ -100,8 +100,8 @@ func TestBuild_MacOSGoldenAffinity(t *testing.T) {
 
 func TestBuild_LinuxHasNoGoldenAffinity(t *testing.T) {
 	pod := build(t, basePool("linux"))
-	if pod.Spec.Affinity.NodeAffinity != nil {
-		t.Fatalf("linux pod got node affinity %+v, want nil (no golden-base concept)", pod.Spec.Affinity.NodeAffinity)
+	if prefs := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
+		t.Fatalf("linux pod got node preferences %+v, want none (no golden-base concept)", prefs)
 	}
 }
 
@@ -1718,8 +1718,12 @@ func TestCacheReadinessIsPreferredRatherThanRequired(t *testing.T) {
 		t.Fatal("lost fleet isolation")
 	}
 	affinity := pod.Spec.Affinity.NodeAffinity
-	if affinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
-		t.Fatal("cache readiness is required")
+	for _, term := range affinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		for _, expr := range term.MatchExpressions {
+			if expr.Key == "tuist.dev/linux-cache-volumes" {
+				t.Fatal("cache readiness is required")
+			}
+		}
 	}
 	preferences := affinity.PreferredDuringSchedulingIgnoredDuringExecution
 	if len(preferences) != 1 || preferences[0].Preference.MatchExpressions[0].Key != "tuist.dev/linux-cache-volumes" {
@@ -1727,7 +1731,7 @@ func TestCacheReadinessIsPreferredRatherThanRequired(t *testing.T) {
 	}
 	pool.Spec.CacheVolumeRoot = ""
 	pool.Spec.CacheVolumeURL = ""
-	if build(t, pool).Spec.Affinity.NodeAffinity != nil {
+	if prefs := build(t, pool).Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
 		t.Fatal("changed scheduling for disabled cache fleet")
 	}
 }
@@ -1787,8 +1791,8 @@ func TestPreferCacheVolumeNode(t *testing.T) {
 func TestPreferCacheVolumeNodeLeavesThePodAloneWithoutANode(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	PreferCacheVolumeNode(pod, "")
-	if pod.Spec.Affinity.NodeAffinity != nil {
-		t.Fatalf("node affinity = %+v, want none", pod.Spec.Affinity.NodeAffinity)
+	if prefs := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
+		t.Fatalf("node preferences = %+v, want none", prefs)
 	}
 }
 
@@ -1963,5 +1967,29 @@ func TestBuild_RefusesImagePoolWithoutAgentImage(t *testing.T) {
 	pool.Spec.ImagePool = true
 	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "ghcr.io/tuist/sidecar:test", "", "", "", ""); err == nil {
 		t.Fatal("Build returned no error for an image pool without agentImage")
+	}
+}
+
+// Only pools with largeShapeHosts may land on a large-shape host, and they
+// prefer it; every other Linux pool requires the label absent.
+func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
+	small := build(t, basePool("linux"))
+	required := small.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	if required == nil || len(required.NodeSelectorTerms) != 1 {
+		t.Fatalf("small pool required affinity = %+v, want one term", required)
+	}
+	if exprs := required.NodeSelectorTerms[0].MatchExpressions; len(exprs) != 1 || exprs[0].Key != LargeShapeHostLabel || exprs[0].Operator != corev1.NodeSelectorOpNotIn {
+		t.Fatalf("small pool required %+v, want %s NotIn", exprs, LargeShapeHostLabel)
+	}
+
+	pool := basePool("linux")
+	pool.Spec.LargeShapeHosts = true
+	large := build(t, pool).Spec.Affinity.NodeAffinity
+	if large.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		t.Fatalf("large pool must still run on the rest of the fleet, required %+v", large.RequiredDuringSchedulingIgnoredDuringExecution)
+	}
+	prefs := large.PreferredDuringSchedulingIgnoredDuringExecution
+	if len(prefs) != 1 || prefs[0].Preference.MatchExpressions[0].Key != LargeShapeHostLabel || prefs[0].Preference.MatchExpressions[0].Operator != corev1.NodeSelectorOpIn {
+		t.Fatalf("large pool preferences %+v, want %s In", prefs, LargeShapeHostLabel)
 	}
 }

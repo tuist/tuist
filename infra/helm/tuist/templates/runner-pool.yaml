@@ -945,6 +945,9 @@ spec:
   {{- if $guestVCPUs }}
   guestVCPUs: {{ $guestVCPUs }}
   {{- end }}
+  {{- if dig "largeShapeHosts" false $shape }}
+  largeShapeHosts: true
+  {{- end }}
   provisioning:
     maxConcurrentPerNode: {{ dig "maxConcurrentPerNode" 6 $provisioning }}
     startTimeoutSeconds: {{ dig "startTimeoutSeconds" 300 $provisioning }}

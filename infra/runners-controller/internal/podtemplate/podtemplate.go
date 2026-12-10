@@ -82,6 +82,13 @@ const (
 	// reclaim sandboxes and has no timeout: it lifts once the floor seats.
 	FloorTaintKey = "tuist.dev/floor-for"
 
+	// LargeShapeHostLabel marks a Linux host kept for whole-host shapes:
+	// only pools with spec.largeShapeHosts schedule there, and agent
+	// sandboxes are reclaimed from it. A label rather than a taint, so the
+	// host DaemonSets (KVM plugins, cache volumes, sandboxd for its
+	// reclaim) keep running on it. An operator sets it by hand.
+	LargeShapeHostLabel = "tuist.dev/large-shape-host"
+
 	// KVMNodeLabel marks a Kata host the CAPI provider has proven can run
 	// nested guests: the KVM-enabled guest kernel is installed, the Kata
 	// configuration accepts it per Pod, and host KVM runs with nesting on.
@@ -1119,6 +1126,21 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 						Key: "tuist.dev/linux-cache-volumes", Operator: corev1.NodeSelectorOpIn, Values: []string{"local-images-v1"},
 					}}},
 				}},
+			}
+		}
+		if affinity.NodeAffinity == nil {
+			affinity.NodeAffinity = &corev1.NodeAffinity{}
+		}
+		large := corev1.NodeSelectorRequirement{Key: LargeShapeHostLabel, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}}
+		if pool.Spec.LargeShapeHosts {
+			// Above the cache-volume preference: a large shape seats on
+			// the rest of the fleet only after a host there drains.
+			affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution = append(affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution,
+				corev1.PreferredSchedulingTerm{Weight: 100, Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{large}}})
+		} else {
+			large.Operator = corev1.NodeSelectorOpNotIn
+			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{large}}},
 			}
 		}
 		return affinity

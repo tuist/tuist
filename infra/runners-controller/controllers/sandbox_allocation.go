@@ -110,6 +110,12 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 	if !daemon.execution && hasSandboxMaintenance(node) {
 		allocation.Reclaim = true
 	}
+	// A large-shape host is kept for whole-host runners, so agent
+	// sandboxes are reclaimed from it as under maintenance. Remote
+	// execution is pinned to its own hosts, which are never labelled.
+	if !daemon.execution && isLargeShapeHost(node) {
+		allocation.Reclaim = true
+	}
 	ready := false
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {

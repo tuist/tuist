@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 )
 
@@ -1368,6 +1369,39 @@ func TestAutoscaler_ShapePlacementCapsShareWholeHostSeats(t *testing.T) {
 	}
 	if alloc["large"] < 7 || alloc["ceiling"] < 2 {
 		t.Fatalf("allocation = %v, want real load (8 + 3) funded before warm spare", alloc)
+	}
+}
+
+// Large-shape hosts seat only shapes from pools with largeShapeHosts, so a
+// small shape's cap counts the rest of the fleet. The 16 vCPU shapes still
+// count every host, labelled or not.
+func TestAutoscaler_ShapePlacementCapsSkipLargeShapeHostsForSmallShapes(t *testing.T) {
+	const fleet = "runners-linux"
+	objects := []client.Object{}
+	for i := 0; i < 4; i++ {
+		node := linuxNodeWithResources(fmt.Sprintf("rise-l-%d", i), fleet, 31, 117*1024)
+		if i < 2 {
+			node.Labels[podtemplate.LargeShapeHostLabel] = "true"
+		}
+		objects = append(objects, node)
+	}
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	r := &AutoscalerReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(), Scheme: scheme}
+
+	small := podShape{cpuMilli: 4250, memoryMB: 8*1024 + 3584}
+	large := podShape{cpuMilli: 30010, memoryMB: 32*1024 + 5120, largeShapeHosts: true}
+	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "linux", FleetSelector: fleet}}
+	caps, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{small.key(): small, large.key(): large})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 7 small seats per host by CPU (31 / 4.25), on the 2 unlabelled hosts.
+	if caps[small.key()] != 14 {
+		t.Fatalf("small seats = %d, want 14 (unlabelled hosts only)", caps[small.key()])
+	}
+	if caps[large.key()] != 4 {
+		t.Fatalf("large seats = %d, want 4 (every host)", caps[large.key()])
 	}
 }
 
