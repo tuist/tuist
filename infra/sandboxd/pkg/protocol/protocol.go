@@ -238,6 +238,9 @@ type DiskSnapshotInfo struct {
 	// Bytes is what the snapshot holds on its own, which a macOS host
 	// reserves against its disk budget. Linux nodes leave it out.
 	Bytes int64 `json:"bytes,omitempty"`
+	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs
+	// cloned from this snapshot that a create from it claims, one per VM.
+	Warm []string `json:"warm,omitempty"`
 }
 
 type Hello struct {

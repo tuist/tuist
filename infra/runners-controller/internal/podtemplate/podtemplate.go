@@ -958,6 +958,12 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		// polls no dispatch and must hold no credential.
 		pod.Labels[MacosSandboxWarmLabel] = "true"
 		pod.Spec.NodeSelector[MacosSandboxWarmHostLabelFor(pool.Spec.PodMemoryMB)] = "v1"
+		// A repository's warm pool boots its disk snapshot, which only the
+		// hosts holding a copy advertise (tart-kubelet's SnapshotHostLabels).
+		if snapshot := pool.Annotations[MacosSandboxSnapshotAnnotation]; snapshot != "" {
+			pod.Annotations[MacosSandboxSnapshotAnnotation] = snapshot
+			pod.Spec.NodeSelector[MacosSandboxSnapshotHostLabelPrefix+snapshot] = "v1"
+		}
 		pod.Spec.AutomountServiceAccountToken = ptr(false)
 		pod.Spec.Containers[0].Env = nil
 	}
@@ -975,6 +981,13 @@ const (
 	// MacosSandboxWarmHostLabel is advertised by tart-kubelets that boot
 	// warm Pods, so an older kubelet never runs one as a CI VM.
 	MacosSandboxWarmHostLabel = "tuist.dev/macos-sandbox-warm-host"
+	// MacosSandboxSnapshotAnnotation on a warm pool names the repository disk
+	// snapshot its VMs boot from. The server keeps one such pool per ready
+	// snapshot in use.
+	MacosSandboxSnapshotAnnotation = "tuist.dev/macos-sandbox-snapshot"
+	// MacosSandboxSnapshotHostLabelPrefix + <snapshot id> is advertised by
+	// tart-kubelets holding that snapshot (macosandbox.SnapshotHostLabelPrefix).
+	MacosSandboxSnapshotHostLabelPrefix = "tuist.dev/macos-sandbox-snapshot-"
 )
 
 // MacosSandboxWarmHostLabelFor is the host label a warm Pod of memoryMB

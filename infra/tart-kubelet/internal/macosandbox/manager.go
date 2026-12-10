@@ -504,7 +504,7 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 		}
 		return errors.New("sandbox already exists; reconcile its recorded operation")
 	}
-	if a.FromDiskSnapshot == "" && a.FromArchive == nil {
+	if a.FromArchive == nil {
 		if w := m.claimWarm(a); w != nil {
 			return m.createOnWarm(ctx, a, w)
 		}
@@ -784,6 +784,11 @@ func (m *Manager) DiskSnapshots() []protocol.DiskSnapshotInfo {
 	if err != nil {
 		slog.Warn("macOS disk snapshots unreadable", "error", err)
 		return nil
+	}
+	for i := range snapshots {
+		if shapes := m.warmSnapshotShapes(snapshots[i].ID); len(shapes) > 0 {
+			snapshots[i].Warm = shapes
+		}
 	}
 	return snapshots
 }

@@ -122,6 +122,55 @@ func TestCreateColdBootsWhenNoWarmVMMatches(t *testing.T) {
 	}
 }
 
+func TestSnapshotWarmVMServesOnlyCreatesFromItsSnapshot(t *testing.T) {
+	s, m, runtime, _ := warmHarness(t)
+	ctx := context.Background()
+	runtime.snapshots = map[string]protocol.DiskSnapshotInfo{
+		"snap-a": {ID: "snap-a", Template: "macos-xcode-27.2", TemplateTag: warmTestImage, WorkspaceGB: 60},
+		"snap-b": {ID: "snap-b", Template: "macos-xcode-27.2", TemplateTag: warmTestImage, WorkspaceGB: 60},
+	}
+	pod := warmPod(t, s, warmTestImage, "8Gi")
+	pod.Annotations = map[string]string{WarmSnapshotAnnotation: "snap-a"}
+	if _, err := s.Kube.CoreV1().Pods(pod.Namespace).Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitWarmPhase(t, s, pod, corev1.PodRunning)
+
+	if got := m.warmShapes("macos"); len(got) != 0 {
+		t.Fatalf("a snapshot's warm VM was reported for plain creates: %v", got)
+	}
+	reported := map[string][]string{}
+	for _, snapshot := range m.DiskSnapshots() {
+		reported[snapshot.ID] = snapshot.Warm
+	}
+	if fmt.Sprint(reported["snap-a"]) != "[8x8192]" || len(reported["snap-b"]) != 0 {
+		t.Fatalf("warm shapes by snapshot %v", reported)
+	}
+
+	fromSnapshot := func(id string) protocol.CreateArgs {
+		a := warmArgs(8192)
+		a.Template, a.FromDiskSnapshot, a.WorkspaceGB = "macos-xcode-27.2", id, 60
+		return a
+	}
+	m.Gate.Lock()
+	for _, a := range []protocol.CreateArgs{warmArgs(8192), fromSnapshot("snap-b")} {
+		if w := m.claimWarm(a); w != nil {
+			t.Fatalf("a create %+v claimed another snapshot's warm VM", a)
+		}
+	}
+	m.Gate.Unlock()
+	a := fromSnapshot("snap-a")
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.creates != 0 || m.records[a.SandboxID].VM != warmVMPrefix+string(pod.UID) {
+		t.Fatalf("the snapshot's create did not claim its warm VM: creates=%d vm=%q", runtime.creates, m.records[a.SandboxID].VM)
+	}
+	if runtime.claimedVolumeGB != 60 {
+		t.Fatalf("the claim must keep the snapshot's workspace, got %d GiB", runtime.claimedVolumeGB)
+	}
+}
+
 func TestWarmClaimNeedsTheCIFirstGrant(t *testing.T) {
 	s, m, _, k := warmHarness(t)
 	ctx := context.Background()

@@ -608,6 +608,8 @@ func main() {
 			{Name: "golden-budget", Labels: prewarmer.BudgetNodeLabels},
 			// Warm sandbox Pods select hosts that can boot one now.
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
+			// A repository's warm Pods select hosts holding its disk snapshot.
+			{Name: "macos-sandbox-snapshots", Labels: sandboxService.SnapshotHostLabels},
 			// CI prefers hosts holding no session that can resume only here.
 			{Name: "macos-sandbox-sessions", Labels: sandboxService.SessionHostLabels},
 			// The sandbox encryption rollout waits for a host to convert.

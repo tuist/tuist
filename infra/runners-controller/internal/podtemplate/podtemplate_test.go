@@ -1890,6 +1890,16 @@ func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing
 	if large.Spec.NodeSelector["tuist.dev/macos-sandbox-warm-host-24576"] != "v1" || large.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "" {
 		t.Fatalf("24 GiB warm Pod selector = %v", large.Spec.NodeSelector)
 	}
+	if _, ok := pod.Annotations[MacosSandboxSnapshotAnnotation]; ok {
+		t.Fatal("a plain warm Pod names a disk snapshot")
+	}
+	// A repository's warm pool boots its snapshot, only on hosts holding it.
+	pool.Annotations = map[string]string{MacosSandboxSnapshotAnnotation: "3cd24213-90b6-4110-8718-1f117549677c"}
+	repository := build(t, pool)
+	if repository.Annotations[MacosSandboxSnapshotAnnotation] != "3cd24213-90b6-4110-8718-1f117549677c" ||
+		repository.Spec.NodeSelector["tuist.dev/macos-sandbox-snapshot-3cd24213-90b6-4110-8718-1f117549677c"] != "v1" {
+		t.Fatalf("repository warm Pod annotations=%v selector=%v", repository.Annotations, repository.Spec.NodeSelector)
+	}
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Fatal("warm Pod mounts a ServiceAccount token")
 	}
