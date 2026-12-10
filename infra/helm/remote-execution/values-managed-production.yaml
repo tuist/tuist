@@ -32,23 +32,25 @@ workers:
   # 316-363 GiB free on /data, and a worker's VMs held at most 16 GiB, in the
   # week to 2026-11-25.
   diskGiB: 300
-  # Every runners-linux host: up to 6 VMs each (25 GiB) ahead of queued CI.
-  # No VM per host is held always: the fleet-wide floor
-  # (sandboxes.remoteExecutionFloorSlots in infra/helm/tuist) is packed onto
-  # as few workers as it fits, so a host without warm slots keeps only the
-  # daemon's 250m and 1 GiB and has the 15 whole cores a 16 vCPU runner
-  # needs. Ten hosts give 60 slots (250 GiB). In the
-  # week to 2026-11-13, busy runners peaked at 608 GiB, which left about
-  # 224 GiB of the autoscaler's budget with one host down, about what the
-  # other nine hosts' 225 GiB of ceilings take; a growth that does not fit is
-  # deferred, never evicting a running job. A host whose worker holds warm
-  # slots or a build's VMs cannot also hold a 16 vCPU runner; the
-  # runners controller reserves another host for it. Builds grew
-  # every host to a 4-slot ceiling within their first minute (November 2026).
+  # Only the runners-linux hosts labelled tuist.dev/remote-execution-host=true,
+  # three of them: up to 6 VMs each (25 GiB) ahead of queued CI, 18 slots.
+  # A host whose worker holds warm slots or a build's VMs cannot also hold a
+  # 16 vCPU runner, which pins 30 of its 31 CPUs. On every host, the learned
+  # floor's bursts (60 slots on 2026-12-08 10:25 to 11:00) left none of the
+  # fleet's hosts able to seat one, and the 16vcpu-32gb jobs waited 1,415 to
+  # 2,357 s. Pinned, the other hosts stay free for them. Busy workers held
+  # more than 18 slots about 1% of the week to 2026-12-10; a build past that
+  # waits for slots instead of runners waiting for hosts. 6 slots is what
+  # diskGiB above holds.
+  #
+  # Label the hosts before deploying a change to this selector: the
+  # DaemonSet removes a worker, and the VMs in it, as soon as its host stops
+  # matching. A reinstalled host loses the label; label a replacement.
   sharedHosts:
     enabled: true
     nodeSelector:
       node.cluster.x-k8s.io/pool: runners-linux
+      tuist.dev/remote-execution-host: "true"
     floorSlots: 0
     ceilingSlots: 6
     tolerations:

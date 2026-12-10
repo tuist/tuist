@@ -78,6 +78,17 @@ const (
 	// back in general circulation than spent waiting.
 	reservationTimeout = 15 * time.Minute
 
+	// sandboxTurnReservationWait is how long a reserved Linux host may wait
+	// on agent sandboxes alone. A reserved host's grant has the server pause
+	// its idle sandboxes and shrink the daemons at once, so what is still
+	// above the floor after this is sandboxes in a turn, which can last far
+	// longer than the jobs another host would wait out: on 2026-12-08 jdkg4
+	// held the 16vcpu-32gb reservation to its timeout behind 4 CPUs of
+	// sandboxes, and on 2026-12-10 lh6sp held a 16 vCPU spare for about 20
+	// minutes. Remote execution VMs are waited out: an action lasts at most
+	// ten minutes.
+	sandboxTurnReservationWait = 3 * time.Minute
+
 	// reservationRankingLogged is how many ranked candidates a reservation
 	// logs with its choice.
 	reservationRankingLogged = 5
@@ -195,12 +206,29 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 					"cooldown", reservationCooldown)
 				return r.releaseReservation(ctx, held, now.Add(reservationCooldown))
 			}
-			return r.retireIdlePodsOnReservedNode(ctx, held, pool, now)
-		}
-		logger.Info("releasing node reservation; host has seated what it can for the pool",
-			"node", held.Name, "pool", pool.Name)
-		if err := r.releaseReservation(ctx, held, time.Time{}); err != nil {
-			return err
+			turns := false
+			if reservationAge(held, now) > sandboxTurnReservationWait {
+				if turns, err = r.reservedHostWaitsOnSandboxTurns(ctx, pool, held, pods); err != nil {
+					return err
+				}
+			}
+			if !turns {
+				return r.retireIdlePodsOnReservedNode(ctx, held, pool, now)
+			}
+			// Rest the host like a timed-out one, so the pass below
+			// reserves another host instead of taking this one again.
+			logger.Info("releasing node reservation; sandboxes in a turn hold it",
+				"node", held.Name, "pool", pool.Name, "after", sandboxTurnReservationWait,
+				"cooldown", reservationCooldown)
+			if err := r.releaseReservation(ctx, held, now.Add(reservationCooldown)); err != nil {
+				return err
+			}
+		} else {
+			logger.Info("releasing node reservation; host has seated what it can for the pool",
+				"node", held.Name, "pool", pool.Name)
+			if err := r.releaseReservation(ctx, held, time.Time{}); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1056,6 +1084,43 @@ func (r *RunnerPoolReconciler) reservedHostSeated(
 	// still being paused, and counted as they are now the host would read as
 	// seated and go back before they were.
 	return !fitsBeside(nodeAfterSandboxReclaim(node, daemons), permanent[node.Name], unplacedFootprint(pool, pods)), nil
+}
+
+// reservedHostWaitsOnSandboxTurns reports whether a reserved host is held
+// only by its agent sandboxes: no other pool's runner is left on it, and the
+// starved Pod would fit with the agent daemons at their floor but does not
+// with them as they are. Remote execution workers count as they are.
+func (r *RunnerPoolReconciler) reservedHostWaitsOnSandboxTurns(
+	ctx context.Context,
+	pool *tuistv1.RunnerPool,
+	node *corev1.Node,
+	pods []corev1.Pod,
+) (bool, error) {
+	daemons, err := r.reservationSandboxDaemons(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	fleetPods, err := r.reservationPods(ctx, pool)
+	if err != nil {
+		return false, fmt.Errorf("list pods on reserved node %s: %w", node.Name, err)
+	}
+	for i := range fleetPods {
+		pod := &fleetPods[i]
+		if pod.Spec.NodeName == node.Name && isAlive(pod) && isRunnerPod(pod) && pod.Labels["tuist.dev/runner-pool"] != pool.Name {
+			return false, nil
+		}
+	}
+	atFloor := make([]sandboxDaemon, len(daemons))
+	for i, d := range daemons {
+		if !d.execution {
+			d.memory, d.cpuMilli = d.floorMemory, d.floorCPUMilli
+		}
+		atFloor[i] = d
+	}
+	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)[node.Name]
+	need := unplacedFootprint(pool, pods)
+	return !fitsBeside(nodeWithoutSandboxes(node, daemons), permanent, need) &&
+		fitsBeside(nodeWithoutSandboxes(node, atFloor), permanent, need), nil
 }
 
 // permanentFootprints is, per node, what a reservation for `pool` can never

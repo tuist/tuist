@@ -2241,6 +2241,72 @@ func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
 	}
 }
 
+// Agent sandboxes still above their floor once the reclaim has had its time
+// are in a turn, which can outlast the reservation (2026-12-08 jdkg4,
+// 2026-12-10 lh6sp), so the host is rested and another one reserved. A
+// remote execution worker's VMs end within ten minutes and are waited out.
+func TestReservation_RestsAHostHeldBySandboxTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		execution bool
+		released  bool
+	}{
+		{name: "agent sandboxes in a turn", released: true},
+		{name: "remote execution VMs", execution: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxMidPool()
+			pool.Spec.PodCPUMilli = 30000
+			starved := kataPod(pendingPod("mid-0", pool.Name, 10*time.Minute), 30000, 32768)
+			daemon := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "daemon-0", Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+				Spec: corev1.PodSpec{NodeName: "rl-0", Containers: []corev1.Container{
+					{Name: sandboxdContainer, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    *resource.NewMilliQuantity(4250, resource.DecimalSI),
+						corev1.ResourceMemory: *resource.NewQuantity(gib, resource.BinarySI),
+					}}, Env: []corev1.EnvVar{
+						{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+						{Name: "CPU_FLOOR_MILLI", Value: "250"},
+					}},
+				}},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning},
+			}
+			if tc.execution {
+				daemon.Labels = map[string]string{executionDaemonLabel: "true"}
+			}
+			node := riseLNode("rl-0")
+			node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{
+				Key:    podtemplate.ReservationTaintKey,
+				Value:  podtemplate.ReservationValue(pool.Name),
+				Effect: corev1.TaintEffectNoSchedule,
+			})
+			node.Annotations = map[string]string{
+				reservationAtAnnotation: reservationNow.Add(-sandboxTurnReservationWait - time.Minute).Format(time.RFC3339),
+			}
+
+			r := reservationReconciler(pool, linuxSmallPool(), node, riseLNode("rl-1"), starved, daemon)
+			r.SandboxesNamespace = "tuist-sandboxes"
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			held := nodeByName(t, r, "rl-0")
+			if isReserved(held) == tc.released {
+				t.Fatalf("rl-0 reserved = %t, want %t", isReserved(held), !tc.released)
+			}
+			if !tc.released {
+				return
+			}
+			if !inReservationCooldown(held, reservationNow) {
+				t.Error("rl-0 was released without a cooldown, so it would be reserved again at once")
+			}
+			if !isReserved(nodeByName(t, r, "rl-1")) {
+				t.Error("rl-1 seats the shape and should take the reservation")
+			}
+		})
+	}
+}
+
 // A candidate pool never takes a host from its siblings (2026-12-03).
 func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
 	pool := largePool()

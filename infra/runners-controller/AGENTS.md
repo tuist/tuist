@@ -525,7 +525,14 @@ cancellable and leaves the reserve intact. See
     rather than the pool because the host is what is being rested — a
     pool blocked on one host stays free to reserve a different eligible
     one. A release because the Pod landed sets no cooldown; it achieved
-    what it was for.
+    what it was for. A Linux reservation is also released with the
+    cooldown after `sandboxTurnReservationWait` (3m) once only agent
+    sandboxes above their floor keep the Pod off the host (no other pool's
+    runner left, and the Pod would fit with the agent daemons at their
+    floor): the grant has paused the idle ones by then, so the rest are in
+    a turn, which on 2026-12-08 held a 16 vCPU reservation to its timeout.
+    A remote execution worker's VMs are waited out, since an action lasts
+    at most ten minutes.
 
     A dedicated taint, not a cordon: a cordoned node is indistinguishable
     from one Cluster API is replacing, and `reapIdlePodsOnCordonedNodes`
