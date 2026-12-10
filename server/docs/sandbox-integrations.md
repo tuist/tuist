@@ -8,8 +8,8 @@ in every adapter: no other provider in these SDKs offers it.
 
 Each released adapter gets a public guide under Guides → Sandboxes, written
 for users: install, authenticate, examples, and no gaps or internals. Today
-that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md` and
-`mastra.md` next to it. Add a guide
+that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md`,
+`mastra.md` and `deepagents.md` next to it. Add a guide
 when an adapter is released, not before.
 
 When the Sandboxes API gains or changes a capability, update this page, the
@@ -27,6 +27,7 @@ that SDK.
 | [Sandbank](https://sandbank.dev/) (chekusu/sandbank) | `@sandbank.dev/tuist`, package `packages/tuist` | PR to chekusu/sandbank | Their integration and cross-provider conformance suites | Built, verified on Linux and macOS; not yet upstreamed |
 | [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Released as `@tuist/mastra-sandbox` on npm; public guide at Guides → Sandboxes → Mastra. Sandbox conformance passes on macOS, and sandbox plus filesystem conformance on Linux (run with 5 GB workspaces, since staging's Linux node holds only one 10 GB sandbox); live tests and a real agent run pass on both. Not yet upstreamed |
 | [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) (openai/openai-agents-js) | `TuistSandboxClient` in `@openai/agents-extensions/sandbox/tuist`, under `packages/agents-extensions/src/sandbox/tuist/` | openai/openai-agents-js, like the E2B and Modal clients, proposed through an issue since upstream takes pull requests only from collaborators; branch `tuist-sandbox-client` on tuist/openai-agents-js. The Python `openai-agents` client is not built | Their unit tests (`test/sandbox/tuist.test.ts`), plus a staging harness over the whole session surface and real `SandboxAgent` runs | Built, verified on Linux and macOS; not yet upstreamed |
+| [LangChain Deep Agents](https://docs.langchain.com/oss/python/deepagents/sandboxes) (Python and JS), also as a LangGraph backend | `TuistSandbox` (`BaseSandbox` subclass) in `deepagents-sandbox/`: `langchain-tuist` on PyPI with a `dcode --sandbox tuist` provider, `@tuist/deepagents-sandbox` on npm | Published by Tuist, then listed in LangChain's sandbox integrations docs (like `langchain-e2b`) | `python/tests/test_live.py`, `js/test/live.test.ts`, and Deep Agent runs (`examples/`) | Verified on Linux and macOS on staging, including real Deep Agent and `dcode` runs; public guide at Guides → Sandboxes → LangChain Deep Agents. Released by `deepagents-sandbox-release.yml` as both packages at one version; first release pending |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
 | [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (TypeScript) | `@tuist/claude-agent-sdk-sandbox` in `claude-agent-sdk-sandbox/`: an in-process MCP server with Claude Code-shaped `Bash`, `Read`, `Write` and `Edit` tools over `@tuist/ai-sdk-sandbox`, plus `toolAliases` and the system prompt | Not upstream: the SDK has no sandbox slot, so tools are the integration | `aube run test:live` (tools through an MCP client), `examples/swift-agent.ts` (a real `query()` run) | Built; live tests pass on Linux and macOS, a real `query()` run with Claude Sonnet 5.5 built and tested a Swift package on macOS, and `query()` runs from the packed tarball (through an Anthropic-compatible proxy) ran `xcodebuild test` on an iOS Simulator and prepared a `repository` Mac of tuist/tuist; `repository` needs a token with the `ci` scope too, or the prebuild runs without the cache; not yet on npm |
 | [Harbor](https://harborframework.com/) (harbor-framework/harbor), the framework behind Terminal-Bench | `TuistEnvironment` in `src/harbor/environments/tuist.py` (`--env tuist`, `--ek platform=macos`), a Python client of the REST API over `httpx`, with no install extra | [harbor-framework/harbor#4733](https://github.com/harbor-framework/harbor/pull/4733), from tuist/harbor | Their unit tests (`tests/unit/environments/test_tuist.py`), plus `harbor trial start` and `harbor run` against staging | PR open. On Linux, example tasks with Docker Compose sidecars pass, and Terminal-Bench 2.0 `fix-git` with Claude Code scores 1.0; on macOS, a Swift task (`examples/tasks/hello-xcode`) passes with the oracle and with Claude Code. Linux runs every task under `docker compose` in the sandbox; macOS runs the task on the Mac without containers, so Compose tasks need Linux |
@@ -50,9 +51,10 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 ## How the adapters work around the API
 
 - Files go through `exec` as base64 in chunks (64 KiB writes, 512 KiB reads),
-  and larger writes go through `POST .../uploads` presigned URLs. Mastra reads
-  and writes through `GET`/`PUT .../files` and runs only stat, list, mkdir,
-  move and delete through `exec`.
+  and larger writes go through `POST .../uploads` presigned URLs. Mastra and the
+  Deep Agents backends read and write through `GET`/`PUT .../files`; Mastra
+  runs only stat, list, mkdir, move and delete through `exec`, and Deep Agents
+  writes over the endpoint's 50 MiB limit through `uploads`.
 - Streaming processes are detached `POST .../commands` with ND-JSON logs,
   stdin and cancel. Starts send a client `id` and stdin an `offset`, so
   retries are safe.
@@ -65,7 +67,8 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 - Harbor installs Docker in each Linux sandbox and runs the task's image
   under `docker compose` (gap 15). On macOS it maps Harbor's root paths
   (`/logs`, `/tests`, ...) into the runner's home with synthetic firmlinks,
-  since the system volume is read-only.
+  since the system volume is read-only. The Deep Agents backends map Deep
+  Agents' artifact roots to `/tmp/deepagents` on macOS for the same reason.
 - Snapshots, Linux ports, PTYs and network policy are declared unsupported.
 
 ## Gaps in the Sandboxes API
@@ -73,8 +76,8 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 Ordered by how many adapters each one limits. Each entry names what it
 unblocks.
 
-1. **File metadata endpoints** (all seven). `GET`/`PUT .../:sandbox_id/files?path=`
-   stream raw bytes, and Mastra and the OpenAI Agents client use them; the
+1. **File metadata endpoints** (all eight). `GET`/`PUT .../:sandbox_id/files?path=`
+   stream raw bytes, and Mastra, the OpenAI Agents client and Deep Agents use them; the
    other adapters still move files through `exec`, so a Claude `Edit` moves
    the whole file twice. Stat, list, mkdir, move and delete still need a
    script through `exec`, which limits a command to about 128 KiB (one bash
@@ -98,7 +101,8 @@ unblocks.
    create whose answer is lost cannot be retried safely. When Harbor's start
    timeout cancels a create in flight, the adapter waits a minute for its
    answer; past that, the sandbox it made is never deleted.
-6. **`name` and `labels` on create** (OpenCore). Returned by show and list,
+6. **`name` and `labels` on create** (OpenCore, Deep Agents: one sandbox per
+   LangGraph thread needs the app to store the mapping). Returned by show and list,
    filterable, names unique per account. Today keyed lookups run a command in
    every running sandbox and cannot find a paused one.
 7. **An `exec` that takes the script in the body or on stdin, and reports
@@ -108,7 +112,7 @@ unblocks.
    `allowlist` task policies, and credential brokering instead of
    forwarding real credentials into the guest, such as the `env` the Claude
    tools add to every command.
-9. **Idle behavior** (OpenCore, Claude Agent SDK). `idle_timeout_seconds` on
+9. **Idle behavior** (OpenCore, Claude Agent SDK, Deep Agents). `idle_timeout_seconds` on
    create, and no pause of a Linux sandbox while a process a command started
    is still alive (today it pauses 20 s after the last command ends, which
    stops a server an agent starts with `&`).
@@ -118,12 +122,16 @@ unblocks.
     The OpenAI Agents client wraps `tty` commands in `script(1)` with stdin,
     which gives a real terminal on both platforms (resize and job control
     excepted), and restores SIGINT, which commands inherit ignored.
-11. **Command logs** (OpenCore, Claude Agent SDK). Keep stdout/stderr order
+11. **Command logs** (OpenCore, Claude Agent SDK, Deep Agents). Send a
+    heartbeat while a command is quiet: gateways cut a silent log stream after
+    about two minutes (HTTP/2 `INTERNAL_ERROR`), so clients must reconnect. Keep stdout/stderr order
     across streams, which the Claude `Bash` tool returns one after the other,
     and send raw bytes, so a UTF-8 character split across reads survives. A `lost`
-    command should carry a reason.
+    command should carry a reason. A server rollout ends open streams with a
+    `node_disconnected` error line while the command keeps running, so clients
+    also reconnect on that; the stream could instead wait for the node.
 12. **Create waits and failed creates** (Sandbank, OpenCore, Claude Agent
-    SDK). An optional wait
+    SDK, Deep Agents). An optional wait
     for room instead of an immediate `fleet_busy`, and refused creates should
     not leave `error` rows in the account's sandbox list. On staging, Linux
     creates answered `fleet_busy` for more than five minutes at a time
@@ -150,3 +158,14 @@ unblocks.
     kernel modules, or a create that boots a task's OCI image directly would
     remove the setup. Docker keeps its images on the workspace disk, so
     container tasks also need large workspaces (gap 12).
+16. **A writable artifacts location on macOS** (Deep Agents, Harbor). `/` is
+    a sealed read-only volume, even for root, so frameworks that write to
+    fixed root paths need adapter remapping: Deep Agents' `/large_tool_results/`
+    and `/conversation_history/` map to `/tmp/deepagents`, and Harbor uses
+    synthetic firmlinks. A documented writable scratch root would remove both.
+17. **Idempotent lifecycle calls** (Deep Agents). `pause` answers 409
+    `invalid_state` when the server's idle pause got there first, and any
+    request answers 409 `account_busy` while another request holds the
+    account's sandboxes, which a busy account hits often. Pausing a paused
+    sandbox could answer its record, and the account lock could wait longer
+    before refusing; the Deep Agents backends retry both today.

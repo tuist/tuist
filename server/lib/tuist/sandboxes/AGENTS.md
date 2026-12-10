@@ -1471,10 +1471,12 @@ socket, the poller and the caller share a replica:
 
 ## Related Context
 
-- Third-party SDK adapters (Sandbox SDK, Sandbank, Vercel AI SDK) and the API
-  gaps they work around: `server/docs/sandbox-integrations.md`; users read
-  `priv/docs/en/guides/features/sandboxes/ai-sdk.md`. A change to the public
-  Sandboxes API updates both pages and the adapters it affects.
+- Third-party SDK adapters (Sandbox SDK, Sandbank, Vercel AI SDK, Deep
+  Agents) and the API gaps they work around:
+  `server/docs/sandbox-integrations.md`; users read the guides in
+  `priv/docs/en/guides/features/sandboxes/` (`ai-sdk.md`, `deepagents.md`). A
+  change to the public Sandboxes API updates those pages and the adapters it
+  affects.
 - Parent business logic: `server/lib/tuist/AGENTS.md`
 - Node daemon and protocol: `infra/sandboxd/AGENTS.md`
 - Data export requirements: `server/data-export.md`
