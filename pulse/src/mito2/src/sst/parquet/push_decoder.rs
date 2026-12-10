@@ -37,6 +37,7 @@ use crate::metrics::{READ_STAGE_ELAPSED, READ_STAGE_FETCH_PAGES};
 use crate::sst::file::RegionFileId;
 use crate::sst::parquet::helper::fetch_byte_ranges;
 use crate::sst::parquet::row_group::{ParquetFetchMetrics, compute_total_range_size};
+use crate::sst::parquet::{reader_decoded_rows, row_group_reader_bytes};
 
 /// Fetches parquet byte ranges through Pulse's cache hierarchy.
 ///
@@ -333,20 +334,32 @@ pub fn build_sst_parquet_record_batch_stream(
     file_path: String,
     batch_size: usize,
 ) -> Result<BoxStream<'static, Result<RecordBatch>>> {
-    let uncompressed_bytes = if fetcher.memory_tracker.is_some() {
+    let reserved_bytes = if fetcher.memory_tracker.is_some() {
         let row_group = arrow_metadata.metadata().row_group(row_group_idx);
+        let num_rows = u64::try_from(row_group.num_rows()).unwrap_or(0);
+        // A selection decodes only its rows.
+        let selected_rows = row_selection
+            .as_ref()
+            .map_or(num_rows, |selection| selection.row_count() as u64);
+        let decoded_rows = reader_decoded_rows(batch_size).min(selected_rows);
         row_group
             .columns()
             .iter()
             .enumerate()
             .filter(|(index, _)| projection.leaf_included(*index))
-            .try_fold(0usize, |total, (_, column)| {
-                usize::try_from(column.uncompressed_size())
-                    .ok()
-                    .and_then(|size| total.checked_add(size))
+            .try_fold(0u64, |total, (_, column)| {
+                let compressed = u64::try_from(column.compressed_size()).ok()?;
+                let uncompressed = u64::try_from(column.uncompressed_size()).ok()?;
+                total.checked_add(row_group_reader_bytes(
+                    compressed,
+                    uncompressed,
+                    num_rows,
+                    decoded_rows,
+                ))
             })
+            .and_then(|total| usize::try_from(total).ok())
             .context(UnexpectedSnafu {
-                reason: "Invalid projected row-group uncompressed size",
+                reason: "Invalid projected row-group size",
             })?
     } else {
         0
@@ -366,7 +379,7 @@ pub fn build_sst_parquet_record_batch_stream(
 
     Ok(async_stream::try_stream! {
         let _reservation = if let Some(tracker) = &fetcher.memory_tracker {
-            Some(tracker.reserve(uncompressed_bytes)
+            Some(tracker.reserve(reserved_bytes)
                 .context(crate::error::RecordBatchSnafu)?)
         } else {
             None
@@ -394,7 +407,7 @@ mod tests {
     async fn test_decoder_memory_projection_lifetime_and_error() {
         use std::sync::Arc;
 
-        use datatypes::arrow::array::{Int64Array, StringArray};
+        use datatypes::arrow::array::StringArray;
         use datatypes::arrow::datatypes::{DataType, Field, Schema};
         use object_store::services::Memory;
         use parquet::arrow::ArrowWriter;
@@ -404,16 +417,20 @@ mod tests {
         use crate::sst::parquet::metadata::MetadataLoader;
         use crate::sst::parquet::reader::MetadataCacheMetrics;
 
+        // The projected column spans a few KB per group, so reservations of
+        // part of it differ after the tracker's 1 KB rounding.
         let schema = Arc::new(Schema::new(vec![
-            Field::new("value", DataType::Int64, false),
+            Field::new("value", DataType::Utf8, false),
             Field::new("payload", DataType::Utf8, false),
         ]));
         let batch = RecordBatch::try_new(
             schema.clone(),
             vec![
-                Arc::new(Int64Array::from_iter_values(0..8)),
                 Arc::new(StringArray::from_iter_values(
-                    (0..8).map(|i| format!("{i}:{}", "x".repeat(512))),
+                    (0..8).map(|i| format!("{i}:{}", "v".repeat(1024))),
+                )),
+                Arc::new(StringArray::from_iter_values(
+                    (0..8).map(|i| format!("{i}:{}", "x".repeat(8192))),
                 )),
             ],
         )
@@ -432,11 +449,21 @@ mod tests {
             .load(&mut MetadataCacheMetrics::default())
             .await
             .unwrap();
-        let sizes: Vec<_> = metadata
+        // Batches of 1 row count 4 decoded rows, each whole 4-row group: the
+        // compressed chunk plus the decoded one.
+        let column_sizes: Vec<_> = metadata
             .row_groups()
             .iter()
-            .map(|rg| rg.column(0).uncompressed_size() as usize)
+            .map(|rg| {
+                assert_eq!(4, rg.num_rows());
+                let column = rg.column(0);
+                (
+                    column.compressed_size() as usize,
+                    column.uncompressed_size() as usize,
+                )
+            })
             .collect();
+        let sizes: Vec<_> = column_sizes.iter().map(|(c, u)| c + u).collect();
         let aligned = |bytes: usize| bytes.div_ceil(1024) * 1024;
         let limit = aligned(*sizes.iter().max().unwrap());
         assert!(metadata.row_group(0).total_byte_size() as usize > limit);
@@ -500,6 +527,20 @@ mod tests {
             assert_eq!(aligned(*size), tracker.current());
             while first.next().await.transpose().unwrap().is_some() {}
             // Completed streams may remain alive without holding their quota.
+            assert_eq!(0, tracker.current());
+            // Two selected rows of four decode half the group.
+            let mut half = build(
+                row_group_idx,
+                "memory.parquet",
+                Some(RowSelection::from(vec![
+                    parquet::arrow::arrow_reader::RowSelector::select(2),
+                    parquet::arrow::arrow_reader::RowSelector::skip(2),
+                ])),
+            );
+            assert_eq!(1, half.next().await.unwrap().unwrap().num_rows());
+            let (compressed, uncompressed) = column_sizes[row_group_idx];
+            assert_eq!(aligned(compressed + uncompressed / 2), tracker.current());
+            drop(half);
             assert_eq!(0, tracker.current());
         }
         // The second read must acquire quota even when all pages are cached.

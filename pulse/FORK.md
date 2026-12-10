@@ -97,6 +97,21 @@ covered by this list.
   fresh-encoder case matching the write-group lifecycle. These changes live in
   `src/mito2/src/wal/encoder.rs`, `src/mito2/src/memtable/{time_series,simple_bulk_memtable}.rs`
   and `src/mito2/benches/bench_wal_encode.rs`.
+- **Memory budgets count what readers hold.** A scan reserved each row
+  group's whole decoded size from the scan memory limit, and compaction
+  estimated each input file's largest decoded row group. A reader holds the
+  fetched compressed column chunks and a few decoded batches, and a reader of
+  a selection, such as one metric's rows of the shared physical table,
+  decodes only those. A PromQL scan opens every file in its time range at
+  once, so over ten hours of a busy production region it failed the limit,
+  and compactions of busy windows were skipped as larger than the compaction
+  limit. Both now count `row_group_reader_bytes`: the compressed bytes plus
+  four batches of the rows decoded (`src/mito2/src/sst/parquet.rs`,
+  `sst/parquet/push_decoder.rs`); compaction adds one decoded output row
+  group per output. A compaction still estimated past the whole limit
+  reserves all of it and runs alone instead of being skipped, since a
+  skipped window keeps its files and grows its next plan
+  (`compaction/scheduler/planning.rs`).
 - **Renamed to Pulse.** Every upstream name in the code is now a Pulse name:
   crates (`common-pulse-telemetry`), types, modules and files, the `pulse`
   binary and the image's entrypoint, comments, and the names Pulse stores or
