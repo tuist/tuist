@@ -36,14 +36,17 @@ defmodule TuistWeb.UserReauthenticationController do
 
   def create(conn, params) do
     %{current_user: user, current_user_session: session} = conn.assigns
+    proof = proof(conn, params)
 
     result =
       with {:allow, _count} <- RateLimit.Auth.hit(conn),
            {:allow, _count} <- RateLimit.Auth.hit_user(user.id) do
-        UserMFA.reauthenticate(user, session, proof(conn, params))
+        UserMFA.reauthenticate(user, session, proof)
       else
         {:deny, _limit} -> {:error, :rate_limited}
       end
+
+    UserMFAController.log_authentication_outcome("reauthentication", factor(proof, user), result, user)
 
     case result do
       {:ok, result} ->
@@ -88,6 +91,11 @@ defmodule TuistWeb.UserReauthenticationController do
       {:passkey, fn _user -> {:error, :invalid_passkey} end}
     end
   end
+
+  defp factor({:passkey, _verifier}, _user), do: "passkey"
+
+  defp factor({:password, _password, _code}, user),
+    do: if(UserMFA.enabled?(user), do: "password_and_code", else: "password")
 
   defp purpose(session), do: {:reauthentication, :crypto.hash(:sha256, session.token)}
 

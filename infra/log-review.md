@@ -183,6 +183,16 @@ emits an explicit `auth_outcome` of `success`, `invalid_credentials`,
 `rate_limited`, `unconfirmed` or `turnstile_failed`, and that is the field to
 count.
 
+Attempts after a sign-in log the same line with `auth_step`: `mfa_challenge`
+and `mfa_skip` finish a sign-in, and `reauthentication` confirms a signed-in
+session before an SSH key, passkey or authenticator change. Their failures
+name the reason (`invalid_password`, `invalid_code`, `invalid_passkey`,
+`passkey_required`, `factor_required`, `rate_limited`, `challenge_expired`,
+`session_expired`), `auth_factor` says what was presented (`password`,
+`password_and_code`, `code`, `passkey`, `none`), and `auth_user_id` names the
+user. Failed `reauthentication` attempts come from someone holding that user's
+session, so repeated ones mean a stolen session cookie until shown otherwise.
+
 Group by `client_address` rather than by account. A failed sign-in has no
 authenticated account, so `auth_account_handle` is empty on exactly the records
 this query is about.

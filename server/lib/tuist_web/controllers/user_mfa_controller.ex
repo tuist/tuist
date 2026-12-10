@@ -8,6 +8,8 @@ defmodule TuistWeb.UserMFAController do
   alias TuistWeb.Endpoint
   alias TuistWeb.UserPasskeyController
 
+  require Logger
+
   plug :private_response
 
   def challenge(conn, _params) do
@@ -29,8 +31,19 @@ defmodule TuistWeb.UserMFAController do
 
   def verify(conn, params) do
     proof = challenge_proof(conn, params)
+    pending = get_session(conn, :pending_mfa)
+    # Read before completing: a passed challenge is deleted.
+    challenged = with %UserToken{user: user} <- UserMFA.get_challenge(pending), do: user
+    result = UserMFA.complete_challenge(pending, proof)
 
-    case UserMFA.complete_challenge(get_session(conn, :pending_mfa), proof) do
+    log_authentication_outcome(
+      "mfa_challenge",
+      if(params["credential_id"], do: "passkey", else: "code"),
+      result,
+      challenged
+    )
+
+    case result do
       {:ok, session} ->
         auth =
           session
@@ -56,7 +69,12 @@ defmodule TuistWeb.UserMFAController do
   # app signs in without a second factor; organizations that require one then
   # send them to set up an app.
   def skip(conn, _params) do
-    case UserMFA.skip_challenge(get_session(conn, :pending_mfa)) do
+    pending = get_session(conn, :pending_mfa)
+    challenged = with %UserToken{user: user} <- UserMFA.get_challenge(pending), do: user
+    result = UserMFA.skip_challenge(pending)
+    log_authentication_outcome("mfa_skip", "none", result, challenged)
+
+    case result do
       {:ok, session} ->
         auth =
           session
@@ -164,6 +182,29 @@ defmodule TuistWeb.UserMFAController do
         |> render_page(:settings, enabled: true, secret: nil, error: reauthenticate() <> " " <> invalid_code())
     end
   end
+
+  @doc false
+  # The same record as a password sign-in (`TuistWeb.UserSessionController`),
+  # so the Pulse queries over `auth_outcome` and `auth_principal` count these
+  # steps too. A second-factor challenge finishes a sign-in, and a confirmation
+  # makes a session fresh enough to change SSH keys and factors, so a stolen
+  # session cookie guessing at either has to leave a record. `auth_step` says
+  # which step, `auth_factor` what was presented; never the proof itself.
+  # `auth_user_id` is set here because a pending challenge has no signed-in
+  # user in the observability context.
+  def log_authentication_outcome(step, factor, result, user) do
+    Logger.info("authentication attempt",
+      auth_outcome: authentication_outcome(result),
+      auth_step: step,
+      auth_factor: factor,
+      auth_principal: user && Tuist.ThreatIndicators.principal(user.email),
+      auth_user_id: user && user.id
+    )
+  end
+
+  defp authentication_outcome({:ok, _result}), do: "success"
+  defp authentication_outcome({:error, reason}) when is_atom(reason), do: Atom.to_string(reason)
+  defp authentication_outcome(_result), do: "error"
 
   @doc false
   def rotate_session(conn, result) do

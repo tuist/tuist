@@ -337,6 +337,10 @@ config :logger, :console,
     # Keyed pseudonym of the sign-in email: counts distinct usernames tried
     # per client_address without logging addresses (Tuist.ThreatIndicators).
     :auth_principal,
+    # Which step after sign-in an attempt was (a second-factor challenge, its
+    # skip, or confirming a signed-in session) and the factor presented.
+    :auth_step,
+    :auth_factor,
     # Attack-tool fingerprint kind and the account/project it was seen on.
     :threat_indicator,
     :threat_subject,

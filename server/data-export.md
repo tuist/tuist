@@ -1199,7 +1199,10 @@ account, can be attributed to a source at all; it is the only personal data in
 these records beyond the account handle. Sign-in attempts additionally carry an
 explicit outcome and `auth_principal`, a keyed pseudonym (truncated HMAC-SHA256
 under a key derived from the server secret) of the email tried, never the email
-itself; it lets alerts count distinct usernames tried per address. To find an
+itself; it lets alerts count distinct usernames tried per address. Second-factor
+challenges, skipping one, and confirming a signed-in session before a security
+change log the same record with `auth_step`, `auth_factor` (the kind of proof
+presented, never the proof) and the user's ID. To find an
 account's attempts for an export, compute the pseudonym of its email with
 `Tuist.ThreatIndicators.principal/1` and search for it. Requests, sign-ups and
 project creations matching attack-tool fingerprints carry a bounded
