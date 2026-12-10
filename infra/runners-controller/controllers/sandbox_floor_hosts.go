@@ -47,16 +47,24 @@ const sandboxAvoidForAnnotation = "tuist.dev/sandbox-avoid-for"
 // and while the ones no idle runner of their pool takes need more CPU than
 // the unchosen hosts have free, hosts yield, held ones first, then the last
 // picked. A yielded host keeps its mark, so the next tick picks it again,
-// but carries no floor taint; `yielded` names them.
+// but carries no floor taint; `yielded` names them. A pool's first chosen
+// hosts, up to autoscaling.dedicatedHosts less the hosts its runners hold,
+// never yield, so at least that many hosts stay its own through a queue of
+// small jobs (2026-12-10: during a 2 and 4 vCPU surge the 16vcpu-32gb
+// floor hosts went untainted, small runners filled them, and 15 jobs of
+// that pool queued with none running).
 func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32, held map[string]string) (avoided map[string]string, picked, yielded map[string]bool) {
 	protected := sandboxProtectedRunners(pods, pools)
 	sandboxCPU := map[string]int64{}
+	execution := map[string]bool{}
 	for _, d := range daemons {
 		sandboxCPU[d.node] += d.cpuMilli
+		execution[d.node] = execution[d.node] || d.execution
 	}
 	others := map[string]corev1.ResourceList{}
 	seated := map[string]int{}
 	largest := map[string]int64{}
+	runnerHosts := map[string]map[string]bool{}
 	byPool := map[string][]corev1.Pod{}
 	for i := range pods {
 		pod := &pods[i]
@@ -76,6 +84,10 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			if protected[pod.UID] {
 				seated[name]++
 			}
+			if runnerHosts[name] == nil {
+				runnerHosts[name] = map[string]bool{}
+			}
+			runnerHosts[name][pod.Spec.NodeName] = true
 			largest[pod.Spec.NodeName] = max(largest[pod.Spec.NodeName], footprint.Cpu().MilliValue())
 		case !isSandboxDaemon(pod):
 			addResources(others, pod.Spec.NodeName, footprint)
@@ -132,6 +144,11 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			}
 			if ox, oy := x.Annotations[sandboxAvoidForAnnotation] != "", y.Annotations[sandboxAvoidForAnnotation] != ""; ox != oy {
 				return oy
+			}
+			// A remote execution worker can grow back at any time, and its
+			// CPU is never reclaimed for a floor.
+			if ex, ey := execution[x.Name], execution[y.Name]; ex != ey {
+				return ey
 			}
 			if sandboxCPU[x.Name] != sandboxCPU[y.Name] {
 				return sandboxCPU[x.Name] < sandboxCPU[y.Name]
@@ -197,7 +214,25 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			room += max(cpu, 0)
 		}
 	}
+	// A pool's dedicated hosts never yield: the first of its chosen hosts,
+	// as many as autoscaling.dedicatedHosts less the hosts its runners hold.
+	// A host with a remote execution worker is never one, since nothing
+	// bounds how long the worker keeps the floor from seating.
+	dedicated := map[string]bool{}
+	allowance := map[string]int{}
+	for _, name := range names {
+		allowance[name] = int(pools[name].Spec.Autoscaling.DedicatedHosts) - len(runnerHosts[name])
+	}
+	for _, node := range chosen {
+		if pool := avoided[node]; allowance[pool] > 0 && !execution[node] {
+			dedicated[node] = true
+			allowance[pool]--
+		}
+	}
 	for i := len(chosen) - 1; i >= 0 && demand > room; i-- {
+		if dedicated[chosen[i]] {
+			continue
+		}
 		yielded[chosen[i]] = true
 		room += max(free[chosen[i]], 0)
 	}

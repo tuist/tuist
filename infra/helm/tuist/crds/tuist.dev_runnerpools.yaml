@@ -312,6 +312,19 @@ spec:
                         new sandbox work on last (annotation
                         tuist.dev/sandbox-avoid-for) until a runner seats.
                         Warm runners above the floor stay reclaimable.
+                    dedicatedHosts:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Linux only. Keeps this many hosts for the pool
+                        against other pools' queued jobs: up to this many
+                        less the hosts its runners hold, busy or idle, of
+                        the hosts marked for its protected floor keep their
+                        tuist.dev/floor-for taint when queued jobs need
+                        their CPU. Past that the floor yields as before.
+                        A pool with minWarmPoolFloor 0 keeps none. 0 lets
+                        every floor host yield.
                     maxReplicas:
                       type: integer
                       default: 0

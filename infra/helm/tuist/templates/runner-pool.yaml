@@ -969,6 +969,9 @@ spec:
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true
     {{- end }}
+    {{- with dig "dedicatedHosts" 0 $autoscaling }}
+    dedicatedHosts: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
   {{- with $shape.rollout }}

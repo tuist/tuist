@@ -258,8 +258,13 @@ cancellable and leaves the reserve intact. See
     free (idle unprotected runners count as free) for 30 s, hosts lose the
     taint, held ones first, then the last picked, but keep the mark, so the
     floor returns to the same host; the taint comes back after the queue has
-    fit elsewhere for 2 minutes. A host marked for another floor is picked
-    last, so the 16 vCPU floors do not trade half-emptied hosts. The host's
+    fit elsewhere for 2 minutes. `autoscaling.dedicatedHosts` exempts a
+    pool's first floor hosts from that, as many as it less the hosts the
+    pool's runners hold, busy or idle, so the pool keeps that many hosts
+    through a surge of small jobs and yields the rest. Hosts with a remote
+    execution worker are picked after the others and never exempt. A host
+    marked for another floor is picked last, so the 16 vCPU floors do not
+    trade half-emptied hosts. The host's
     DaemonSets tolerate the taint. Annotation and taint stay 10 minutes after
     the host was last picked, while it could still seat the floor
     (`steadySandboxFloorHosts`): a floor counts as seated once its runner

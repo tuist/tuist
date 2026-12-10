@@ -334,6 +334,17 @@ type RunnerPoolAutoscaling struct {
 	// +optional
 	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 
+	// DedicatedHosts keeps this many Linux hosts for the pool against other
+	// pools' queued jobs. Hosts marked for its protected floor
+	// (ProtectFloorFromSandboxes) normally lose their taint when queued jobs
+	// need their CPU; up to DedicatedHosts less the hosts its runners
+	// already hold, busy or idle, keep it. Past that the floor yields as
+	// before, so a busy pool does not take ever more hosts. It acts only
+	// through the floor's hosts, so a pool with MinWarmPoolFloor 0 keeps
+	// none. 0, the default, lets every floor host yield.
+	// +optional
+	DedicatedHosts int32 `json:"dedicatedHosts,omitempty"`
+
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale
 	// changes (the static `spec.replicas` still applies).
