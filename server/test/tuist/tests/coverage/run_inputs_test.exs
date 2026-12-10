@@ -4,7 +4,6 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   import Ecto.Query
 
   alias Tuist.ClickHouse.Insert
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
@@ -48,6 +47,8 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     assert RunInputs.status(project.id, "abc123") == :ready
     assert Enum.all?(Map.values(manifest(project, "abc123")), & &1.synced_at)
     assert manifest(project, "abc123")["test_runs"].key == "#{run.id}/0"
+    # The report writes no `clickhouse_inserts` any more.
+    assert Repo.aggregate(from(i in Insert, where: i.project_id == ^project.id), :count) == 0
   end
 
   test "a run's report writes its receipt, which marks it replicated once the gate found its rows", %{
@@ -89,7 +90,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   test "holds the fold until the replica holds every test case run the shard declared", %{project: project} do
     run_id = UUIDv7.generate()
     at = NaiveDateTime.utc_now()
-    Inserts.record("test_case_runs", "#{run_id}/1", project.id, at, sha: "c1", rows: 2)
+    record("test_case_runs", "#{run_id}/1", project.id, at, sha: "c1", rows: 2)
 
     insert_rows("test_case_runs", [%{id: UUIDv7.generate(), test_run_id: run_id, project_id: project.id, shard_index: 1}])
     # Another shard's rows are not this one's.
@@ -103,7 +104,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   test "counts only a retried shard's own test case runs, not its earlier attempt's", %{project: project} do
     {other, run_id} = {UUIDv7.generate(), UUIDv7.generate()}
     # Another run of the commit, declared earlier, lowers the window the query reads.
-    Inserts.record("test_case_runs", "#{other}/0", project.id, ~N[2026-11-24 10:00:00.000000], sha: "c1", rows: 1)
+    record("test_case_runs", "#{other}/0", project.id, ~N[2026-11-24 10:00:00.000000], sha: "c1", rows: 1)
     insert_rows("test_case_runs", [%{id: UUIDv7.generate(), test_run_id: other, project_id: project.id, shard_index: 0}])
 
     first_attempt = ~N[2026-11-24 10:01:00.000000]
@@ -123,7 +124,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     )
 
     retry = ~N[2026-11-24 10:02:00.000000]
-    Inserts.record("test_case_runs", "#{run_id}/2", project.id, retry, sha: "c1", rows: 2)
+    record("test_case_runs", "#{run_id}/2", project.id, retry, sha: "c1", rows: 2)
     assert RunInputs.status(project.id, "c1") == :wait
 
     insert_rows(
@@ -140,7 +141,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   test "counts a run's row at the version the report wrote", %{project: project} do
     run_id = UUIDv7.generate()
     written_at = ~N[2026-11-24 10:00:05.000001]
-    Inserts.record("test_runs", "#{run_id}/0", project.id, written_at, sha: "c1", rows: 1)
+    record("test_runs", "#{run_id}/0", project.id, written_at, sha: "c1", rows: 1)
 
     insert_rows("test_runs", [%{id: run_id, project_id: project.id, inserted_at: ~N[2026-11-24 10:00:00.000001]}])
     assert RunInputs.status(project.id, "c1") == :wait
@@ -162,7 +163,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
 
     # The first attempt: three shards of two tests each, all seen synced.
     for shard <- 0..2 do
-      Inserts.record("test_case_runs", "#{run_id}/#{shard}", project.id, first, sha: "c1", rows: 2)
+      record("test_case_runs", "#{run_id}/#{shard}", project.id, first, sha: "c1", rows: 2)
       insert_rows("test_case_runs", [row.(shard, first), row.(shard, first)])
     end
 
@@ -170,8 +171,8 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
 
     # Re-running the failed jobs retries shards 0 and 2, at different times.
     {retry_0, retry_2} = {~N[2026-11-24 10:05:00.000001], ~N[2026-11-24 10:06:00.000001]}
-    Inserts.record("test_case_runs", "#{run_id}/0", project.id, retry_0, sha: "c1", rows: 2)
-    Inserts.record("test_case_runs", "#{run_id}/2", project.id, retry_2, sha: "c1", rows: 2)
+    record("test_case_runs", "#{run_id}/0", project.id, retry_0, sha: "c1", rows: 2)
+    record("test_case_runs", "#{run_id}/2", project.id, retry_2, sha: "c1", rows: 2)
 
     insert_rows("test_case_runs", [row.(0, retry_0), row.(0, retry_0)])
     # Shard 2's first attempt plus one retried row would make two if counted together.
@@ -187,8 +188,8 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   } do
     run_id = UUIDv7.generate()
     {shard_0_at, shard_1_at} = {~N[2026-11-24 10:00:05.000001], ~N[2026-11-24 10:00:09.000001]}
-    Inserts.record("test_runs", "#{run_id}/0", project.id, shard_0_at, sha: "c1", rows: 1)
-    Inserts.record("test_runs", "#{run_id}/1", project.id, shard_1_at, sha: "c1", rows: 1)
+    record("test_runs", "#{run_id}/0", project.id, shard_0_at, sha: "c1", rows: 1)
+    record("test_runs", "#{run_id}/1", project.id, shard_1_at, sha: "c1", rows: 1)
 
     # Shard 0's version alone isn't shard 1's.
     insert_rows("test_runs", [%{id: run_id, project_id: project.id, inserted_at: shard_0_at}])
@@ -200,8 +201,8 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     # What a replica holds once a merge kept only the newest version
     # (`ReplacingMergeTree(inserted_at)`), which the test sandbox can't do.
     merged = UUIDv7.generate()
-    Inserts.record("test_runs", "#{merged}/0", project.id, shard_0_at, sha: "c2", rows: 1)
-    Inserts.record("test_runs", "#{merged}/1", project.id, shard_1_at, sha: "c2", rows: 1)
+    record("test_runs", "#{merged}/0", project.id, shard_0_at, sha: "c2", rows: 1)
+    record("test_runs", "#{merged}/1", project.id, shard_1_at, sha: "c2", rows: 1)
     insert_rows("test_runs", [%{id: merged, project_id: project.id, inserted_at: shard_1_at}])
     assert RunInputs.status(project.id, "c2") == :ready
   end
@@ -209,11 +210,11 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   test "holds the fold while a declared insert is still being written, until it is too old to wait for", %{
     project: project
   } do
-    Inserts.record("test_case_runs", "#{UUIDv7.generate()}/0", project.id, NaiveDateTime.utc_now(), sha: "c1")
+    record("test_case_runs", "#{UUIDv7.generate()}/0", project.id, NaiveDateTime.utc_now(), sha: "c1")
     assert RunInputs.status(project.id, "c1") == :wait
 
-    Repo.update_all(Insert, set: [inserted_at: DateTime.add(DateTime.utc_now(), -11, :minute)])
-    assert {:incomplete, [%Insert{clickhouse_table: "test_case_runs"}]} = RunInputs.status(project.id, "c1")
+    Repo.update_all(CoverageReceipt, set: [inserted_at: DateTime.add(DateTime.utc_now(), -11, :minute)])
+    assert {:incomplete, [%{table: "receipt:report"}]} = RunInputs.status(project.id, "c1")
   end
 
   test "holds the fold until the replica holds the targets a run's command event stored", %{project: project} do
@@ -274,7 +275,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     })
 
     key = "#{UUIDv7.generate()}/0"
-    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
+    record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
     args = %{"project_id" => project.id, "git_commit_sha" => "abc123"}
     # No fold pending after this one, which would otherwise take over.
     Repo.delete_all(Oban.Job)
@@ -282,7 +283,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     assert perform_job(CommitWorker, args) == {:snooze, 5}
     assert Commits.summary(project.id, "abc123") == nil
 
-    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
+    record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
     assert perform_job(CommitWorker, args) == :ok
     assert %{covered_lines: 1} = Commits.summary(project.id, "abc123")
   end
@@ -304,9 +305,9 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
       })
 
       key = "#{UUIDv7.generate()}/0"
-      Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
+      record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
       aged = DateTime.add(DateTime.utc_now(), -minutes, :minute)
-      Repo.update_all(from(i in Insert, where: i.key == ^key), set: [inserted_at: aged])
+      Repo.update_all(from(r in CoverageReceipt, where: r.key == ^key), set: [inserted_at: aged])
       Repo.delete_all(Oban.Job)
       key
     end
@@ -328,7 +329,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
       assert DateTime.diff(follow_up.scheduled_at, DateTime.utc_now()) in 590..600
 
       # The input arrives late, and the follow-up fold reads all of it.
-      Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
+      record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
       assert perform_job(CommitWorker, args) == :ok
       summary = Commits.summary(project.id, "abc123")
       assert summary.reported_kind != "partial"
@@ -361,20 +362,48 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   } do
     CoverageFixtures.run_with_coverage(project, account, [CoverageFixtures.file("Sources/A.swift", [1, 0])])
     key = "#{UUIDv7.generate()}/0"
-    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
+    record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123")
 
     assert Commits.signal_complete(project, "abc123", wait_ms: 0) == nil
     assert %{complete: false} = Commits.summary(project.id, "abc123")
 
-    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
+    record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
     assert :ok = perform_job(CommitWorker, %{"project_id" => project.id, "git_commit_sha" => "abc123"})
     assert %{complete: true, completeness: "signal"} = Commits.summary(project.id, "abc123")
   end
 
+  # The commit's receipts, by table, with how many rows each recorded and
+  # whether the gate saw them on every replica.
   defp manifest(project, sha) do
-    from(i in Insert, where: i.project_id == ^project.id and i.git_commit_sha == ^sha)
-    |> Repo.all()
-    |> Map.new(&{&1.clickhouse_table, &1})
+    for receipt <- Repo.all(from(r in CoverageReceipt, where: r.project_id == ^project.id and r.git_commit_sha == ^sha)),
+        {table, %{"rows" => rows}} <- receipt.receipts,
+        into: %{},
+        do: {table, %{key: receipt.key, row_count: rows, synced_at: receipt.replicated_at}}
+  end
+
+  # A receipt under `sha` recording `rows` of `table` written at `at`, or,
+  # without `rows:`, one still being written. Recording a key again replaces
+  # it, as a retried report reopens its receipt.
+  defp record(table, key, project_id, at, opts) do
+    rows = Keyword.get(opts, :rows)
+    now = DateTime.utc_now()
+    at = at |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix(:microsecond)
+
+    row = %{
+      project_id: project_id,
+      key: key,
+      kind: "report",
+      git_commit_sha: Keyword.fetch!(opts, :sha),
+      receipts: if(rows, do: %{table => %{"at" => at, "rows" => rows}}, else: %{}),
+      written_at: if(rows, do: now),
+      replicated_at: nil,
+      inserted_at: now
+    }
+
+    Repo.insert_all(CoverageReceipt, [row],
+      on_conflict: {:replace, [:git_commit_sha, :receipts, :written_at, :replicated_at, :inserted_at]},
+      conflict_target: [:project_id, :key]
+    )
   end
 
   defp insert_rows(table, rows) do

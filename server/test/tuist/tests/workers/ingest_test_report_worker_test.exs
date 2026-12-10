@@ -2,7 +2,6 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Coverage.Commits
@@ -91,14 +90,14 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     assert :ok = IngestTestReportWorker.accept(project, attrs)
 
     # Declared, not written: the completion signal can't fold the commit yet.
-    assert %{"test_reports" => %{row_count: nil, git_commit_sha: @sha}} = Inserts.by_table(attrs.id)
+    assert %{git_commit_sha: @sha, written_at: nil} = receipt(project, attrs.id)
     assert RunInputs.status(project.id, @sha) == :wait
     assert is_nil(Commits.signal_complete(project, @sha, wait_ms: 0))
 
     assert :ok = perform_job(IngestTestReportWorker, job_args(attrs.id))
 
     # The run declared its own rows while it was written, so the report's hold is released.
-    assert %{"test_reports" => %{row_count: 0}} = Inserts.by_table(attrs.id)
+    assert %{written_at: %DateTime{}} = receipt(project, attrs.id)
     assert {:ok, _test} = Tests.get_test(attrs.id)
   end
 
@@ -107,7 +106,7 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
 
     assert :ok = IngestTestReportWorker.accept(project, attrs)
 
-    assert Inserts.by_table(attrs.id) == %{}
+    refute receipt(project, attrs.id)
     assert RunInputs.status(project.id, @sha) == :ready
   end
 
@@ -192,6 +191,9 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
 
     assert {:error, :unavailable} = IngestTestReportWorker.accept(project, attrs)
     assert Agent.get(objects, & &1) == %{}
-    assert %{"test_reports" => %{row_count: 0}} = Inserts.by_table(attrs.id)
+    assert %{written_at: %DateTime{}} = receipt(project, attrs.id)
   end
+
+  defp receipt(project, report_id),
+    do: Tuist.Repo.get_by(Tuist.Tests.CoverageReceipt, project_id: project.id, key: to_string(report_id))
 end

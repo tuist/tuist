@@ -16,26 +16,23 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   tests while the run became a carry source is never rewritten, since a
   snapshot is identified by its runs.
 
-  So each of those inserts is recorded in `Tuist.ClickHouse.Inserts` under
-  the run's commit, with how many rows to find: the run's report declares
-  its rows before it publishes its coverage (`declare/3`) and records them
+  So each writer records what it inserted in a receipt
+  (`Tuist.Tests.Coverage.Receipts`, PostgreSQL `coverage_receipts`) under
+  the run's commit, with how many rows to find: the run's report opens its
+  receipt before it publishes its coverage (`declare/3`) and adds its rows
   once written (`written/4`), and its command event, which usually lands
   after the run, records its own (`event_written/3`), under the commit once
-  the fold derives anything from its targets. The commit's fold
-  first counts every insert of the commit not seen synced yet on every
-  replica (`status/2`), and waits while one is still being written or a
-  replica lacks its rows. An insert recorded more than ten minutes ago is
+  the fold derives anything from its targets. The commit's fold first counts
+  every receipt of the commit not seen replicated yet on every replica
+  (`status/2`), and waits while one is still open or a replica lacks its
+  rows. An insert recorded more than ten minutes ago is
   no longer waited for, since its writer failed or a replica is stuck: the
   fold goes ahead without it, publishes the commit's figure as a lower bound
   (`run_data_unavailable`) and writes nothing derived from the run's tests,
   and the commit is folded once more ten minutes later in case it arrived.
   """
-  import Ecto.Query
-
-  alias Tuist.ClickHouse.Insert
   alias Tuist.ClickHouse.Inserts
   alias Tuist.IngestRepo
-  alias Tuist.Repo
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.CoverageReceipt
@@ -56,18 +53,9 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   def declare(%Test{git_commit_sha: sha} = test, shard_index, coverage) do
     if not is_nil(coverage) and is_binary(sha) and sha != "" and test.submission_auth != "network_trusted" and
          test.reporting_version != 1 and Coverage.enabled_for_project?(test.project_id) do
-      run = %{project_id: test.project_id, sha: sha, key: Coverage.report_key(test.id, shard_index)}
-      now = NaiveDateTime.utc_now()
-
-      receipt = Receipts.open_report(test, shard_index, sha)
-
-      if Enum.all?(["test_runs", "test_case_runs"], &(record(&1, run.key, run.project_id, now, sha: sha) == :ok)) do
-        attach_events(test.project_id, test.id, sha)
+      with %{} = receipt <- Receipts.open_report(test, shard_index, sha) do
         Receipts.attach_events(test.project_id, test.id, sha)
-        Map.put(run, :receipt, receipt)
-      else
-        # The legacy record failed; the receipt alone still holds the fold.
-        if receipt, do: Map.put(run, :receipt, receipt)
+        receipt
       end
     end
   end
@@ -75,27 +63,22 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   @doc """
   Holds the commit's fold for a report accepted to be written later
   (`Tuist.Tests.Workers.IngestTestReportWorker`), whose run doesn't exist yet
-  to `declare/3` its rows. Recorded under the report's id in `test_reports`
-  when the report carries coverage for a commit, and cleared with
+  to `declare/3` its rows. Recorded under the report's id when the report
+  carries coverage for a commit, and cleared with
   `report_written/3` once the job wrote the run, which declared its rows
   before. Returns the commit the fold waits under, nil when none does.
   """
   def declare_report(project_id, sha, report_id, coverage, submission_auth) do
     if not is_nil(coverage) and is_binary(sha) and sha != "" and submission_auth != "network_trusted" and
          Coverage.enabled_for_project?(project_id) do
-      legacy = record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha)
-      receipt = Receipts.open_accepted(project_id, nil, report_id, sha)
-      if legacy == :ok or receipt, do: sha
+      if Receipts.open_accepted(project_id, nil, report_id, sha), do: sha
     end
   end
 
   @doc "Clears what `declare_report/5` declared: there is nothing left to find under it."
   def report_written(_project_id, nil, _report_id), do: :ok
 
-  def report_written(project_id, sha, report_id) do
-    Receipts.close_accepted(project_id, report_id, sha)
-    record("test_reports", report_id, project_id, NaiveDateTime.utc_now(), sha: sha, rows: 0)
-  end
+  def report_written(project_id, sha, report_id), do: Receipts.close_accepted(project_id, report_id, sha)
 
   @doc """
   Records that the declared rows of `table` were written: `rows` of them,
@@ -104,9 +87,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   """
   def written(nil, _table, _inserted_at, _rows), do: :ok
 
-  def written(run, table, inserted_at, rows) do
-    Receipts.put(Map.get(run, :receipt), table, inserted_at, rows, closes_with: ["test_runs", "test_case_runs"])
-    if Map.has_key?(run, :key), do: record(table, run.key, run.project_id, inserted_at, sha: run.sha, rows: rows)
+  def written(receipt, table, inserted_at, rows) do
+    Receipts.put(receipt, table, inserted_at, rows, closes_with: ["test_runs", "test_case_runs"])
     :ok
   end
 
@@ -119,7 +101,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   hash each target ran under. Any other event's run has measured nothing so
   far, as one not set up to collect coverage never does, so a fold reads
   none of its targets but hits and may never run for its commit to count
-  them: its inserts are recorded under the run and no commit, and join the
+  them: its receipt is recorded under the run and no commit, and joins the
   commit once a report of the run declares its rows (`declare/3`), which a
   later shard or the processing of an uploaded bundle can do after the
   event landed. Each side writes before it reads the other's rows, so
@@ -132,16 +114,9 @@ defmodule Tuist.Tests.Coverage.RunInputs do
       )
       when is_binary(run_id) and run_id != "" and is_binary(sha) and sha != "" do
     if Coverage.enabled_for_project?(event.project_id) do
-      key = to_string(event.id)
       commit = if hit?, do: sha
-      opts = [sha: commit, test_run_id: run_id]
 
       Receipts.event(event, %{targets: targets, inserted_at: inserted_at}, run_id, commit)
-
-      with :ok <- record("command_events", key, event.project_id, event.created_at, [rows: 1] ++ opts),
-           :ok <- record("xcode_targets", key, event.project_id, inserted_at, [rows: targets] ++ opts),
-           true <- is_nil(commit) and report_declared?(event.project_id, sha, run_id),
-           do: attach_events(event.project_id, run_id, sha)
 
       if is_nil(commit) and Receipts.report_opened?(event.project_id, sha, run_id),
         do: Receipts.attach_events(event.project_id, run_id, sha)
@@ -152,70 +127,25 @@ defmodule Tuist.Tests.Coverage.RunInputs do
 
   def event_written(_event, _graph, _hit?), do: :ok
 
-  # Whether a shard report of the run declared its rows (`declare/3`).
-  defp report_declared?(project_id, sha, run_id) do
-    Repo.exists?(
-      from(i in Insert,
-        where:
-          i.project_id == ^project_id and i.git_commit_sha == ^sha and i.clickhouse_table == "test_runs" and
-            like(i.key, ^"#{run_id}/%")
-      )
-    )
-  end
-
-  # Puts the run's command event inserts waiting for its report under the
-  # commit, as of when they were recorded: their rows were written then.
-  defp attach_events(project_id, run_id, sha) do
-    Repo.update_all(
-      from(i in Insert,
-        where: i.project_id == ^project_id and i.test_run_id == ^run_id and is_nil(i.git_commit_sha)
-      ),
-      set: [git_commit_sha: sha]
-    )
-
-    :ok
-  rescue
-    error ->
-      Logger.warning("Attaching the command events of run #{run_id} to commit #{sha} failed: #{Exception.message(error)}")
-      :error
-  end
-
-  # A record that fails costs only the wait: the fold goes ahead without it,
-  # as it did before the gate, rather than the data it describes being lost.
-  defp record(table, key, project_id, inserted_at, opts) do
-    Inserts.record(table, key, project_id, inserted_at, opts)
-  rescue
-    error ->
-      Logger.warning("Recording the #{table} insert #{key} for its commit's fold failed: #{Exception.message(error)}")
-      :error
-  end
-
   @doc """
   Whether the commit's fold can read every run input recorded for it:
-  `:ready` once each is on every replica (each marked synced then), `:wait`
-  while one is still being written or a replica lacks its rows, and
+  `:ready` once each is on every replica (its receipt marked replicated
+  then), `:wait` while one is still being written or a replica lacks its rows, and
   `{:incomplete, missing}` once only inputs recorded too long ago to wait
   for are missing. A fold then reads part of a run, so its figure is only a
   lower bound (`Tuist.Tests.Coverage.Commits.recompute/3`'s `incomplete:`).
-  Inputs found are marked synced either way, and missing ones are counted
+  Receipts whose inputs were all found are marked replicated either way, and missing ones are counted
   again by every later fold until they're found or pruned.
   """
   def status(project_id, sha) do
-    legacy =
-      Repo.all(from(i in Insert, where: i.project_id == ^project_id and i.git_commit_sha == ^sha and is_nil(i.synced_at)))
-
-    # Receipts (`coverage_receipts`) and, while servers of the previous
-    # release still write them, `clickhouse_inserts` describe the same rows:
-    # counting both waits for whatever either release declared.
     receipts = Enum.map(Receipts.pending(project_id, sha), &{&1, as_inserts(&1)})
-    inserts = legacy ++ Enum.flat_map(receipts, &elem(&1, 1))
+    inserts = Enum.flat_map(receipts, &elem(&1, 1))
 
     # Recorded without rows: still being written. Recorded with none: nothing to find.
-    {writing, recorded} = Enum.split_with(inserts, &is_nil(&1.row_count))
-    {empty, counted} = Enum.split_with(recorded, &(&1.row_count == 0))
+    {writing, recorded} = Enum.split_with(inserts, &is_nil(&1.rows))
+    {empty, counted} = Enum.split_with(recorded, &(&1.rows == 0))
     found = empty ++ found(project_id, sha, counted)
     missing = Enum.reject(inserts, &(&1 in found))
-    Inserts.mark_synced(Enum.filter(found, &(&1 in legacy)))
 
     receipts
     |> Enum.filter(fn {_receipt, inserts} -> Enum.all?(inserts, &(&1 in found)) end)
@@ -230,7 +160,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
         for insert <- missing do
           Logger.warning(
             "Folding commit #{sha} of project #{project_id} as incomplete: not every replica holds " <>
-              "#{insert.clickhouse_table} #{insert.key}" <> if(insert in writing, do: ", never written", else: "")
+              "#{insert.table} #{insert.key}" <> if(insert in writing, do: ", never written", else: "")
           )
         end
 
@@ -276,47 +206,29 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   gate has seen it on every replica: a run's report declared after the gate
   was checked, which the fold may have read part of.
   """
-  def declared_since?(project_id, sha, since) do
-    Receipts.opened_since?(project_id, sha, since) or
-      Repo.exists?(
-        from(i in Insert,
-          where:
-            i.project_id == ^project_id and i.git_commit_sha == ^sha and is_nil(i.synced_at) and i.inserted_at >= ^since
-        )
-      )
-  end
+  def declared_since?(project_id, sha, since), do: Receipts.opened_since?(project_id, sha, since)
 
   # The tables the gate counts, as `count_query/2` reaches them.
   @gated_tables ~w(test_runs test_case_runs command_events xcode_targets)
 
-  # A receipt as the inserts the gate counts: one still being written while
-  # it is open, none to find when it records none of the gated tables.
+  # A receipt as the inserts the gate counts (`table`, `key`, the rows'
+  # `inserted_at` as `at`, how many `rows`, and the receipt's `inserted_at`,
+  # which the wait is timed from): one still being written while it is
+  # open, none to find when it records none of the gated tables.
   defp as_inserts(%CoverageReceipt{} = receipt) do
-    insert = %Insert{
-      key: receipt.key,
-      project_id: receipt.project_id,
-      git_commit_sha: receipt.git_commit_sha,
-      test_run_id: receipt.test_run_id,
-      inserted_at: receipt.inserted_at
-    }
-
+    insert = %{key: receipt.key, inserted_at: receipt.inserted_at, at: receipt.inserted_at, rows: nil}
     tables = Map.take(receipt.receipts, @gated_tables)
 
     cond do
       is_nil(receipt.written_at) ->
-        [%{insert | clickhouse_table: "receipt:" <> receipt.kind, rows_inserted_at: receipt.inserted_at}]
+        [Map.put(insert, :table, "receipt:" <> receipt.kind)]
 
       tables == %{} ->
-        [%{insert | clickhouse_table: "receipt:" <> receipt.kind, rows_inserted_at: receipt.inserted_at, row_count: 0}]
+        [Map.merge(insert, %{table: "receipt:" <> receipt.kind, rows: 0})]
 
       true ->
         for {table, %{"at" => at, "rows" => rows}} <- tables do
-          %{
-            insert
-            | clickhouse_table: table,
-              rows_inserted_at: DateTime.from_unix!(at, :microsecond),
-              row_count: rows
-          }
+          Map.merge(insert, %{table: table, at: DateTime.from_unix!(at, :microsecond), rows: rows})
         end
     end
   end
@@ -351,21 +263,20 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   # or, for a run's row, its version or a newer one. Every shard rewrites the
   # run's one `test_runs` row, and a merge keeps only the newest version, so
   # an earlier shard's version can be gone once a later one is stored.
-  defp at_least(%Insert{clickhouse_table: "test_runs"} = insert), do: micro(insert.rows_inserted_at)
-  defp at_least(%Insert{row_count: rows}), do: rows
+  defp at_least(%{table: "test_runs"} = insert), do: micro(insert.at)
+  defp at_least(%{rows: rows}), do: rows
 
   # Where each insert's rows are counted, as the count query groups them.
-  defp expected(%Insert{clickhouse_table: "test_runs", key: key}), do: {"test_runs", run_id(key), 0}
+  defp expected(%{table: "test_runs", key: key}), do: {"test_runs", run_id(key), 0}
 
-  defp expected(%Insert{clickhouse_table: "test_case_runs", key: key}) do
+  defp expected(%{table: "test_case_runs", key: key}) do
     [run_id, shard] = String.split(key, "/")
     {"test_case_runs", run_id, String.to_integer(shard)}
   end
 
-  defp expected(%Insert{clickhouse_table: "command_events", key: key}), do: {"command_events", key, 0}
+  defp expected(%{table: "command_events", key: key}), do: {"command_events", key, 0}
 
-  defp expected(%Insert{clickhouse_table: "xcode_targets", key: key} = insert),
-    do: {"xcode_targets", key, DateTime.to_unix(insert.rows_inserted_at)}
+  defp expected(%{table: "xcode_targets", key: key} = insert), do: {"xcode_targets", key, DateTime.to_unix(insert.at)}
 
   # One count per table, over the keys its sorting key or projection reaches:
   # a run's newest `test_runs` version by id, its test case runs by run and shard
@@ -373,7 +284,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   # by id, and its targets by event and the `inserted_at` they share.
   defp count_query(project_id, inserts) do
     db = Inserts.database()
-    by_table = Enum.group_by(inserts, & &1.clickhouse_table)
+    by_table = Enum.group_by(inserts, & &1.table)
 
     branches = [
       {"test_runs",
@@ -429,7 +340,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
 
     params =
       Enum.reduce(by_table, %{"project_id" => project_id}, fn {table, inserts}, params ->
-        ats = Enum.map(inserts, &DateTime.to_naive(&1.rows_inserted_at))
+        ats = Enum.map(inserts, &DateTime.to_naive(&1.at))
 
         Map.merge(params, %{
           table => inserts |> Enum.map(&run_id(&1.key)) |> Enum.uniq(),
@@ -448,7 +359,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
         reports ->
           Map.merge(params, %{
             "test_case_runs_reports" => Enum.map(reports, & &1.key),
-            "test_case_runs_report_since" => Enum.map(reports, &DateTime.to_naive(&1.rows_inserted_at))
+            "test_case_runs_report_since" => Enum.map(reports, &DateTime.to_naive(&1.at))
           })
       end
 

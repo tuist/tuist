@@ -4,8 +4,6 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
   import Ecto.Query
 
-  alias Tuist.ClickHouse.Insert
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
@@ -13,11 +11,14 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
+  alias Tuist.Tests.CoverageReceipt
   alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.CoverageRunFile
+  alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -532,13 +533,13 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   } do
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{recompute: false})
     Repo.delete_all(Oban.Job)
-    key = "#{UUIDv7.generate()}/0"
+    run_id = UUIDv7.generate()
 
     # Another shard of the commit declares its rows while the fold reads.
     stub(Reported, :compute, fn project, sha, opts -> Mimic.call_original(Reported, :compute, [project, sha, opts]) end)
 
     expect(Reported, :compute, fn project, sha, opts ->
-      Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: sha)
+      Receipts.open_report(%Test{id: run_id, project_id: project.id}, 0, sha)
       Mimic.call_original(Reported, :compute, [project, sha, opts])
     end)
 
@@ -546,7 +547,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert perform_job(CommitWorker, args) == {:snooze, 5}
     assert Commits.summary(project.id, "abc123") == nil
 
-    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
+    Receipts.close(%{project_id: project.id, key: "#{run_id}/0"})
     assert perform_job(CommitWorker, args) == :ok
     assert %{covered_lines: 1} = Commits.summary(project.id, "abc123")
   end
@@ -683,7 +684,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     {:ok, pending} = CommitWorker.enqueue(project.id, "abc123")
     running = start(pending)
     {:ok, next} = CommitWorker.enqueue(project.id, "abc123")
-    Inserts.record("test_case_runs", "#{UUIDv7.generate()}/0", project.id, NaiveDateTime.utc_now(), sha: "abc123")
+    Receipts.open_report(%Test{id: UUIDv7.generate(), project_id: project.id}, 0, "abc123")
 
     assert :ok = perform_job(running)
     assert [%{id: id, scheduled_at: scheduled_at}] = all_enqueued(worker: CommitWorker)
@@ -876,18 +877,13 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
       declared =
         Repo.all(
-          from(i in Insert,
-            where:
-              i.project_id == ^project.id and i.git_commit_sha == "abc123" and
-                i.clickhouse_table in ["command_events", "xcode_targets"],
-            select: {i.clickhouse_table, i.key}
+          from(r in CoverageReceipt,
+            where: r.project_id == ^project.id and r.git_commit_sha == "abc123" and r.kind == "event",
+            select: r.key
           )
         )
 
-      assert Enum.sort(declared) ==
-               Enum.sort(
-                 for table <- ["command_events", "xcode_targets"], event <- [skipped, full], do: {table, event.id}
-               )
+      assert Enum.sort(declared) == Enum.sort([skipped.id, full.id])
     end
 
     test "schedule nothing when no target was skipped, or the event has no run", %{project: project, account: account} do

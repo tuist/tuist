@@ -4,9 +4,9 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   holds the rows they cover: the `coverage_run_files` of every shard report
   the row pins (`report_shards`, `report_inserted_at`: this report and the
   other shards' it merged) and, when it stored any, this report's evidence in
-  `coverage_files`, recorded in `Tuist.ClickHouse.Inserts` under the
-  report's key (`Tuist.Tests.Coverage.report_key/2`). Readers take each
-  shard's rows at the pinned `inserted_at`.
+  `coverage_files`, recorded in the report's receipt
+  (`Tuist.Tests.Coverage.Receipts.put_report/5`). Readers take each shard's
+  rows at the pinned `inserted_at`.
 
   Readers find a run's coverage through the PostgreSQL ledger,
   `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
@@ -32,6 +32,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   alias Tuist.IngestRepo
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.CoverageRun
 
   require Logger
@@ -88,22 +89,22 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   defp sync(%{"shard_index" => shard_index} = args, enqueued_at) do
     run = run(args)
     reported_at = micro(NaiveDateTime.from_iso8601!(args["reported_at"]))
-    inserts = Inserts.by_table(Coverage.report_key(run.test_run_id, shard_index))
-    files = Map.get(inserts, "coverage_run_files")
-    evidence = Map.get(inserts, "coverage_files")
+    {stored, legacy} = stored(run, shard_index)
+    files = Map.get(stored, "coverage_run_files")
+    evidence = Map.get(stored, "coverage_files")
 
     # The rows to find on every replica: each pinned report's run files and
     # the evidence the shard's request stored.
     awaited =
       Enum.zip_with(run.report_shards, run.report_inserted_at, &{"files", &1, micro(&2)}) ++
-        if(evidence, do: [{"evidence", shard_index, micro(evidence.rows_inserted_at)}], else: [])
+        if(evidence, do: [{"evidence", shard_index, micro(evidence)}], else: [])
 
     cond do
-      files && micro(files.rows_inserted_at) != reported_at ->
+      files && micro(files) != reported_at ->
         :ok
 
       synced?(run, shard_index, awaited) ->
-        publish_synced(run, Enum.reject([files, evidence], &is_nil/1))
+        publish_synced(run, legacy)
 
       enqueued_at && DateTime.diff(DateTime.utc_now(), enqueued_at) > @give_up_seconds ->
         Logger.warning(
@@ -120,15 +121,36 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
     end
   end
 
-  defp publish_synced(run, inserts) do
+  defp publish_synced(run, legacy) do
     case insert(run, quorum: Inserts.replicas()) do
       :ok ->
         Coverage.record_reports([run])
-        Inserts.mark_synced(inserts)
+        Inserts.mark_synced(legacy)
         :published
 
       :unconfirmed ->
         {:snooze, @snooze_seconds}
+    end
+  end
+
+  # When the report stored its run files and evidence, from its receipt. A
+  # server of the release before receipts took them over recorded them in
+  # `clickhouse_inserts` instead, and while both releases run, one report's
+  # request and job can land on either, so a table the receipt lacks is looked
+  # up there (the second element: what to mark synced), until a later release
+  # drops it.
+  defp stored(run, shard_index) do
+    stored = Receipts.report_tables(run.project_id, run.test_run_id, shard_index)
+
+    case ["coverage_files", "coverage_run_files"] -- Map.keys(stored) do
+      [] ->
+        {stored, []}
+
+      missing ->
+        legacy = Inserts.by_table(Coverage.report_key(run.test_run_id, shard_index), missing)
+
+        {Map.merge(stored, Map.new(legacy, fn {table, insert} -> {table, insert.rows_inserted_at} end)),
+         Map.values(legacy)}
     end
   end
 
