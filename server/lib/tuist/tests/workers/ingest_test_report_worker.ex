@@ -9,7 +9,10 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
   takes in object storage, beside the run's other artifacts
   (`storage_key/2`), holds the commit's coverage fold for them
   (`Tuist.Tests.Coverage.RunInputs.declare_report/5`) and enqueues this job,
-  before the request is answered. The job writes the run and deletes the
+  before the request is answered. The job writes the run only from the bytes
+  `accept/3` stored, which it checks against their SHA-256 digest in its
+  arguments, since an account's own bucket can be rewritten by its owner, and
+  logs who submitted it. It deletes the
   stored report; it deletes it too when it gives up, so nothing is kept once
   the job is done.
 
@@ -28,6 +31,7 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
     max_attempts: 10,
     unique: [keys: [:project_id, :test_run_id, :report_id], states: :incomplete, period: :infinity]
 
+  alias Tuist.Accounts.Account
   alias Tuist.Projects
   alias Tuist.Storage
   alias Tuist.Tests
@@ -64,7 +68,9 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
     report_id = Keyword.get(opts, :report_id, attrs.id)
     key = storage_key(project, report_id)
 
-    with :ok <- Storage.put_object(key, :erlang.term_to_binary(attrs, compressed: 6), project.account) do
+    report = :erlang.term_to_binary(attrs, compressed: 6)
+
+    with :ok <- Storage.put_object(key, report, project.account) do
       gate_sha =
         RunInputs.declare_report(
           project.id,
@@ -79,6 +85,7 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
         test_run_id: attrs.id,
         report_id: report_id,
         storage_key: key,
+        report_digest: digest(report),
         shard_plan_id: Map.get(attrs, :shard_plan_id),
         gate_sha: gate_sha
       }
@@ -150,8 +157,14 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
     if attempt > 1 and already_written?(args) do
       :ok
     else
-      with {:ok, attrs} <- read_report(project, args["storage_key"]),
+      with {:ok, attrs} <- read_report(project, args),
            {:ok, _test} <- Tests.create_test(attrs) do
+        Logger.info(
+          "Wrote the test report #{args["report_id"]} into project #{project.id} (#{project.account.name}/#{project.name}), " <>
+            "submitted by account #{inspect(Map.get(attrs, :account_id))}, actor account #{inspect(Map.get(attrs, :actor_account_id))}, " <>
+            "claimed actor #{inspect(Map.get(attrs, :claimed_actor_id))}, auth #{inspect(Map.get(attrs, :submission_auth))}"
+        )
+
         case args["vcs_comment_params"] do
           params when is_map(params) and params != %{} -> Tuist.VCS.enqueue_vcs_pull_request_comment(params)
           _ -> :ok
@@ -175,15 +188,38 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
 
   defp already_written?(_args), do: false
 
-  defp read_report(project, key) do
+  defp read_report(project, %{"storage_key" => key} = args) do
     case Storage.get_object(key, project.account) do
-      {:ok, binary} -> decode(binary)
-      {:error, :not_found} -> {:error, :report_not_found}
-      {:error, _reason} = error -> error
+      {:ok, binary} ->
+        if authentic?(project, binary, args["report_digest"]) do
+          decode(binary)
+        else
+          Logger.error(
+            "The stored test report #{key} of project #{project.id} (account #{project.account_id}) " <>
+              "doesn't match what the server stored; it was changed in the account's storage and is not written"
+          )
+
+          {:error, :invalid_report}
+        end
+
+      {:error, :not_found} ->
+        {:error, :report_not_found}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
-  # Only this worker writes the object, from the attributes `accept/3` got.
+  # The object can live in the account's own bucket (`Tuist.Storage`), which
+  # its owner can rewrite before the job reads it, so the job only writes the
+  # exact bytes `accept/3` stored: their digest is in the job's arguments,
+  # which only the server writes. Jobs enqueued before the digest existed are
+  # trusted only from storage the server owns.
+  defp authentic?(_project, binary, digest) when is_binary(digest), do: digest(binary) == digest
+  defp authentic?(project, _binary, nil), do: not Account.custom_s3_storage_configured?(project.account)
+
+  defp digest(binary), do: :sha256 |> :crypto.hash(binary) |> Base.encode16(case: :lower)
+
   defp decode(binary) do
     {:ok, :erlang.binary_to_term(binary, [:safe])}
   rescue

@@ -198,6 +198,59 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     assert {:error, :not_found} = Tests.get_test(attrs.id)
   end
 
+  test "refuses a stored report rewritten to name another account's project", %{
+    project: project,
+    user: user,
+    objects: objects
+  } do
+    victim = AccountsFixtures.user_fixture(preload: [:account])
+    victim_project = ProjectsFixtures.project_fixture(account_id: victim.account.id, build_system: :mix)
+    attrs = attrs(project, user)
+
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    args = job_args(attrs.id)
+
+    # What the owner of an account's own bucket can do before the job reads it.
+    forged =
+      Map.merge(attrs, %{
+        project_id: victim_project.id,
+        account_id: victim.account.id,
+        actor_account_id: victim.account.id,
+        submission_auth: "token"
+      })
+
+    Agent.update(objects, &Map.put(&1, args["storage_key"], :erlang.term_to_binary(forged, compressed: 6)))
+
+    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, args)
+    assert {:error, :not_found} = Tests.get_test(attrs.id)
+    assert Agent.get(objects, & &1) == %{}
+  end
+
+  test "a job enqueued without the report's digest is written only from storage the server owns", %{
+    project: project,
+    user: user
+  } do
+    attrs = attrs(project, user)
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    args = Map.delete(job_args(attrs.id), "report_digest")
+
+    custom_storage_project =
+      Map.update!(
+        project,
+        :account,
+        &%{&1 | s3_bucket_name: "own", s3_access_key_id: "key", s3_secret_access_key: "secret"}
+      )
+
+    stub(Tuist.Projects, :get_project_by_id, fn _id -> custom_storage_project end)
+    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, args)
+    assert {:error, :not_found} = Tests.get_test(attrs.id)
+
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    stub(Tuist.Projects, :get_project_by_id, fn _id -> project end)
+    assert :ok = perform_job(IngestTestReportWorker, args)
+    assert {:ok, _test} = Tests.get_test(attrs.id)
+  end
+
   test "stores nothing when the job can't be enqueued", %{project: project, user: user, objects: objects} do
     attrs = attrs(project, user, %{coverage: %{tool: "cover", files: []}})
     stub(Oban, :insert, fn _changeset -> {:error, :unavailable} end)
