@@ -265,6 +265,29 @@ These tokens give read-only access to every project of the connected account: th
 
 This read-only access applies only to the Model Context Protocol endpoint. The command-line tool and build-system integrations in the same sandbox still exchange the token for the connection's CI access.
 
+## Agents on AI agent platforms {#workload-authorization-grants}
+
+Agents on a platform that issues [Workload Authorization Grants](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/) (WAG), such as [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants), sign in to the endpoint with their own identity, without a stored Tuist credential and without a person behind each request. The platform signs a short-lived grant for one agent, and the agent exchanges it at `/oauth2/token` for a Tuist access token. Tuist advertises support in its authorization server metadata (`authorization_grant_profiles_supported`), so agents discover it through the standard MCP authorization flow.
+
+To allow a platform's agents into an account:
+
+1. On the platform, create a credential for Tuist's MCP server. For Claude Managed Agents, [add a `wag` credential to a vault](https://platform.claude.com/docs/en/managed-agents/workload-authorization-grants#set-up-the-credential) with these fields:
+   - `mcp_server_url`: this instance's `/mcp` URL, such as `https://tuist.dev/mcp`, as declared on the agent.
+   - `aud_tenant`: the Tuist account handle, such as `my-team`. Tuist requires it on every grant and only considers that account's policies, so another account can't claim your issuer.
+   - `scope`: leave it out, or set it to `mcp`. A grant that asks for any other scope is refused with `invalid_scope`.
+
+   The response's `auth.issuer` is your organization's issuer URL, such as `https://identity.anthropic.com/issuers/iss_...`. Every `wag` credential of the organization shares it.
+2. In Tuist, open the account's **Settings → Authentication → Workload identities**, select **Add trust policy**, and choose the **AI agent platform (Workload Authorization Grant)** template. You must be an account administrator. Paste the issuer URL exactly as the platform returned it; it isn't a key set or discovery document URL.
+3. Optionally, add claims that narrow which agents the policy admits, such as `{"workspace": "wrkspc_..."}` or `{"agent_id": "agent_..."}`. Without claims, every agent of the issuer is admitted.
+
+Platform credentials can't be edited, so if you rename the Tuist account, replace the credential with one that names the new handle; until then, the platform's grants are refused.
+
+Tuist reads the issuer's signing keys from its OpenID Connect discovery document, which must name the same issuer, and fetches them again when a grant names a key it hasn't seen, at most once a minute whether or not the fetch succeeds. Each grant must be typed `oauth-wag+jwt`, be addressed to this Tuist instance's URL, expire within 10 minutes, and be presented once. The token request must set `resource` to this instance's `/mcp` URL and can ask only for the `mcp` scope.
+
+The access token reads every project of the account through the Model Context Protocol endpoint and nothing else: it has the read scopes of the `mcp` group, none that change data, and it isn't accepted by the REST API. It expires after 10 minutes and has no refresh token; the platform signs a new grant instead. Removing the policy stops new exchanges.
+
+When an exchange fails, `error_description` says whether a Tuist account administrator or the agent platform has to act, and errors an administrator has to fix link to this section in `error_uri`. Claude Managed Agents reports a refused exchange as an `mcp_authentication_failed_error` session event and continues the turn without Tuist's tools.
+
 ## WebMCP
 
 In browsers that support [WebMCP](https://webmachinelearning.github.io/webmcp), Tuist's pages register tools with `document.modelContext`, so agents built into the browser can call them without any extra configuration. The calls run on the Tuist server.

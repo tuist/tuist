@@ -126,6 +126,10 @@ Tuist caches a provider's signing keys for up to 15 minutes after a successful f
 
 If the exchange fails, check that the issuer, audience, and every claim in the policy exactly match the token, that the JWKS URL serves the key that signed the token, that the policy hasn't been removed, and that `TUIST_OIDC_ACCOUNT` names the account that owns the project. To avoid exposing which identities are trusted, Tuist returns the same error for all of these cases.
 
+### AI agent platforms {#ai-agent-platforms}
+
+The **AI agent platform (Workload Authorization Grant)** template creates a different kind of policy. It trusts an agent platform, such as Claude Managed Agents, whose agents exchange Workload Authorization Grants for read-only access to the account through the MCP server, not for CI access. It takes only an issuer URL and optional claims: Tuist discovers the issuer's keys and requires grants addressed to this instance whose `aud_tenant` names the account. See [Agents on AI agent platforms](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+
 ### Fly.io Machines {#flyio-machines}
 
 [Fly.io supports OIDC workload identity](https://docs.fly.io/reference/openid-connect/). A Machine can request a short-lived, signed identity token from its local `/.fly/api` Unix socket, without a Fly API token or a long-lived Tuist secret. Fly tokens identify an organization and application, not a source repository, so use a trust policy instead of connecting a GitHub repository:

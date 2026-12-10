@@ -49,6 +49,7 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
         from policy in OIDCTrustPolicy,
           join: account in assoc(policy, :account),
           where: policy.id in ^policy_ids,
+          where: policy.grant_profile == :ci,
           where: account.name == ^account_handle,
           preload: [account: account]
       )
@@ -73,12 +74,32 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
     Repo.all(
       from policy in OIDCTrustPolicy,
         join: account in assoc(policy, :account),
+        where: policy.grant_profile == :ci,
         where: policy.issuer == ^issuer,
         where: account.name == ^account_handle,
         where: policy.audience in ^audiences,
         where: fragment("? @> ?", type(^scalar_claims, :map), policy.claims),
         order_by: policy.id,
         limit: 21
+    )
+  end
+
+  @doc """
+  The `wag` policies of the account named by `aud_tenant` that trust a Workload
+  Identity Provider's issuer, with that account. Both values come from the
+  unverified grant and only bound the work: the caller still verifies the grant
+  under the policies' keys and checks the signed `aud_tenant` again.
+  """
+  def authorization_grant_candidates(issuer, aud_tenant) when is_binary(aud_tenant) do
+    Repo.all(
+      from policy in OIDCTrustPolicy,
+        join: account in assoc(policy, :account),
+        where: policy.grant_profile == :wag,
+        where: policy.issuer == ^issuer,
+        where: account.name == ^aud_tenant,
+        order_by: policy.id,
+        limit: 21,
+        preload: [account: account]
     )
   end
 end

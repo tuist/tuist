@@ -28,6 +28,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
+  alias Tuist.Accounts.WorkloadAuthorizationGrants
   alias Tuist.Authentication.TokenVerificationCache
   alias Tuist.Base64
   alias Tuist.Billing
@@ -83,6 +84,23 @@ defmodule Tuist.Accounts do
   defdelegate delete_oidc_trust_policy(account, policy_id), to: OIDCTrustPolicies, as: :delete
   defdelegate oidc_trust_candidates(issuer, account_handle, claims), to: OIDCTrustPolicies, as: :candidates
   defdelegate oidc_account_by_grants(identity), to: OIDCTrustPolicies, as: :account_for_identity
+
+  defdelegate workload_authorization_grant_candidates(issuer, aud_tenant),
+    to: OIDCTrustPolicies,
+    as: :authorization_grant_candidates
+
+  defdelegate workload_authorization_grant?(assertion), to: WorkloadAuthorizationGrants, as: :authorization_grant?
+
+  defdelegate workload_authorization_grant_tenant(assertion),
+    to: WorkloadAuthorizationGrants,
+    as: :authorization_grant_tenant
+
+  defdelegate workload_authorization_grant_mcp_resource(), to: WorkloadAuthorizationGrants, as: :mcp_resource
+
+  defdelegate exchange_workload_authorization_grant(assertion, resource, scope),
+    to: WorkloadAuthorizationGrants,
+    as: :exchange
+
   defdelegate list_amp_workspace_connections(account), to: AmpWorkspaceConnections, as: :list
   defdelegate create_amp_workspace_connection(account, attrs), to: AmpWorkspaceConnections, as: :create
   defdelegate delete_amp_workspace_connection(account, connection_id), to: AmpWorkspaceConnections, as: :delete

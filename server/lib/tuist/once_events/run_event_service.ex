@@ -22,6 +22,7 @@ defmodule Tuist.OnceEvents.RunEventService do
   alias Once.Events.V1.ServerCapabilities
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication
   alias Tuist.Authentication.SubjectCache
   alias Tuist.Authorization
   alias Tuist.Environment
@@ -292,7 +293,10 @@ defmodule Tuist.OnceEvents.RunEventService do
       end
 
     with token when is_binary(token) <- extract_bearer(headers),
-         {:ok, snapshot} when not is_nil(snapshot) <- SubjectCache.fetch(token) do
+         {:ok, snapshot} when not is_nil(snapshot) <- SubjectCache.fetch(token),
+         # A token bound to one HTTP resource, such as the MCP endpoint, is no
+         # credential here.
+         true <- Authentication.resource_allowed?(snapshot.subject, nil) do
       subject = snapshot.subject
 
       case project_for(subject, present(hint_project_id) || present(header_value(headers, @project_header))) do

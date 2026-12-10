@@ -357,6 +357,30 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     refute has_element?(lv, "#oidc-projects")
   end
 
+  test "agent platform template creates a read-only workload authorization grant identity", context do
+    {:ok, lv, _} = live(context.conn, path(context.account))
+    select_template(lv, "wag")
+
+    assert has_element?(lv, "#oidc-wag-fields")
+    refute has_element?(lv, "#oidc-trust-policy-form input[name='oidc_trust_policy[jwks_url]']")
+    refute has_element?(lv, "#oidc-trust-policy-form input[name='oidc_trust_policy[audience]']")
+
+    submit(lv, %{
+      "name" => "Claude Managed Agents",
+      "issuer" => "https://identity.anthropic.com/issuers/iss_abc",
+      "claims" => ""
+    })
+
+    assert [policy] = Accounts.list_oidc_trust_policies(context.account)
+    assert policy.grant_profile == :wag
+    assert policy.claims == %{}
+    assert policy.jwks_url == nil
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "WAG")
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "read-only, through the MCP server")
+    assert has_element?(lv, "#oidc-trust-policy-#{policy.id}", "Every agent of this issuer")
+    refute has_element?(lv, "#oidc-trust-policy-#{policy.id} [data-field=jwks]")
+  end
+
   test "helper edits and queued stale events never restore obsolete generated identity values", context do
     lv = open(context)
     select_template(lv, "fly")

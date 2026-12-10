@@ -495,7 +495,7 @@ msgstr ""
 msgid "Most Popular"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:66
+#: lib/tuist_web/components/workload_identities.html.heex:86
 #: lib/tuist_web/live/account_token_live.html.heex:74
 #: lib/tuist_web/live/account_tokens_live.html.heex:277
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1309
@@ -906,7 +906,7 @@ msgstr ""
 msgid "Via shared Slack channel"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:290
+#: lib/tuist_web/components/workload_identities.ex:305
 #: lib/tuist_web/live/account_settings_live.ex:19
 #: lib/tuist_web/live/account_token_live.ex:19
 #: lib/tuist_web/live/account_tokens_live.ex:27
@@ -2911,51 +2911,52 @@ msgstr ""
 msgid "Runners write"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:139
+#: lib/tuist_web/components/workload_identities.ex:142
 #, elixir-autogen, elixir-format
 msgid "A JSON object with 1 to 10 claims. Values must be strings, integers, or booleans and match exactly."
 msgstr ""
 
 #: lib/tuist_web/components/workload_identities.html.heex:26
 #: lib/tuist_web/components/workload_identities.html.heex:33
-#: lib/tuist_web/components/workload_identities.html.heex:141
+#: lib/tuist_web/components/workload_identities.html.heex:186
 #, elixir-autogen, elixir-format
 msgid "Add trust policy"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:135
+#: lib/tuist_web/components/workload_identities.html.heex:180
 #, elixir-autogen, elixir-format
 msgid "Advanced configuration"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:95
+#: lib/tuist_web/components/workload_identities.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "Application ID"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:106
-#: lib/tuist_web/components/workload_identities.html.heex:182
+#: lib/tuist_web/components/workload_identities.html.heex:151
+#: lib/tuist_web/components/workload_identities.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:134
-#: lib/tuist_web/components/workload_identities.html.heex:186
+#: lib/tuist_web/components/workload_identities.ex:137
+#: lib/tuist_web/components/workload_identities.html.heex:135
+#: lib/tuist_web/components/workload_identities.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Claims"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:156
+#: lib/tuist_web/components/workload_identities.ex:164
 #, elixir-autogen, elixir-format
 msgid "Claims must be a JSON object."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:164
+#: lib/tuist_web/components/workload_identities.ex:172
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON of at most 8 KiB."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:159
+#: lib/tuist_web/components/workload_identities.ex:167
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON."
 msgstr ""
@@ -2965,34 +2966,35 @@ msgstr ""
 msgid "Custom provider"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:69
+#: lib/tuist_web/components/workload_identities.ex:72
 #, elixir-autogen, elixir-format
 msgid "Enter a valid Fly.io organization slug and numeric organization and application IDs."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:119
-#: lib/tuist_web/components/workload_identities.html.heex:174
+#: lib/tuist_web/components/workload_identities.ex:122
+#: lib/tuist_web/components/workload_identities.html.heex:127
+#: lib/tuist_web/components/workload_identities.html.heex:223
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:126
-#: lib/tuist_web/components/workload_identities.html.heex:178
+#: lib/tuist_web/components/workload_identities.ex:129
+#: lib/tuist_web/components/workload_identities.html.heex:227
 #, elixir-autogen, elixir-format
 msgid "JWKS URL"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:85
+#: lib/tuist_web/components/workload_identities.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Organization ID"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:75
+#: lib/tuist_web/components/workload_identities.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Organization slug"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:70
+#: lib/tuist_web/components/workload_identities.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Production service"
 msgstr ""
@@ -3003,22 +3005,22 @@ msgstr ""
 msgid "Template"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:93
+#: lib/tuist_web/components/workload_identities.ex:96
 #, elixir-autogen, elixir-format
 msgid "The trust policy could not be added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:63
+#: lib/tuist_web/components/workload_identities.ex:66
 #, elixir-autogen, elixir-format
 msgid "Trust policy added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:108
+#: lib/tuist_web/components/workload_identities.ex:111
 #, elixir-autogen, elixir-format
 msgid "Trust policy not found."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:105
+#: lib/tuist_web/components/workload_identities.ex:108
 #, elixir-autogen, elixir-format
 msgid "Trust policy removed."
 msgstr ""
@@ -3028,12 +3030,12 @@ msgstr ""
 msgid "Workload identities"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:119
+#: lib/tuist_web/components/workload_identities.html.heex:164
 #, elixir-autogen, elixir-format
 msgid "Your manual changes override this template. Review the advanced configuration."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:192
+#: lib/tuist_web/components/workload_identities.html.heex:254
 #, elixir-autogen, elixir-format
 msgid "Access: all current and future projects in this account."
 msgstr ""
@@ -3043,7 +3045,7 @@ msgstr ""
 msgid "Allow trusted workloads to access all current and future projects in this account without long-lived tokens."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:167
+#: lib/tuist_web/components/workload_identities.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}"
 msgstr ""
@@ -3053,7 +3055,7 @@ msgstr ""
 msgid "Set up workload authentication"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:198
+#: lib/tuist_web/components/workload_identities.html.heex:260
 #, elixir-autogen, elixir-format
 msgid "Created %{time}"
 msgstr ""
@@ -3797,4 +3799,34 @@ msgstr ""
 #: lib/tuist/accounts/user_notifier.ex:401
 #, elixir-autogen, elixir-format
 msgid "The GitHub account whose repository access your Tuist account uses was changed."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:66
+#, elixir-autogen, elixir-format
+msgid "AI agent platform (Workload Authorization Grant)"
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:248
+#, elixir-autogen, elixir-format
+msgid "Access: read-only, through the MCP server, to all current and future projects in this account."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:241
+#, elixir-autogen, elixir-format
+msgid "Every agent of this issuer"
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:141
+#, elixir-autogen, elixir-format
+msgid "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:78
+#, elixir-autogen, elixir-format
+msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:136
+#, elixir-autogen, elixir-format
+msgid "(Optional)"
 msgstr ""

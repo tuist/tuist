@@ -1,10 +1,20 @@
 defmodule Tuist.Accounts.OIDCTrustPolicy do
-  @moduledoc "Workload identity trust granting CI access to every project owned by its account."
+  @moduledoc """
+  Workload identity trust for an account.
+
+  A `ci` policy grants CI access to every project owned by its account through
+  the OIDC token exchange. A `wag` policy trusts a Workload Identity Provider,
+  such as an AI agent platform, whose agents exchange Workload Authorization
+  Grants at the OAuth token endpoint for read-only access to the account
+  through the MCP server. A `wag` policy's audience is this instance's issuer,
+  and its keys are discovered from the issuer when it has no JWKS URL.
+  """
   use Ecto.Schema
 
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Environment
 
   @reserved_claims ~w(iss aud exp nbf iat jti)
 
@@ -14,23 +24,42 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
     field :jwks_url, :string
     field :audience, :string, default: "tuist"
     field :claims, :map
+    field :grant_profile, Ecto.Enum, values: [:ci, :wag], default: :ci
     belongs_to :account, Account
 
     timestamps(type: :utc_datetime)
   end
 
   def changeset(policy \\ %__MODULE__{}, attrs) do
-    policy
-    |> cast(attrs, [:name, :issuer, :jwks_url, :audience, :claims])
-    |> validate_required([:name, :issuer, :jwks_url, :audience, :claims])
+    changeset = cast(policy, attrs, [:name, :issuer, :jwks_url, :audience, :claims, :grant_profile])
+
+    changeset
+    |> profile_requirements(get_field(changeset, :grant_profile))
     |> validate_length(:name, max: 100)
     |> validate_length(:issuer, max: 512)
     |> validate_length(:jwks_url, max: 2048)
     |> validate_length(:audience, max: 255)
     |> validate_change(:issuer, &validate_issuer/2)
     |> validate_change(:jwks_url, &validate_jwks_url/2)
-    |> validate_change(:claims, &validate_claims/2)
     |> unique_constraint(:name, name: :account_oidc_trust_policies_account_id_name_index)
+  end
+
+  defp profile_requirements(changeset, :wag) do
+    # A grant names this instance as its audience, and a provider with its own
+    # issuer per customer needs no claim to tell its customers apart.
+    changeset
+    |> force_change(:audience, Environment.app_url(route_type: :app))
+    |> then(&if(get_field(&1, :claims) == nil, do: put_change(&1, :claims, %{}), else: &1))
+    |> validate_required([:name, :issuer])
+    # Replay records store the issuer in a 255-character column.
+    |> validate_length(:issuer, max: 255)
+    |> validate_change(:claims, &validate_claims(&1, &2, 0))
+  end
+
+  defp profile_requirements(changeset, _ci) do
+    changeset
+    |> validate_required([:name, :issuer, :jwks_url, :audience, :claims])
+    |> validate_change(:claims, &validate_claims(&1, &2, 1))
   end
 
   def reserved_issuer?(issuer) do
@@ -51,7 +80,11 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
 
   def matches?(policy, claims) do
     claims["iss"] == policy.issuer and audience_matches?(claims["aud"], policy.audience) and
-      Enum.all?(policy.claims, fn {key, value} -> Map.has_key?(claims, key) and claims[key] === value end)
+      claims_match?(policy, claims)
+  end
+
+  def claims_match?(policy, claims) do
+    Enum.all?(policy.claims, fn {key, value} -> Map.has_key?(claims, key) and claims[key] === value end)
   end
 
   defp audience_matches?(audience, expected) when is_binary(audience), do: audience == expected
@@ -78,11 +111,13 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
     if https_url?(value), do: [], else: [{field, "must be an HTTPS URL without credentials or a fragment"}]
   end
 
-  defp validate_claims(field, claims) do
+  defp validate_claims(field, claims, minimum) do
     valid? =
-      map_size(claims) in 1..10 and Enum.all?(claims, &valid_claim?/1)
+      is_map(claims) and map_size(claims) in minimum..10 and Enum.all?(claims, &valid_claim?/1)
 
-    if valid?, do: [], else: [{field, "must contain 1 to 10 exact string, 64-bit integer or boolean identity claims"}]
+    if valid?,
+      do: [],
+      else: [{field, "must contain #{minimum} to 10 exact string, 64-bit integer or boolean identity claims"}]
   end
 
   defp valid_claim?({key, value}) do

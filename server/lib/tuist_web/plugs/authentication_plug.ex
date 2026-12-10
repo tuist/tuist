@@ -123,11 +123,8 @@ defmodule TuistWeb.AuthenticationPlug do
     conn = assign(conn, :auth_freshness, if(bounded, do: :bounded, else: :strict))
 
     case resolve_subject(conn, token, bounded) do
-      %{subject: subject, expires_at: expires_at} ->
-        # When the presented credential expires (Unix seconds, nil for one
-        # that does not), so what it mints never outlives it
-        # (`CacheController.token/2`).
-        conn |> assign(:credential_expires_at, expires_at) |> put_subject(subject)
+      %{subject: subject} = snapshot ->
+        put_snapshot(conn, snapshot, Tuist.Authentication.resource_allowed?(subject, conn.request_path))
 
       {:error, _reason} ->
         raise ServiceUnavailableError, "Authentication temporarily unavailable."
@@ -135,6 +132,15 @@ defmodule TuistWeb.AuthenticationPlug do
       nil ->
         conn
     end
+  end
+
+  # A token bound to another resource leaves the request unauthenticated.
+  defp put_snapshot(conn, _snapshot, false), do: conn
+
+  defp put_snapshot(conn, %{subject: subject, expires_at: expires_at}, true) do
+    # When the presented credential expires (Unix seconds, nil for one that
+    # does not), so what it mints never outlives it (`CacheController.token/2`).
+    conn |> assign(:credential_expires_at, expires_at) |> put_subject(subject)
   end
 
   defp put_subject(conn, subject) do

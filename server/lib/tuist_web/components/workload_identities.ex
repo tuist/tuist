@@ -25,13 +25,15 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     |> assign_empty_form()
   end
 
-  def handle_event("select_oidc_template", %{"value" => [template]}, socket) when template in ["custom", "fly"] do
+  def handle_event("select_oidc_template", %{"value" => [template]}, socket) when template in ["custom", "fly", "wag"] do
     socket = assign(socket, :oidc_template, template)
+
+    params = socket.assigns.policy_params
 
     socket =
       if template == "fly",
-        do: populate_fly_template(socket, socket.assigns.policy_params, socket.assigns.fly_template),
-        else: socket
+        do: populate_fly_template(socket, params, socket.assigns.fly_template),
+        else: assign_form(socket, policy_changeset(params, template), Map.get(params, "claims", ""))
 
     {:noreply, socket}
   end
@@ -53,8 +55,9 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     claims_input = Map.get(attrs, "claims", "")
 
     with :ok <- validate_template(socket),
-         {:ok, claims} <- decode_claims(claims_input),
-         {:ok, _policy} <- Accounts.create_oidc_trust_policy(account, Map.put(attrs, "claims", claims)) do
+         {:ok, claims} <- decode_claims(claims_input, socket.assigns.oidc_template),
+         {:ok, _policy} <-
+           Accounts.create_oidc_trust_policy(account, attrs |> Map.put("claims", claims) |> put_grant_profile(socket)) do
       {:noreply,
        socket
        |> assign(oidc_trust_policies: Accounts.list_oidc_trust_policies(account))
@@ -147,7 +150,12 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     """
   end
 
-  defp decode_claims(input) when is_binary(input) and byte_size(input) <= 8192 do
+  # A Workload Authorization Grant policy may trust every agent of its issuer.
+  defp decode_claims(input, "wag") when is_binary(input) do
+    if String.trim(input) == "", do: {:ok, %{}}, else: decode_claims(input, "custom")
+  end
+
+  defp decode_claims(input, _template) when is_binary(input) and byte_size(input) <= 8192 do
     case input |> String.trim() |> JSON.decode() do
       {:ok, claims} when is_map(claims) ->
         {:ok, claims}
@@ -160,7 +168,7 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     end
   end
 
-  defp decode_claims(_input) do
+  defp decode_claims(_input, _template) do
     {:error, :invalid_claims_json, dgettext("dashboard_account", "Claims must be valid JSON of at most 8 KiB.")}
   end
 
@@ -199,12 +207,16 @@ defmodule TuistWeb.Components.WorkloadIdentities do
 
     socket = assign(socket, :edited_fields, edited)
 
-    if socket.assigns.oidc_template == "fly" do
-      populate_fly_template(socket, attrs, fly)
-    else
-      assign_form(socket, OIDCTrustPolicy.changeset(Map.delete(attrs, "claims")), Map.get(attrs, "claims", ""))
+    case socket.assigns.oidc_template do
+      "fly" -> populate_fly_template(socket, attrs, fly)
+      template -> assign_form(socket, policy_changeset(attrs, template), Map.get(attrs, "claims", ""))
     end
   end
+
+  defp policy_changeset(attrs, "wag"),
+    do: attrs |> Map.delete("claims") |> Map.put("grant_profile", "wag") |> OIDCTrustPolicy.changeset()
+
+  defp policy_changeset(attrs, _template), do: attrs |> Map.delete("claims") |> OIDCTrustPolicy.changeset()
 
   defp normalize_fly_template(params) when is_map(params) do
     Map.new(empty_fly_template(), fn {key, _} ->
@@ -247,7 +259,10 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     |> assign_form(OIDCTrustPolicy.changeset(Map.delete(params, "claims")), Map.get(params, "claims", ""))
   end
 
-  defp validate_template(%{assigns: %{oidc_template: "custom"}}), do: :ok
+  defp put_grant_profile(attrs, %{assigns: %{oidc_template: "wag"}}), do: Map.put(attrs, "grant_profile", "wag")
+  defp put_grant_profile(attrs, _socket), do: Map.put(attrs, "grant_profile", "ci")
+
+  defp validate_template(%{assigns: %{oidc_template: template}}) when template in ["custom", "wag"], do: :ok
 
   defp validate_template(%{assigns: %{fly_template: fly}}) do
     if valid_fly_slug?(fly["organization_slug"]) and valid_fly_id?(fly["organization_id"]) and

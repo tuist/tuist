@@ -11,6 +11,8 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
   - `created_by_account_id` - The ID of the account that created this token
   - `issued_by` - The user who authorized the token (set for OAuth tokens to enable cross-org access)
   - `agent_registration_id` - The auth.md registration that issued the token
+  - `resource` - The only resource URL the token is valid at, such as the MCP
+    endpoint for a token exchanged from a Workload Authorization Grant
   """
   @enforce_keys [:account, :scopes]
   defstruct [
@@ -21,6 +23,7 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     :token_id,
     :created_by_account_id,
     :issued_by,
-    :agent_registration_id
+    :agent_registration_id,
+    :resource
   ]
 end
