@@ -68,6 +68,7 @@ final class TestServiceTests: TuistUnitTestCase {
     private var uploadBuildRunService: MockUploadBuildRunServicing!
     private var resolveTestImpactBaselineService: MockResolveTestImpactBaselineServicing!
     private var createTestImpactRunService: MockCreateTestImpactRunServicing!
+    private var gitHistoryService: MockGitHistoryServicing!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -98,6 +99,19 @@ final class TestServiceTests: TuistUnitTestCase {
         uploadBuildRunService = .init()
         resolveTestImpactBaselineService = .init()
         createTestImpactRunService = .init()
+        gitHistoryService = .init()
+        given(gitHistoryService)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .willReturn(nil)
+        given(gitHistoryService)
+            .uploadFiles(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .willReturn()
+        // A server without commit files: selection diffs from the baseline as the tests stub it.
+        given(gitHistoryService)
+            .storeCommitFiles(
+                sha: .any, parentSHAs: .any, repositoryURL: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any
+            )
+            .willReturn(.unsupported)
         given(xcActivityLogController)
             .mostRecentActivityLogFile(projectDerivedDataDirectory: .any, filter: .any)
             .willReturn(nil)
@@ -221,6 +235,7 @@ final class TestServiceTests: TuistUnitTestCase {
             uploadResultBundleService: uploadResultBundleService,
             derivedDataLocator: derivedDataLocator,
             createTestService: createTestService,
+            gitHistoryService: gitHistoryService,
             serverEnvironmentService: serverEnvironmentService,
             ciController: ciController,
             testQuarantineService: testQuarantineService,
@@ -297,6 +312,7 @@ final class TestServiceTests: TuistUnitTestCase {
         createTestService = nil
         resolveTestImpactBaselineService = nil
         createTestImpactRunService = nil
+        gitHistoryService = nil
         gitController = nil
         ciController = nil
         testQuarantineService = nil
@@ -1301,7 +1317,7 @@ final class TestServiceTests: TuistUnitTestCase {
             .willReturn(.test(
                 project: .testGeneratedProject(),
                 fullHandle: "tuist/tuist",
-                testInsights: .init(selectiveTesting: .init(strategy: .coverage))
+                testInsights: .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage))
             ))
 
         // When
@@ -5280,7 +5296,9 @@ final class TestServiceTests: TuistUnitTestCase {
                 .willReturn(.test(
                     project: .testGeneratedProject(),
                     fullHandle: fullHandle,
-                    testInsights: testImpactRunID == nil ? .init() : .init(selectiveTesting: .init(strategy: .coverage))
+                    testInsights: testImpactRunID == nil
+                        ? .init()
+                        : .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage))
                 ))
             gitController.reset()
             given(gitController)
@@ -5299,6 +5317,7 @@ final class TestServiceTests: TuistUnitTestCase {
                 given(gitController)
                     .checkedOutCommit(workingDirectory: .any)
                     .willReturn(GitCheckedOutCommit(sha: "current-commit", parentSHAs: ["parent"]))
+                given(gitController).uncommittedTrackedFiles(workingDirectory: .any).willReturn([])
                 given(resolveTestImpactBaselineService)
                     .resolveTestImpactBaseline(
                         fullHandle: .any, serverURL: .any, commitSHA: .any, parentSHAs: .any, ancestorSHAs: .any,
@@ -10894,5 +10913,48 @@ private struct HashSkippedTestImpactGenerator: Generating {
     ) async throws -> (AbsolutePath, Graph, MapperEnvironment) {
         _ = await TestImpactSelector.current?.decide(modules: [], skippedModules: skippedModules, platform: nil) { _ in [] }
         return try await generator.generateWithGraph(path: path, options: options)
+    }
+}
+
+struct TestServiceDirtyCheckoutDetailTests {
+    @Test func namesUpToFiveDirtyFilesAndCountsTheRest() {
+        #expect(TestService.dirtyDetail([]) == nil)
+        #expect(TestService.dirtyDetail(["b.swift", "a.swift"]) == "a.swift, b.swift")
+        #expect(
+            TestService.dirtyDetail(["g", "f", "e", "d", "c", "b", "a"].map { "\($0).swift" })
+                == "a.swift, b.swift, c.swift, d.swift, e.swift and 2 more"
+        )
+        #expect(TestService.dirtyDetail((1 ... 5).map { "\($0).swift" })?.contains("more") == false)
+    }
+
+    @Test func reportsEveryFallbackAsAWarningNamingItsCause() throws {
+        let warnings = AlertController.$current.withValue(AlertController()) {
+            TestService.logTestImpactOutcome(.fallback(
+                runID: "run",
+                reason: .trackedFileChanged,
+                matchedPath: "App/Config.xcconfig",
+                dirtyPaths: ["App/Config.xcconfig", "README.md"]
+            ))
+            TestService.logTestImpactOutcome(.fallback(
+                runID: "run",
+                reason: .dirtyCheckout,
+                matchedPath: nil,
+                dirtyPaths: ["g", "f", "e", "d", "c", "b", "a"].map { "\($0).swift" }
+            ))
+            TestService.logTestImpactOutcome(.fallback(runID: "run", reason: .noBaseline, matchedPath: nil))
+            TestService.logTestImpactOutcome(.selected(
+                TestImpactSelection(runID: "run", requested: 2, selected: 1, skipped: 1, skippedTests: []),
+                skippedModules: []
+            ))
+            TestService.logTestImpactOutcome(nil)
+            return AlertController.current.warnings().map { $0.message.plain() }
+        }
+
+        try #require(warnings.count == 3)
+        #expect(warnings[0].contains("tracked_file_changed (App/Config.xcconfig)"))
+        #expect(warnings[0].contains("App/Config.xcconfig, README.md"))
+        #expect(warnings[1].contains("dirty_checkout"))
+        #expect(warnings[1].contains("a.swift, b.swift, c.swift, d.swift, e.swift and 2 more"))
+        #expect(warnings[2].contains("no_baseline"))
     }
 }

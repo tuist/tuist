@@ -21,12 +21,30 @@
         /// When the checkout's head was read: the server moves the branch only on an observation no
         /// older than the one that last moved it, so a late upload cannot move it back.
         public let observedAt: Date
+        /// Whether `settings` are the server's. The combined upload (`sync`) is sized by them, so
+        /// without them it isn't attempted.
+        var settingsFetched = true
+    }
+
+    /// What became of the checked-out commit's files on the server (`storeCommitFiles`).
+    public enum CommitFilesStatus: Equatable, Sendable {
+        /// The server has them and can diff them.
+        case stored
+        /// Uploaded, but the server is still writing them, so they can't be diffed yet.
+        case pending
+        /// The server predates commit files (404).
+        case unsupported
+        /// They couldn't be uploaded: no remote URL, a failed upload, a status the client didn't
+        /// expect.
+        case failed(String)
     }
 
     /// Collects a run's Git history from the checkout, within the limits the server sets, and uploads
     /// what the server's graph lacks: the commits and branch heads before the server is asked anything
     /// that reads the graph (`publish`), and the commit's file listing once the run exists, when the
-    /// checkout is clean. A process collects and publishes a checkout's history once
+    /// checkout is clean. With coverage, servers that store commit files get the commits and the
+    /// checked-out commit's files together instead (`sync`, `storeCommitFiles`, `uploadFiles`), as a
+    /// diff from a commit they know. A process collects and publishes a checkout's history once
     /// (`GitHistoryCache`). Both are best effort: a run is never lost to a history problem, and
     /// whatever could not be collected is reported with the run so the server can complete it from
     /// the VCS provider.
@@ -57,8 +75,48 @@
             serverURL: URL,
             coverage: Bool
         ) async
+
+        /// `publish`, and, with coverage, the checked-out commit's files in the same requests: one
+        /// `findMissingGitHistory` asks which commits and whether the commit's files the server lacks,
+        /// the files go to the URL it signs (`storeCommitFiles`' format), and `uploadGitHistory` stores
+        /// the commits, the branch heads and the files together. Once per process; the process then
+        /// knows whether the files were stored, so neither selection nor the report asks again.
+        /// Without coverage, or against a server without the combined endpoints, it is `publish`.
+        func sync(
+            gitInfo: GitInfo,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL,
+            coverage: Bool
+        ) async -> CollectedGitHistory?
+
+        /// Stores the files of the checked-out commit `sha` when the server lacks them: Git's raw diff
+        /// from the base the server offers that changes the fewest paths, or the whole tree, raw-DEFLATE
+        /// compressed through the URL the server signs, then `uploadCommitFiles`. A diff the server
+        /// finds no longer applies is sent again as the tree. Returns `.stored` at once when this
+        /// process's `sync` stored them. `parentSHAs` place a commit the server's graph lacks.
+        func storeCommitFiles(
+            sha: String,
+            parentSHAs: [String],
+            repositoryURL: String?,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL
+        ) async -> CommitFilesStatus
+
+        /// After the run: the commits and branch heads unless they're up, and, with coverage, the
+        /// commit's files unless this process stored them (`storeCommitFiles`), or, to a server
+        /// without commit files, a clean checkout's listing.
+        func uploadFiles(
+            _ collected: CollectedGitHistory?,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL,
+            coverage: Bool
+        ) async
     }
 
+    // swiftlint:disable:next type_body_length
     public struct GitHistoryService: GitHistoryServicing {
         private let gitController: GitControlling
         private let settingsService: GetGitHistorySettingsServicing
@@ -66,6 +124,11 @@
         private let uploadCommitsService: UploadCommitsServicing
         private let missingListingsService: FindMissingCommitListingsServicing
         private let uploadListingService: UploadCommitListingServicing
+        private let missingHistoryService: FindMissingGitHistoryServicing
+        private let uploadHistoryService: UploadGitHistoryServicing
+        private let missingFilesService: FindMissingCommitFilesServicing
+        private let uploadFilesService: UploadCommitFilesServicing
+        private let filesStorage: CommitFilesStoring
         private let cache: GitHistoryCache
 
         public init(
@@ -75,6 +138,11 @@
             uploadCommitsService: UploadCommitsServicing = UploadCommitsService(),
             missingListingsService: FindMissingCommitListingsServicing = FindMissingCommitListingsService(),
             uploadListingService: UploadCommitListingServicing = UploadCommitListingService(),
+            missingHistoryService: FindMissingGitHistoryServicing = FindMissingGitHistoryService(),
+            uploadHistoryService: UploadGitHistoryServicing = UploadGitHistoryService(),
+            missingFilesService: FindMissingCommitFilesServicing = FindMissingCommitFilesService(),
+            uploadFilesService: UploadCommitFilesServicing = UploadCommitFilesService(),
+            filesStorage: CommitFilesStoring = CommitFilesStorage(),
             cache: GitHistoryCache = .shared
         ) {
             self.gitController = gitController
@@ -83,6 +151,11 @@
             self.uploadCommitsService = uploadCommitsService
             self.missingListingsService = missingListingsService
             self.uploadListingService = uploadListingService
+            self.missingHistoryService = missingHistoryService
+            self.uploadHistoryService = uploadHistoryService
+            self.missingFilesService = missingFilesService
+            self.uploadFilesService = uploadFilesService
+            self.filesStorage = filesStorage
             self.cache = cache
         }
 
@@ -215,11 +288,13 @@
             }
 
             let settings: GitHistorySettings
+            var settingsFetched = true
             do {
                 settings = try await settingsService.getGitHistorySettings(fullHandle: fullHandle, serverURL: serverURL)
             } catch {
                 Logger.current.debug("Using the default Git history settings: \(error.localizedDescription)")
                 settings = Self.defaultSettings
+                settingsFetched = false
             }
 
             // A dirty checkout measured code that is not the commit's; the server keeps the run's
@@ -287,7 +362,8 @@
                 branch: gitInfo.branch,
                 repositoryURL: gitInfo.remoteURLOrigin,
                 settings: settings,
-                observedAt: observedAt
+                observedAt: observedAt,
+                settingsFetched: settingsFetched
             )
         }
 
@@ -375,22 +451,8 @@
                 )
             }
 
-            let toUpload = commits
-                .filter { missing.contains($0.sha) }
-                .sorted { $0.committedAt < $1.committedAt }
-                .map { GitHistoryCommitPayload(sha: $0.sha, parents: $0.parents, committedAt: $0.committedAt) }
-
-            var branchHeads = collected.branch.map {
-                [GitHistoryBranchHead(branch: $0, sha: collected.history.headSHA, observedAt: collected.observedAt)]
-            } ?? []
-            // A pull request's run is how the default branch's head is seen between the default
-            // branch's own runs. The checkout may not have that commit: the run that tested it, a
-            // merge queue's typically, sent it already.
-            if let baseBranch = collected.history.baseBranch, baseBranch != collected.branch,
-               let baseHeadSHA = collected.history.baseHeadSHA
-            {
-                branchHeads.append(GitHistoryBranchHead(branch: baseBranch, sha: baseHeadSHA, observedAt: collected.observedAt))
-            }
+            let toUpload = Self.commitPayloads(collected, missing: missing)
+            let branchHeads = Self.branchHeads(collected)
 
             if toUpload.isEmpty {
                 if !branchHeads.isEmpty {
@@ -417,6 +479,339 @@
                     branchHeads: end == toUpload.count ? branchHeads : []
                 )
             }
+        }
+
+        /// The missing commits, oldest first so their generation numbers are exact.
+        private static func commitPayloads(_ collected: CollectedGitHistory, missing: Set<String>) -> [GitHistoryCommitPayload] {
+            collected.history.commits
+                .filter { missing.contains($0.sha) }
+                .sorted { $0.committedAt < $1.committedAt }
+                .map { GitHistoryCommitPayload(sha: $0.sha, parents: $0.parents, committedAt: $0.committedAt) }
+        }
+
+        private static func branchHeads(_ collected: CollectedGitHistory) -> [GitHistoryBranchHead] {
+            var branchHeads = collected.branch.map {
+                [GitHistoryBranchHead(branch: $0, sha: collected.history.headSHA, observedAt: collected.observedAt)]
+            } ?? []
+            // A pull request's run is how the default branch's head is seen between the default
+            // branch's own runs. The checkout may not have that commit: the run that tested it, a
+            // merge queue's typically, sent it already.
+            if let baseBranch = collected.history.baseBranch, baseBranch != collected.branch,
+               let baseHeadSHA = collected.history.baseHeadSHA
+            {
+                branchHeads.append(GitHistoryBranchHead(branch: baseBranch, sha: baseHeadSHA, observedAt: collected.observedAt))
+            }
+            return branchHeads
+        }
+
+        // MARK: - Commit files
+
+        public func sync(
+            gitInfo: GitInfo,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL,
+            coverage: Bool
+        ) async -> CollectedGitHistory? {
+            let collected = await collect(
+                gitInfo: gitInfo,
+                workingDirectory: workingDirectory,
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                coverage: coverage
+            )
+            guard coverage, let collected, let repositoryURL = collected.repositoryURL, !repositoryURL.isEmpty,
+                  collected.payload.source == "client", !collected.history.headSHA.isEmpty
+            else {
+                await publishCommits(
+                    collected,
+                    workingDirectory: workingDirectory,
+                    fullHandle: fullHandle,
+                    serverURL: serverURL,
+                    coverage: coverage
+                )
+                return collected
+            }
+            let key = GitHistoryCache.key(
+                workingDirectory: workingDirectory,
+                sha: collected.history.headSHA,
+                fullHandle: fullHandle,
+                serverURL: serverURL
+            )
+            guard await !cache.isPublished(key) else { return collected }
+            // The combined requests take at most the server's `window_commits`, which only its settings
+            // give: without them nothing goes up, and the report tries again.
+            guard collected.settingsFetched else {
+                Self.warn(
+                    "The run's Git history could not be uploaded: the server's Git history settings could not be read.",
+                    coverage: coverage
+                )
+                return collected
+            }
+
+            do {
+                try await syncWithFiles(
+                    collected,
+                    key: key,
+                    repositoryURL: repositoryURL,
+                    workingDirectory: workingDirectory,
+                    fullHandle: fullHandle,
+                    serverURL: serverURL
+                )
+            } catch where error.isCommitFilesEndpointMissing {
+                await publishCommits(
+                    collected,
+                    workingDirectory: workingDirectory,
+                    fullHandle: fullHandle,
+                    serverURL: serverURL,
+                    coverage: coverage
+                )
+            } catch {
+                Self.warn("The run's Git history could not be uploaded: \(error.localizedDescription)", coverage: coverage)
+            }
+            return collected
+        }
+
+        private func syncWithFiles(
+            _ collected: CollectedGitHistory,
+            key: String,
+            repositoryURL: String,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL
+        ) async throws {
+            let head = collected.history.headSHA
+            let missing = try await missingHistoryService.findMissingGitHistory(
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                repositoryURL: repositoryURL,
+                shas: collected.history.commits.map(\.sha),
+                filesSHA: head,
+                parentSHAs: collected.history.commits.first { $0.sha == head }?.parents ?? []
+            )
+
+            enum Files {
+                case known, pending, failed(String), uploaded(GitCommitFilesReference)
+            }
+            let files: Files
+            if missing.pendingFiles.contains(head) {
+                files = .pending
+            } else if let target = missing.missingFiles.first(where: { $0.sha == head }) {
+                do {
+                    let upload = try await gitController.commitFilesUpload(
+                        workingDirectory: workingDirectory,
+                        sha: head,
+                        bases: target.bases,
+                        limits: Self.filesLimits(collected.settings)
+                    )
+                    try await filesStorage.store(upload.output, at: target.uploadURL)
+                    files = .uploaded(GitCommitFilesReference(sha: head, storageKey: target.storageKey, baseSHA: upload.base))
+                } catch {
+                    files = .failed(error.localizedDescription)
+                }
+            } else {
+                files = .known
+            }
+
+            var reference: GitCommitFilesReference?
+            if case let .uploaded(uploaded) = files { reference = uploaded }
+            let status = try await uploadHistoryService.uploadGitHistory(
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                repositoryURL: repositoryURL,
+                objectFormat: collected.history.objectFormat,
+                commits: Self.commitPayloads(collected, missing: Set(missing.missingCommits)),
+                branchHeads: Self.branchHeads(collected),
+                files: reference
+            )
+            await cache.markPublished(key)
+
+            switch files {
+            case .known:
+                await cache.markFilesStored(key)
+            case .pending:
+                // An earlier upload's write is still queued: not missing, but not diffable yet.
+                return
+            case let .failed(problem):
+                AlertController.current.warning(.alert("The commit's files could not be uploaded: \(problem)"))
+            case let .uploaded(reference):
+                switch status {
+                case "written":
+                    await cache.markFilesStored(key)
+                case "queued":
+                    // A job finishes the write: the server won't ask for them again, but a selection
+                    // can't diff them yet.
+                    return
+                case "rejected" where reference.baseSHA != nil:
+                    // The base's files expired meanwhile: the tree.
+                    let tree = await storeFiles(
+                        sha: head,
+                        parentSHAs: [],
+                        repositoryURL: repositoryURL,
+                        workingDirectory: workingDirectory,
+                        fullHandle: fullHandle,
+                        serverURL: serverURL,
+                        limits: Self.filesLimits(collected.settings),
+                        diff: false
+                    )
+                    if tree == .stored { await cache.markFilesStored(key) }
+                    if case let .failed(problem) = tree {
+                        AlertController.current.warning(.alert("The commit's files could not be uploaded: \(problem)"))
+                    }
+                default:
+                    AlertController.current.warning(.alert(
+                        "The commit's files could not be uploaded: the server answered \(status ?? "nothing")."
+                    ))
+                }
+            }
+        }
+
+        public func storeCommitFiles(
+            sha: String,
+            parentSHAs: [String],
+            repositoryURL: String?,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL
+        ) async -> CommitFilesStatus {
+            let key = GitHistoryCache.key(
+                workingDirectory: workingDirectory,
+                sha: sha,
+                fullHandle: fullHandle,
+                serverURL: serverURL
+            )
+            if await cache.filesStored(key) { return .stored }
+            guard let repositoryURL, !repositoryURL.isEmpty else { return .failed("the remote URL is unknown") }
+            let settings = await cache.collected(key)?.settings ?? Self.defaultSettings
+            let status = await storeFiles(
+                sha: sha,
+                parentSHAs: parentSHAs,
+                repositoryURL: repositoryURL,
+                workingDirectory: workingDirectory,
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                limits: Self.filesLimits(settings),
+                diff: true
+            )
+            if status == .stored { await cache.markFilesStored(key) }
+            return status
+        }
+
+        private func storeFiles(
+            sha: String,
+            parentSHAs: [String],
+            repositoryURL: String,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL,
+            limits: GitHistoryLimits,
+            diff: Bool
+        ) async -> CommitFilesStatus {
+            do {
+                let missing = try await missingFilesService.findMissingCommitFiles(
+                    fullHandle: fullHandle,
+                    serverURL: serverURL,
+                    repositoryURL: repositoryURL,
+                    shas: [sha],
+                    parentSHAs: parentSHAs
+                )
+                guard let target = missing.missing.first(where: { $0.sha == sha }) else {
+                    // Uploaded already, but still being written: nothing to send, nothing to rely on yet.
+                    return missing.pending.contains(sha) ? .pending : .stored
+                }
+                let upload = try await gitController.commitFilesUpload(
+                    workingDirectory: workingDirectory,
+                    sha: sha,
+                    bases: diff ? target.bases : [],
+                    limits: limits
+                )
+                try await filesStorage.store(upload.output, at: target.uploadURL)
+                let status = try await uploadFilesService.uploadCommitFiles(
+                    fullHandle: fullHandle,
+                    serverURL: serverURL,
+                    repositoryURL: repositoryURL,
+                    sha: sha,
+                    storageKey: target.storageKey,
+                    baseSHA: upload.base
+                )
+                switch status {
+                case "written": return .stored
+                case "queued": return .pending
+                case "rejected" where upload.base != nil:
+                    // The diff no longer applies to the base's files: the tree.
+                    return await storeFiles(
+                        sha: sha,
+                        parentSHAs: parentSHAs,
+                        repositoryURL: repositoryURL,
+                        workingDirectory: workingDirectory,
+                        fullHandle: fullHandle,
+                        serverURL: serverURL,
+                        limits: limits,
+                        diff: false
+                    )
+                default: return .failed("the server answered \(status)")
+                }
+            } catch where error.isCommitFilesEndpointMissing {
+                return .unsupported
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }
+
+        public func uploadFiles(
+            _ collected: CollectedGitHistory?,
+            workingDirectory: AbsolutePath,
+            fullHandle: String,
+            serverURL: URL,
+            coverage: Bool
+        ) async {
+            await publishCommits(
+                collected,
+                workingDirectory: workingDirectory,
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                coverage: coverage
+            )
+            guard coverage, let collected, let repositoryURL = collected.repositoryURL, !repositoryURL.isEmpty,
+                  collected.payload.source == "client", !collected.history.headSHA.isEmpty
+            else { return }
+
+            // Once per commit, dirty checkout or not: it's the commit's tree, not the working tree.
+            switch await storeCommitFiles(
+                sha: collected.history.headSHA,
+                parentSHAs: collected.history.commits.first { $0.sha == collected.history.headSHA }?.parents ?? [],
+                repositoryURL: repositoryURL,
+                workingDirectory: workingDirectory,
+                fullHandle: fullHandle,
+                serverURL: serverURL
+            ) {
+            case .stored, .pending:
+                return
+            case .unsupported:
+                do {
+                    try await uploadListing(
+                        collected,
+                        repositoryURL: repositoryURL,
+                        workingDirectory: workingDirectory,
+                        fullHandle: fullHandle,
+                        serverURL: serverURL
+                    )
+                } catch {
+                    AlertController.current
+                        .warning(.alert("The commit's file listing could not be uploaded: \(error.localizedDescription)"))
+                }
+            case let .failed(problem):
+                AlertController.current.warning(.alert("The commit's files could not be uploaded: \(problem)"))
+            }
+        }
+
+        /// What fetching a base for a commit's files may read from the remote: only on CI, since the
+        /// fetch turns the clone into a partial one, which a developer's own clone must not become.
+        private static func filesLimits(_ settings: GitHistorySettings) -> GitHistoryLimits {
+            GitHistoryLimits(
+                deepenBudgetSeconds: settings.deepenBudgetSeconds,
+                remoteAccess: Environment.current.isCI ? remoteAccess(coverage: true) : .none
+            )
         }
 
         private func uploadListing(
@@ -528,14 +923,16 @@
         return true
     }
 
-    /// The history a process collected per checkout and commit, and whether its commits are up, so the
-    /// early uploads (coverage-based test selection's before its baseline request, the stress gate's
-    /// before its plan) and the run's report share one collection and one upload.
+    /// The history a process collected per checkout and commit, whether its commits are up, and whether
+    /// the server stored the commit's files, so the early uploads (coverage-based test selection's
+    /// before it decides, the stress gate's before its plan) and the run's report share one collection
+    /// and one upload.
     public actor GitHistoryCache {
         public static let shared = GitHistoryCache()
 
         private var collected: [String: CollectedGitHistory] = [:]
         private var published: Set<String> = []
+        private var filesStored: Set<String> = []
 
         public init() {}
 
@@ -550,5 +947,10 @@
         func isPublished(_ key: String) -> Bool { published.contains(key) }
 
         func markPublished(_ key: String) { published.insert(key) }
+
+        /// Whether the server has the files of the key's commit and can diff them.
+        func filesStored(_ key: String) -> Bool { filesStored.contains(key) }
+
+        func markFilesStored(_ key: String) { filesStored.insert(key) }
     }
 #endif

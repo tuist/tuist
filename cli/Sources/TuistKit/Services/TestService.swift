@@ -555,7 +555,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     mapperEnvironment.initialGraph.map(GraphTraverser.init)?.schemes()
                         ?? graphTraverser.schemes()
                 if let scheme = schemes.first(where: { $0.name == schemeName }) {
-                    logTestImpactOutcome(testImpactOutcome)
+                    Self.logTestImpactOutcome(testImpactOutcome)
                     Logger.current.log(
                         level: .info,
                         "The scheme \(schemeName)'s test action has no tests to run, finishing early."
@@ -855,8 +855,10 @@ public struct TestService { // swiftlint:disable:this type_body_length
     // MARK: - Coverage-based test selection
 
     /// The selector that applies coverage-based test selection while the project is generated, nil
-    /// when the run doesn't select: selective testing is off, the project has no Tuist account, or
-    /// the run only executes tests built earlier, which read the selection from the build.
+    /// when the run doesn't select: selective testing is off, the run uploads no coverage (such as with
+    /// `TUIST_COVERAGE_UPLOAD=0`, so it would skip tests without refreshing their evidence), the project
+    /// has no Tuist account, or the run only executes tests built earlier, which read the selection from
+    /// the build.
     private func testImpactSelector(
         config: Tuist,
         path: AbsolutePath,
@@ -869,6 +871,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         destinationSimulator: SimulatorDeviceAndRuntime?
     ) throws -> TestImpactSelector? {
         guard Self.selectsTestsByCoverage(config: config),
+              UploadResultBundleService.uploadsCoverage(config: config),
               !ignoreSelectiveTesting,
               action != .testWithoutBuilding,
               let fullHandle = config.fullHandle
@@ -901,7 +904,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         config.testInsights.selectiveTesting?.strategy == .coverage
     }
 
-    private func logTestImpactOutcome(_ outcome: TestImpactOutcome?) {
+    static func logTestImpactOutcome(_ outcome: TestImpactOutcome?) {
         switch outcome {
         case nil:
             return
@@ -919,12 +922,24 @@ public struct TestService { // swiftlint:disable:this type_body_length
             ].compactMap { $0 }.joined(separator: ", ")
             let skipped = skippedModules.isEmpty ? "" : " No test selected in: \(skippedModules.joined(separator: ", "))."
             Logger.current.notice("Coverage-based test selection: \(counts.isEmpty ? "tests selected" : counts).\(skipped)")
-        case let .fallback(_, reason, matchedPath):
+        case let .fallback(_, reason, matchedPath, dirtyPaths):
+            // A completion warning, not a notice mid-run: a dirty checkout that turns selection off is
+            // easy to miss otherwise. The server reports most dirty checkouts as the tracked file they
+            // changed, so the dirty files show whenever there are any.
             let path = matchedPath.map { " (\($0))" } ?? ""
-            Logger.current.notice(
-                "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path). Every test of the targets selective testing left runs."
-            )
+            let dirty = dirtyPaths == [matchedPath].compactMap { $0 } ? nil : Self.dirtyDetail(dirtyPaths)
+            AlertController.current.warning(.alert(
+                "Coverage-based test selection not applied: \(reason?.rawValue ?? "unknown reason")\(path). Every test of the targets selective testing left ran.\(dirty.map { " Uncommitted changes in the checkout: \($0)." } ?? "")"
+            ))
         }
+    }
+
+    /// Up to five of the files that made the checkout dirty, so a CI log shows the cause.
+    static func dirtyDetail(_ paths: [String]) -> String? {
+        guard !paths.isEmpty else { return nil }
+        let shown = paths.sorted().prefix(5)
+        let rest = paths.count - shown.count
+        return shown.joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")
     }
 
     // MARK: - Quarantine
@@ -2547,7 +2562,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     "The following targets have not changed since the last successful run and will be skipped: \(skippedBySelectiveTesting.map(\.target.name).sorted().joined(separator: ", "))"
                 )
         }
-        logTestImpactOutcome(testImpactOutcome)
+        Self.logTestImpactOutcome(testImpactOutcome)
     }
 
     /// The scheme's test targets a run executes every test of. Only these can have their selective-testing
@@ -3496,7 +3511,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         let gitInfo = try await gitController.gitInfo(workingDirectory: gitInfoDirectory)
         let ciInfo = ciController.ciInfo()
         let buildRunId = await RunMetadataStorage.current.buildRunId
-        let gitHistory = await gitHistoryService.publish(
+        let gitHistory = await gitHistoryService.sync(
             gitInfo: gitInfo,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,
@@ -3536,7 +3551,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         )
 
         await RunMetadataStorage.current.update(testRunId: test.id)
-        await gitHistoryService.upload(
+        await gitHistoryService.uploadFiles(
             gitHistory,
             workingDirectory: gitInfoDirectory,
             fullHandle: fullHandle,

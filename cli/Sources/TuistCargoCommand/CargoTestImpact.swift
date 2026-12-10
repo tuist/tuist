@@ -155,6 +155,8 @@ struct CargoTestImpact {
                     + (matchedPath.map { " (\($0))" } ?? "") + ", so every test runs."
             )
             return .fallback(runID: runID)
+        case .notEnabled:
+            return .none
         case let .failed(message):
             warn(message)
             return .none

@@ -299,7 +299,8 @@ import TuistHTTP
                             status: status,
                             shard_index: networkTrusted ? nil : shardIndex,
                             only_test_identifiers: networkTrusted ? [] : onlyTestIdentifiers,
-                            coverage_evidence: networkTrusted ? nil : testSummary.coverageEvidencePayload,
+                            coverage_evidence: networkTrusted ? nil : testSummary
+                                .coverageEvidencePayload(storageKey: coverage?.evidenceStorageKey),
                             git_dirty: networkTrusted ? nil : gitHistory?.dirty,
                             history_source: networkTrusted ? nil : history.source,
                             coverage: networkTrusted ? nil : coveragePayload(coverage, toolVersion: xcodeVersion),
@@ -600,14 +601,18 @@ private func stressFailures(
 
 #if canImport(TuistXCResultService)
     extension TestSummary {
-        fileprivate var coverageEvidencePayload: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload? {
+        /// The run's evidence inline, or, once it was uploaded under `storageKey`, only what stays beside
+        /// the scopes.
+        fileprivate func coverageEvidencePayload(
+            storageKey: String?
+        ) -> Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload? {
             coverageEvidence.map { evidence in
                 .init(
                     overlapped_tests: evidence.overlappedTests.map {
                         .init(module: $0.module, name: $0.name, suite: $0.suite)
                     },
-                    paths: evidence.paths,
-                    scopes: evidence.scopes.map {
+                    paths: storageKey == nil ? evidence.paths : nil,
+                    scopes: storageKey != nil ? nil : evidence.scopes.map {
                         .init(
                             files: $0.files,
                             kind: .init(rawValue: $0.kind.rawValue) ?? .target,
@@ -617,7 +622,8 @@ private func stressFailures(
                             suite: $0.suite
                         )
                     },
-                    status: evidence.status.flatMap { .init(rawValue: $0.rawValue) }
+                    status: evidence.status.flatMap { .init(rawValue: $0.rawValue) },
+                    storage_key: storageKey
                 )
             }
         }

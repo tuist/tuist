@@ -108,6 +108,105 @@ extension GitController {
         ))
     }
 
+    /// How many of the bases the server offers are compared: each is one `git diff --name-only`
+    /// over two trees.
+    static let commitFilesUploadBases = 4
+
+    public func commitFilesUpload(
+        workingDirectory: AbsolutePath,
+        sha: String,
+        bases: [String],
+        limits: GitHistoryLimits
+    ) async throws -> GitCommitFilesUpload {
+        let git = ["git", "-C", workingDirectory.pathString]
+        var local: [String] = []
+        for base in bases where await hasCommit(git: git, sha: base) {
+            local.append(base)
+        }
+        if local.isEmpty, let base = await fetchBase(git: git, bases: bases, limits: limits) {
+            local = [base]
+        }
+
+        var nearest: (base: String, paths: Int)?
+        for base in local.prefix(Self.commitFilesUploadBases) {
+            guard let names = try? await captureData(
+                arguments: git + ["diff", "--name-only", "-z", "--no-renames", base, sha]
+            ) else { continue }
+            let paths = names.reduce(0) { $1 == 0 ? $0 + 1 : $0 }
+            if nearest == nil || paths < nearest!.paths { nearest = (base, paths) }
+        }
+
+        // Git's own bytes, not a string: a path that isn't UTF-8 has to reach the server as Git
+        // wrote it.
+        if let nearest {
+            return GitCommitFilesUpload(
+                base: nearest.base,
+                output: try await captureData(
+                    arguments: git + ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", nearest.base, sha]
+                )
+            )
+        }
+        return GitCommitFilesUpload(
+            base: nil,
+            output: try await captureData(arguments: git + ["ls-tree", "-r", "-z", "--full-tree", sha])
+        )
+    }
+
+    /// Fetches the nearest base's commit and trees into a shallow clone that has none of the bases,
+    /// within the budget: a diff from it is a fraction of the tree. Only with `.history` access, which
+    /// callers allow only on CI, since the fetch makes the clone a partial one. `--refmap=` keeps the
+    /// checkout's remote-tracking refs where they are.
+    private func fetchBase(git: [String], bases: [String], limits: GitHistoryLimits) async -> String? {
+        guard let base = bases.first, limits.remoteAccess == .history else { return nil }
+        let shallow = (try? await capture(arguments: git + ["rev-parse", "--is-shallow-repository"]))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        guard shallow else { return nil }
+        let deadline = Date().addingTimeInterval(TimeInterval(limits.deepenBudgetSeconds))
+        let fetch = git + ["fetch", "--quiet", "--no-tags", "--refmap=", "--depth=1", "--filter=blob:none", "origin", base]
+        guard await self.fetch(arguments: fetch, deadline: deadline) == .succeeded,
+              await hasCommit(git: git, sha: base)
+        else { return nil }
+        return base
+    }
+
+    public func uncommittedFiles(workingDirectory: AbsolutePath) async throws -> [GitUncommittedFile] {
+        let git = ["git", "-C", workingDirectory.pathString]
+        let changes = GitHistoryParser.parseRawDiff(
+            try await capture(arguments: git + [
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                "--ignore-submodules=dirty",
+                "HEAD",
+            ])
+        )
+        // `git diff HEAD` names no blob for a working-tree change that isn't staged.
+        let hashed = try await hashObjects(
+            git: git,
+            paths: changes.filter { $0.status != "D" && $0.dstBlob == nil }.map(\.path)
+        )
+        return changes.map { change in
+            GitUncommittedFile(
+                path: change.path,
+                status: change.status,
+                blobId: change.status == "D" ? nil : change.dstBlob ?? hashed[change.path],
+                headBlobId: change.srcBlob
+            )
+        }
+        .sorted { $0.path < $1.path }
+    }
+
+    /// The command's standard output as bytes. Fails when it exits unsuccessfully.
+    private func captureData(arguments: [String]) async throws -> Data {
+        var bytes: [UInt8] = []
+        for try await event in runInOwnProcessGroup(arguments: arguments) {
+            if case let .standardOutput(chunk) = event { bytes += chunk }
+        }
+        return Data(bytes)
+    }
+
     private struct WorkingTreeChange {
         let path: String
         let baselineBlob: String?

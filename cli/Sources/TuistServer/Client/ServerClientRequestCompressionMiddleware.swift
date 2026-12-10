@@ -10,8 +10,12 @@
     /// The body is raw DEFLATE (`Content-Encoding: deflate`), which the server inflates. A server
     /// that predates that support cannot parse the body and responds with a 400 or 415 before
     /// creating anything, so the uncompressed body is sent again.
+    ///
+    /// The combined Git history requests are compressed whatever their size, as `tuist_ex` sends
+    /// them: their SHAs halve and their keys repeat, and every server that serves them inflates.
     struct ServerClientRequestCompressionMiddleware: ClientMiddleware {
-        static let compressedOperations: Set<String> = ["createTest"]
+        static let compressedOperations: Set<String> = ["createTest", "findMissingGitHistory", "uploadGitHistory"]
+        static let alwaysCompressedOperations: Set<String> = ["findMissingGitHistory", "uploadGitHistory"]
         static let minimumSize = 1_000_000
 
         func intercept(
@@ -26,7 +30,7 @@
             }
 
             let data = try await Data(collecting: body, upTo: .max)
-            guard data.count >= Self.minimumSize,
+            guard data.count >= Self.minimumSize || Self.alwaysCompressedOperations.contains(operationID),
                   let compressed = try? (data as NSData).compressed(using: .zlib) as Data
             else {
                 return try await next(request, HTTPBody(data), baseURL)

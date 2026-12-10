@@ -144,11 +144,14 @@ struct UploadResultBundleServiceTests {
             .willReturn(nil)
 
         given(gitHistoryService)
-            .publish(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .willReturn(nil)
         given(gitHistoryService)
-            .upload(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .uploadFiles(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .willReturn()
+        given(coverageUploadService)
+            .uploadEvidence(.any, fullHandle: .any, serverURL: .any, testRunId: .any, budget: .any)
+            .willReturn(nil)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
@@ -170,10 +173,10 @@ struct UploadResultBundleServiceTests {
         }
         #expect(result.id == "test-id")
         verify(gitHistoryService)
-            .publish(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .sync(gitInfo: .any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .called(0)
         verify(gitHistoryService)
-            .upload(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
+            .uploadFiles(.any, workingDirectory: .any, fullHandle: .any, serverURL: .any, coverage: .any)
             .called(0)
         verify(xcResultService).parse(path: .value(bundle), rootDirectory: .any).called(1)
         verify(analyticsArtifactUploadService).uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
@@ -1017,6 +1020,65 @@ struct UploadResultBundleServiceTests {
             .called(1)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func uploadTestSummary_namesTheUploadedEvidenceUnderTheRunsId() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
+        try await fileSystem.makeDirectory(at: xcresultPath)
+        try TestCoverageEvidence(
+            paths: ["/tmp/project/App/Sources/A.swift"],
+            scopes: [.init(kind: .test, module: "AppTests", suite: "ATests", name: "testA()", files: [0], lines: [[1, 3]])],
+            status: .collected
+        ).write(toResultBundle: URL(fileURLWithPath: xcresultPath.pathString))
+        given(xcResultService)
+            .coveredFilePaths(path: .value(xcresultPath))
+            .willReturn(["/tmp/project/App/Sources/A.swift"])
+        given(gitController)
+            .sourceFileBlobIds(workingDirectory: .any, pathExtensions: .any)
+            .willReturn(["App/Sources/A.swift": "aaa"])
+        // Replaces the default stub that keeps evidence inline.
+        coverageUploadService.reset()
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willReturn(PreparedCoverage(coverage: TestRunCoverage(tool: "llvm-cov", partial: false, files: []), testRunId: nil))
+        given(coverageUploadService)
+            .uploadEvidence(.any, fullHandle: .any, serverURL: .any, testRunId: .any, budget: .any)
+            .willReturn("evidence-key")
+
+        _ = try await subject.uploadTestSummary(
+            testSummary: TestSummary(testPlanName: nil, status: .passed, duration: 10, testModules: []),
+            resultBundlePath: xcresultPath,
+            projectDerivedDataDirectory: nil,
+            config: .test(fullHandle: "tuist/tuist"),
+            shardPlanId: nil,
+            shardIndex: nil
+        )
+
+        // The evidence went up under a run id the client chose, the run is created with that id,
+        // and its coverage names the upload instead of carrying the scopes.
+        verify(coverageUploadService)
+            .uploadEvidence(
+                .matching { $0.paths == ["App/Sources/A.swift"] && $0.scopes.count == 1 },
+                fullHandle: .value("tuist/tuist"),
+                serverURL: .any,
+                testRunId: .any,
+                budget: .matching { $0 > 0 && $0 <= 50_000_000 }
+            )
+            .called(1)
+        verify(createTestService)
+            .createTest(
+                fullHandle: .any, serverURL: .any, id: .matching { $0 != nil }, testSummary: .any, buildRunId: .any,
+                gitBranch: .any, gitCommitSHA: .any, gitRef: .any, gitRemoteURLOrigin: .any, isCI: .any,
+                modelIdentifier: .any, macOSVersion: .any, xcodeVersion: .any, ciRunId: .any, ciProjectHandle: .any,
+                ciHost: .any, ciProvider: .any, shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any,
+                skipTestIdentifiers: .any, stressNewTests: .any, gitHistory: .any,
+                coverage: .matching { $0?.evidenceStorageKey == "evidence-key" },
+                coverageEnabled: .any, testImpactRunId: .any
+            )
+            .called(1)
+    }
+
     // MARK: - uploadResultBundle (remote)
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
@@ -1362,7 +1424,7 @@ struct UploadResultBundleServiceTests {
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
-    func uploadResultBundle_writesTheCoverageManifestIntoTheBundle() async throws {
+    func uploadResultBundle_leavesTheManifestForTheServerWhenItCannotReadTheCoverage() async throws {
         Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
         let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
@@ -1382,6 +1444,10 @@ struct UploadResultBundleServiceTests {
                 // The manifest has to be in the bundle by the time it goes up.
                 #expect(FileManager.default.fileExists(atPath: manifestPath.pathString))
             }
+        // Neither an export nor xccov gave the client any coverage.
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willReturn(nil)
 
         _ = try await subject.uploadResultBundle(
             resultBundlePath: xcresultPath,
@@ -1402,11 +1468,11 @@ struct UploadResultBundleServiceTests {
         ))
         verify(coverageUploadService)
             .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
-            .called(0)
+            .called(1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
-    func uploadResultBundle_sendsTheExportedCoverageWithTheRunAndSaysSoInTheManifest() async throws {
+    func uploadResultBundle_sendsTheExportedCoverageWithTheRunAndNotInTheBundle() async throws {
         Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
         let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
@@ -1438,7 +1504,10 @@ struct UploadResultBundleServiceTests {
             .willProduce { _, _, _, _, testRunId, _ in PreparedCoverage(coverage: coverage, testRunId: testRunId) }
         given(analyticsArtifactUploadService)
             .uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
-            .willReturn()
+            .willProduce { _, _, _, _ in
+                // The run names its coverage, so the server has nothing to read off the bundle.
+                #expect(!FileManager.default.fileExists(atPath: manifestPath.pathString))
+            }
 
         _ = try await subject.uploadResultBundle(
             resultBundlePath: xcresultPath,
@@ -1450,16 +1519,7 @@ struct UploadResultBundleServiceTests {
 
         // The file list came from the export, not from xccov.
         verify(xcResultService).coveredFilePaths(path: .any).called(0)
-        let manifest = try JSONDecoder().decode(
-            XcodeCoverageManifest.self,
-            from: Data(try await fileSystem.readTextFile(at: manifestPath).utf8)
-        )
-        #expect(manifest == XcodeCoverageManifest(
-            rootDirectories: ["/tmp/project", "/private/tmp/project", "/TUIST_SOURCE_ROOT"],
-            partial: false,
-            files: [XcodeCoverageSourceFile(path: "Sources/A.swift", gitBlobId: "aaa")],
-            clientReported: true
-        ))
+        #expect(try await !fileSystem.exists(manifestPath))
         // The upload was made under the run's id, which the bundle and the run share.
         var runIds: Set<String> = []
         verify(analyticsArtifactUploadService)
@@ -1510,6 +1570,129 @@ struct UploadResultBundleServiceTests {
                 testImpactRunId: .any
             )
             .called(1)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func uploadResultBundle_uploadsTheEvidenceWhateverItsSizeAndNamesItWithTheRun() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let xcresultPath = try await remoteBundleWithEvidence()
+        let manifestPath = xcresultPath.appending(component: XcodeCoverageManifest.fileName)
+        let evidencePath = xcresultPath.appending(component: TestCoverageEvidence.fileName)
+        coverageUploadService.reset()
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willProduce { _, _, _, _, testRunId, _ in
+                PreparedCoverage(coverage: TestRunCoverage(tool: "xccov", partial: false, files: []), testRunId: testRunId)
+            }
+        given(coverageUploadService)
+            .uploadEvidence(.any, fullHandle: .any, serverURL: .any, testRunId: .any, budget: .any)
+            .willReturn("tuist/tuist/runs/run/coverage_evidence.ndjson.deflate")
+        given(analyticsArtifactUploadService)
+            .uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
+            .willProduce { _, _, _, _ in
+                #expect(!FileManager.default.fileExists(atPath: manifestPath.pathString))
+                #expect(!FileManager.default.fileExists(atPath: evidencePath.pathString))
+            }
+
+        _ = try await subject.uploadResultBundle(
+            resultBundlePath: xcresultPath,
+            config: .test(fullHandle: "tuist/tuist"),
+            quarantinedTests: [],
+            shardPlanId: nil,
+            shardIndex: nil
+        )
+
+        // A budget of zero sends even the smallest evidence through the upload.
+        verify(coverageUploadService)
+            .uploadEvidence(
+                .matching { $0.paths == ["Sources/A.swift"] && $0.scopes.count == 1 },
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                budget: .value(0)
+            )
+            .called(1)
+        verify(createTestService)
+            .createTest(
+                fullHandle: .any, serverURL: .any, id: .any,
+                testSummary: .matching { $0.status == .processing && $0.coverageEvidence?.scopes.count == 1 },
+                buildRunId: .any, gitBranch: .any, gitCommitSHA: .any, gitRef: .any,
+                gitRemoteURLOrigin: .any, isCI: .any, modelIdentifier: .any,
+                macOSVersion: .any, xcodeVersion: .any, ciRunId: .any,
+                ciProjectHandle: .any, ciHost: .any, ciProvider: .any,
+                shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any, skipTestIdentifiers: .any,
+                stressNewTests: .any, gitHistory: .any,
+                coverage: .matching { $0?.evidenceStorageKey == "tuist/tuist/runs/run/coverage_evidence.ndjson.deflate" },
+                coverageEnabled: .value(true),
+                testImpactRunId: .any
+            )
+            .called(1)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func uploadResultBundle_leavesTheEvidenceInTheBundleWhenItsUploadFails() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let xcresultPath = try await remoteBundleWithEvidence()
+        let manifestPath = xcresultPath.appending(component: XcodeCoverageManifest.fileName)
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willProduce { _, _, _, _, testRunId, _ in
+                PreparedCoverage(coverage: TestRunCoverage(tool: "xccov", partial: false, files: []), testRunId: testRunId)
+            }
+        given(analyticsArtifactUploadService)
+            .uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
+            .willReturn()
+
+        _ = try await subject.uploadResultBundle(
+            resultBundlePath: xcresultPath,
+            config: .test(fullHandle: "tuist/tuist"),
+            quarantinedTests: [],
+            shardPlanId: nil,
+            shardIndex: nil
+        )
+
+        // The server reads the evidence off the bundle, tied by the manifest, and only the evidence:
+        // the coverage went with the run.
+        let manifest = try JSONDecoder().decode(
+            XcodeCoverageManifest.self,
+            from: Data(try await fileSystem.readTextFile(at: manifestPath).utf8)
+        )
+        #expect(manifest.clientReported)
+        #expect(try await fileSystem.exists(xcresultPath.appending(component: TestCoverageEvidence.fileName)))
+        verify(createTestService)
+            .createTest(
+                fullHandle: .any, serverURL: .any, id: .any,
+                testSummary: .matching { $0.coverageEvidence == nil },
+                buildRunId: .any, gitBranch: .any, gitCommitSHA: .any, gitRef: .any,
+                gitRemoteURLOrigin: .any, isCI: .any, modelIdentifier: .any,
+                macOSVersion: .any, xcodeVersion: .any, ciRunId: .any,
+                ciProjectHandle: .any, ciHost: .any, ciProvider: .any,
+                shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any, skipTestIdentifiers: .any,
+                stressNewTests: .any, gitHistory: .any,
+                coverage: .matching { $0 != nil && $0?.evidenceStorageKey == nil },
+                coverageEnabled: .any,
+                testImpactRunId: .any
+            )
+            .called(1)
+    }
+
+    private func remoteBundleWithEvidence() async throws -> AbsolutePath {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
+        try await fileSystem.makeDirectory(at: xcresultPath)
+        try await fileSystem.writeText("", at: xcresultPath.appending(component: "Info.plist"))
+        try TestCoverageEvidence(
+            paths: ["/tmp/project/Sources/A.swift"],
+            scopes: [.init(kind: .test, module: "AppTests", suite: "ATests", name: "testA()", files: [0], lines: [[1, 3]])],
+            status: .collected
+        ).write(toResultBundle: URL(fileURLWithPath: xcresultPath.pathString))
+        given(xcResultService)
+            .coveredFilePaths(path: .any)
+            .willReturn(["/tmp/project/Sources/A.swift"])
+        given(gitController)
+            .sourceFileBlobIds(workingDirectory: .any, pathExtensions: .any)
+            .willReturn(["Sources/A.swift": "aaa"])
+        return xcresultPath
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())

@@ -120,6 +120,23 @@ public protocol GitControlling {
     /// which is what the server keys the listing by.
     func commitFiles(workingDirectory: AbsolutePath, sha: String, limit: Int) async throws -> GitCommitFiles
 
+    /// What uploads `sha`'s files to a server that takes them as a diff from a commit it knows: the
+    /// raw diff from the one of `bases` (the server's, nearest first) that changes the fewest paths,
+    /// or the whole tree when the checkout has none of them. With `.history` remote access, a
+    /// shallow clone without any of them fetches the nearest one first, its trees only, within the
+    /// limits' budget. Only trees are read, never blobs.
+    func commitFilesUpload(
+        workingDirectory: AbsolutePath,
+        sha: String,
+        bases: [String],
+        limits: GitHistoryLimits
+    ) async throws -> GitCommitFilesUpload
+
+    /// Every tracked file the working tree or the index changed against HEAD, in path order, with
+    /// its working-tree and HEAD blobs. Untracked files are left out, as `uncommittedTrackedFiles`
+    /// leaves them out.
+    func uncommittedFiles(workingDirectory: AbsolutePath) async throws -> [GitUncommittedFile]
+
     /// The Git blob object id of every source file with one of `pathExtensions`, keyed by its path
     /// relative to `workingDirectory`, which must be the repository's top level. Tracked files the
     /// working tree has changed, and untracked files Git does not ignore, are hashed from the

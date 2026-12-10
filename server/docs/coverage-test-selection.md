@@ -470,7 +470,7 @@ let tuist = Tuist(
 | `TestImpactSkipList` | Turns the skip list into pruning, `-skip-testing` and the skip file |
 | `ResolveTestImpactBaselineService`, `CreateTestImpactRunService` | The TuistServer clients. Neither throws: the baseline request has a 2 s timeout and the runs request 30 s, and each maps every failure to default selective testing. |
 
-**Output.** The CLI prints the targets hashing skipped, as today, then coverage's counts (`Coverage-based test selection: N of R tests selected, M skipped by hashing or coverage`, since the counts include the tests in modules skipped by hash) and the modules with nothing selected, or `Coverage-based test selection not applied:` with the reason and matched path.
+**Output.** The CLI prints the targets hashing skipped, as today, then coverage's counts (`Coverage-based test selection: N of R tests selected, M skipped by hashing or coverage`, since the counts include the tests in modules skipped by hash) and the modules with nothing selected. A fallback is a completion warning instead, so it shows in the end-of-run summary: `Coverage-based test selection not applied:` with the reason, the matched path and, for a dirty checkout, up to five of its uncommitted files.
 
 ### Swift Testing
 
