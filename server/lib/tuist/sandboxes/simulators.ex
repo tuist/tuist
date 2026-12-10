@@ -37,7 +37,11 @@ defmodule Tuist.Sandboxes.Simulators do
   @idle_seconds 900
   # A simulator still `creating` after this lost its caller.
   @stuck_seconds 300
-  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576}
+  # Pinned to Xcode 26.6, which boots the bundle-26 Tahoe image simulators
+  # were tested on (production, 2026-12-10). Without an Xcode the Mac takes
+  # the sandbox default, which moves to Xcode 27.2 on macOS 27; an
+  # `os_version` alone keeps the default Xcode, so it cannot pin this.
+  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "26.6"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not
   # both take the last slot of a Mac. Booting a new Mac happens outside it.
