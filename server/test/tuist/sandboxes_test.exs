@@ -2057,6 +2057,40 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %{status: "cancelled", complete: true}} = Tuist.Sandboxes.Commands.read(paused, command_id)
     end
 
+    test "a restore or resume a report brings up starts a new lifetime, so the expiry sweep leaves it running" do
+      # Production, 2026-12-10: a dashboard restore's caller went away, the
+      # node's report made the row running with the lifetime that ended the
+      # night before, and the sweep paused it a second later.
+      restore =
+        sandbox_fixture(
+          state: :creating,
+          node_name: "node-a",
+          lifetime_seconds: 7200,
+          expires_at: ago(43_200),
+          archived_at: DateTime.utc_now(),
+          archive_key: "sandbox-archives/x.sbxa"
+        )
+
+      resume = sandbox_fixture(state: :resuming, node_name: "node-a", lifetime_seconds: 600, expires_at: ago(60))
+      # A sandbox the node reports running on its own keeps its lifetime.
+      running = sandbox_fixture(state: :running, node_name: "node-a", lifetime_seconds: 7200, expires_at: ago(-60))
+
+      Sandboxes.reconcile_node_report("node-a", %{
+        "sandboxes" => Enum.map([restore, resume, running], &%{"id" => &1.id, "state" => "running"})
+      })
+
+      assert %Sandbox{state: :running, expires_at: restore_expires_at} = Repo.reload!(restore)
+      assert_in_delta DateTime.diff(restore_expires_at, DateTime.utc_now()), 7200, 5
+      assert %Sandbox{state: :running, expires_at: resume_expires_at} = Repo.reload!(resume)
+      assert_in_delta DateTime.diff(resume_expires_at, DateTime.utc_now()), 600, 5
+      assert Repo.reload!(running).expires_at == running.expires_at
+
+      reject(&Nodes.call/4)
+      Sandboxes.expire_sandboxes()
+
+      for sandbox <- [restore, resume], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
     test "pause_long_running/0 pauses Orbs and agent sandboxes idle 12 h, and any after 24 h" do
       account = account_fixture()
       environment = agent_environment_fixture(account: account)

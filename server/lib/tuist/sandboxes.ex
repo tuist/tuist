@@ -3502,6 +3502,7 @@ defmodule Tuist.Sandboxes do
       |> maybe_put_state(reported["state"])
       |> keep_in_flight_state(sandbox, reported["state"])
       |> keep_restore_archive(sandbox)
+      |> start_reported_lifetime(sandbox)
       |> put_reported_pause(sandbox)
       |> put_guest_activity(sandbox, reported)
 
@@ -3762,6 +3763,18 @@ defmodule Tuist.Sandboxes do
     do: Map.merge(attrs, Archives.memory_loading_attrs(sandbox))
 
   defp keep_restore_archive(attrs, _sandbox), do: attrs
+
+  # A restore or resume whose caller never recorded the node's answer, such
+  # as a dashboard restore whose page went away, comes up through a report.
+  # It starts a new lifetime, as `start_lifetime/1` does for one that
+  # answered. Without it the row kept the lifetime that had ended before the
+  # pause, and the next expiry sweep paused the sandbox a second after it
+  # came back (production, 2026-12-10).
+  defp start_reported_lifetime(%{state: :running} = attrs, %Sandbox{state: state, lifetime_seconds: seconds})
+       when state in [:creating, :resuming] and is_integer(seconds),
+       do: Map.put(attrs, :expires_at, DateTime.add(now(), seconds))
+
+  defp start_reported_lifetime(attrs, _sandbox), do: attrs
 
   defp stuck?(%Sandbox{updated_at: updated_at}) do
     DateTime.diff(now(), updated_at, :second) > @stuck_after_seconds

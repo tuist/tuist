@@ -986,7 +986,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
 - Lifetimes: a sandbox `Query.run(:create)` creates (the account API, MCP
   `create_sandbox`, `tuist sandbox create`) has `lifetime_seconds` (two hours
   by default, five minutes to a day) and `expires_at`, set at create and
-  started again by every resume or restore (`running_or_resume/1`) and by
+  started again by every resume or restore (`running_or_resume/1`, or the
+  node report that brings up a `creating` or `resuming` one whose caller
+  never recorded the answer, `start_reported_lifetime/2`) and by
   `extend/2` (`POST .../extend`, MCP `extend_sandbox`). Every minute
   `ExpireSandboxesWorker` (`expire_sandboxes/0`) ends an expired running one
   hard: `Commands.cancel_expired/2` kills its commands without resuming it,
