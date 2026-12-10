@@ -1632,7 +1632,8 @@ class MainActivity : Activity() {
     private val homeNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onLost(network: android.net.Network) {
             runOnUiThread {
-                home = null; homeFailed = true; homeLoading = false; homeTicket++
+                // Keep the last briefing, marked stale, while offline.
+                home?.put("stale", true); homeFailed = true; homeLoading = false; homeTicket++
                 if (visible && screen == "home") render()
             }
         }
@@ -1647,14 +1648,25 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         homeLoading = true
+        if (home == null) {
+            // The last briefing renders at once; the network answer replaces it.
+            AppCore.submit("cached", JSONObject().put("operation", "home").put("args", JSONObject()).put("if_generation", generation), host) { cached ->
+                runOnUiThread {
+                    if (isDestroyed || request != homeTicket || home != null || !cached.isNull("error")) return@runOnUiThread
+                    home = cached.optJSONObject("data") ?: return@runOnUiThread
+                    if (visible && screen == "home") render()
+                }
+            }
+        }
         render()
         AppCore.submit(if (refresh) "refresh_home" else "home", JSONObject().put("if_generation", generation), host) { result ->
             runOnUiThread {
                 if (isDestroyed || !visible || screen != "home" || request != homeTicket ||
                     generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
                 homeLoading = false
-                home = if (result.isNull("error")) result.optJSONObject("data") else null
-                homeFailed = home == null
+                // On failure the core already answers with the last briefing when it has one.
+                homeFailed = !result.isNull("error")
+                if (!homeFailed) home = result.optJSONObject("data")
                 render()
                 var remaining = home?.optInt("refresh_after_seconds", 60) ?: 60
                 homePoll?.let(handler::removeCallbacks)
@@ -1663,9 +1675,9 @@ class MainActivity : Activity() {
                         if (isDestroyed || !visible || screen != "home" || request != homeTicket || generation != view.optLong("generation", -1)) return
                         val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
                         val connected = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-                        if (!connected || (home?.optLong("expires_at_seconds", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= System.currentTimeMillis() / 1000) {
-                            home = null
-                            homeFailed = !connected
+                        if (!connected && !homeFailed) {
+                            home?.put("stale", true)
+                            homeFailed = true
                             render()
                         }
                         if (--remaining <= 0) loadHome() else handler.postDelayed(this, 1000)
@@ -1706,12 +1718,30 @@ class MainActivity : Activity() {
             active()?.let { profile -> button(R.string.sign_in_again) { launchSignIn(profile.getString("server"), "tuist") } }
             return
         }
-        if (data.optString("status") == "unavailable") { text(getString(R.string.home_unavailable)); return }
-        if (data.optString("status") == "refreshing") content.addView(briefingText(getString(R.string.home_refreshing), 14f, quiet = true))
+        val reason = data.optString("reason")
+        val chatgpt = reason == "chatgpt_not_connected" || reason == "chatgpt_reconnect"
         val snapshot = data.optJSONObject("snapshot")
-        if (snapshot == null || data.optLong("expires_at_seconds") <= System.currentTimeMillis() / 1000) {
-            text(getString(R.string.home_preparing)); return
+        if (data.optString("status") == "unavailable" || snapshot == null && reason.isNotEmpty()) {
+            text(getString(when (reason) {
+                "chatgpt_not_connected" -> R.string.home_chatgpt_not_connected
+                "chatgpt_reconnect" -> R.string.home_chatgpt_reconnect
+                else -> R.string.home_unavailable
+            }))
+            if (chatgpt) button(R.string.home_open_profile) { navigate("navigate", JSONObject().put("url", "/profile")) }
+            return
         }
+        val stale = data.optBoolean("stale") ||
+            data.optLong("expires_at_seconds", Long.MAX_VALUE) <= System.currentTimeMillis() / 1000
+        val note = when {
+            reason == "chatgpt_not_connected" -> R.string.home_stale_chatgpt_not_connected
+            reason == "chatgpt_reconnect" -> R.string.home_stale_chatgpt_reconnect
+            reason == "generation_failed" -> R.string.home_stale_failed
+            data.optString("status") == "refreshing" -> R.string.home_refreshing
+            stale -> R.string.home_stale
+            else -> null
+        }
+        note?.let { content.addView(briefingText(getString(it), 14f, quiet = true)) }
+        if (snapshot == null) { text(getString(R.string.home_preparing)); return }
         val generated = runCatching {
             java.time.OffsetDateTime.parse(snapshot.optString("generated_at"))
                 .atZoneSameInstant(java.time.ZoneId.systemDefault())

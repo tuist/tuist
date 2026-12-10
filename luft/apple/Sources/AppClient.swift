@@ -363,7 +363,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             Task { @MainActor [weak self] in
                 self?.homeOnline = path.status == .satisfied
                 if path.status != .satisfied {
-                    self?.home = nil
+                    // Keep the last briefing, marked stale, while offline.
+                    self?.home?["stale"] = true
                     self?.homeFailed = true
                 }
             }
@@ -478,6 +479,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         let expected = view.generation
         var manual = homeRefresh != consumedHomeRefresh
         consumedHomeRefresh = homeRefresh
+        // The last briefing renders at once; the network answer replaces it.
+        if homeGeneration != expected, let cached = try? await call("cached", ["operation": "home", "args": [String: Any](), "if_generation": expected]),
+           !cached.isEmpty, expected == view.generation, homeGeneration != expected {
+            homeGeneration = expected
+            home = cached
+            homeFailed = !homeOnline
+        }
+        guard homeOnline else { return }
         while !Task.isCancelled {
             do {
                 let answer = try await call(manual ? "refresh_home" : "home", ["if_generation": expected])
@@ -489,8 +498,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 try await Task.sleep(for: .seconds(answer["refresh_after_seconds"] as? Double ?? 60))
             } catch {
                 guard !Task.isCancelled, expected == view.generation else { return }
-                // A transient failure must not replace a still-valid briefing with a syncing screen.
-                // HomeView continues to enforce the core-supplied expiry at display time.
+                // The core already answers with the last briefing when it has one, so an error
+                // here means there is nothing to show yet.
                 homeFailed = true
                 try? await Task.sleep(for: .seconds(60))
             }

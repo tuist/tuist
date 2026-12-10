@@ -106,7 +106,6 @@ impl HomePanel {
             return;
         }
         self.visible = visible;
-        self.data = None;
         self.authorized.store(false, Ordering::SeqCst);
         self.authorized = Arc::new(AtomicBool::new(visible));
         self.task = None;
@@ -169,10 +168,9 @@ impl HomePanel {
                     return;
                 }
                 this.busy = false;
-                this.data = result
-                    .ok()
-                    .and_then(|data| home::present(&data, now()).ok());
-                this.failed = this.data.is_none();
+                // A failed request keeps showing the last briefing, marked stale.
+                this.failed = result.is_err();
+                this.data = home::merge(result, this.data.take(), now()).0.ok();
                 delay = this
                     .data
                     .as_ref()
@@ -255,10 +253,41 @@ impl Render for HomePanel {
             if data["reason"] == "sign_in_required" {
                 body = body.child(gpui::text!("Sign out and sign in again to load Home."));
             } else if data["status"] == "unavailable" {
-                body = body.child(gpui::text!("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."));
+                let reason = data["reason"].as_str();
+                body = body.child(gpui::text!(match reason {
+                    Some("chatgpt_not_connected") => "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile.",
+                    Some("chatgpt_reconnect") => "Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.",
+                    _ => "Your briefing couldn't be prepared. Luft will try again shortly.",
+                }));
+                if matches!(reason, Some("chatgpt_not_connected" | "chatgpt_reconnect")) {
+                    body = body.child(div().child(self.profile_action(window, cx)));
+                }
             } else {
                 if let Some(snapshot) = data.get("snapshot").filter(|v| !v.is_null()) {
                     let briefing = &snapshot["briefing"];
+                    let note = match data["reason"].as_str() {
+                        Some("chatgpt_not_connected") => {
+                            Some("Connect ChatGPT in Profile to update this briefing.")
+                        }
+                        Some("chatgpt_reconnect") => {
+                            Some("Reconnect ChatGPT in Profile to update this briefing.")
+                        }
+                        Some("generation_failed") => {
+                            Some("This briefing couldn't be updated. Luft will try again shortly.")
+                        }
+                        _ if data["stale"] == true && data["status"] != "refreshing" => Some(
+                            "This briefing may be out of date. Luft will update it when it can.",
+                        ),
+                        _ => None,
+                    };
+                    if let Some(note) = note {
+                        body = body.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(gpui::text!(note)),
+                        );
+                    }
                     if let Some(opener) = briefing["opener"].as_str() {
                         body = body.child(gpui::text!(opener.to_owned()));
                     }
@@ -402,6 +431,26 @@ impl Render for HomePanel {
 }
 
 impl HomePanel {
+    fn profile_action(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        Button::new("home-profile", "Open Profile", Variant::Primary).render(
+            Some(&self.scroll),
+            window,
+            cx,
+            |this, _, cx| {
+                if let Ok(link) = tuist_app_core::navigation::Link::parse("/profile") {
+                    this.navigation.update(cx, |nav, cx| {
+                        nav.navigate(Route::Luft(link.destination));
+                        cx.notify();
+                    });
+                }
+            },
+        )
+    }
+
     fn thread_action(
         &self,
         row: &Value,
@@ -450,7 +499,15 @@ pub fn run_preview(state: String) {
                 ]);
                 if state == "empty" { rows = serde_json::json!([]); }
                 let briefing = home::briefing(rows.as_array().unwrap());
-                panel.data = Some(serde_json::json!({"status":if state == "refreshing" {"refreshing"} else if state == "unavailable" {"unavailable"} else {"ready"},"snapshot":{"generated_at":"Simulated just now","items":rows,"briefing":briefing}}));
+                panel.data = Some(serde_json::json!({"status":if state == "refreshing" {"refreshing"} else if state == "unavailable" || state == "not_connected" {"unavailable"} else {"ready"},"snapshot":{"generated_at":"Simulated just now","items":rows,"briefing":briefing}}));
+                if let Some(data) = panel.data.as_mut() {
+                    match state.as_str() {
+                        "not_connected" => data["reason"] = "chatgpt_not_connected".into(),
+                        "stale" => data["stale"] = true.into(),
+                        "reconnect" => data["reason"] = "chatgpt_reconnect".into(),
+                        _ => {}
+                    }
+                }
             }
             panel.failed = state == "failed";
             panel

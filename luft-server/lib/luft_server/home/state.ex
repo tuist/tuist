@@ -10,6 +10,7 @@ defmodule LuftServer.Home.State do
     field :completed_generation, :integer, default: 0
     field :requested_at, :utc_datetime
     field :failed_at, :utc_datetime
+    field :failure_reason, :string
     timestamps(type: :utc_datetime)
   end
 end

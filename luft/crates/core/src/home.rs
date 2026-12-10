@@ -1,4 +1,5 @@
-//! Private attention snapshots are network-only, never written to the thread store.
+//! Private attention snapshots. The mobile client keeps the last one per account
+//! so Home opens at once and survives a failed refresh; `merge` decides what to keep.
 use crate::{
     Transport,
     request::{Result, segment},
@@ -8,15 +9,37 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-/// Attention data deliberately opts out of persistence and speculative loading.
+/// Home keeps only the last briefing per account and opts out of speculative loading.
 pub(crate) struct Sync;
 
 impl crate::sync::Feature for Sync {
     fn operations(&self) -> &'static [&'static str] {
         &["home"]
     }
-    fn uses_store(&self) -> bool {
-        false
+
+    fn cached(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        _request: &crate::sync::Request,
+        now: i64,
+    ) -> Result<Value> {
+        match store.home(account)? {
+            Some(last) => present(&last, now),
+            None => Ok(Value::Null),
+        }
+    }
+
+    fn record(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        _request: &crate::sync::Request,
+        result: Result<Value>,
+        now: i64,
+        _version: Option<u64>,
+    ) -> Result<Value> {
+        remember(store, account, result, now)
     }
 
     fn present(&self, result: Result<Value>) -> Result<Value> {
@@ -57,7 +80,8 @@ pub fn call(
     match status {
         200..=299 => present(&data, now),
         401 | 403 => Ok(sign_in_required()),
-        404 | 503 => Ok(unavailable()),
+        404 => Ok(unavailable()),
+        503 => Err("Home is unavailable"),
         _ => Err("Could not load Home"),
     }
 }
@@ -103,7 +127,7 @@ fn timestamp(value: &str) -> Option<i64> {
         .checked_sub(sign * (hours * 3600 + minutes * 60))
 }
 
-/// Revalidate at display time too: delayed responses cannot extend a snapshot's life.
+/// Revalidate at display time too: past its expiry a snapshot is marked `stale`.
 pub fn present(data: &Value, now: i64) -> Result<Value> {
     let status = data["status"]
         .as_str()
@@ -114,10 +138,16 @@ pub fn present(data: &Value, now: i64) -> Result<Value> {
         .ok_or("Invalid Home response")?
         .clamp(1, 60);
     let mut result = json!({"status":status,"snapshot":null,"refresh_after_seconds":retry});
+    if let Some(
+        reason @ ("sign_in_required"
+        | "chatgpt_not_connected"
+        | "chatgpt_reconnect"
+        | "generation_failed"),
+    ) = data["reason"].as_str()
+    {
+        result["reason"] = json!(reason);
+    }
     if status == "unavailable" {
-        if data["reason"] == "sign_in_required" {
-            result["reason"] = json!("sign_in_required");
-        }
         return Ok(result);
     }
     if !data["snapshot"].is_null() {
@@ -131,10 +161,11 @@ pub fn present(data: &Value, now: i64) -> Result<Value> {
             .and_then(timestamp)
             .ok_or("Invalid Home timestamp")?
             .min(generated.saturating_add(1800));
-        if generated > now || expires <= now || expires <= generated {
-            result["status"] = json!("refreshing");
-            return Ok(result);
+        if expires <= generated {
+            return Err("Invalid Home timestamp");
         }
+        // Past its expiry a briefing stays readable, marked stale, until a newer one replaces it.
+        result["stale"] = json!(expires <= now || data["stale"] == true);
         let items = snapshot["items"].as_array().ok_or("Invalid Home items")?;
         let mut rows = Vec::new();
         for item in items {
@@ -155,14 +186,15 @@ pub fn present(data: &Value, now: i64) -> Result<Value> {
             }
             rows.push(json!({"thread_id":id,"title":item["title"],"summary":item["summary"],"reason":item["reason"],"priority":item["priority"],"path":format!("/threads/{id}")}));
         }
-        result["snapshot"] = json!({"generated_at":snapshot["generated_at"],"expires_at":snapshot["expires_at"],"briefing":briefing(&rows),"items":rows});
-        if let Some(kind @ ("decision" | "blocker")) = items
+        // Only the lead keeps its kind, so presenting a presented view again is unchanged.
+        if let Some(lead) = items
             .iter()
-            .find(|item| item["priority"] == "needs_you")
-            .and_then(|item| item["lead_kind"].as_str())
+            .position(|item| item["priority"] == "needs_you")
+            && let Some(kind @ ("decision" | "blocker")) = items[lead]["lead_kind"].as_str()
         {
-            result["snapshot"]["briefing"]["lead"]["lead_kind"] = json!(kind);
+            rows[lead]["lead_kind"] = json!(kind);
         }
+        result["snapshot"] = json!({"generated_at":snapshot["generated_at"],"expires_at":snapshot["expires_at"],"briefing":briefing(&rows),"items":rows});
         if !rows.is_empty()
             && let Some(opener) = snapshot["opener"].as_str().map(str::trim)
             && !opener.is_empty()
@@ -171,11 +203,54 @@ pub fn present(data: &Value, now: i64) -> Result<Value> {
                 .chars()
                 .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
+            result["snapshot"]["opener"] = json!(opener);
             result["snapshot"]["briefing"]["opener"] = json!(opener);
         }
         result["expires_at_seconds"] = json!(expires);
     }
     Ok(result)
+}
+
+/// What Home shows for a network answer, given the last briefing kept for the
+/// account, and the briefing to keep from now on (`None` forgets it). A failed
+/// request shows the last briefing, marked stale. An answer without a snapshot
+/// means the server has nothing the person may still read, so it forgets.
+pub fn merge(
+    answer: Result<Value>,
+    last: Option<Value>,
+    now: i64,
+) -> (Result<Value>, Option<Value>) {
+    match answer {
+        Ok(view) => {
+            let keep = (!view["snapshot"].is_null()).then(|| view.clone());
+            (Ok(view), keep)
+        }
+        Err(error) => match last.and_then(|last| {
+            let mut last = present(&last, now).ok()?;
+            (!last["snapshot"].is_null()).then(|| {
+                last["status"] = json!("ready");
+                last["stale"] = json!(true);
+                last
+            })
+        }) {
+            Some(last) => (Ok(last.clone()), Some(last)),
+            None => (Err(error), None),
+        },
+    }
+}
+
+/// Answers with `merge` against the account's kept briefing and keeps what it returns.
+/// A store that can't save mustn't hide the answer.
+pub fn remember(
+    store: &mut crate::store::Store,
+    account: &str,
+    answer: Result<Value>,
+    now: i64,
+) -> Result<Value> {
+    let last = store.home(account).ok().flatten();
+    let (view, keep) = merge(answer, last, now);
+    let _ = store.save_home(account, keep.as_ref());
+    view
 }
 
 /// Shared editorial hierarchy; an informational update is never promoted into an ask.
@@ -228,7 +303,9 @@ mod tests {
         );
         call(&server, "team", true, now, &mut transport).unwrap();
         assert_eq!(transport.requests[1].0, "POST");
-        for status in [401, 403, 404, 503] {
+        transport.status = 503;
+        assert!(call(&server, "team", false, now, &mut transport).is_err());
+        for status in [401, 403, 404] {
             transport.status = status;
             let data = call(&server, "team", false, now, &mut transport).unwrap();
             assert!(data["snapshot"].is_null());
@@ -247,18 +324,75 @@ mod tests {
         assert_eq!(timestamp("2026-11-28T10:05:00+99:00"), None);
     }
     #[test]
-    fn private_data_expires_even_when_server_claims_longer_lifetime() {
+    fn expired_briefings_stay_but_are_stale_even_when_server_claims_longer_lifetime() {
         let mut data = snapshot();
         let now = parse_time("2026-11-28T10:05:00Z").unwrap();
+        let shown = present(&data, now).unwrap();
         assert_eq!(
-            present(&data, now).unwrap()["snapshot"]["items"][0]["path"],
+            shown["snapshot"]["items"][0]["path"],
             "/threads/00000000-0000-0000-0000-000000000001"
         );
+        assert_eq!(shown["stale"], false);
         data["snapshot"]["expires_at"] = json!("2026-11-28T12:00:00Z");
-        assert!(present(&data, now + 1500).unwrap()["snapshot"].is_null());
-        assert!(present(&data, now - 301).unwrap()["snapshot"].is_null());
+        assert_eq!(present(&data, now + 1494).unwrap()["stale"], false);
+        let expired = present(&data, now + 1500).unwrap();
+        assert_eq!(expired["stale"], true);
+        assert_eq!(expired["snapshot"]["items"][0]["title"], "Review");
+        data["snapshot"]["expires_at"] = data["snapshot"]["generated_at"].clone();
+        assert!(present(&data, now).is_err());
         data["status"] = json!("unavailable");
         assert!(present(&data, now).unwrap()["snapshot"].is_null());
+    }
+
+    #[test]
+    fn merge_keeps_the_last_briefing_only_through_failures() {
+        let now = parse_time("2026-11-28T10:05:00Z").unwrap();
+        let mut data = snapshot();
+        data["snapshot"]["items"][0]["lead_kind"] = json!("decision");
+        data["snapshot"]["opener"] = json!("The rollout needs your go-ahead.");
+        let (shown, kept) = merge(present(&data, now), None, now);
+        let kept = kept.unwrap();
+        assert_eq!(shown.unwrap(), kept);
+
+        // Offline or a server error: the last briefing, stale, with its lead and opener intact.
+        let (shown, again) = merge(Err("Network unavailable"), Some(kept.clone()), now);
+        let shown = shown.unwrap();
+        assert_eq!(shown["stale"], true);
+        assert_eq!(shown["status"], "ready");
+        assert_eq!(
+            shown["snapshot"]["briefing"]["lead"]["lead_kind"],
+            "decision"
+        );
+        assert_eq!(
+            shown["snapshot"]["briefing"]["opener"],
+            "The rollout needs your go-ahead."
+        );
+        assert_eq!(again.unwrap()["snapshot"], kept["snapshot"]);
+
+        // A failed generation reported alongside the server's last snapshot keeps it, with the reason.
+        let mut failed = snapshot();
+        failed["status"] = json!("ready");
+        failed["reason"] = json!("chatgpt_reconnect");
+        let (shown, _) = merge(present(&failed, now), Some(kept.clone()), now);
+        assert_eq!(shown.unwrap()["reason"], "chatgpt_reconnect");
+
+        // No snapshot on the server, lost access or sign-in: forget, never resurrect.
+        let mut none = snapshot();
+        none["status"] = json!("unavailable");
+        none["reason"] = json!("chatgpt_not_connected");
+        none["snapshot"] = Value::Null;
+        let (shown, forgotten) = merge(present(&none, now), Some(kept.clone()), now);
+        assert_eq!(shown.unwrap()["reason"], "chatgpt_not_connected");
+        assert!(forgotten.is_none());
+        let (shown, forgotten) = merge(Ok(sign_in_required()), Some(kept.clone()), now);
+        assert!(shown.unwrap()["snapshot"].is_null());
+        assert!(forgotten.is_none());
+        let (shown, forgotten) = merge(Ok(unavailable()), Some(kept), now);
+        assert!(shown.unwrap()["snapshot"].is_null());
+        assert!(forgotten.is_none());
+
+        // Nothing kept: the failure stays an error.
+        assert!(merge(Err("Network unavailable"), None, now).0.is_err());
     }
     #[test]
     fn rejects_invalid_items_and_keeps_empty_distinct_from_unavailable() {

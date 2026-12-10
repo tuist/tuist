@@ -92,7 +92,7 @@ On Android, generic `cached` calls have a local executor separate from blocking
 HTTP workers; mutation/platform commands keep their existing serial ordering.
 
 Threads owns its first-three-rows policy, 60-second lifetime, revision checks and
-offline outbox. Home registers reads but opts out of store access and prefetch.
+offline outbox. Home keeps the last briefing per account in the store and opts out of prefetch.
 The registry does not invent storage schemas, write replay, conflict resolution,
 or a replacement server sync protocol: those semantics belong to each feature.
 Production feature objects should be stateless policies; persist customer data
@@ -430,7 +430,7 @@ callbacks and live subscription refreshes.
 | Operation | Args | Data |
 | --- | --- | --- |
 | `snapshot` | none | null |
-| `home`, `refresh_home` | required `if_generation` | Network-only GET/POST to the selected account's `/home`; accepts no account override. Returns `{status,snapshot,refresh_after_seconds,expires_at_seconds?}` with validated items and their internal `path`, bounded expiry, and `reason:"sign_in_required"` for 401/403. `snapshot.briefing` groups the first `needs_you` row as `lead` (null when absent), remaining asks as `asks`, and informational rows as `updates`; preserves order within groups and retains `snapshot.items`. 404/503 return unavailable. Never cached in SQLite or credentials. Edges clear on failures, session/account changes, offline and expiry; follow the supplied retry interval. |
+| `home`, `refresh_home` | required `if_generation` | Network-only GET/POST to the selected account's `/home`; accepts no account override. Returns `{status,reason?,stale?,snapshot,refresh_after_seconds,expires_at_seconds?}` with validated items and their internal `path`, bounded expiry, `reason:"sign_in_required"` for 401/403, and the server's failure `reason` (`chatgpt_not_connected`, `chatgpt_reconnect`, `generation_failed`). `stale` marks a briefing past its expiry or one answered from the store because the request failed (offline, 503). `snapshot.briefing` groups the first `needs_you` row as `lead` (null when absent), remaining asks as `asks`, and informational rows as `updates`; preserves order within groups and retains `snapshot.items`. 404 returns unavailable. The store keeps the last briefing per account and forgets it on an answer without a snapshot; `cached` with `operation:"home"` returns it (or null) without the network. Edges show it until replaced and follow the supplied retry interval. |
 | `routes` | none | `{routes:["/home","/threads","/threads/new","/threads/new/dictation","/threads/{id}","/threads/{id}/snooze","/lounges","/lounges/{id}","/dms","/dms/{id}","/profile","/ops"]}`; the shared addressable screen catalog |
 | `navigate` | `url`: internal path, `luft://app/…`, or HTTPS `{server}/luft/…`; optional `if_generation` and `if_revision` | null; updates navigation, or queues a signed-out link until sign-in; a mismatched version makes an async completion a no-op |
 | `select_tab` | `tab`: `home`, `threads`, `lounges`, `dms`, `profile` or `ops` | null; each conversation tab keeps its own open conversation across tab changes |

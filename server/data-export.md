@@ -6,8 +6,9 @@ This document outlines all data that Tuist can export for customers upon legal r
 
 The separate Luft PostgreSQL database owns `home_states` and `home_snapshots`;
 these tables are not in Tuist's database. A state is keyed by upstream account
-and user IDs and stores generation counters, request/failure times and ordinary
-timestamps. Its single current snapshot stores generated titles, summaries,
+and user IDs and stores generation counters, request/failure times, the last
+failure reason (`chatgpt_not_connected`, `chatgpt_reconnect` or
+`generation_failed`) and ordinary timestamps. Its single current snapshot stores generated titles, summaries,
 an optional generated opening sentence, thread links, priority/selection reasons,
 optional lead treatments (decision or blocker), recipe/generation versions, preparation
 and expiry times, and a provenance manifest of all supplied thread revisions and
@@ -27,11 +28,14 @@ WHERE state.account_id = $1;
 ```
 
 Each successful publication atomically replaces the previous snapshot. Generated
-content expires after at most 30 minutes (or an earlier hard expiry) and is
-ineligible for display after expiry; hourly bounded pruning physically deletes
-expired snapshots and states unchanged for 30 days. If jobs are unavailable,
-physical deletion waits for recovery, but serving still enforces expiry and
-current source access. Native clients do not persist these snapshots offline.
+content is marked stale after at most 30 minutes (or an earlier hard expiry) but
+stays readable until a newer snapshot replaces it, so a failed refresh does not
+empty Home; every read still rechecks current source access. Hourly bounded
+pruning physically deletes states unchanged for 30 days, and their snapshots
+cascade. If jobs are unavailable, physical deletion waits for recovery. Native
+clients keep the last presented snapshot per account in their profile's local
+SQLite store (`homes` table), cleared on sign-out and replaced or removed when
+the server answers without one.
 Oban home jobs additionally store account/user IDs, the originating session UUID,
 account handle and generation, not prompt or generated text; the existing Oban
 pruner retains finished job metadata for up to one day.
@@ -40,8 +44,9 @@ Tuist user/account deletion does not cascade across databases. During coordinate
 Luft erasure, delete matching `home_states` (snapshots cascade) and cancel/delete
 matching `LuftServer.Home.Worker` jobs before retiring source records. Include
 pending/retained home job metadata from `oban_jobs.args` in legal exports under
-the same account/user filters. Apply migration
-`20261128000000_create_attention_homes` before new writers; export both tables
+the same account/user filters. Apply migrations
+`20261128000000_create_attention_homes` and
+`20261210000000_add_failure_reason_to_home_states` before new writers; export both tables
 before reversing it. No bucket or automatic legal-export endpoint is added.
 
 ## Luft local workspace prototype

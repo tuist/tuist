@@ -117,7 +117,7 @@ defmodule LuftServer.HomeTest do
              Home.fetch(scope(@reader), reader, "team")
   end
 
-  test "expiry is enforced on reads and older content can be shown only before expiry", ctx do
+  test "an expired snapshot stays visible until a newer one replaces it", ctx do
     thread = thread(ctx, "Prepare the release")
     FakeOpenAI.connect(@owner)
     expiry = DateTime.add(DateTime.utc_now(:second), 100)
@@ -137,8 +137,44 @@ defmodule LuftServer.HomeTest do
     assert {:ok, %{status: "refreshing", snapshot: %{items: [_]}}} =
              Home.fetch(ctx.scope, ctx.session, "team")
 
-    Repo.update_all(Snapshot, set: [expires_at: DateTime.add(DateTime.utc_now(:second), -1)])
-    assert {:ok, %{snapshot: nil}} = Home.fetch(ctx.scope, ctx.session, "team")
+    past = DateTime.add(DateTime.utc_now(:second), -1)
+    Repo.update_all(Snapshot, set: [expires_at: past])
+
+    assert {:ok, %{snapshot: %{expires_at: ^past, items: [_]}}} =
+             Home.fetch(ctx.scope, ctx.session, "team")
+  end
+
+  test "failures report why and keep the last snapshot", ctx do
+    thread = thread(ctx, "Review this")
+    {:ok, _} = Home.fetch(ctx.scope, ctx.session, "team")
+    [job] = all_enqueued(worker: Worker)
+    assert :ok = Home.generate(job.args)
+
+    assert {:ok, %{status: "unavailable", reason: "chatgpt_not_connected", snapshot: nil}} =
+             Home.fetch(ctx.scope, ctx.session, "team")
+
+    # An automatic retry after the backoff keeps showing the reason.
+    Repo.update_all(State, set: [failed_at: DateTime.add(DateTime.utc_now(:second), -61)])
+
+    assert {:ok, %{status: "refreshing", reason: "chatgpt_not_connected"}} =
+             Home.fetch(ctx.scope, ctx.session, "team")
+
+    FakeOpenAI.connect(@owner)
+    FakeOpenAI.stub(models: ["gpt-6-sol"], respond: fn _ -> output(thread.id) end)
+    [job | _] = all_enqueued(worker: Worker) |> Enum.sort_by(& &1.args["generation"], :desc)
+    assert :ok = Home.generate(job.args)
+
+    assert {:ok, %{status: "ready", reason: nil, snapshot: %{items: [_]}}} =
+             Home.fetch(ctx.scope, ctx.session, "team")
+
+    FakeOpenAI.stub(models: ["gpt-6-sol"], respond: fn _ -> "not json" end)
+    Repo.update_all(Snapshot, set: [generated_at: DateTime.add(DateTime.utc_now(:second), -301)])
+    {:ok, _} = Home.fetch(ctx.scope, ctx.session, "team")
+    [job | _] = all_enqueued(worker: Worker) |> Enum.sort_by(& &1.args["generation"], :desc)
+    assert :ok = Home.generate(job.args)
+
+    assert {:ok, %{status: "ready", reason: "generation_failed", snapshot: %{items: [_]}}} =
+             Home.fetch(ctx.scope, ctx.session, "team")
   end
 
   test "a superseded in-flight generation cannot publish or clear newer work", ctx do

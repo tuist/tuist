@@ -31,7 +31,7 @@ defmodule LuftServer.Home do
         state = lock_state(scope.account_id, scope.user_id)
         now = DateTime.utc_now(:second)
         stored = Repo.get_by(Snapshot, state_id: state.id)
-        snapshot = visible_snapshot(scope, stored, now)
+        snapshot = visible_snapshot(scope, stored)
         pending = pending?(state, now)
         recent_failure = not is_nil(state.failed_at) and DateTime.diff(now, state.failed_at) < 60
         throttled = not is_nil(state.requested_at) and DateTime.diff(now, state.requested_at) < 30
@@ -47,11 +47,14 @@ defmodule LuftServer.Home do
         if not pending and not recent_failure and (due or (force and not throttled)) do
           generation = state.requested_generation + 1
 
+          # Automatic retries keep the last failure reason, so Home does not flip
+          # between "preparing" and the reason every minute; an explicit refresh clears it.
           Repo.update!(
             Changeset.change(state,
               requested_generation: generation,
               requested_at: now,
-              failed_at: nil
+              failed_at: nil,
+              failure_reason: if(force, do: nil, else: state.failure_reason)
             )
           )
 
@@ -65,9 +68,9 @@ defmodule LuftServer.Home do
           |> Worker.new()
           |> Oban.insert!()
 
-          {:ok, envelope(snapshot, "refreshing")}
+          {:ok, envelope(snapshot, "refreshing", if(force, do: nil, else: state.failure_reason))}
         else
-          {:ok, envelope(snapshot, status)}
+          {:ok, envelope(snapshot, status, state.failure_reason)}
         end
       end)
     else
@@ -92,7 +95,9 @@ defmodule LuftServer.Home do
     else
       false -> :ok
       nil -> :ok
-      _ -> fail(args)
+      {:error, :not_connected} -> fail(args, "chatgpt_not_connected")
+      {:error, :provider_auth} -> fail(args, "chatgpt_reconnect")
+      _ -> fail(args, "generation_failed")
     end
   end
 
@@ -135,7 +140,11 @@ defmodule LuftServer.Home do
           })
 
           Repo.update!(
-            Changeset.change(state, completed_generation: args["generation"], failed_at: nil)
+            Changeset.change(state,
+              completed_generation: args["generation"],
+              failed_at: nil,
+              failure_reason: nil
+            )
           )
 
           {:ok, :published}
@@ -143,11 +152,11 @@ defmodule LuftServer.Home do
     end)
     |> case do
       {:ok, _} -> :ok
-      _ -> fail(args)
+      _ -> fail(args, "generation_failed")
     end
   end
 
-  defp fail(args) do
+  defp fail(args, reason) do
     Repo.transact(fn ->
       state = lock_state(args["account_id"], args["user_id"])
 
@@ -156,7 +165,8 @@ defmodule LuftServer.Home do
         Repo.update!(
           Changeset.change(state,
             completed_generation: args["generation"],
-            failed_at: DateTime.utc_now(:second)
+            failed_at: DateTime.utc_now(:second),
+            failure_reason: reason
           )
         )
       end
@@ -199,12 +209,14 @@ defmodule LuftServer.Home do
       state.requested_generation > state.completed_generation and
         DateTime.diff(now, state.requested_at) < @lease_seconds
 
-  defp visible_snapshot(_scope, nil, _now), do: nil
+  # An expired snapshot stays visible, marked stale by its expiry, until a newer one
+  # replaces it, so a failed refresh never empties Home. Source access is still
+  # rechecked on every read.
+  defp visible_snapshot(_scope, nil), do: nil
 
-  defp visible_snapshot(scope, snapshot, now) do
-    if snapshot.recipe_version == @recipe and DateTime.after?(snapshot.expires_at, now) and
-         sources_readable?(scope, snapshot.sources),
-       do: snapshot
+  defp visible_snapshot(scope, snapshot) do
+    if snapshot.recipe_version == @recipe and sources_readable?(scope, snapshot.sources),
+      do: snapshot
   end
 
   defp sources(context),
@@ -231,9 +243,10 @@ defmodule LuftServer.Home do
     readable == length(ids) and existing == length(messages)
   end
 
-  defp envelope(snapshot, status) do
+  defp envelope(snapshot, status, reason) do
     %{
       status: status,
+      reason: reason,
       snapshot: snapshot && Map.take(snapshot, [:items, :opener, :generated_at, :expires_at]),
       refresh_after_seconds: if(status == "refreshing", do: 3, else: 60)
     }

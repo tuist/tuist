@@ -537,7 +537,6 @@
 "Retry" = "Retry";
 "Home" = "Home";
 "Sign in again to load Home." = "Sign in again to load Home.";
-"Home is unavailable. You may need to connect your ChatGPT subscription in Profile." = "Home is unavailable. You may need to connect your ChatGPT subscription in Profile.";
 "No highlights in this snapshot. Your threads may still need attention." = "No highlights in this snapshot. Your threads may still need attention.";
 "Home needs a connection. Refresh to try again." = "Home needs a connection. Refresh to try again.";
 "Needs you" = "Needs you";
@@ -558,6 +557,15 @@
 "Preparing your briefing…" = "Preparing your briefing…";
 "Let’s reconnect" = "Let’s reconnect";
 "Briefing unavailable" = "Briefing unavailable";
+"Your briefing couldn’t be prepared. Luft will try again shortly." = "Your briefing couldn’t be prepared. Luft will try again shortly.";
+"Reconnect ChatGPT" = "Reconnect ChatGPT";
+"Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile." = "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile.";
+"Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing." = "Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.";
+"Open Profile" = "Open Profile";
+"Connect ChatGPT in Profile to update this briefing." = "Connect ChatGPT in Profile to update this briefing.";
+"Reconnect ChatGPT in Profile to update this briefing." = "Reconnect ChatGPT in Profile to update this briefing.";
+"This briefing couldn’t be updated. Luft will try again shortly." = "This briefing couldn’t be updated. Luft will try again shortly.";
+"This briefing may be out of date. Luft will update it when it can." = "This briefing may be out of date. Luft will update it when it can.";
 "Welcome back" = "Welcome back";
 "Ship" = "Ship";
 "Choose a saved prompt" = "Choose a saved prompt";

@@ -220,7 +220,14 @@
     <string name="home_generated">As of %1$s</string>
     <string name="home_empty">No highlights in this snapshot. Your threads may still need attention.</string>
     <string name="home_preparing">Your briefing is being prepared. Check back shortly.</string>
-    <string name="home_unavailable">Home is unavailable. You may need to connect your ChatGPT subscription in Profile.</string>
+    <string name="home_unavailable">"Your briefing couldn't be prepared. Luft will try again shortly."</string>
+    <string name="home_chatgpt_not_connected">Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile.</string>
+    <string name="home_chatgpt_reconnect">Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.</string>
+    <string name="home_open_profile">Open Profile</string>
+    <string name="home_stale_chatgpt_not_connected">Connect ChatGPT in Profile to update this briefing.</string>
+    <string name="home_stale_chatgpt_reconnect">Reconnect ChatGPT in Profile to update this briefing.</string>
+    <string name="home_stale_failed">"This briefing couldn't be updated. Luft will try again shortly."</string>
+    <string name="home_stale">This briefing may be out of date. Luft will update it when it can.</string>
     <string name="home_failure">Home needs a connection. Refresh to try again.</string>
     <string name="home_sign_in">Sign in again to load Home.</string>
     <string name="home_needs_you">Needs you</string>
