@@ -31,6 +31,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
+  alias TuistWeb.SandboxNodeWebSock
 
   setup %{conn: conn} do
     stub(Environment, :tuist_hosted?, fn -> true end)
@@ -1521,6 +1522,98 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              }
 
       refute File.exists?(Path.join(home, ".cache"))
+    end
+
+    # A node's connection as `TuistWeb.SandboxNodeWebSock` runs it, without
+    # the network: the process says hello, takes the commands `Nodes.call/4`
+    # routes to it and answers exec reads with `reads`, each a guest read's
+    # output or `{:drop, reads}`, which ends the connection the way a host
+    # agent restart does and connects again half a second later to answer
+    # `reads`.
+    defp node_connection(node_name, reads, test \\ self()) do
+      {:ok, pid} =
+        Task.start(fn ->
+          {:ok, state} = SandboxNodeWebSock.init(%{node_name: node_name})
+          hello = %{"type" => "hello", "node" => node_name, "templates" => [], "sandboxes" => []}
+          {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(hello), [opcode: :text]}, state)
+          serve_node(state, node_name, reads, test)
+        end)
+
+      pid
+    end
+
+    defp serve_node(state, node_name, reads, test) do
+      receive do
+        message ->
+          case SandboxNodeWebSock.handle_info(message, state) do
+            {:push, {:text, frame}, state} ->
+              %{"id" => id, "args" => args} = JSON.decode!(frame)
+              read? = Map.has_key?(args["env"] || %{}, "TUIST_STDOUT_OFFSET")
+
+              case reads do
+                [{:drop, next} | _rest] when read? ->
+                  SandboxNodeWebSock.terminate({:error, :closed}, state)
+                  send(test, {:node_dropped, args["env"]})
+                  Process.sleep(500)
+                  node_connection(node_name, next, test)
+
+                [output | rest] when read? ->
+                  send(test, {:node_read, args["env"]})
+                  stream = %{"type" => "stream", "id" => id, "stream" => "stdout", "data_b64" => Base.encode64(output)}
+                  {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(stream), [opcode: :text]}, state)
+                  serve_node(answer(state, id), node_name, rest, test)
+
+                _other ->
+                  serve_node(answer(state, id), node_name, reads, test)
+              end
+
+            {:stop, _reason, _close, state} ->
+              SandboxNodeWebSock.terminate(:normal, state)
+
+            {:ok, state} ->
+              serve_node(state, node_name, reads, test)
+          end
+      end
+    end
+
+    # Presence converges asynchronously.
+    defp eventually(fun, attempts \\ 50) do
+      cond do
+        fun.() -> true
+        attempts == 0 -> false
+        true -> Process.sleep(10) && eventually(fun, attempts - 1)
+      end
+    end
+
+    defp answer(state, id) do
+      result = %{"type" => "result", "id" => id, "ok" => true, "data" => %{"exit_code" => 0}}
+      {:ok, state} = SandboxNodeWebSock.handle_in({JSON.encode!(result), [opcode: :text]}, state)
+      state
+    end
+
+    test "keeps streaming across the node reconnecting", %{conn: conn, account: account} do
+      stub(Sandboxes, :reconcile_node_report, fn _node, _report -> :ok end)
+      node_name = "node-#{System.unique_integer([:positive])}"
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: node_name)
+      # The host agent restarts during the second read and connects again.
+      node_connection(node_name, ["running - 6 0 -\nhello\n", {:drop, ["exited 0 12 0 -\nworld\n"]}])
+      assert eventually(fn -> Nodes.connected?(node_name) end)
+
+      %{"id" => id} =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "sleep", args: ["600"]})
+        |> json_response(:accepted)
+
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands/#{id}/logs")
+
+      assert response.resp_body |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1) == [
+               %{"type" => "stdout", "data" => "hello\n", "offset" => 6},
+               %{"type" => "stdout", "data" => "world\n", "offset" => 12},
+               %{"type" => "exit", "status" => "exited", "exit_code" => 0}
+             ]
+
+      assert_received {:node_dropped, %{"TUIST_STDOUT_OFFSET" => "6"}}
+      assert_received {:node_read, %{"TUIST_STDOUT_OFFSET" => "6"}}
     end
 
     test "ends the stream quietly when a later read fails after the client went away", %{conn: conn, account: account} do

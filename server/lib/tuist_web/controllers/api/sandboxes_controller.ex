@@ -9,6 +9,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Files
+  alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
   alias Tuist.Sandboxes.Simulators
@@ -1364,6 +1365,12 @@ defmodule TuistWeb.API.SandboxesController do
   # ~100 second idle timeout of Cloudflare and other proxies.
   @log_wait_seconds 25
   @log_stream_ms to_timeout(minute: 50)
+  # A node's connection drops when its host agent restarts in a rollout or
+  # its control Pod is replaced, and comes back within seconds (about 2 s
+  # on 2026-12-10). The command and its output stay on the node, so the
+  # stream reads again from its offsets instead of ending. Kept short so
+  # the stream stays well inside the proxies' idle timeout.
+  @log_reconnect_ms to_timeout(second: 20)
 
   def stream_command_logs(
         %{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id} = params} = conn,
@@ -1411,7 +1418,20 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   defp continue_logs(conn, sandbox, id, read, deadline) do
-    case read_logs(sandbox, id, {read.stdout_offset, read.stderr_offset}, @log_wait_seconds) do
+    offsets = {read.stdout_offset, read.stderr_offset}
+
+    next =
+      Nodes.await(
+        fn ->
+          case read_logs(sandbox, id, offsets, @log_wait_seconds) do
+            {:error, reason} = error when reason in [:node_disconnected, :not_connected] -> {:retry, error}
+            result -> result
+          end
+        end,
+        @log_reconnect_ms
+      )
+
+    case next do
       {:ok, next} ->
         stream_logs(conn, sandbox, id, next, deadline)
 
