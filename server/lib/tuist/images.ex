@@ -42,7 +42,6 @@ defmodule Tuist.Images do
 
   def sandbox_template(%Image{}), do: nil
 
-  @doc "An image as the REST API and the MCP tools return it."
   @doc """
   A message naming every invalid field of a failed registration.
   """
@@ -55,6 +54,7 @@ defmodule Tuist.Images do
     "The image registration is invalid: #{details}"
   end
 
+  @doc "An image as the REST API and the MCP tools return it."
   def serialize(%Image{} = image) do
     image
     |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error])
