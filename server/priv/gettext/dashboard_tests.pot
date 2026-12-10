@@ -49,9 +49,9 @@ msgstr ""
 #: lib/tuist_web/live/test_cases_live.ex:403
 #: lib/tuist_web/live/test_cases_live.html.heex:10
 #: lib/tuist_web/live/test_runs_live.ex:380
-#: lib/tuist_web/live/test_selection/run_tab.ex:1027
-#: lib/tuist_web/live/test_selection/run_tab.ex:1030
-#: lib/tuist_web/live/test_selection/run_tab.ex:1033
+#: lib/tuist_web/live/test_selection/run_tab.ex:1028
+#: lib/tuist_web/live/test_selection/run_tab.ex:1031
+#: lib/tuist_web/live/test_selection/run_tab.ex:1034
 #: lib/tuist_web/live/tests_live.ex:438
 #: lib/tuist_web/live/tests_live.ex:456
 #: lib/tuist_web/live/tests_live.html.heex:18
@@ -456,7 +456,7 @@ msgstr ""
 #: lib/tuist_web/helpers/attachment_helpers.ex:29
 #: lib/tuist_web/live/coverage/components.ex:665
 #: lib/tuist_web/live/coverage_detail_live.ex:512
-#: lib/tuist_web/live/test_selection/run_tab.ex:620
+#: lib/tuist_web/live/test_selection/run_tab.ex:621
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:200
 #, elixir-autogen, elixir-format
 msgid "File"
@@ -731,8 +731,8 @@ msgstr ""
 #: lib/tuist_web/helpers/test_labels.ex:17
 #: lib/tuist_web/helpers/test_labels.ex:60
 #: lib/tuist_web/live/once_test_case_run_live.html.heex:48
-#: lib/tuist_web/live/test_selection/run_tab.ex:740
-#: lib/tuist_web/live/test_selection/run_tab.ex:789
+#: lib/tuist_web/live/test_selection/run_tab.ex:741
+#: lib/tuist_web/live/test_selection/run_tab.ex:790
 #, elixir-autogen, elixir-format
 msgid "Module"
 msgstr ""
@@ -746,7 +746,7 @@ msgstr ""
 #: lib/tuist_web/helpers/test_labels.ex:65
 #: lib/tuist_web/live/test_run_live.html.heex:572
 #: lib/tuist_web/live/test_run_live.html.heex:1853
-#: lib/tuist_web/live/test_selection/run_tab.ex:724
+#: lib/tuist_web/live/test_selection/run_tab.ex:725
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr ""
@@ -1023,7 +1023,7 @@ msgstr ""
 #: lib/tuist_web/live/test_run_live.html.heex:1411
 #: lib/tuist_web/live/test_run_live.html.heex:1613
 #: lib/tuist_web/live/test_runs_live.html.heex:443
-#: lib/tuist_web/live/test_selection/run_tab.ex:424
+#: lib/tuist_web/live/test_selection/run_tab.ex:425
 #: lib/tuist_web/live/tests_live.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Search..."
@@ -1102,7 +1102,7 @@ msgstr ""
 #: lib/tuist_web/live/test_runs_live.ex:53
 #: lib/tuist_web/live/test_runs_live.html.heex:496
 #: lib/tuist_web/live/test_selection/components.ex:42
-#: lib/tuist_web/live/test_selection/run_tab.ex:917
+#: lib/tuist_web/live/test_selection/run_tab.ex:918
 #: lib/tuist_web/live/tests_live.html.heex:987
 #, elixir-autogen, elixir-format
 msgid "Skipped"
@@ -1362,7 +1362,7 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.ex:30
 #: lib/tuist_web/live/shards_live.ex:29
 #: lib/tuist_web/live/test_run_live.ex:119
-#: lib/tuist_web/live/test_selection/run_tab.ex:408
+#: lib/tuist_web/live/test_selection/run_tab.ex:409
 #: lib/tuist_web/live/tests_live.ex:28
 #: lib/tuist_web/live/tests_live.ex:32
 #, elixir-autogen, elixir-format
@@ -1727,7 +1727,7 @@ msgstr ""
 #: lib/tuist_web/live/test_run_live.html.heex:1336
 #: lib/tuist_web/live/test_run_live.html.heex:1507
 #: lib/tuist_web/live/test_run_live.html.heex:1718
-#: lib/tuist_web/live/test_selection/run_tab.ex:519
+#: lib/tuist_web/live/test_selection/run_tab.ex:520
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:152
 #, elixir-autogen, elixir-format
 msgid "Shard"
@@ -1739,7 +1739,7 @@ msgstr ""
 #: lib/tuist_web/live/test_run_live.html.heex:1339
 #: lib/tuist_web/live/test_run_live.html.heex:1510
 #: lib/tuist_web/live/test_run_live.html.heex:1721
-#: lib/tuist_web/live/test_selection/run_tab.ex:1031
+#: lib/tuist_web/live/test_selection/run_tab.ex:1032
 #, elixir-autogen, elixir-format
 msgid "Shard %{index}"
 msgstr ""
@@ -1970,7 +1970,7 @@ msgstr ""
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:105
 #: lib/tuist_web/live/quarantined_tests_live.html.heex:210
 #: lib/tuist_web/live/test_run_live.html.heex:503
-#: lib/tuist_web/live/test_selection/run_tab.ex:279
+#: lib/tuist_web/live/test_selection/run_tab.ex:280
 #, elixir-autogen, elixir-format
 msgid "Skipped tests"
 msgstr ""
@@ -2068,7 +2068,7 @@ msgid "Successful"
 msgstr ""
 
 #: lib/tuist_web/live/test_case_live.html.heex:281
-#: lib/tuist_web/live/test_selection/run_tab.ex:1041
+#: lib/tuist_web/live/test_selection/run_tab.ex:1042
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
@@ -2393,7 +2393,7 @@ msgstr ""
 
 #: lib/tuist_web/live/coverage_detail_live.html.heex:430
 #: lib/tuist_web/live/coverage_live.html.heex:99
-#: lib/tuist_web/live/test_selection/run_tab.ex:626
+#: lib/tuist_web/live/test_selection/run_tab.ex:627
 #, elixir-autogen, elixir-format
 msgid "Change"
 msgstr ""
@@ -2741,7 +2741,7 @@ msgstr ""
 msgid "Added"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:326
+#: lib/tuist_web/live/test_selection/run_tab.ex:327
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:134
 #, elixir-autogen, elixir-format
 msgid "Baseline"
@@ -2752,13 +2752,13 @@ msgstr ""
 msgid "Baseline too far back"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:558
-#: lib/tuist_web/live/test_selection/run_tab.ex:962
+#: lib/tuist_web/live/test_selection/run_tab.ex:559
+#: lib/tuist_web/live/test_selection/run_tab.ex:963
 #, elixir-autogen, elixir-format
 msgid "Changed files"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:965
+#: lib/tuist_web/live/test_selection/run_tab.ex:966
 #, elixir-autogen, elixir-format
 msgid "Changed files (%{count})"
 msgstr ""
@@ -2773,18 +2773,18 @@ msgstr ""
 msgid "Commit unknown"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:225
+#: lib/tuist_web/live/test_selection/run_tab.ex:226
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:107
 #, elixir-autogen, elixir-format
 msgid "Coverage selection"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:495
+#: lib/tuist_web/live/test_selection/run_tab.ex:496
 #, elixir-autogen, elixir-format
 msgid "Decision"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:433
+#: lib/tuist_web/live/test_selection/run_tab.ex:434
 #, elixir-autogen, elixir-format
 msgid "Decision:"
 msgstr ""
@@ -2804,15 +2804,15 @@ msgstr ""
 msgid "Diff unavailable"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:529
+#: lib/tuist_web/live/test_selection/run_tab.ex:530
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:156
 #, elixir-autogen, elixir-format
 msgid "Est. duration"
 msgstr ""
 
 #: lib/tuist_web/components/runs/selective_testing_tab.ex:226
-#: lib/tuist_web/live/test_selection/run_tab.ex:309
-#: lib/tuist_web/live/test_selection/run_tab.ex:754
+#: lib/tuist_web/live/test_selection/run_tab.ex:310
+#: lib/tuist_web/live/test_selection/run_tab.ex:755
 #: lib/tuist_web/live/test_selections_live.ex:149
 #: lib/tuist_web/live/test_selections_live.html.heex:72
 #, elixir-autogen, elixir-format
@@ -2824,12 +2824,12 @@ msgstr ""
 msgid "Failed last run"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:583
+#: lib/tuist_web/live/test_selection/run_tab.ex:584
 #, elixir-autogen, elixir-format
 msgid "Files:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:769
+#: lib/tuist_web/live/test_selection/run_tab.ex:770
 #, elixir-autogen, elixir-format
 msgid "Hashing left no module to decide"
 msgstr ""
@@ -2859,7 +2859,7 @@ msgstr ""
 msgid "Its newest run in the evidence window failed or flaked, so a past pass can't vouch for it."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:945
+#: lib/tuist_web/live/test_selection/run_tab.ex:946
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:148
 #, elixir-autogen, elixir-format
 msgid "Matched path"
@@ -2870,7 +2870,7 @@ msgstr ""
 msgid "Modified"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:969
+#: lib/tuist_web/live/test_selection/run_tab.ex:970
 #, elixir-autogen, elixir-format
 msgid "Modules (%{count})"
 msgstr ""
@@ -2905,7 +2905,7 @@ msgstr ""
 msgid "No executed file changed"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:684
+#: lib/tuist_web/live/test_selection/run_tab.ex:685
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:231
 #, elixir-autogen, elixir-format
 msgid "No file matches"
@@ -2916,7 +2916,7 @@ msgstr ""
 msgid "No rule decided it, so it runs: selection only skips what a rule proves unaffected."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:931
+#: lib/tuist_web/live/test_selection/run_tab.ex:932
 #, elixir-autogen, elixir-format
 msgid "No rule ran"
 msgstr ""
@@ -2931,7 +2931,7 @@ msgstr ""
 msgid "No selection runs yet"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:546
+#: lib/tuist_web/live/test_selection/run_tab.ex:547
 #, elixir-autogen, elixir-format
 msgid "No test matches"
 msgstr ""
@@ -2941,18 +2941,18 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:501
-#: lib/tuist_web/live/test_selection/run_tab.ex:939
+#: lib/tuist_web/live/test_selection/run_tab.ex:502
+#: lib/tuist_web/live/test_selection/run_tab.ex:940
 #, elixir-autogen, elixir-format
 msgid "Reason"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:446
+#: lib/tuist_web/live/test_selection/run_tab.ex:447
 #, elixir-autogen, elixir-format
 msgid "Reason:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:911
+#: lib/tuist_web/live/test_selection/run_tab.ex:912
 #, elixir-autogen, elixir-format
 msgid "Rule"
 msgstr ""
@@ -2962,7 +2962,7 @@ msgstr ""
 msgid "Search by commit, branch or scheme..."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:574
+#: lib/tuist_web/live/test_selection/run_tab.ex:575
 #: lib/tuist_web/live/test_selection/test_case_run_tab.ex:191
 #, elixir-autogen, elixir-format
 msgid "Search by path..."
@@ -2970,8 +2970,8 @@ msgstr ""
 
 #: lib/tuist_web/components/runs/selective_testing_tab.ex:190
 #: lib/tuist_web/live/test_selection/components.ex:41
-#: lib/tuist_web/live/test_selection/run_tab.ex:743
-#: lib/tuist_web/live/test_selection/run_tab.ex:914
+#: lib/tuist_web/live/test_selection/run_tab.ex:744
+#: lib/tuist_web/live/test_selection/run_tab.ex:915
 #: lib/tuist_web/live/test_selections_live.html.heex:232
 #, elixir-autogen, elixir-format
 msgid "Selected"
@@ -2989,12 +2989,12 @@ msgstr ""
 msgid "Selection runs"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:460
+#: lib/tuist_web/live/test_selection/run_tab.ex:461
 #, elixir-autogen, elixir-format
 msgid "Shard:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:611
+#: lib/tuist_web/live/test_selection/run_tab.ex:612
 #, elixir-autogen, elixir-format
 msgid "Showing the first %{shown} of %{total} changed files"
 msgstr ""
@@ -3006,8 +3006,8 @@ msgstr ""
 
 #: lib/tuist_web/components/runs/selective_testing_tab.ex:202
 #: lib/tuist_web/live/test_run_live.html.heex:507
-#: lib/tuist_web/live/test_selection/run_tab.ex:290
-#: lib/tuist_web/live/test_selection/run_tab.ex:746
+#: lib/tuist_web/live/test_selection/run_tab.ex:291
+#: lib/tuist_web/live/test_selection/run_tab.ex:747
 #: lib/tuist_web/live/test_selections_live.ex:153
 #: lib/tuist_web/live/test_selections_live.html.heex:58
 #: lib/tuist_web/live/test_selections_live.html.heex:247
@@ -3015,7 +3015,7 @@ msgstr ""
 msgid "Skip rate"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:487
+#: lib/tuist_web/live/test_selection/run_tab.ex:488
 #, elixir-autogen, elixir-format
 msgid "Test"
 msgstr ""
@@ -3032,17 +3032,17 @@ msgstr ""
 msgid "Test selection is not enabled for this project."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:959
+#: lib/tuist_web/live/test_selection/run_tab.ex:960
 #, elixir-autogen, elixir-format
 msgid "Tests (%{count})"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:655
+#: lib/tuist_web/live/test_selection/run_tab.ex:656
 #, elixir-autogen, elixir-format
 msgid "Tests it selected"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:792
+#: lib/tuist_web/live/test_selection/run_tab.ex:793
 #, elixir-autogen, elixir-format
 msgid "Tests skipped"
 msgstr ""
@@ -3057,12 +3057,12 @@ msgstr ""
 msgid "The baseline recorded no files for it"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:386
+#: lib/tuist_web/live/test_selection/run_tab.ex:387
 #, elixir-autogen, elixir-format
 msgid "The coverage selection's details expired"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:770
+#: lib/tuist_web/live/test_selection/run_tab.ex:771
 #, elixir-autogen, elixir-format
 msgid "The invocation requested no tests"
 msgstr ""
@@ -3072,13 +3072,13 @@ msgstr ""
 msgid "The nearest baseline is more than 20 measured commits back."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:388
+#: lib/tuist_web/live/test_selection/run_tab.ex:389
 #, elixir-autogen, elixir-format
 msgid "This test run used coverage-based test selection, but its impact run is past retention."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:646
-#: lib/tuist_web/live/test_selection/run_tab.ex:1040
+#: lib/tuist_web/live/test_selection/run_tab.ex:647
+#: lib/tuist_web/live/test_selection/run_tab.ex:1041
 #, elixir-autogen, elixir-format
 msgid "Tracked"
 msgstr ""
@@ -3088,7 +3088,7 @@ msgstr ""
 msgid "Tracked file changed"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:854
+#: lib/tuist_web/live/test_selection/run_tab.ex:855
 #, elixir-autogen, elixir-format
 msgid "Tracked files"
 msgstr ""
@@ -3103,7 +3103,7 @@ msgstr ""
 msgid "Undecided"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:920
+#: lib/tuist_web/live/test_selection/run_tab.ex:921
 #, elixir-autogen, elixir-format
 msgid "Verdict"
 msgstr ""
@@ -3115,46 +3115,46 @@ msgid "View selection"
 msgstr ""
 
 #: lib/tuist_web/components/runs/selective_testing_tab.ex:214
-#: lib/tuist_web/live/test_selection/run_tab.ex:749
+#: lib/tuist_web/live/test_selection/run_tab.ex:750
 #, elixir-autogen, elixir-format
 msgid "Why it runs"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:900
-#: lib/tuist_web/live/test_selection/run_tab.ex:974
+#: lib/tuist_web/live/test_selection/run_tab.ex:901
+#: lib/tuist_web/live/test_selection/run_tab.ex:975
 #, elixir-autogen, elixir-format
 msgid "Debug"
 msgstr ""
 
 #: lib/tuist_web/live/test_run_live.html.heex:494
-#: lib/tuist_web/live/test_selection/run_tab.ex:268
+#: lib/tuist_web/live/test_selection/run_tab.ex:269
 #, elixir-autogen, elixir-format
 msgid "Selected tests"
 msgstr ""
 
 #: lib/tuist_web/live/test_run_live.html.heex:511
-#: lib/tuist_web/live/test_selection/run_tab.ex:298
-#: lib/tuist_web/live/test_selection/run_tab.ex:778
+#: lib/tuist_web/live/test_selection/run_tab.ex:299
+#: lib/tuist_web/live/test_selection/run_tab.ex:779
 #, elixir-autogen, elixir-format
 msgid "Skipped modules"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:281
+#: lib/tuist_web/live/test_selection/run_tab.ex:282
 #, elixir-autogen, elixir-format
 msgid "Tests skipped out of all requested: those in skipped modules and those the changes since the baseline don't reach."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:270
+#: lib/tuist_web/live/test_selection/run_tab.ex:271
 #, elixir-autogen, elixir-format
 msgid "Tests the selection kept, out of all requested, including those in skipped modules."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:292
+#: lib/tuist_web/live/test_selection/run_tab.ex:293
 #, elixir-autogen, elixir-format
 msgid "The share of requested tests that were skipped."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:311
+#: lib/tuist_web/live/test_selection/run_tab.ex:312
 #, elixir-autogen, elixir-format
 msgid "The skipped tests' durations in the baseline run, one after another."
 msgstr ""
@@ -3184,7 +3184,7 @@ msgstr ""
 msgid "Test file changed"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:300
+#: lib/tuist_web/live/test_selection/run_tab.ex:301
 #, elixir-autogen, elixir-format
 msgid "Test modules selective testing found not changed and skipped whole, out of all requested modules."
 msgstr ""
@@ -3204,12 +3204,12 @@ msgstr ""
 msgid "%{skipped} of %{total} modules"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:239
+#: lib/tuist_web/live/test_selection/run_tab.ex:240
 #, elixir-autogen, elixir-format
 msgid "Coverage not applied: %{reason}"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:248
+#: lib/tuist_web/live/test_selection/run_tab.ex:249
 #, elixir-autogen, elixir-format
 msgid "Every test in the modules selective testing left ran."
 msgstr ""
@@ -3320,7 +3320,7 @@ msgstr ""
 msgid "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:683
+#: lib/tuist_web/live/test_selection/run_tab.ex:684
 #, elixir-autogen, elixir-format
 msgid "The changed files expired"
 msgstr ""
@@ -3330,71 +3330,71 @@ msgstr ""
 msgid "The checkout had uncommitted changes, so the code under test isn't the commit's and coverage measured at the baseline can't narrow it."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:703
+#: lib/tuist_web/live/test_selection/run_tab.ex:704
 #, elixir-autogen, elixir-format
 msgid "The diff against the baseline is past retention."
 msgstr ""
 
 #: lib/tuist_web/live/test_selection/components.ex:122
-#: lib/tuist_web/live/test_selection/run_tab.ex:682
+#: lib/tuist_web/live/test_selection/run_tab.ex:683
 #, elixir-autogen, elixir-format
 msgid "Uncommitted changes"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:601
+#: lib/tuist_web/live/test_selection/run_tab.ex:602
 #, elixir-autogen, elixir-format
 msgid "Only the checkout's uncommitted changes are listed"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:697
+#: lib/tuist_web/live/test_selection/run_tab.ex:698
 #, elixir-autogen, elixir-format
 msgid "The checkout had uncommitted changes, but none were kept: the client didn't mark which files they are, or they expired."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:856
+#: lib/tuist_web/live/test_selection/run_tab.ex:857
 #, elixir-autogen, elixir-format
 msgid "A change to a file these patterns match runs every test. A pattern starting with ! excludes the files it matches."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:809
-#: lib/tuist_web/live/test_selection/run_tab.ex:973
+#: lib/tuist_web/live/test_selection/run_tab.ex:810
+#: lib/tuist_web/live/test_selection/run_tab.ex:974
 #, elixir-autogen, elixir-format
 msgid "Config"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:833
-#: lib/tuist_web/live/test_selection/run_tab.ex:861
+#: lib/tuist_web/live/test_selection/run_tab.ex:834
+#: lib/tuist_web/live/test_selection/run_tab.ex:862
 #, elixir-autogen, elixir-format
 msgid "Learn more"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:877
+#: lib/tuist_web/live/test_selection/run_tab.ex:878
 #, elixir-autogen, elixir-format
 msgid "Matched %{path}"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:949
+#: lib/tuist_web/live/test_selection/run_tab.ex:950
 #, elixir-autogen, elixir-format
 msgid "Matched pattern"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:839
-#: lib/tuist_web/live/test_selection/run_tab.ex:867
+#: lib/tuist_web/live/test_selection/run_tab.ex:840
+#: lib/tuist_web/live/test_selection/run_tab.ex:868
 #, elixir-autogen, elixir-format
 msgid "Pattern"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:870
+#: lib/tuist_web/live/test_selection/run_tab.ex:871
 #, elixir-autogen, elixir-format
 msgid "Source"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:873
+#: lib/tuist_web/live/test_selection/run_tab.ex:874
 #, elixir-autogen, elixir-format
 msgid "This run"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:1036
+#: lib/tuist_web/live/test_selection/run_tab.ex:1037
 #, elixir-autogen, elixir-format
 msgid "Tuist default"
 msgstr ""
@@ -3445,7 +3445,7 @@ msgid "Test Case Run"
 msgstr ""
 
 #: lib/tuist_web/live/coverage/components.ex:288
-#: lib/tuist_web/live/test_selection/run_tab.ex:635
+#: lib/tuist_web/live/test_selection/run_tab.ex:636
 #, elixir-autogen, elixir-format
 msgid "Uncommitted"
 msgstr ""
@@ -3455,7 +3455,7 @@ msgstr ""
 msgid "The run's checkout had uncommitted changes. Its coverage counts like any other run's, for the files' contents it ran."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:638
+#: lib/tuist_web/live/test_selection/run_tab.ex:639
 #, elixir-autogen, elixir-format
 msgid "The run's checkout had this change without committing it. It was compared by its working-tree contents, as a committed change is."
 msgstr ""
@@ -3502,12 +3502,12 @@ msgstr ""
 msgid "Commit files pending"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:815
+#: lib/tuist_web/live/test_selection/run_tab.ex:816
 #, elixir-autogen, elixir-format
 msgid "Coverage paths"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:842
+#: lib/tuist_web/live/test_selection/run_tab.ex:843
 #, elixir-autogen, elixir-format
 msgid "Effect"
 msgstr ""
@@ -3569,22 +3569,22 @@ msgstr ""
 msgid "Enter test target"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:845
+#: lib/tuist_web/live/test_selection/run_tab.ex:846
 #, elixir-autogen, elixir-format
 msgid "Excludes"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:846
+#: lib/tuist_web/live/test_selection/run_tab.ex:847
 #, elixir-autogen, elixir-format
 msgid "Includes"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:819
+#: lib/tuist_web/live/test_selection/run_tab.ex:820
 #, elixir-autogen, elixir-format
 msgid "No coverage paths were configured, so every file of the repository counts."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:824
+#: lib/tuist_web/live/test_selection/run_tab.ex:825
 #, elixir-autogen, elixir-format
 msgid "Only changed files these patterns match were considered, before the tracked files below. A pattern starting with ! excludes the files it matches."
 msgstr ""
@@ -3604,32 +3604,32 @@ msgstr ""
 msgid "Tuist was still storing the checked-out commit's files, so it couldn't diff them against the baseline."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:508
+#: lib/tuist_web/live/test_selection/run_tab.ex:509
 #, elixir-autogen, elixir-format
 msgid "Skipped in code"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:1039
+#: lib/tuist_web/live/test_selection/run_tab.ex:1040
 #, elixir-autogen, elixir-format
 msgid "In coverage paths"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:688
+#: lib/tuist_web/live/test_selection/run_tab.ex:689
 #, elixir-autogen, elixir-format
 msgid "None of the changed files are inside the run's coverage paths, so none selected a test. Pick All in the Files filter to list them."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:344
+#: lib/tuist_web/live/test_selection/run_tab.ex:345
 #, elixir-autogen, elixir-format
 msgid "Evidence"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:349
+#: lib/tuist_web/live/test_selection/run_tab.ex:350
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/run_tab.ex:351
+#: lib/tuist_web/live/test_selection/run_tab.ex:352
 #, elixir-autogen, elixir-format
 msgid "This run recorded no per-test evidence, because coverage or its evidence was off: it selected from the evidence other runs recorded, so the tests it passed are selected again until a run that records evidence passes them."
 msgstr ""
