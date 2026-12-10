@@ -14,6 +14,7 @@ defmodule Tuist.Sandboxes do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Images
@@ -420,9 +421,59 @@ defmodule Tuist.Sandboxes do
       |> Enum.reject(&is_nil(&1.email_verified_at))
       |> Map.new(&{String.downcase(&1.email), &1.name})
 
-    session_names = session_creator_names(sandboxes)
+    session_names = Map.merge(session_creator_names(sandboxes), user_creator_names(sandboxes))
+    token_names = token_creator_names(sandboxes)
 
-    Enum.map(sandboxes, &%{&1 | creator_actor: sandbox_creator(&1, names, email_names, session_names)})
+    Enum.map(sandboxes, &%{&1 | creator_actor: sandbox_creator(&1, names, email_names, session_names, token_names)})
+  end
+
+  # The user the server recorded as the creator (`Query.run(:create)`, an Orb's
+  # linked member), which is the creator creator-only access checks.
+  defp user_creator_names(sandboxes) do
+    user_ids = sandboxes |> Enum.map(& &1.created_by_user_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    names =
+      if user_ids == [] do
+        %{}
+      else
+        from(u in User,
+          join: a in Account,
+          on: a.user_id == u.id,
+          where: u.id in ^user_ids and u.active == true and is_nil(u.disabled_at),
+          select: {u.id, a.name}
+        )
+        |> Repo.all()
+        |> Map.new()
+      end
+
+    for %{created_by_user_id: user_id, id: id} <- sandboxes, Map.has_key?(names, user_id), into: %{} do
+      {id, Map.fetch!(names, user_id)}
+    end
+  end
+
+  # A shared account token names nobody, so its name is shown as reported.
+  defp token_creator_names(sandboxes) do
+    pairs =
+      for %{created_by_account_token_id: token_id, account_id: account_id, id: id} <- sandboxes,
+          not is_nil(token_id),
+          do: {id, token_id, account_id}
+
+    if pairs == [] do
+      %{}
+    else
+      tokens =
+        from(t in AccountToken,
+          where: t.id in ^Enum.map(pairs, &elem(&1, 1)),
+          select: {t.id, {t.account_id, t.name}}
+        )
+        |> Repo.all()
+        |> Map.new()
+
+      for {id, token_id, account_id} <- pairs,
+          {^account_id, name} <- [Map.get(tokens, token_id)],
+          into: %{},
+          do: {id, name}
+    end
   end
 
   defp session_creator_names(sandboxes) do
@@ -448,7 +499,7 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp sandbox_creator(sandbox, names, email_names, session_names) do
+  defp sandbox_creator(sandbox, names, email_names, session_names, token_names) do
     matched_name =
       Enum.find_value(
         [
@@ -459,7 +510,7 @@ defmodule Tuist.Sandboxes do
         & &1
       )
 
-    name = matched_name || sandbox.amp_creator_name || sandbox.amp_creator_user_id
+    name = matched_name || sandbox.amp_creator_name || sandbox.amp_creator_user_id || Map.get(token_names, sandbox.id)
 
     %{
       name: name,

@@ -147,6 +147,31 @@ defmodule Tuist.SandboxesTest do
     assert [%{creator_actor: %{name: nil, source: :unknown}}] = Sandboxes.preload_creators([sandbox])
   end
 
+  test "creators of API and CLI sandboxes come from the recorded user or account token" do
+    account = account_fixture()
+    creator = user_fixture()
+    disabled = user_fixture()
+    disabled |> Ecto.Changeset.change(disabled_at: DateTime.utc_now(:second)) |> Repo.update!()
+    token = account_token_fixture(account: account, name: "ci-token")
+
+    sandboxes =
+      for attrs <- [
+            [created_by_user_id: creator.id],
+            [created_by_account_token_id: token.id],
+            [created_by_user_id: disabled.id],
+            []
+          ] do
+        [account: account] |> sandbox_fixture() |> Ecto.Changeset.change(attrs) |> Repo.update!()
+      end
+
+    assert Enum.map(Sandboxes.preload_creators(sandboxes), & &1.creator_actor) == [
+             %{name: creator.account.name, source: :matched},
+             %{name: "ci-token", source: :reported},
+             %{name: nil, source: :unknown},
+             %{name: nil, source: :unknown}
+           ]
+  end
+
   describe "agent environments" do
     test "create_agent_environment/2 stores the key encrypted and lists it back without it" do
       account = account_fixture()
