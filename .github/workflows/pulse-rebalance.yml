@@ -1,0 +1,55 @@
+name: Pulse Rebalance
+
+# Region failover after an unplanned datanode stop (an OOM kill or an
+# eviction) never moves regions back, and deploys were the only rebalance, so
+# one datanode could lead most of a table's regions for days and alone serve
+# its queries. This spreads leader regions every hour, outside the :05
+# Symptoms baseline refresh; a balanced cluster gets no moves. It shares the
+# deploy's concurrency group, so it never moves regions during a deploy.
+on:
+  schedule:
+    - cron: "35 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebalance:
+    if: github.repository == 'tuist/tuist'
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, canary, production]
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    environment:
+      name: server-k8s-${{ matrix.environment }}
+    concurrency:
+      group: server-deploy-${{ matrix.environment }}-observability
+      cancel-in-progress: false
+    env:
+      DEPLOY_ENV: ${{ matrix.environment }}
+      KUBECONFIG: ${{ github.workspace }}/.kube/pulse-config
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq"
+          cache: "false"
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Load deployment identity
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          op document get "kubeconfig: tuist-$DEPLOY_ENV" --vault "tuist-k8s-$DEPLOY_ENV" --output "$KUBECONFIG"
+      - name: Rebalance datanode regions
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          bash .github/scripts/pulse-datanode-rollout.sh rebalance

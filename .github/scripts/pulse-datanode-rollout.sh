@@ -19,7 +19,8 @@
 # failover after an unplanned stop never moves regions back, so placement
 # drifts toward the datanodes that stayed up: on 2026-11-16 production's
 # datanode-0 led nothing while datanode-2 led the metric, logs and most trace
-# regions. It spreads each table's regions evenly first, then evens out
+# regions. Deploys and the hourly Pulse Rebalance workflow run it. It
+# spreads each table's regions evenly first, then evens out
 # stored bytes (see plan_moves). It warns when one region alone holds more than
 # three quarters of a datanode's share, which moves can't fix.
 set -euo pipefail
