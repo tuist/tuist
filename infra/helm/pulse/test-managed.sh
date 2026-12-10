@@ -15,6 +15,12 @@ jq -e '
     ["pulse-datanode","pulse-etcd","pulse-flownode","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
   (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0] |
     .image == "ghcr.io/tuist/pulse:1.44.0-canary.4" and .resources.requests == {cpu:"250m",memory:"768Mi"}) and
+  # Query spill goes to the data volume, never the 64Mi /tmp, and a restart
+  # deletes what a killed datanode left there.
+  (one("ConfigMap"; "pulse-datanode-config").data["config.toml"] |
+    contains("experimental_spill_mode = \"custom\"\nexperimental_spill_path = \"/data/pulse/spill\"\n")) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].args[0] |
+    startswith("rm -rf /data/pulse/spill\nexec pulse datanode start")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "10Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms512m -Xmx512m")) and
   (one("Service"; "pulse").spec.selector == {"app.kubernetes.io/instance":"pulse","app.kubernetes.io/component":"frontend"}) and

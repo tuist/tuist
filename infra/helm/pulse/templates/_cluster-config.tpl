@@ -49,6 +49,13 @@ metasrv_addrs = {{ $metasrv }}
 # Region queries fail with ResourceExhausted past this instead of the kernel
 # killing the datanode; it also bounds mito's series merges.
 memory_pool_size = {{ .Values.cluster.datanode.memory.queryPool | quote }}
+# Sorts and aggregations past the pool spill to disk. The default spills to
+# /tmp, a 64Mi emptyDir whose overflow gets the pod evicted, with a 100GB
+# quota; spill to the data volume under a quota instead.
+experimental_spill_mode = "custom"
+experimental_spill_path = "/data/pulse/spill"
+experimental_spill_max_temp_directory_size = {{ .Values.cluster.datanode.spillLimit | quote }}
+experimental_spill_compression = "lz4_frame"
 [wal]
 provider = "kafka"
 broker_endpoints = {{ $kafka }}

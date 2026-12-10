@@ -111,6 +111,10 @@ cluster:
     # WAL until flushed to object storage, so a datanode may start empty.
     cacheSize: 10Gi
     writeCacheSize: 1GB
+    # Queries past the memory pool spill to the data volume up to this. With
+    # the write cache and up to 2GB of index build staging, at most about 5GB
+    # of cacheSize; the datanode deletes leftover spill files when it starts.
+    spillLimit: 2GiB
     # Memtables of every region on the datanode share this buffer; when it
     # fills, the largest region flushes. Each flush is a new SST file, and a
     # scan reserves a row group per overlapping file (see values-production.yaml).
