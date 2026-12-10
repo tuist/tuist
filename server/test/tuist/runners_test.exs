@@ -7,7 +7,6 @@ defmodule Tuist.RunnersTest do
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
-  alias Tuist.Kubernetes.Client
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners
