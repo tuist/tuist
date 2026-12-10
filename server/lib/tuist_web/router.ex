@@ -1082,7 +1082,10 @@ defmodule TuistWeb.Router do
 
       scope "/webhooks" do
         get "/", WebhooksController, :index
+        post "/", WebhooksController, :create
         get "/:webhook_endpoint_id", WebhooksController, :show
+        put "/:webhook_endpoint_id", WebhooksController, :update
+        delete "/:webhook_endpoint_id", WebhooksController, :delete
         get "/:webhook_endpoint_id/delivery-attempts", WebhooksController, :index_delivery_attempts
 
         get "/:webhook_endpoint_id/delivery-attempts/:delivery_attempt_id",

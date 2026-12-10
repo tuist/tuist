@@ -21,17 +21,15 @@ You need an Amp workspace with [orbs](https://ampcode.com/docs/orbs), and permis
 
    Ask for "my personal plugins" instead to install it only for yourself, or save the file as `.amp/plugins/tuist-webhooks.ts` in a repository to use it only there. The plugin does nothing until a thread asks it to listen.
 
-2. **Start the listening thread.** Start an orb thread, in your Space if you use one, and tell it what to do with each event and to start listening, for example:
+2. **Connect the Tuist MCP server to the thread.** Add the [Tuist MCP server](/guides/features/agentic-coding/mcp) to Amp and sign in as someone who administers your Tuist account and the project. The thread uses it to set up Tuist for you, and later to look into each test.
 
-   > Listen for Tuist webhooks. For each test that becomes flaky, look at its recent runs with the Tuist MCP server, and if the cause is in our code, start a thread to fix it. Post a one-line summary in the Space either way.
+3. **Ask the thread to listen.** Start an orb thread, in your Space if you use one, and tell it which account and project to watch and what to do with each event, for example:
 
-   The thread calls the plugin's `tuist_webhooks_listen` tool, which registers a webhook URL for that thread and shows a **Copy Tuist webhook URL** button above the message box. Treat the URL as a password: anyone who has it can send events to the thread.
+   > Listen for flaky tests in acme/app. For each test that becomes flaky, look at its recent runs with the Tuist MCP server, and if the cause is in our code, start a thread to fix it. Post a one-line summary in the Space either way.
 
-3. **Create the endpoint in Tuist.** In your account, open **Webhooks**, click **Add endpoint**, paste the URL, and subscribe to **automation.triggered** and, if you also want to hear when a test recovers, **automation.recovered**. Tuist shows the endpoint's signing secret once.
+   The thread calls the plugin's `tuist_webhooks_listen` tool with your account. The plugin registers a webhook URL for that thread, generates a signing secret, and creates a Tuist webhook endpoint with both through the Tuist MCP server, subscribed to **automation.triggered** and **automation.recovered**. Neither the URL nor the secret appears in the thread. The thread then creates an automation with a **Send webhook** action for that endpoint (`create_automation_alert`), or adds the action to an existing one, after confirming with you. It asks before adding actions that mute or skip tests.
 
-4. **Give Amp the signing secret.** Store it as an Amp secret named `TUIST_WEBHOOK_SECRET`, in the project's or your personal [settings](https://ampcode.com/docs/orbs/handling-secrets), or ask the thread to add it; Amp then asks for the value in a private dialog. Don't paste it into the thread. The plugin drops every request whose signature doesn't verify.
-
-5. **Add the action to an automation.** In the Tuist project, open **Settings → Automations**, edit an automation such as the default **Flaky test detection** (or create one), click **Add action → Send webhook**, and pick the endpoint. Add the same action under **Recovery** to send `automation.recovered`. The endpoint list only shows endpoints subscribed to the matching event.
+To set Tuist up by hand instead, ask the thread to listen without naming an account. It shows a **Copy Tuist webhook URL** button above the message box; treat the URL as a password. In your account, open **Webhooks**, click **Add endpoint**, paste the URL, and subscribe to **automation.triggered** and **automation.recovered**. Store the signing secret Tuist shows once as an Amp secret named `TUIST_WEBHOOK_SECRET`, in the project's or your personal [settings](https://ampcode.com/docs/orbs/handling-secrets), never in the thread. Then, in the project, open **Settings → Automations**, click **Add action → Send webhook** on an automation, and pick the endpoint; add it under **Recovery** too to hear when a test recovers. The plugin drops every request whose signature doesn't verify.
 
 From then on, every time the automation triggers or recovers for a test, the thread gets a message such as:
 

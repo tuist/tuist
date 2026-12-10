@@ -159,6 +159,58 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     refute inspect(response) =~ "plaintext-signing-secret"
   end
 
+  test "creates, updates and deletes a webhook endpoint, returning a generated secret only once", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+    created =
+      conn
+      |> post(~p"/api/accounts/#{account.name}/webhooks", %{
+        name: "Amp",
+        url: "https://ampcode.com/webhooks/example",
+        event_types: ["automation.triggered"]
+      })
+      |> json_response(:created)
+
+    %{"endpoint" => %{"id" => id}, "signing_secret" => "tuist_webhook_" <> _ = secret} = created
+    assert {:ok, %{signing_secret: ^secret}} = Webhooks.get_endpoint(id)
+
+    updated =
+      conn
+      |> put(~p"/api/accounts/#{account.name}/webhooks/#{id}", %{event_types: ["automation.recovered"]})
+      |> json_response(:ok)
+
+    assert updated["event_types"] == ["automation.recovered"]
+    refute inspect(updated) =~ secret
+
+    assert conn |> put(~p"/api/accounts/#{account.name}/webhooks/#{id}", %{url: "http://insecure"}) |> response(422)
+    assert conn |> delete(~p"/api/accounts/#{account.name}/webhooks/#{id}") |> response(204)
+    assert {:error, :not_found} = Webhooks.get_endpoint(id)
+  end
+
+  test "does not return a caller-supplied signing secret", %{conn: conn, user: user, account: account} do
+    secret = String.duplicate("s", 40)
+
+    created =
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/accounts/#{account.name}/webhooks", %{
+        name: "Amp",
+        url: "https://ampcode.com/webhooks/example",
+        event_types: ["automation.triggered"],
+        signing_secret: secret
+      })
+      |> json_response(:created)
+
+    assert created["signing_secret"] == nil
+    refute inspect(created) =~ secret
+    assert {:ok, %{signing_secret: ^secret}} = Webhooks.get_endpoint(created["endpoint"]["id"])
+  end
+
   describe "API jobs" do
     setup %{account: account} do
       stub(Allowance, :exhausted?, fn _account -> false end)

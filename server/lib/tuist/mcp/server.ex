@@ -120,6 +120,9 @@ defmodule Tuist.MCP.Server do
     Tools.GetWebhookEndpoint,
     Tools.ListWebhookDeliveryAttempts,
     Tools.GetWebhookDeliveryAttempt,
+    Tools.CreateWebhookEndpoint,
+    Tools.UpdateWebhookEndpoint,
+    Tools.DeleteWebhookEndpoint,
     Tools.ListXcodeBuilds,
     Tools.GetXcodeBuild,
     Tools.ListXcodeBuildTargets,
@@ -186,6 +189,8 @@ defmodule Tuist.MCP.Server do
     Tools.ListAutomationAlerts,
     Tools.GetAutomationAlert,
     Tools.ListAutomationAlertRevisions,
+    Tools.CreateAutomationAlert,
+    Tools.UpdateAutomationAlert,
     Tools.ListProjectNotificationAlerts,
     Tools.ListXcodeModuleCacheTargets,
     Tools.ListXcodeTestTargets,
@@ -232,7 +237,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.104.0",
+      version: "1.105.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

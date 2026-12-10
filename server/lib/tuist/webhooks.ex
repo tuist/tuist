@@ -120,8 +120,18 @@ defmodule Tuist.Webhooks do
   without leaking the plaintext key into process state.
   """
   def create_endpoint(account_id, attrs) do
-    plaintext_secret = Signature.generate_secret()
+    # A caller that already holds a secret (an agent's plugin that keeps it out of
+    # its transcript) can supply one; otherwise the server generates it.
+    {supplied_secret, attrs} = Map.pop(attrs, "signing_secret")
 
+    case supplied_secret do
+      nil -> insert_endpoint(account_id, attrs, Signature.generate_secret())
+      secret when is_binary(secret) and byte_size(secret) >= 32 -> insert_endpoint(account_id, attrs, secret)
+      _ -> {:error, :invalid_signing_secret}
+    end
+  end
+
+  defp insert_endpoint(account_id, attrs, plaintext_secret) do
     attrs =
       attrs
       |> Map.put("account_id", account_id)

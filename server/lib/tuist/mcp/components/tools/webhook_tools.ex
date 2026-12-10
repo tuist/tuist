@@ -399,3 +399,205 @@ defmodule Tuist.MCP.Components.Tools.GetWebhookDeliveryAttempt do
     end
   end
 end
+
+defmodule Tuist.MCP.Components.Tools.WebhookWriteTools do
+  @moduledoc false
+
+  alias Tuist.MCP.Components.Tools.WebhookTools
+  alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Webhooks
+  alias Tuist.Webhooks.WebhookEndpoint
+
+  def endpoint_properties do
+    %{
+      "name" => %{
+        "type" => "string",
+        "description" => "How the endpoint is listed in the dashboard (1 to 100 characters)."
+      },
+      "url" => %{
+        "type" => "string",
+        "description" => "HTTPS URL Tuist POSTs signed events to. Treat a capability URL as a credential."
+      },
+      "event_types" => %{
+        "type" => "array",
+        "minItems" => 1,
+        "items" => %{"type" => "string", "enum" => WebhookEndpoint.supported_event_types()},
+        "description" =>
+          "Events to deliver. automation.triggered and automation.recovered only arrive from automations with a send_webhook action that targets this endpoint."
+      }
+    }
+  end
+
+  def endpoint(arguments, assigns) do
+    with {:ok, endpoint_id} <- WebhookTools.uuid_from_resource_id(arguments["webhook_endpoint_id"], "Webhook endpoint"),
+         {:ok, account} <- WebhookTools.authorize_account(arguments, assigns) do
+      case Webhooks.get_account_endpoint(endpoint_id, account.id) do
+        {:ok, endpoint} -> {:ok, endpoint}
+        {:error, :not_found} -> {:error, "Webhook endpoint not found: #{endpoint_id}"}
+      end
+    end
+  end
+
+  def attrs(arguments), do: Map.take(arguments, ["name", "url", "event_types"])
+
+  def respond({:ok, endpoint}, module), do: MCPTool.json_response(WebhookTools.serialize_endpoint(endpoint), module)
+  def respond({:error, %Ecto.Changeset{} = changeset}, _module), do: EMCP.Tool.error(changeset_message(changeset))
+  def respond({:error, message}, _module) when is_binary(message), do: EMCP.Tool.error(message)
+
+  def changeset_message(changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+    |> Enum.map_join(", ", fn {field, errors} -> "#{field}: #{Enum.join(errors, ", ")}" end)
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateWebhookEndpoint do
+  @moduledoc """
+  Create a webhook endpoint for an account.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "create_webhook_endpoint",
+    title: "Create Webhook Endpoint",
+    read_only_hint: false,
+    open_world_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" =>
+        Map.merge(Tuist.MCP.Components.Tools.WebhookWriteTools.endpoint_properties(), %{
+          "account_handle" => %{"type" => "string", "description" => "The account handle."},
+          "signing_secret" => %{
+            "type" => "string",
+            "minLength" => 32,
+            "description" =>
+              "Optional signing secret of at least 32 characters, for callers that generated one and must keep it out of their transcript. When omitted, Tuist generates one, which this tool never returns: rotate it from the dashboard to see it."
+          }
+        }),
+      "required" => ["account_handle", "name", "url", "event_types"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.WebhookTools.endpoint_schema()
+
+  alias Tuist.MCP.Components.Tools.WebhookTools
+  alias Tuist.MCP.Components.Tools.WebhookWriteTools
+  alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Webhooks
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a webhook endpoint that receives signed Tuist events. Tuist sends each event to the URL with a Tuist-Signature header. Requires permission to administer the account."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- WebhookTools.authorize_account(arguments, conn.assigns) do
+      attrs = arguments |> WebhookWriteTools.attrs() |> maybe_put_secret(arguments["signing_secret"])
+
+      case Webhooks.create_endpoint(account.id, attrs) do
+        {:ok, endpoint, _plaintext_secret} -> WebhookWriteTools.respond({:ok, endpoint}, __MODULE__)
+        {:error, :invalid_signing_secret} -> EMCP.Tool.error("signing_secret must be at least 32 characters.")
+        {:error, changeset} -> WebhookWriteTools.respond({:error, changeset}, __MODULE__)
+      end
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+
+  defp maybe_put_secret(attrs, nil), do: attrs
+  defp maybe_put_secret(attrs, secret), do: Map.put(attrs, "signing_secret", secret)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateWebhookEndpoint do
+  @moduledoc """
+  Update a webhook endpoint's name, URL, or events.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "update_webhook_endpoint",
+    title: "Update Webhook Endpoint",
+    read_only_hint: false,
+    open_world_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" =>
+        Map.merge(Tuist.MCP.Components.Tools.WebhookWriteTools.endpoint_properties(), %{
+          "account_handle" => %{"type" => "string", "description" => "The account handle."},
+          "webhook_endpoint_id" => %{
+            "type" => "string",
+            "description" => "The webhook endpoint identifier or dashboard URL."
+          }
+        }),
+      "required" => ["account_handle", "webhook_endpoint_id"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.WebhookTools.endpoint_schema()
+
+  alias Tuist.MCP.Components.Tools.WebhookWriteTools
+  alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Webhooks
+
+  @impl EMCP.Tool
+  def description, do: "Update a webhook endpoint. Omitted fields keep their values; event_types replaces the whole list."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, endpoint} <- WebhookWriteTools.endpoint(arguments, conn.assigns) do
+      endpoint |> Webhooks.update_endpoint(WebhookWriteTools.attrs(arguments)) |> WebhookWriteTools.respond(__MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteWebhookEndpoint do
+  @moduledoc """
+  Delete a webhook endpoint.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "delete_webhook_endpoint",
+    title: "Delete Webhook Endpoint",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => %{"type" => "string", "description" => "The account handle."},
+        "webhook_endpoint_id" => %{
+          "type" => "string",
+          "description" => "The webhook endpoint identifier or dashboard URL."
+        }
+      },
+      "required" => ["account_handle", "webhook_endpoint_id"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{"deleted" => %{"type" => "boolean"}},
+      "required" => ["deleted"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.MCP.Components.Tools.WebhookWriteTools
+  alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Webhooks
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete a webhook endpoint and its delivery history. Automations whose send_webhook action targets it stop sending. Confirm with the user first."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, endpoint} <- WebhookWriteTools.endpoint(arguments, conn.assigns),
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+      MCPTool.json_response(%{deleted: true}, __MODULE__)
+    else
+      {:error, %Ecto.Changeset{} = changeset} -> EMCP.Tool.error(WebhookWriteTools.changeset_message(changeset))
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
