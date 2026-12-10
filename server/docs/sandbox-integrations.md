@@ -26,6 +26,7 @@ that SDK.
 | [Sandbox SDK](https://sandbox-sdk.sh/) (dancer/sandbox) | `@sandbox-sdk/tuist`, package `packages/tuist` | PR to dancer/sandbox (unreleased project) | `bun run verify:tuist`, plus recorded replay fixtures | Built, verified on Linux and macOS; not yet upstreamed |
 | [Sandbank](https://sandbank.dev/) (chekusu/sandbank) | `@sandbank.dev/tuist`, package `packages/tuist` | PR to chekusu/sandbank | Their integration and cross-provider conformance suites | Built, verified on Linux and macOS; not yet upstreamed |
 | [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Released as `@tuist/mastra-sandbox` on npm; public guide at Guides → Sandboxes → Mastra. Sandbox conformance passes on macOS; on Linux the live tests pass, and the conformance run was blocked by staging Linux capacity. Not yet upstreamed |
+| [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) (openai/openai-agents-js) | `TuistSandboxClient` in `@openai/agents-extensions/sandbox/tuist`, under `packages/agents-extensions/src/sandbox/tuist/` | openai/openai-agents-js, like the E2B and Modal clients, proposed through an issue since upstream takes pull requests only from collaborators; branch `tuist-sandbox-client` on tuist/openai-agents-js. The Python `openai-agents` client is not built | Their unit tests (`test/sandbox/tuist.test.ts`), plus a staging harness over the whole session surface and real `SandboxAgent` runs | Built, verified on Linux and macOS; not yet upstreamed |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
 
 Credentials: every adapter takes an account token with
@@ -62,19 +63,19 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
 Ordered by how many adapters each one limits. Each entry names what it
 unblocks.
 
-1. **File metadata endpoints** (all five). `GET`/`PUT .../:sandbox_id/files?path=`
-   stream raw bytes, and Mastra uses them; the other adapters still move
-   files through `exec`. Stat, list, mkdir, move and delete still need a
+1. **File metadata endpoints** (all six). `GET`/`PUT .../:sandbox_id/files?path=`
+   stream raw bytes, and Mastra and the OpenAI Agents client use them; the
+   other adapters still move files through `exec`. Stat, list, mkdir, move and delete still need a
    script through `exec`, which limits a command to about 128 KiB (one bash
    argument) and caps output at 1 MiB per stream, so a large listing spills
    to a temporary file.
-2. **Programmatic port access, and ports on Linux** (all five). Exposed macOS
+2. **Programmatic port access, and ports on Linux** (all six). Exposed macOS
    URLs need a signed-in member's browser, so no SDK can call them: a
    per-exposure bearer header or signed URL would make previews work, and an
    opt-in public visibility would allow share links. Linux answers
    `ports_unsupported`, which also blocks bridge-backed AI SDK harnesses
    (Claude Code, Codex) on Linux.
-3. **Snapshots of any sandbox** (all five). Create, restore and delete with an
+3. **Snapshots of any sandbox** (five). Create, restore and delete with an
    expiry, and create from a snapshot. Only repository prebuilds exist today.
    Unblocks snapshot capabilities, `from`/template options, AI SDK harness
    templates, and Mastra checkpoints.
@@ -94,7 +95,10 @@ unblocks.
 9. **Idle behavior** (OpenCore). `idle_timeout_seconds` on create, and no
    pause of a Linux sandbox while a process a command started is still alive
    (today it pauses 20 s after the last command ends).
-10. **A PTY endpoint** (OpenCore). For terminal capabilities.
+10. **A PTY endpoint** (OpenCore, OpenAI Agents). For terminal capabilities.
+    The OpenAI Agents client wraps `tty` commands in `script(1)` with stdin,
+    which gives a real terminal on both platforms (resize and job control
+    excepted), and restores SIGINT, which commands inherit ignored.
 11. **Command logs** (OpenCore). Keep stdout/stderr order across streams and
     send raw bytes, so a UTF-8 character split across reads survives. A `lost`
     command should carry a reason.
@@ -103,11 +107,12 @@ unblocks.
     not leave `error` rows in the account's sandbox list. On staging, Linux
     creates answered `fleet_busy` for more than five minutes at a time
     (2026-12).
-13. **A stdin command that exits stays `running`** (Mastra). With
-    `stdin: true`, the guest's stdin feeder waits for `stdin_closed` before
-    the exit code is written, so `head -1` or `read` exit but the command
+13. **A stdin command that exits stays `running`** (Mastra, OpenAI Agents,
+    AI SDK). With `stdin: true`, the guest's stdin feeder waits for
+    `stdin_closed` before the exit code is written, so `head -1` or `read` exit but the command
     reports `running` until the client closes stdin or the deadline. The
-    feeder should end when the process exits.
+    feeder should end when the process exits. The OpenAI Agents client prints
+    an exit marker and closes stdin itself.
 14. **Command timeouts are coarse** (Mastra). `CommandWatchWorker` kills a
     command at its `timeout_ms` on a 15-second check, and `deadline_at`
     rounds to whole seconds, so `timeout_ms: 100` lets `sleep 10` finish
