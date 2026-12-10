@@ -8,7 +8,7 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
 
     public static let configuration = CommandConfiguration(
         commandName: "update",
-        abstract: "Change a profile's machine shape, Xcode version, or the branches that save its cache volumes. Omitted options keep their value."
+        abstract: "Change a profile's machine shape, Xcode version, account image, or the branches that save its cache volumes. Omitted options keep their value."
     )
 
     @Argument(help: "Profile name, without the runs-on label prefix.")
@@ -23,6 +23,12 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
     @Option(name: .customLong("xcode-version"), help: "An available Xcode version for a macOS profile.")
     var xcodeVersion: String?
 
+    @Option(
+        name: .customLong("image"),
+        help: "ID of a converted account image for a Linux profile's jobs. To go back to the Tuist runner image, use the API or MCP."
+    )
+    var imageID: String?
+
     @OptionGroup var cacheOptions: RunnerProfileCacheOptions
 
     @OptionGroup var options: RunnerProfileOptions
@@ -32,6 +38,7 @@ public struct RunnerProfileUpdateCommand: AsyncParsableCommand, NooraReadyComman
             vcpus: vcpus,
             memoryGB: memoryGB,
             xcodeVersion: xcodeVersion,
+            accountImageID: imageID,
             saveCacheFromAllBranches: cacheOptions.saveCacheFromAllBranches,
             saveCacheFromDefaultBranch: cacheOptions.saveCacheFromDefaultBranch,
             saveCacheFromBranches: cacheOptions.branches

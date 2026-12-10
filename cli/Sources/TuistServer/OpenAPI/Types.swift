@@ -311,7 +311,7 @@ public protocol APIProtocol: Sendable {
     func listPreviews(_ input: Operations.listPreviews.Input) async throws -> Operations.listPreviews.Output
     /// List account image source registrations.
     ///
-    /// Account administrators only. At most 20 registrations per account.
+    /// Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
@@ -850,7 +850,7 @@ public protocol APIProtocol: Sendable {
     func listTestCaseRunAttachments(_ input: Operations.listTestCaseRunAttachments.Input) async throws -> Operations.listTestCaseRunAttachments.Output
     /// Convert an account image source.
     ///
-    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    /// Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
@@ -2726,7 +2726,7 @@ extension APIProtocol {
     }
     /// List account image source registrations.
     ///
-    /// Account administrators only. At most 20 registrations per account.
+    /// Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
@@ -4047,7 +4047,7 @@ extension APIProtocol {
     }
     /// Convert an account image source.
     ///
-    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    /// Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
@@ -15508,7 +15508,7 @@ public enum Components {
             public var sandbox_template: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AccountImage/source`.
             public var source: Swift.String
-            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
+            /// registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/state`.
             public var state: Swift.String
@@ -15528,7 +15528,7 @@ public enum Components {
             ///   - name:
             ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
             ///   - source:
-            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
+            ///   - state: registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
             ///   - target_platform: Requested build platform, currently linux/amd64.
             ///   - updated_at:
             public init(
@@ -51873,90 +51873,13 @@ public enum Operations {
             public struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/build_error`.
-                        public var build_error: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/build_id`.
-                        public var build_id: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/id`.
-                        public var id: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/inserted_at`.
-                        public var inserted_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/name`.
-                        public var name: Swift.String
-                        /// Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/sandbox_template`.
-                        public var sandbox_template: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/source`.
-                        public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/state`.
-                        public var state: Swift.String
-                        /// Requested build platform, currently linux/amd64.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/target_platform`.
-                        public var target_platform: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - build_error:
-                        ///   - build_id:
-                        ///   - id:
-                        ///   - inserted_at:
-                        ///   - name:
-                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///   - target_platform: Requested build platform, currently linux/amd64.
-                        ///   - updated_at:
-                        public init(
-                            build_error: Swift.String? = nil,
-                            build_id: Swift.String? = nil,
-                            id: Swift.String,
-                            inserted_at: Foundation.Date,
-                            name: Swift.String,
-                            sandbox_template: Swift.String? = nil,
-                            source: Swift.String,
-                            state: Swift.String,
-                            target_platform: Swift.String,
-                            updated_at: Foundation.Date
-                        ) {
-                            self.build_error = build_error
-                            self.build_id = build_id
-                            self.id = id
-                            self.inserted_at = inserted_at
-                            self.name = name
-                            self.sandbox_template = sandbox_template
-                            self.source = source
-                            self.state = state
-                            self.target_platform = target_platform
-                            self.updated_at = updated_at
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case build_error
-                            case build_id
-                            case id
-                            case inserted_at
-                            case name
-                            case sandbox_template
-                            case source
-                            case state
-                            case target_platform
-                            case updated_at
-                        }
-                    }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/application\/json`.
-                    case json(Operations.getAccountImage.Output.Ok.Body.jsonPayload)
+                    case json(Components.Schemas.AccountImage)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    public var json: Operations.getAccountImage.Output.Ok.Body.jsonPayload {
+                    public var json: Components.Schemas.AccountImage {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -70009,7 +69932,7 @@ public enum Operations {
     }
     /// List account image source registrations.
     ///
-    /// Account administrators only. At most 20 registrations per account.
+    /// Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
@@ -70062,92 +69985,13 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload`.
-                        public struct imagesPayloadPayload: Codable, Hashable, Sendable {
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/build_error`.
-                            public var build_error: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/build_id`.
-                            public var build_id: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/id`.
-                            public var id: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/inserted_at`.
-                            public var inserted_at: Foundation.Date
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/name`.
-                            public var name: Swift.String
-                            /// Template to create a Linux sandbox from this image, set while the image is converted.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/sandbox_template`.
-                            public var sandbox_template: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/source`.
-                            public var source: Swift.String
-                            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/state`.
-                            public var state: Swift.String
-                            /// Requested build platform, currently linux/amd64.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/target_platform`.
-                            public var target_platform: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/updated_at`.
-                            public var updated_at: Foundation.Date
-                            /// Creates a new `imagesPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - build_error:
-                            ///   - build_id:
-                            ///   - id:
-                            ///   - inserted_at:
-                            ///   - name:
-                            ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
-                            ///   - source:
-                            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                            ///   - target_platform: Requested build platform, currently linux/amd64.
-                            ///   - updated_at:
-                            public init(
-                                build_error: Swift.String? = nil,
-                                build_id: Swift.String? = nil,
-                                id: Swift.String,
-                                inserted_at: Foundation.Date,
-                                name: Swift.String,
-                                sandbox_template: Swift.String? = nil,
-                                source: Swift.String,
-                                state: Swift.String,
-                                target_platform: Swift.String,
-                                updated_at: Foundation.Date
-                            ) {
-                                self.build_error = build_error
-                                self.build_id = build_id
-                                self.id = id
-                                self.inserted_at = inserted_at
-                                self.name = name
-                                self.sandbox_template = sandbox_template
-                                self.source = source
-                                self.state = state
-                                self.target_platform = target_platform
-                                self.updated_at = updated_at
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case build_error
-                                case build_id
-                                case id
-                                case inserted_at
-                                case name
-                                case sandbox_template
-                                case source
-                                case state
-                                case target_platform
-                                case updated_at
-                            }
-                        }
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/images`.
-                        public typealias imagesPayload = [Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/images`.
-                        public var images: Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayload
+                        public var images: [Components.Schemas.AccountImage]
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
                         ///   - images:
-                        public init(images: Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayload) {
+                        public init(images: [Components.Schemas.AccountImage]) {
                             self.images = images
                         }
                         public enum CodingKeys: String, CodingKey {
@@ -70480,90 +70324,13 @@ public enum Operations {
             public struct Created: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/build_error`.
-                        public var build_error: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/build_id`.
-                        public var build_id: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/id`.
-                        public var id: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/inserted_at`.
-                        public var inserted_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/name`.
-                        public var name: Swift.String
-                        /// Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/sandbox_template`.
-                        public var sandbox_template: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/source`.
-                        public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/state`.
-                        public var state: Swift.String
-                        /// Requested build platform, currently linux/amd64.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/target_platform`.
-                        public var target_platform: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - build_error:
-                        ///   - build_id:
-                        ///   - id:
-                        ///   - inserted_at:
-                        ///   - name:
-                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///   - target_platform: Requested build platform, currently linux/amd64.
-                        ///   - updated_at:
-                        public init(
-                            build_error: Swift.String? = nil,
-                            build_id: Swift.String? = nil,
-                            id: Swift.String,
-                            inserted_at: Foundation.Date,
-                            name: Swift.String,
-                            sandbox_template: Swift.String? = nil,
-                            source: Swift.String,
-                            state: Swift.String,
-                            target_platform: Swift.String,
-                            updated_at: Foundation.Date
-                        ) {
-                            self.build_error = build_error
-                            self.build_id = build_id
-                            self.id = id
-                            self.inserted_at = inserted_at
-                            self.name = name
-                            self.sandbox_template = sandbox_template
-                            self.source = source
-                            self.state = state
-                            self.target_platform = target_platform
-                            self.updated_at = updated_at
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case build_error
-                            case build_id
-                            case id
-                            case inserted_at
-                            case name
-                            case sandbox_template
-                            case source
-                            case state
-                            case target_platform
-                            case updated_at
-                        }
-                    }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/application\/json`.
-                    case json(Operations.registerAccountImage.Output.Created.Body.jsonPayload)
+                    case json(Components.Schemas.AccountImage)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    public var json: Operations.registerAccountImage.Output.Created.Body.jsonPayload {
+                    public var json: Components.Schemas.AccountImage {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -116913,7 +116680,7 @@ public enum Operations {
     }
     /// Convert an account image source.
     ///
-    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    /// Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
@@ -116973,90 +116740,13 @@ public enum Operations {
             public struct Accepted: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/build_error`.
-                        public var build_error: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/build_id`.
-                        public var build_id: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/id`.
-                        public var id: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/inserted_at`.
-                        public var inserted_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/name`.
-                        public var name: Swift.String
-                        /// Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/sandbox_template`.
-                        public var sandbox_template: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/source`.
-                        public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/state`.
-                        public var state: Swift.String
-                        /// Requested build platform, currently linux/amd64.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/target_platform`.
-                        public var target_platform: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - build_error:
-                        ///   - build_id:
-                        ///   - id:
-                        ///   - inserted_at:
-                        ///   - name:
-                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
-                        ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                        ///   - target_platform: Requested build platform, currently linux/amd64.
-                        ///   - updated_at:
-                        public init(
-                            build_error: Swift.String? = nil,
-                            build_id: Swift.String? = nil,
-                            id: Swift.String,
-                            inserted_at: Foundation.Date,
-                            name: Swift.String,
-                            sandbox_template: Swift.String? = nil,
-                            source: Swift.String,
-                            state: Swift.String,
-                            target_platform: Swift.String,
-                            updated_at: Foundation.Date
-                        ) {
-                            self.build_error = build_error
-                            self.build_id = build_id
-                            self.id = id
-                            self.inserted_at = inserted_at
-                            self.name = name
-                            self.sandbox_template = sandbox_template
-                            self.source = source
-                            self.state = state
-                            self.target_platform = target_platform
-                            self.updated_at = updated_at
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case build_error
-                            case build_id
-                            case id
-                            case inserted_at
-                            case name
-                            case sandbox_template
-                            case source
-                            case state
-                            case target_platform
-                            case updated_at
-                        }
-                    }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/application\/json`.
-                    case json(Operations.buildAccountImage.Output.Accepted.Body.jsonPayload)
+                    case json(Components.Schemas.AccountImage)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    public var json: Operations.buildAccountImage.Output.Accepted.Body.jsonPayload {
+                    public var json: Components.Schemas.AccountImage {
                         get throws {
                             switch self {
                             case let .json(body):

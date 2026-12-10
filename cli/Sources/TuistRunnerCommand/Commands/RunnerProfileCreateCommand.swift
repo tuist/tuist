@@ -29,6 +29,12 @@ public struct RunnerProfileCreateCommand: AsyncParsableCommand, NooraReadyComman
     var xcodeVersion: String?
 
     @Option(
+        name: .customLong("image"),
+        help: "ID of a converted account image to run a Linux profile's jobs on instead of the Tuist runner image. Run 'tuist runner image list' for IDs."
+    )
+    var imageID: String?
+
+    @Option(
         name: .customLong("save-cache-from"),
         help: "Additional branch name or * pattern whose jobs save the profile's cache volumes. Repeat for several branches."
     )
@@ -56,6 +62,9 @@ public struct RunnerProfileCreateCommand: AsyncParsableCommand, NooraReadyComman
         case (.linux, .some): throw ValidationError("--xcode-version only applies to macOS profiles.")
         default: break
         }
+        if platform == .macos, imageID != nil {
+            throw ValidationError("--image only applies to Linux profiles.")
+        }
     }
 
     public func run() async throws {
@@ -65,6 +74,7 @@ public struct RunnerProfileCreateCommand: AsyncParsableCommand, NooraReadyComman
             vcpus: vcpus,
             memoryGB: memoryGB,
             xcodeVersion: xcodeVersion,
+            accountImageID: imageID,
             saveCacheFromAllBranches: saveCacheFromAllBranches,
             saveCacheFromDefaultBranch: saveCacheFromDefaultBranch,
             saveCacheFromBranches: saveCacheFrom.isEmpty ? nil : saveCacheFrom,

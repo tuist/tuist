@@ -12,7 +12,8 @@ public enum RunnerProfilePlatform: String, CaseIterable, Sendable {
 
 @Mockable
 public protocol CreateRunnerProfileServicing {
-    /// Creates a profile that pins a platform, a machine shape and, on macOS, an Xcode version.
+    /// Creates a profile that pins a platform, a machine shape and, on macOS, an Xcode version or, on Linux, an
+    /// account image.
     func createRunnerProfile(
         accountHandle: String,
         serverURL: URL,
@@ -21,6 +22,7 @@ public protocol CreateRunnerProfileServicing {
         vcpus: Int,
         memoryGB: Int,
         xcodeVersion: String?,
+        accountImageID: String?,
         saveCacheFromAllBranches: Bool?,
         saveCacheFromDefaultBranch: Bool?,
         saveCacheFromBranches: [String]?
@@ -55,6 +57,7 @@ public struct CreateRunnerProfileService: CreateRunnerProfileServicing {
         vcpus: Int,
         memoryGB: Int,
         xcodeVersion: String?,
+        accountImageID: String?,
         saveCacheFromAllBranches: Bool?,
         saveCacheFromDefaultBranch: Bool?,
         saveCacheFromBranches: [String]?
@@ -65,6 +68,7 @@ public struct CreateRunnerProfileService: CreateRunnerProfileServicing {
                 path: .init(account_handle: accountHandle),
                 body: .json(
                     .init(
+                        account_image_id: accountImageID,
                         cache_writer_all_branches: saveCacheFromAllBranches,
                         cache_writer_branches: saveCacheFromBranches,
                         cache_writer_default_branch: saveCacheFromDefaultBranch,

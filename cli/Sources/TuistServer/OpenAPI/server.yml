@@ -5988,7 +5988,7 @@ components:
           x-struct:
           x-validate:
         state:
-          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
+          description: registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
           type: string
           x-struct:
           x-validate:
@@ -6012,7 +6012,7 @@ components:
         - updated_at
       title: AccountImage
       type: object
-      x-struct:
+      x-struct: Elixir.TuistWeb.API.Schemas.AccountImage
       x-validate:
     StressPlan:
       description: Which of the reported test cases have not run in CI on the project's default branch in the trailing ninety days, how many times each should be rerun, the guard that fired if one did, and the parameters the pass runs under.
@@ -27889,69 +27889,7 @@ paths:
           content:
             application/json:
               schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  sandbox_template:
-                    description: Template to create a Linux sandbox from this image, set while the image is converted.
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
+                $ref: '#/components/schemas/AccountImage'
           description: Image registration
         '403':
           content:
@@ -33671,7 +33609,7 @@ paths:
   /api/accounts/{account_handle}/images:
     get:
       callbacks: {}
-      description: Account administrators only. At most 20 registrations per account.
+      description: Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.
       operationId: listAccountImages
       parameters:
         - description: ''
@@ -33690,69 +33628,7 @@ paths:
                 properties:
                   images:
                     items:
-                      properties:
-                        build_error:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        build_id:
-                          format: uuid
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        id:
-                          format: uuid
-                          type: string
-                          x-struct:
-                          x-validate:
-                        inserted_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                        name:
-                          type: string
-                          x-struct:
-                          x-validate:
-                        sandbox_template:
-                          description: Template to create a Linux sandbox from this image, set while the image is converted.
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        source:
-                          type: string
-                          x-struct:
-                          x-validate:
-                        state:
-                          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        target_platform:
-                          description: Requested build platform, currently linux/amd64.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - id
-                        - name
-                        - source
-                        - target_platform
-                        - state
-                        - inserted_at
-                        - updated_at
-                      title: AccountImage
-                      type: object
-                      x-struct:
-                      x-validate:
+                      $ref: '#/components/schemas/AccountImage'
                     type: array
                     x-struct:
                     x-validate:
@@ -33841,69 +33717,7 @@ paths:
           content:
             application/json:
               schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  sandbox_template:
-                    description: Template to create a Linux sandbox from this image, set while the image is converted.
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
+                $ref: '#/components/schemas/AccountImage'
           description: Image registration (also returned on replay)
         '400':
           content:
@@ -49436,7 +49250,7 @@ paths:
   /api/accounts/{account_handle}/images/{image_id}/build:
     post:
       callbacks: {}
-      description: Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+      description: Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.
       operationId: buildAccountImage
       parameters:
         - description: ''
@@ -49460,69 +49274,7 @@ paths:
           content:
             application/json:
               schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  sandbox_template:
-                    description: Template to create a Linux sandbox from this image, set while the image is converted.
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
+                $ref: '#/components/schemas/AccountImage'
           description: Current image build
         '403':
           content:

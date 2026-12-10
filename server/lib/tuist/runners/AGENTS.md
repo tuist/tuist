@@ -186,7 +186,10 @@ and tart-kubelet call it.
   `converted` or `expired` `Tuist.Images`) queues on its shape's shared
   `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
   digest-pinned source in `runner_image`. Profiles may select one only while
-  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`).
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`) and, on canary
+  and production, the account has the `:account_images` flag
+  (`FeatureFlags.account_images_enabled?/1`), which also gates the image API
+  and MCP tools. Clearing an image is always allowed.
 - An `-images` Pod runs one job's image, so it claims only jobs whose
   `runner_image` equals its runner container's image, read from the Pod the
   controller created, never from the guest; an unreadable Pod takes nothing.

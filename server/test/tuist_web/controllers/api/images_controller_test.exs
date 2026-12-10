@@ -1,5 +1,6 @@
 defmodule TuistWeb.API.ImagesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
 
   alias Tuist.Accounts
   alias Tuist.Images
@@ -32,6 +33,17 @@ defmodule TuistWeb.API.ImagesControllerTest do
     assert response(delete(conn, "#{path}/#{body["id"]}"), 204) == ""
     assert json_response(get(conn, "#{path}/#{body["id"]}"), 404)["message"] == "Image not found."
     assert json_response(get(conn, "#{path}/invalid"), 404)["message"] == "Image not found."
+  end
+
+  test "requires the account_images flag on canary and production", %{conn: conn, path: path, account: account} do
+    stub(Tuist.Environment, :env, fn -> :prod end)
+
+    assert json_response(get(conn, path), 403)["message"] =~ "early access"
+    assert json_response(post(conn, path, @attrs), 403)
+    assert Images.list(account) == []
+
+    FunWithFlags.enable(:account_images, for_actor: account)
+    assert json_response(get(conn, path), 200) == %{"images" => []}
   end
 
   test "cannot select another account's image through an authorized account", %{conn: conn, path: path} do

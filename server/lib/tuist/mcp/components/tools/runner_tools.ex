@@ -182,6 +182,11 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
           "items" => %{"type" => "string"},
           "description" => "Additional branch names or * patterns whose jobs save custom cache volume changes."
         },
+        "account_image_id" => %{
+          "type" => ["string", "null"],
+          "description" =>
+            "The account image this Linux profile's jobs run instead of its Ubuntu release's Tuist runner image, or null."
+        },
         "inserted_at" => %{"type" => "string"},
         "updated_at" => %{"type" => "string"}
       },
@@ -198,6 +203,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches",
+        "account_image_id",
         "inserted_at",
         "updated_at"
       ],
@@ -337,6 +343,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
       cache_writer_all_branches: profile.cache_writer_all_branches,
       cache_writer_default_branch: profile.cache_writer_default_branch,
       cache_writer_branches: profile.cache_writer_branches || [],
+      account_image_id: profile.account_image_id,
       inserted_at: Formatter.iso8601(profile.inserted_at),
       updated_at: Formatter.iso8601(profile.updated_at)
     }
@@ -354,6 +361,11 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
         "type" => "string",
         "description" =>
           "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
+      },
+      "account_image_id" => %{
+        "type" => ["string", "null"],
+        "description" =>
+          "Linux only: a converted account image (list_account_images) to run this profile's jobs on instead of the Ubuntu release, or null to go back. Each job starts on a fresh runner that pulls the image, so jobs start cold. Early access."
       }
     }
   end
@@ -838,6 +850,7 @@ defmodule Tuist.MCP.Components.Tools.CreateRunnerProfile do
         "memory_gb",
         "xcode_version",
         "os_version",
+        "account_image_id",
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches"
@@ -901,6 +914,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateRunnerProfile do
         "memory_gb",
         "xcode_version",
         "os_version",
+        "account_image_id",
         "cache_writer_all_branches",
         "cache_writer_default_branch",
         "cache_writer_branches"

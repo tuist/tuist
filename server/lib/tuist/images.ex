@@ -42,6 +42,29 @@ defmodule Tuist.Images do
 
   def sandbox_template(%Image{}), do: nil
 
+  @doc "An image as the REST API and the MCP tools return it."
+  @doc """
+  A message naming every invalid field of a failed registration.
+  """
+  def registration_error_message(%Changeset{} = changeset) do
+    details =
+      changeset
+      |> Tuist.Ecto.Utils.errors_on()
+      |> Enum.map_join("; ", fn {field, messages} -> "#{field} #{Enum.join(messages, ", ")}" end)
+
+    "The image registration is invalid: #{details}"
+  end
+
+  def serialize(%Image{} = image) do
+    image
+    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error])
+    |> Map.merge(%{
+      sandbox_template: sandbox_template(image),
+      inserted_at: DateTime.to_iso8601(image.inserted_at),
+      updated_at: DateTime.to_iso8601(image.updated_at)
+    })
+  end
+
   @doc """
   The account's converted image whose artifact `template` names. Other
   accounts' images never match, though a node may hold the same template.

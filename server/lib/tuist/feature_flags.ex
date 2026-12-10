@@ -203,6 +203,17 @@ defmodule Tuist.FeatureFlags do
   defp sandboxes_flag_required?, do: Environment.env() in [:can, :prod]
 
   @doc """
+  Whether the account may manage account images: register, build and delete
+  them, and point a runner profile at one. Canary and production require the
+  account's `:account_images` flag while the feature is in early access;
+  development, test and staging default to enabled. Profiles and sandboxes
+  that already use an image keep working when the flag is off.
+  """
+  def account_images_enabled?(account) do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:account_images, for: account)
+  end
+
+  @doc """
   Global kill switch for copying long remote action logs to object storage:
   while `:remote_action_log_copies_disabled` is on, records get no uploads and
   the gateway copies nothing.

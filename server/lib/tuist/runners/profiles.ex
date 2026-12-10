@@ -24,7 +24,9 @@ defmodule Tuist.Runners.Profiles do
   """
   import Ecto.Query
 
+  alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Images
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes
@@ -214,6 +216,9 @@ defmodule Tuist.Runners.Profiles do
       cond do
         not Environment.runner_linux_image_pools?() ->
           [account_image_id: "account images are not available on runners yet"]
+
+        not FeatureFlags.account_images_enabled?(%Account{id: account_id}) ->
+          [account_image_id: "account images are not enabled for this account"]
 
         match?({:ok, _}, Images.runner_image(%{id: account_id}, id)) ->
           []

@@ -4,14 +4,17 @@ defmodule TuistWeb.API.ImagesController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Ecto.Utils
+  alias Tuist.FeatureFlags
   alias Tuist.Images
   alias Tuist.Images.Builds
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
+  alias TuistWeb.API.Schemas.AccountImage
   alias TuistWeb.API.Schemas.Error
 
   plug TuistWeb.Plugs.LoaderPlug
   plug AuthorizationPlug, {:account, :account, :update}
+  plug :require_account_images
   plug TuistWeb.Plugs.CastAndValidate, json_render_error_v2: true, render_error: TuistWeb.RenderAPIErrorPlug
   plug :no_store
 
@@ -19,43 +22,19 @@ defmodule TuistWeb.API.ImagesController do
 
   @account_parameters [account_handle: [in: :path, type: :string, required: true]]
   @image_parameters @account_parameters ++ [image_id: [in: :path, type: :string, required: true]]
-  @image_schema %Schema{
-    title: "AccountImage",
-    type: :object,
-    properties: %{
-      id: %Schema{type: :string, format: :uuid},
-      name: %Schema{type: :string},
-      source: %Schema{type: :string},
-      target_platform: %Schema{type: :string, description: "Requested build platform, currently linux/amd64."},
-      state: %Schema{
-        type: :string,
-        description:
-          "registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet."
-      },
-      sandbox_template: %Schema{
-        type: :string,
-        nullable: true,
-        description: "Template to create a Linux sandbox from this image, set while the image is converted."
-      },
-      build_id: %Schema{type: :string, format: :uuid, nullable: true},
-      build_error: %Schema{type: :string, nullable: true},
-      inserted_at: %Schema{type: :string, format: :"date-time"},
-      updated_at: %Schema{type: :string, format: :"date-time"}
-    },
-    required: [:id, :name, :source, :target_platform, :state, :inserted_at, :updated_at]
-  }
 
   operation :index,
     summary: "List account image source registrations.",
     operation_id: "listAccountImages",
-    description: "Account administrators only. At most 20 registrations per account.",
+    description:
+      "Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.",
     parameters: @account_parameters,
     responses: %{
       ok:
         {"Image registrations", "application/json",
          %Schema{
            type: :object,
-           properties: %{images: %Schema{type: :array, items: @image_schema}},
+           properties: %{images: %Schema{type: :array, items: AccountImage}},
            required: [:images]
          }},
       forbidden: {"Forbidden", "application/json", Error},
@@ -85,7 +64,7 @@ defmodule TuistWeb.API.ImagesController do
          required: [:name, :source]
        }},
     responses: %{
-      created: {"Image registration (also returned on replay)", "application/json", @image_schema},
+      created: {"Image registration (also returned on replay)", "application/json", AccountImage},
       bad_request: {"Malformed fields", "application/json", Error},
       forbidden: {"Forbidden", "application/json", Error},
       unprocessable_entity: {"Invalid source, name conflict or image limit reached", "application/json", Error},
@@ -100,7 +79,7 @@ defmodule TuistWeb.API.ImagesController do
       {:error, changeset} ->
         conn
         |> put_status(:unprocessable_entity)
-        |> json(%{message: "The image registration is invalid.", errors: Utils.errors_on(changeset)})
+        |> json(%{message: Images.registration_error_message(changeset), errors: Utils.errors_on(changeset)})
     end
   end
 
@@ -109,7 +88,7 @@ defmodule TuistWeb.API.ImagesController do
     operation_id: "getAccountImage",
     parameters: @image_parameters,
     responses: %{
-      ok: {"Image registration", "application/json", @image_schema},
+      ok: {"Image registration", "application/json", AccountImage},
       forbidden: {"Forbidden", "application/json", Error},
       not_found: {"Image not found", "application/json", Error},
       too_many_requests: Responses.authorization_throttled()
@@ -126,10 +105,10 @@ defmodule TuistWeb.API.ImagesController do
     summary: "Convert an account image source.",
     operation_id: "buildAccountImage",
     description:
-      "Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.",
+      "Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.",
     parameters: @image_parameters,
     responses: %{
-      accepted: {"Current image build", "application/json", @image_schema},
+      accepted: {"Current image build", "application/json", AccountImage},
       forbidden: {"Forbidden", "application/json", Error},
       not_found: {"Image not found", "application/json", Error},
       conflict: {"An account build is already active", "application/json", Error},
@@ -181,10 +160,17 @@ defmodule TuistWeb.API.ImagesController do
     end
   end
 
-  defp serialize(image) do
-    image
-    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error, :inserted_at, :updated_at])
-    |> Map.put(:sandbox_template, Images.sandbox_template(image))
+  defp serialize(image), do: Images.serialize(image)
+
+  defp require_account_images(%{assigns: %{selected_account: account}} = conn, _opts) do
+    if FeatureFlags.account_images_enabled?(account) do
+      conn
+    else
+      conn
+      |> put_status(:forbidden)
+      |> json(%{message: "Account images are in early access and not enabled for this account."})
+      |> halt()
+    end
   end
 
   defp no_store(conn, _opts), do: put_resp_header(conn, "cache-control", "private, no-store")

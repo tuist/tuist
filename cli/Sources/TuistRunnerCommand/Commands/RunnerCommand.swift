@@ -13,6 +13,7 @@ public struct RunnerCommand: AsyncParsableCommand {
                 RunnerVNCCommand.self,
                 RunnerVolumeCommand.self,
                 RunnerProfileCommand.self,
+                RunnerImageCommand.self,
             ]
         )
     }

@@ -1916,7 +1916,7 @@ public struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.getAccountImage.Output.Ok.Body.jsonPayload.self,
+                            Components.Schemas.AccountImage.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -8108,7 +8108,7 @@ public struct Client: APIProtocol {
     }
     /// List account image source registrations.
     ///
-    /// Account administrators only. At most 20 registrations per account.
+    /// Account administrators only, on accounts with account images enabled (early access). At most 20 registrations per account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
@@ -8282,7 +8282,7 @@ public struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.registerAccountImage.Output.Created.Body.jsonPayload.self,
+                            Components.Schemas.AccountImage.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -23355,7 +23355,7 @@ public struct Client: APIProtocol {
     }
     /// Convert an account image source.
     ///
-    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    /// Queues one isolated anonymous pull and conversion, which checks that the image meets the guest contract. Poll the image until its state is converted or failed. Replays return the same build; only one build per registration and one active build per account are allowed. A converted image can be selected by Linux sandboxes (`sandbox_template`) and Linux runner profiles (`account_image_id`). Builds must be enabled by the deployment.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
@@ -23396,7 +23396,7 @@ public struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.buildAccountImage.Output.Accepted.Body.jsonPayload.self,
+                            Components.Schemas.AccountImage.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
