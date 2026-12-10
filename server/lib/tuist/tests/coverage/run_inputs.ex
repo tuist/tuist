@@ -137,14 +137,25 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   Receipts whose inputs were all found are marked replicated either way, and missing ones are counted
   again by every later fold until they're found or pruned.
   """
-  def status(project_id, sha) do
-    receipts = Enum.map(Receipts.pending(project_id, sha), &{&1, as_inserts(&1)})
+  def status(project_id, sha), do: check(project_id, Receipts.pending(project_id, sha), "commit #{sha}")
+
+  @doc """
+  `status/2` for what the receipts of one test run recorded, under its
+  commit or none: its report's `test_runs` and `test_case_runs`, and its
+  command event's `xcode_targets`, what `Tuist.Tests.RunSelections` counts.
+  A run without receipts (one that stored no coverage) is `:ready`.
+  """
+  def run_status(project_id, test_run_id),
+    do: check(project_id, Receipts.pending_for_run(project_id, test_run_id), "test run #{test_run_id}")
+
+  defp check(project_id, pending, subject) do
+    receipts = Enum.map(pending, &{&1, as_inserts(&1)})
     inserts = Enum.flat_map(receipts, &elem(&1, 1))
 
     # Recorded without rows: still being written. Recorded with none: nothing to find.
     {writing, recorded} = Enum.split_with(inserts, &is_nil(&1.rows))
     {empty, counted} = Enum.split_with(recorded, &(&1.rows == 0))
-    found = empty ++ found(project_id, sha, counted)
+    found = empty ++ found(project_id, subject, counted)
     missing = Enum.reject(inserts, &(&1 in found))
 
     receipts
@@ -159,7 +170,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
       Enum.all?(missing, &expired?/1) ->
         for insert <- missing do
           Logger.warning(
-            "Folding commit #{sha} of project #{project_id} as incomplete: not every replica holds " <>
+            "Reading #{subject} of project #{project_id} as incomplete: not every replica holds " <>
               "#{insert.table} #{insert.key}" <> if(insert in writing, do: ", never written", else: "")
           )
         end
@@ -237,9 +248,9 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   defp age(insert), do: DateTime.diff(DateTime.utc_now(), insert.inserted_at)
 
   # The inserts every replica holds the rows of.
-  defp found(_project_id, _sha, []), do: []
+  defp found(_project_id, _subject, []), do: []
 
-  defp found(project_id, sha, inserts) do
+  defp found(project_id, subject, inserts) do
     {sql, params} = count_query(project_id, inserts)
     %{rows: rows} = IngestRepo.query!(Inserts.on_every_replica(sql), params)
 
@@ -255,7 +266,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   rescue
     # A replica that can't be reached can't be counted on either.
     error in [Ch.Error, DBConnection.ConnectionError, Mint.TransportError, Mint.HTTPError] ->
-      Logger.warning("Counting the run inputs of commit #{sha} failed: #{Exception.message(error)}")
+      Logger.warning("Counting the run inputs of #{subject} failed: #{Exception.message(error)}")
       []
   end
 

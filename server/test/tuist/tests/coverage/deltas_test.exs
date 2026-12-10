@@ -9,6 +9,7 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.History
+  alias Tuist.Tests.Coverage.Workers.DeltaMarkersBackfillWorker
   alias Tuist.Tests.Coverage.Workers.DeltaWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageFileDelta
@@ -706,6 +707,137 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
     assert [%{covered_lines: 1}] = rows(project, "a")
     assert Deltas.files(project.id, "a") == nil
     assert Deltas.targets(project.id, "a") == nil
+  end
+
+  defp marker(project, sha) do
+    Repo.one(
+      from(c in CoverageCommit,
+        where: c.project_id == ^project.id and c.git_commit_sha == ^sha,
+        select: %{
+          version: c.version,
+          deltas_version: c.deltas_version,
+          place: {c.deltas_ref_id, c.deltas_position},
+          at: {c.ref_id, c.position}
+        }
+      )
+    )
+  end
+
+  test "readers find a commit's rows through its PostgreSQL marker, not the targets ClickHouse holds", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0], targets: ["App"])])
+    complete(project, "a")
+    settle()
+
+    assert %{version: version, deltas_version: version, place: place, at: place} = marker(project, "a")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+
+    # A write by a server of the previous release: its targets are in
+    # ClickHouse, but it recorded no marker.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id), set: [deltas_version: nil])
+
+    assert Deltas.files(project.id, "a") == nil
+    assert Deltas.targets(project.id, "a") == nil
+    assert {[%{path: "Sources/A.swift"}], 1} = Commits.list_files(project.id, "a", 1, 10)
+  end
+
+  test "an insert the replicas don't confirm marks nothing and re-queues the commits above, until written again", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a b))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0])])
+    measure(project, account, "b", [file("Sources/A.swift", [1, 1])])
+    for sha <- ~w(a b), do: complete(project, sha)
+    settle()
+
+    # A refold of a publishes a new version with the same figures.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "a"),
+      inc: [version: 1]
+    )
+
+    stub(Tuist.IngestRepo, :query, fn sql, body, opts ->
+      if String.contains?(sql, "INSERT INTO coverage_file_deltas"),
+        do: {:error, %Ch.Error{code: 319, message: "Timeout while waiting for quorum"}},
+        else: call_original(Tuist.IngestRepo, :query, [sql, body, opts])
+    end)
+
+    assert Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end) == :unconfirmed
+    assert %{version: version, deltas_version: stale} = marker(project, "a")
+    assert stale == version - 1
+    assert Deltas.files(project.id, "a") == nil
+    assert_enqueued(worker: DeltaWorker, args: %{project_id: project.id, git_commit_sha: "b"})
+
+    # Its job comes back for about ten minutes, then gives up unmarked.
+    job = %Oban.Job{args: %{"project_id" => project.id, "git_commit_sha" => "a"}}
+    assert DeltaWorker.perform(%{job | attempt: 1}) == {:snooze, 30}
+    assert DeltaWorker.perform(%{job | attempt: 20}) == :ok
+    assert %{deltas_version: ^stale} = marker(project, "a")
+
+    stub(Tuist.IngestRepo, :query, &call_original(Tuist.IngestRepo, :query, [&1, &2, &3]))
+    assert {:ok, _} = Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end)
+    assert %{version: ^version, deltas_version: ^version} = marker(project, "a")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+  end
+
+  test "a targets insert the replicas don't confirm in time is retried as the same block before the marker", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0], targets: ["App", "Kit"])])
+    test_pid = self()
+    attempts = :counters.new(1, [])
+
+    stub(Tuist.IngestRepo, :insert_all, fn schema, rows, opts ->
+      if schema == Tuist.Tests.CoverageCommitTarget do
+        send(test_pid, {:targets, rows})
+        :counters.add(attempts, 1, 1)
+
+        if :counters.get(attempts, 1) < 3,
+          do: raise(Ch.Error, code: 319, message: "Timeout while waiting for quorum"),
+          else: call_original(Tuist.IngestRepo, :insert_all, [schema, rows, opts])
+      else
+        call_original(Tuist.IngestRepo, :insert_all, [schema, rows, opts])
+      end
+    end)
+
+    complete(project, "a")
+    settle()
+
+    assert_received {:targets, first}
+    assert_received {:targets, ^first}
+    assert_received {:targets, ^first}
+    assert %{version: version, deltas_version: version} = marker(project, "a")
+    assert Deltas.targets(project.id, "a") == Commits.targets(project.id, "a", stored: false)
+  end
+
+  test "the markers of commits written before them are copied from the targets of their published version", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a b))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0])])
+    measure(project, account, "b", [file("Sources/A.swift", [1, 1])])
+    for sha <- ~w(a b), do: complete(project, sha)
+    settle()
+    expected = marker(project, "a")
+
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id), set: [deltas_version: nil])
+    # b was refolded since its targets were written.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "b"),
+      inc: [version: 1]
+    )
+
+    assert :ok = perform_job(DeltaMarkersBackfillWorker, %{pass: 1})
+
+    assert marker(project, "a") == expected
+    assert %{deltas_version: nil} = marker(project, "b")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+    assert_enqueued(worker: DeltaMarkersBackfillWorker, args: %{pass: 2})
   end
 
   test "commits without a ref store their targets only", %{project: project, account: account} do

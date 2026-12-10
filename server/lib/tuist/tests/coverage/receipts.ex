@@ -277,6 +277,15 @@ defmodule Tuist.Tests.Coverage.Receipts do
     )
   end
 
+  @doc "The receipts of a test run not seen on every replica yet, under its commit or none."
+  def pending_for_run(project_id, test_run_id) do
+    Repo.all(
+      from(r in CoverageReceipt,
+        where: r.project_id == ^project_id and r.test_run_id == ^test_run_id and is_nil(r.replicated_at)
+      )
+    )
+  end
+
   @doc "Whether a receipt of the commit not seen on every replica was opened at or after `since`."
   def opened_since?(project_id, sha, since) do
     Repo.exists?(

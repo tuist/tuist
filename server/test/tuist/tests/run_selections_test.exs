@@ -1,11 +1,14 @@
 defmodule Tuist.Tests.RunSelectionsTest do
   use TuistTestSupport.Cases.DataCase, async: false
+  use Mimic
 
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.RunSelection
   alias Tuist.Tests.RunSelections
+  alias Tuist.Tests.Test
   alias Tuist.Tests.Workers.RecordRunSelectionWorker
   alias Tuist.Tests.Workers.RunSelectionsBackfillWorker
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
@@ -284,6 +287,34 @@ defmodule Tuist.Tests.RunSelectionsTest do
       RunSelections.record(project.id, [run.id])
 
       assert %{strategy: "coverage", scope_tests: 10, avoided_tests: 3, estimated_tests: 3} = selection(project, run)
+    end
+  end
+
+  describe "record_run/2" do
+    test "waits until every replica holds what the run's receipts recorded", %{project: project, now: now} do
+      stub(Tuist.Environment, :clickhouse_flush_interval_ms, fn -> -10_000 end)
+      run = test_run(project, now, [{"SearchTests", 2}])
+      command_event(project, run, [{"SearchTests", "s1", :miss}, {"BillingTests", "b1", :local}])
+
+      # The run's report is still writing what it recorded.
+      receipt = Receipts.open_report(%Test{id: run.id, project_id: project.id}, 0, "abc")
+
+      assert RunSelections.record_run(project.id, run.id) == {:pending, 5}
+      assert selection(project, run) == nil
+
+      Receipts.close(receipt)
+
+      assert RunSelections.record_run(project.id, run.id) == :ok
+      assert %RunSelection{} = selection(project, run)
+    end
+
+    test "records a run without receipts once its rows settle", %{project: project, now: now} do
+      stub(Tuist.Environment, :clickhouse_flush_interval_ms, fn -> -10_000 end)
+      run = test_run(project, now, [{"SearchTests", 2}])
+      command_event(project, run, [{"SearchTests", "s1", :miss}, {"BillingTests", "b1", :local}])
+
+      assert RunSelections.record_run(project.id, run.id) == :ok
+      assert selection(project, run)
     end
   end
 
