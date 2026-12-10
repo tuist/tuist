@@ -219,6 +219,40 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
+    func usageShowsTheValueCreditsAndBilledAmountOfThePlatformsThatRan() async throws {
+        given(sandboxesService).getSandboxUsage(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL)
+        ).willReturn(try Self.decode("""
+        {"period":{"start":"2026-10-01","end":"2026-11-01"},"currency":"USD","value_cents":900,"billed_cents":100,
+         "macos":{"minutes":180,"previous_period_minutes":0,"projected_minutes":293,"cents_per_minute":5,"value_cents":900,
+                  "early_access_credit_cents":600,"trial_credit_cents":0,"free_minutes_credit_cents":200,"billed_cents":100},
+         "linux":{"vcpu_hours":0,"memory_gib_hours":0,"previous_period_vcpu_hours":0,"projected_vcpu_hours":null,
+                  "cents_per_vcpu_hour":4.8,"cents_per_gib_hour":0.6,"value_cents":0,"early_access_credit_cents":0,
+                  "trial_credit_cents":0,"free_minutes_credit_cents":0,"billed_cents":0},
+         "days":[{"date":"2026-10-05","value_cents":600},{"date":"2026-10-12","value_cents":300}]}
+        """))
+
+        try await subject().usage(options: Self.values())
+
+        let lines = ui().components(separatedBy: "\n")
+        let line = { (prefix: String) in lines.first { $0.hasPrefix(prefix) } }
+        #expect(ui().contains("· resolved-account"))
+        #expect(ui().contains("Oct 1 – Oct 31, 2026"))
+        #expect(line("  macOS  180 min × $0.05/min")?.hasSuffix(" $9.00") == true)
+        #expect(line("  Usage value")?.hasSuffix(" $9.00") == true)
+        #expect(line("  Early access")?.hasSuffix(" −$6.00") == true)
+        #expect(line("  Free runner minutes")?.hasSuffix(" −$2.00") == true)
+        #expect(ui().contains("Billed this period"))
+        #expect(ui().contains("On track for about 293 minutes this period. Nothing ran last period."))
+        // Amounts share one right edge, and platforms and credits that are zero get no row.
+        #expect(Set(["  macOS", "  Usage value", "  Early access", "  Free runner minutes"].compactMap { line($0)?.count })
+            .count == 1)
+        #expect(line("  Linux") == nil)
+        #expect(line("  Covered by your trial") == nil)
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
     func updatingSettingsSendsOnlyTheGivenFieldsAndShowsTheResult() async throws {
         given(sandboxesService).updateSandboxSettings(
             accountHandle: .value("resolved-account"),

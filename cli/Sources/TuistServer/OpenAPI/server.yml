@@ -2104,6 +2104,28 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxUsagePeriod:
+      additionalProperties: false
+      properties:
+        end:
+          description: The day after the billing period's last day.
+          format: date
+          type: string
+          x-struct:
+          x-validate:
+        start:
+          description: The billing period's first day.
+          format: date
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - end
+        - start
+      title: SandboxUsagePeriod
+      type: object
+      x-struct:
+      x-validate:
     ArtifactMultipartUploadCompletion:
       description: This response confirms that the upload has been completed successfully.
       properties:
@@ -8412,6 +8434,69 @@ components:
       type: string
       x-struct:
       x-validate:
+    SandboxUsageMacOS:
+      additionalProperties: false
+      properties:
+        billed_cents:
+          description: 'What is billed: the value less the three credits.'
+          type: integer
+          x-struct:
+          x-validate:
+        cents_per_minute:
+          description: What a Mac minute costs, whatever its shape.
+          type: number
+          x-struct:
+          x-validate:
+        early_access_credit_cents:
+          description: Usage from before sandbox billing started, covered as early access.
+          type: integer
+          x-struct:
+          x-validate:
+        free_minutes_credit_cents:
+          description: Usage the free monthly runner minutes covered.
+          type: integer
+          x-struct:
+          x-validate:
+        minutes:
+          description: Minutes Macs ran this period.
+          type: integer
+          x-struct:
+          x-validate:
+        previous_period_minutes:
+          description: Minutes Macs ran in the period before.
+          type: integer
+          x-struct:
+          x-validate:
+        projected_minutes:
+          description: Where the period lands at its rate so far; null before a tenth of it has passed.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        trial_credit_cents:
+          description: Usage a runner trial covered.
+          type: integer
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What the platform's usage is worth at its rate, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - billed_cents
+        - cents_per_minute
+        - early_access_credit_cents
+        - free_minutes_credit_cents
+        - minutes
+        - previous_period_minutes
+        - projected_minutes
+        - trial_credit_cents
+        - value_cents
+      title: SandboxUsageMacOS
+      type: object
+      x-struct:
+      x-validate:
     TestCaseEventsPage:
       default: 1
       description: The page number to return.
@@ -11043,6 +11128,26 @@ components:
       required:
         - command
       title: StartSandboxCommand
+      type: object
+      x-struct:
+      x-validate:
+    SandboxUsageDay:
+      additionalProperties: false
+      properties:
+        date:
+          format: date
+          type: string
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What that day's usage is worth, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - date
+        - value_cents
+      title: SandboxUsageDay
       type: object
       x-struct:
       x-validate:
@@ -15987,6 +16092,218 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxUsage:
+      additionalProperties: false
+      properties:
+        billed_cents:
+          description: What both platforms bill this period.
+          type: integer
+          x-struct:
+          x-validate:
+        currency:
+          description: The currency of every `_cents` amount, such as `USD`.
+          type: string
+          x-struct:
+          x-validate:
+        days:
+          items:
+            additionalProperties: false
+            properties:
+              date:
+                format: date
+                type: string
+                x-struct:
+                x-validate:
+              value_cents:
+                description: What that day's usage is worth, before credits.
+                type: integer
+                x-struct:
+                x-validate:
+            required:
+              - date
+              - value_cents
+            title: SandboxUsageDay
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        linux:
+          additionalProperties: false
+          properties:
+            billed_cents:
+              description: 'What is billed: the value less the three credits.'
+              type: integer
+              x-struct:
+              x-validate:
+            cents_per_gib_hour:
+              type: number
+              x-struct:
+              x-validate:
+            cents_per_vcpu_hour:
+              type: number
+              x-struct:
+              x-validate:
+            early_access_credit_cents:
+              description: Usage from before sandbox billing started, covered as early access.
+              type: integer
+              x-struct:
+              x-validate:
+            free_minutes_credit_cents:
+              description: Usage the free monthly runner minutes covered.
+              type: integer
+              x-struct:
+              x-validate:
+            memory_gib_hours:
+              description: GiB-hours of memory Linux sandboxes were billed for.
+              type: number
+              x-struct:
+              x-validate:
+            previous_period_vcpu_hours:
+              description: vCPU-hours in the period before.
+              type: number
+              x-struct:
+              x-validate:
+            projected_vcpu_hours:
+              description: Where the period lands at its rate so far; null before a tenth of it has passed.
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            trial_credit_cents:
+              description: Usage a runner trial covered.
+              type: integer
+              x-struct:
+              x-validate:
+            value_cents:
+              description: What the platform's usage is worth at its rate, before credits.
+              type: integer
+              x-struct:
+              x-validate:
+            vcpu_hours:
+              description: vCPU-hours Linux sandboxes were billed for this period.
+              type: number
+              x-struct:
+              x-validate:
+          required:
+            - billed_cents
+            - cents_per_gib_hour
+            - cents_per_vcpu_hour
+            - early_access_credit_cents
+            - free_minutes_credit_cents
+            - memory_gib_hours
+            - previous_period_vcpu_hours
+            - projected_vcpu_hours
+            - trial_credit_cents
+            - value_cents
+            - vcpu_hours
+          title: SandboxUsageLinux
+          type: object
+          x-struct:
+          x-validate:
+        macos:
+          additionalProperties: false
+          properties:
+            billed_cents:
+              description: 'What is billed: the value less the three credits.'
+              type: integer
+              x-struct:
+              x-validate:
+            cents_per_minute:
+              description: What a Mac minute costs, whatever its shape.
+              type: number
+              x-struct:
+              x-validate:
+            early_access_credit_cents:
+              description: Usage from before sandbox billing started, covered as early access.
+              type: integer
+              x-struct:
+              x-validate:
+            free_minutes_credit_cents:
+              description: Usage the free monthly runner minutes covered.
+              type: integer
+              x-struct:
+              x-validate:
+            minutes:
+              description: Minutes Macs ran this period.
+              type: integer
+              x-struct:
+              x-validate:
+            previous_period_minutes:
+              description: Minutes Macs ran in the period before.
+              type: integer
+              x-struct:
+              x-validate:
+            projected_minutes:
+              description: Where the period lands at its rate so far; null before a tenth of it has passed.
+              nullable: true
+              type: integer
+              x-struct:
+              x-validate:
+            trial_credit_cents:
+              description: Usage a runner trial covered.
+              type: integer
+              x-struct:
+              x-validate:
+            value_cents:
+              description: What the platform's usage is worth at its rate, before credits.
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - billed_cents
+            - cents_per_minute
+            - early_access_credit_cents
+            - free_minutes_credit_cents
+            - minutes
+            - previous_period_minutes
+            - projected_minutes
+            - trial_credit_cents
+            - value_cents
+          title: SandboxUsageMacOS
+          type: object
+          x-struct:
+          x-validate:
+        period:
+          additionalProperties: false
+          properties:
+            end:
+              description: The day after the billing period's last day.
+              format: date
+              type: string
+              x-struct:
+              x-validate:
+            start:
+              description: The billing period's first day.
+              format: date
+              type: string
+              x-struct:
+              x-validate:
+          required:
+            - end
+            - start
+          title: SandboxUsagePeriod
+          type: object
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What both platforms' usage is worth, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - billed_cents
+        - currency
+        - days
+        - linux
+        - macos
+        - period
+        - value_cents
+      title: SandboxUsage
+      type: object
+      x-struct:
+      x-validate:
     SandboxAnalyticsConcurrencyPoint:
       additionalProperties: false
       properties:
@@ -20772,6 +21089,79 @@ components:
         - tool_name
         - stop_reason
       title: SandboxAgentSessionEvent
+      type: object
+      x-struct:
+      x-validate:
+    SandboxUsageLinux:
+      additionalProperties: false
+      properties:
+        billed_cents:
+          description: 'What is billed: the value less the three credits.'
+          type: integer
+          x-struct:
+          x-validate:
+        cents_per_gib_hour:
+          type: number
+          x-struct:
+          x-validate:
+        cents_per_vcpu_hour:
+          type: number
+          x-struct:
+          x-validate:
+        early_access_credit_cents:
+          description: Usage from before sandbox billing started, covered as early access.
+          type: integer
+          x-struct:
+          x-validate:
+        free_minutes_credit_cents:
+          description: Usage the free monthly runner minutes covered.
+          type: integer
+          x-struct:
+          x-validate:
+        memory_gib_hours:
+          description: GiB-hours of memory Linux sandboxes were billed for.
+          type: number
+          x-struct:
+          x-validate:
+        previous_period_vcpu_hours:
+          description: vCPU-hours in the period before.
+          type: number
+          x-struct:
+          x-validate:
+        projected_vcpu_hours:
+          description: Where the period lands at its rate so far; null before a tenth of it has passed.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        trial_credit_cents:
+          description: Usage a runner trial covered.
+          type: integer
+          x-struct:
+          x-validate:
+        value_cents:
+          description: What the platform's usage is worth at its rate, before credits.
+          type: integer
+          x-struct:
+          x-validate:
+        vcpu_hours:
+          description: vCPU-hours Linux sandboxes were billed for this period.
+          type: number
+          x-struct:
+          x-validate:
+      required:
+        - billed_cents
+        - cents_per_gib_hour
+        - cents_per_vcpu_hour
+        - early_access_credit_cents
+        - free_minutes_credit_cents
+        - memory_gib_hours
+        - previous_period_vcpu_hours
+        - projected_vcpu_hours
+        - trial_credit_cents
+        - value_cents
+        - vcpu_hours
+      title: SandboxUsageLinux
       type: object
       x-struct:
       x-validate:
@@ -67806,6 +68196,268 @@ paths:
       summary: Revoke an account token.
       tags:
         - Account tokens
+  /api/accounts/{account_handle}/sandboxes/usage:
+    get:
+      callbacks: {}
+      description: "What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`."
+      operationId: getSandboxUsage
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  billed_cents:
+                    description: What both platforms bill this period.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  currency:
+                    description: The currency of every `_cents` amount, such as `USD`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  days:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        date:
+                          format: date
+                          type: string
+                          x-struct:
+                          x-validate:
+                        value_cents:
+                          description: What that day's usage is worth, before credits.
+                          type: integer
+                          x-struct:
+                          x-validate:
+                      required:
+                        - date
+                        - value_cents
+                      title: SandboxUsageDay
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  linux:
+                    additionalProperties: false
+                    properties:
+                      billed_cents:
+                        description: 'What is billed: the value less the three credits.'
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      cents_per_gib_hour:
+                        type: number
+                        x-struct:
+                        x-validate:
+                      cents_per_vcpu_hour:
+                        type: number
+                        x-struct:
+                        x-validate:
+                      early_access_credit_cents:
+                        description: Usage from before sandbox billing started, covered as early access.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      free_minutes_credit_cents:
+                        description: Usage the free monthly runner minutes covered.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      memory_gib_hours:
+                        description: GiB-hours of memory Linux sandboxes were billed for.
+                        type: number
+                        x-struct:
+                        x-validate:
+                      previous_period_vcpu_hours:
+                        description: vCPU-hours in the period before.
+                        type: number
+                        x-struct:
+                        x-validate:
+                      projected_vcpu_hours:
+                        description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      trial_credit_cents:
+                        description: Usage a runner trial covered.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      value_cents:
+                        description: What the platform's usage is worth at its rate, before credits.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      vcpu_hours:
+                        description: vCPU-hours Linux sandboxes were billed for this period.
+                        type: number
+                        x-struct:
+                        x-validate:
+                    required:
+                      - billed_cents
+                      - cents_per_gib_hour
+                      - cents_per_vcpu_hour
+                      - early_access_credit_cents
+                      - free_minutes_credit_cents
+                      - memory_gib_hours
+                      - previous_period_vcpu_hours
+                      - projected_vcpu_hours
+                      - trial_credit_cents
+                      - value_cents
+                      - vcpu_hours
+                    title: SandboxUsageLinux
+                    type: object
+                    x-struct:
+                    x-validate:
+                  macos:
+                    additionalProperties: false
+                    properties:
+                      billed_cents:
+                        description: 'What is billed: the value less the three credits.'
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      cents_per_minute:
+                        description: What a Mac minute costs, whatever its shape.
+                        type: number
+                        x-struct:
+                        x-validate:
+                      early_access_credit_cents:
+                        description: Usage from before sandbox billing started, covered as early access.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      free_minutes_credit_cents:
+                        description: Usage the free monthly runner minutes covered.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      minutes:
+                        description: Minutes Macs ran this period.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      previous_period_minutes:
+                        description: Minutes Macs ran in the period before.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      projected_minutes:
+                        description: Where the period lands at its rate so far; null before a tenth of it has passed.
+                        nullable: true
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      trial_credit_cents:
+                        description: Usage a runner trial covered.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      value_cents:
+                        description: What the platform's usage is worth at its rate, before credits.
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - billed_cents
+                      - cents_per_minute
+                      - early_access_credit_cents
+                      - free_minutes_credit_cents
+                      - minutes
+                      - previous_period_minutes
+                      - projected_minutes
+                      - trial_credit_cents
+                      - value_cents
+                    title: SandboxUsageMacOS
+                    type: object
+                    x-struct:
+                    x-validate:
+                  period:
+                    additionalProperties: false
+                    properties:
+                      end:
+                        description: The day after the billing period's last day.
+                        format: date
+                        type: string
+                        x-struct:
+                        x-validate:
+                      start:
+                        description: The billing period's first day.
+                        format: date
+                        type: string
+                        x-struct:
+                        x-validate:
+                    required:
+                      - end
+                      - start
+                    title: SandboxUsagePeriod
+                    type: object
+                    x-struct:
+                    x-validate:
+                  value_cents:
+                    description: What both platforms' usage is worth, before credits.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - billed_cents
+                  - currency
+                  - days
+                  - linux
+                  - macos
+                  - period
+                  - value_cents
+                title: SandboxUsage
+                type: object
+                x-struct:
+                x-validate:
+          description: Sandbox usage
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get sandbox usage and charges for the current billing period.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete:
     post:
       callbacks: {}

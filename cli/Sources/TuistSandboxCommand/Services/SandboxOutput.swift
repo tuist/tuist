@@ -59,6 +59,81 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
+    /// A receipt in the dashboard's words: each platform that ran with its quantity and rate, the credits taken off
+    /// its value, what is billed, and the pace sentence.
+    static func usage(_ usage: SandboxUsage, account: String) -> String {
+        let money = { (cents: Int) -> String in
+            let amount = String(format: "%.2f", Double(abs(cents)) / 100)
+            let value = usage.currency == "USD" ? "$\(amount)" : "\(amount) \(usage.currency)"
+            return cents < 0 ? "−\(value)" : value
+        }
+        let (macos, linux) = (usage.macos, usage.linux)
+        let platforms = [
+            macos.value_cents > 0
+                ? ("macOS", "\(macos.minutes.formatted()) min × \(money(Int(macos.cents_per_minute)))/min", macos.value_cents) :
+                nil,
+            linux.value_cents > 0
+                ? (
+                    "Linux",
+                    "\(String(format: "%.1f", linux.vcpu_hours)) vCPU-h, \(String(format: "%.1f", linux.memory_gib_hours)) GiB-h",
+                    linux.value_cents
+                ) : nil,
+        ].compactMap { $0 }
+        let credits = [
+            ("Early access", macos.early_access_credit_cents + linux.early_access_credit_cents),
+            ("Covered by your trial", macos.trial_credit_cents + linux.trial_credit_cents),
+            ("Free runner minutes", macos.free_minutes_credit_cents + linux.free_minutes_credit_cents),
+        ].filter { $0.1 > 0 }.map { ($0.0, -$0.1) }
+        let summary = [("Usage value", usage.value_cents)] + credits
+
+        let width = 48
+        let row = { (label: String, detail: String, amount: String) -> String in
+            let left = detail.isEmpty ? label : label.padding(toLength: 7, withPad: " ", startingAt: 0) + detail
+            return "  " + left + String(repeating: " ", count: max(1, width - 2 - left.count - amount.count)) + amount
+        }
+
+        var lines = ["\("Sandbox usage".bold()) · \(account)", "  \(period(usage.period.start, usage.period.end))", ""]
+        guard !platforms.isEmpty else {
+            return (lines + ["  No sandbox usage this period."]).joined(separator: "\n")
+        }
+        lines += platforms.map { row($0.0, $0.1, money($0.2)) }
+        lines.append("  " + String(repeating: "─", count: width - 2))
+        lines += summary.map { row($0.0, "", money($0.1)) }
+        lines.append(row("Billed this period", "", money(usage.billed_cents)).bold())
+        if let pace = pace(macos) { lines += ["", "  \(pace)"] }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The dashboard's pace sentence for Macs, which only reads as minutes.
+    private static func pace(_ macos: SandboxUsage.macosPayload) -> String? {
+        let previous = macos.previous_period_minutes
+        guard let projected = macos.projected_minutes else {
+            return previous > 0 ? "Last period came to \(previous.formatted()) minutes." : nil
+        }
+        let pace = "On track for about \(projected.formatted()) minutes this period."
+        if previous > 0 { return "\(pace) Last period came to \(previous.formatted())." }
+        return macos.minutes > 0 ? "\(pace) Nothing ran last period." : pace
+    }
+
+    /// `2026-12-01` to `2027-01-01` as `Dec 1 – Dec 31, 2026`: the period's end is the day after its last.
+    private static func period(_ start: String, _ end: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(identifier: "UTC")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let first = parser.date(from: start), let after = parser.date(from: end) else { return "\(start) – \(end)" }
+        let last = after.addingTimeInterval(-86400)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "MMM d"
+        let year = DateFormatter()
+        year.locale = formatter.locale
+        year.timeZone = formatter.timeZone
+        year.dateFormat = "MMM d, yyyy"
+        return "\(formatter.string(from: first)) – \(year.string(from: last))"
+    }
+
     static func settings(_ settings: ServerSandboxSettings) -> String {
         let limit = settings.running_sandboxes_per_member.map(String.init) ?? "not set"
         var lines = [

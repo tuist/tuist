@@ -1465,6 +1465,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/tokens/{token_name}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/tokens/{token_name}/delete(revokeAccountToken)`.
     func revokeAccountToken(_ input: Operations.revokeAccountToken.Input) async throws -> Operations.revokeAccountToken.Output
+    /// Get sandbox usage and charges for the current billing period.
+    ///
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
+    func getSandboxUsage(_ input: Operations.getSandboxUsage.Input) async throws -> Operations.getSandboxUsage.Output
     /// It completes a multi-part upload
     ///
     /// Given the upload ID and all the parts with their ETags, this endpoint completes the multipart upload.
@@ -5531,6 +5538,21 @@ extension APIProtocol {
         headers: Operations.revokeAccountToken.Input.Headers = .init()
     ) async throws -> Operations.revokeAccountToken.Output {
         try await revokeAccountToken(Operations.revokeAccountToken.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get sandbox usage and charges for the current billing period.
+    ///
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
+    public func getSandboxUsage(
+        path: Operations.getSandboxUsage.Input.Path,
+        headers: Operations.getSandboxUsage.Input.Headers = .init()
+    ) async throws -> Operations.getSandboxUsage.Output {
+        try await getSandboxUsage(Operations.getSandboxUsage.Input(
             path: path,
             headers: headers
         ))
@@ -10133,6 +10155,48 @@ public enum Components {
                     "expires_at",
                     "id",
                     "upload_url"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsagePeriod`.
+        public struct SandboxUsagePeriod: Codable, Hashable, Sendable {
+            /// The day after the billing period's last day.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsagePeriod/end`.
+            public var end: Swift.String
+            /// The billing period's first day.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsagePeriod/start`.
+            public var start: Swift.String
+            /// Creates a new `SandboxUsagePeriod`.
+            ///
+            /// - Parameters:
+            ///   - end: The day after the billing period's last day.
+            ///   - start: The billing period's first day.
+            public init(
+                end: Swift.String,
+                start: Swift.String
+            ) {
+                self.end = end
+                self.start = start
+            }
+            public enum CodingKeys: String, CodingKey {
+                case end
+                case start
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.end = try container.decode(
+                    Swift.String.self,
+                    forKey: .end
+                )
+                self.start = try container.decode(
+                    Swift.String.self,
+                    forKey: .start
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "end",
+                    "start"
                 ])
             }
         }
@@ -19464,6 +19528,139 @@ public enum Components {
             case clean = "clean"
             case incremental = "incremental"
         }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS`.
+        public struct SandboxUsageMacOS: Codable, Hashable, Sendable {
+            /// What is billed: the value less the three credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// What a Mac minute costs, whatever its shape.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/cents_per_minute`.
+            public var cents_per_minute: Swift.Double
+            /// Usage from before sandbox billing started, covered as early access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/early_access_credit_cents`.
+            public var early_access_credit_cents: Swift.Int
+            /// Usage the free monthly runner minutes covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/free_minutes_credit_cents`.
+            public var free_minutes_credit_cents: Swift.Int
+            /// Minutes Macs ran this period.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/minutes`.
+            public var minutes: Swift.Int
+            /// Minutes Macs ran in the period before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/previous_period_minutes`.
+            public var previous_period_minutes: Swift.Int
+            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/projected_minutes`.
+            public var projected_minutes: Swift.Int?
+            /// Usage a runner trial covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/trial_credit_cents`.
+            public var trial_credit_cents: Swift.Int
+            /// What the platform's usage is worth at its rate, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageMacOS/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsageMacOS`.
+            ///
+            /// - Parameters:
+            ///   - billed_cents: What is billed: the value less the three credits.
+            ///   - cents_per_minute: What a Mac minute costs, whatever its shape.
+            ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+            ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+            ///   - minutes: Minutes Macs ran this period.
+            ///   - previous_period_minutes: Minutes Macs ran in the period before.
+            ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///   - trial_credit_cents: Usage a runner trial covered.
+            ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+            public init(
+                billed_cents: Swift.Int,
+                cents_per_minute: Swift.Double,
+                early_access_credit_cents: Swift.Int,
+                free_minutes_credit_cents: Swift.Int,
+                minutes: Swift.Int,
+                previous_period_minutes: Swift.Int,
+                projected_minutes: Swift.Int? = nil,
+                trial_credit_cents: Swift.Int,
+                value_cents: Swift.Int
+            ) {
+                self.billed_cents = billed_cents
+                self.cents_per_minute = cents_per_minute
+                self.early_access_credit_cents = early_access_credit_cents
+                self.free_minutes_credit_cents = free_minutes_credit_cents
+                self.minutes = minutes
+                self.previous_period_minutes = previous_period_minutes
+                self.projected_minutes = projected_minutes
+                self.trial_credit_cents = trial_credit_cents
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case billed_cents
+                case cents_per_minute
+                case early_access_credit_cents
+                case free_minutes_credit_cents
+                case minutes
+                case previous_period_minutes
+                case projected_minutes
+                case trial_credit_cents
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.cents_per_minute = try container.decode(
+                    Swift.Double.self,
+                    forKey: .cents_per_minute
+                )
+                self.early_access_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .early_access_credit_cents
+                )
+                self.free_minutes_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .free_minutes_credit_cents
+                )
+                self.minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .minutes
+                )
+                self.previous_period_minutes = try container.decode(
+                    Swift.Int.self,
+                    forKey: .previous_period_minutes
+                )
+                self.projected_minutes = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .projected_minutes
+                )
+                self.trial_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .trial_credit_cents
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "billed_cents",
+                    "cents_per_minute",
+                    "early_access_credit_cents",
+                    "free_minutes_credit_cents",
+                    "minutes",
+                    "previous_period_minutes",
+                    "projected_minutes",
+                    "trial_credit_cents",
+                    "value_cents"
+                ])
+            }
+        }
         /// The page number to return.
         ///
         /// - Remark: Generated from `#/components/schemas/TestCaseEventsPage`.
@@ -23393,6 +23590,46 @@ public enum Components {
                 case stdin
                 case timeout_ms
                 case wait_seconds
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageDay`.
+        public struct SandboxUsageDay: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageDay/date`.
+            public var date: Swift.String
+            /// What that day's usage is worth, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageDay/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsageDay`.
+            ///
+            /// - Parameters:
+            ///   - date:
+            ///   - value_cents: What that day's usage is worth, before credits.
+            public init(
+                date: Swift.String,
+                value_cents: Swift.Int
+            ) {
+                self.date = date
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case date
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.date = try container.decode(
+                    Swift.String.self,
+                    forKey: .date
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "date",
+                    "value_cents"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/BazelRemoteAction`.
@@ -31101,6 +31338,477 @@ public enum Components {
                 case pending_files
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsage`.
+        public struct SandboxUsage: Codable, Hashable, Sendable {
+            /// What both platforms bill this period.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// The currency of every `_cents` amount, such as `USD`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/currency`.
+            public var currency: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload`.
+            public struct daysPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload/date`.
+                public var date: Swift.String
+                /// What that day's usage is worth, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/daysPayload/value_cents`.
+                public var value_cents: Swift.Int
+                /// Creates a new `daysPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - date:
+                ///   - value_cents: What that day's usage is worth, before credits.
+                public init(
+                    date: Swift.String,
+                    value_cents: Swift.Int
+                ) {
+                    self.date = date
+                    self.value_cents = value_cents
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case date
+                    case value_cents
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.date = try container.decode(
+                        Swift.String.self,
+                        forKey: .date
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "date",
+                        "value_cents"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/days`.
+            public typealias daysPayload = [Components.Schemas.SandboxUsage.daysPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/days`.
+            public var days: Components.Schemas.SandboxUsage.daysPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux`.
+            public struct linuxPayload: Codable, Hashable, Sendable {
+                /// What is billed: the value less the three credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/billed_cents`.
+                public var billed_cents: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/cents_per_gib_hour`.
+                public var cents_per_gib_hour: Swift.Double
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/cents_per_vcpu_hour`.
+                public var cents_per_vcpu_hour: Swift.Double
+                /// Usage from before sandbox billing started, covered as early access.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/early_access_credit_cents`.
+                public var early_access_credit_cents: Swift.Int
+                /// Usage the free monthly runner minutes covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/free_minutes_credit_cents`.
+                public var free_minutes_credit_cents: Swift.Int
+                /// GiB-hours of memory Linux sandboxes were billed for.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/memory_gib_hours`.
+                public var memory_gib_hours: Swift.Double
+                /// vCPU-hours in the period before.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/previous_period_vcpu_hours`.
+                public var previous_period_vcpu_hours: Swift.Double
+                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/projected_vcpu_hours`.
+                public var projected_vcpu_hours: Swift.Int?
+                /// Usage a runner trial covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/trial_credit_cents`.
+                public var trial_credit_cents: Swift.Int
+                /// What the platform's usage is worth at its rate, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/value_cents`.
+                public var value_cents: Swift.Int
+                /// vCPU-hours Linux sandboxes were billed for this period.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux/vcpu_hours`.
+                public var vcpu_hours: Swift.Double
+                /// Creates a new `linuxPayload`.
+                ///
+                /// - Parameters:
+                ///   - billed_cents: What is billed: the value less the three credits.
+                ///   - cents_per_gib_hour:
+                ///   - cents_per_vcpu_hour:
+                ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+                ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+                ///   - memory_gib_hours: GiB-hours of memory Linux sandboxes were billed for.
+                ///   - previous_period_vcpu_hours: vCPU-hours in the period before.
+                ///   - projected_vcpu_hours: Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///   - trial_credit_cents: Usage a runner trial covered.
+                ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+                ///   - vcpu_hours: vCPU-hours Linux sandboxes were billed for this period.
+                public init(
+                    billed_cents: Swift.Int,
+                    cents_per_gib_hour: Swift.Double,
+                    cents_per_vcpu_hour: Swift.Double,
+                    early_access_credit_cents: Swift.Int,
+                    free_minutes_credit_cents: Swift.Int,
+                    memory_gib_hours: Swift.Double,
+                    previous_period_vcpu_hours: Swift.Double,
+                    projected_vcpu_hours: Swift.Int? = nil,
+                    trial_credit_cents: Swift.Int,
+                    value_cents: Swift.Int,
+                    vcpu_hours: Swift.Double
+                ) {
+                    self.billed_cents = billed_cents
+                    self.cents_per_gib_hour = cents_per_gib_hour
+                    self.cents_per_vcpu_hour = cents_per_vcpu_hour
+                    self.early_access_credit_cents = early_access_credit_cents
+                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                    self.memory_gib_hours = memory_gib_hours
+                    self.previous_period_vcpu_hours = previous_period_vcpu_hours
+                    self.projected_vcpu_hours = projected_vcpu_hours
+                    self.trial_credit_cents = trial_credit_cents
+                    self.value_cents = value_cents
+                    self.vcpu_hours = vcpu_hours
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case billed_cents
+                    case cents_per_gib_hour
+                    case cents_per_vcpu_hour
+                    case early_access_credit_cents
+                    case free_minutes_credit_cents
+                    case memory_gib_hours
+                    case previous_period_vcpu_hours
+                    case projected_vcpu_hours
+                    case trial_credit_cents
+                    case value_cents
+                    case vcpu_hours
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.billed_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .billed_cents
+                    )
+                    self.cents_per_gib_hour = try container.decode(
+                        Swift.Double.self,
+                        forKey: .cents_per_gib_hour
+                    )
+                    self.cents_per_vcpu_hour = try container.decode(
+                        Swift.Double.self,
+                        forKey: .cents_per_vcpu_hour
+                    )
+                    self.early_access_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .early_access_credit_cents
+                    )
+                    self.free_minutes_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .free_minutes_credit_cents
+                    )
+                    self.memory_gib_hours = try container.decode(
+                        Swift.Double.self,
+                        forKey: .memory_gib_hours
+                    )
+                    self.previous_period_vcpu_hours = try container.decode(
+                        Swift.Double.self,
+                        forKey: .previous_period_vcpu_hours
+                    )
+                    self.projected_vcpu_hours = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .projected_vcpu_hours
+                    )
+                    self.trial_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .trial_credit_cents
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    self.vcpu_hours = try container.decode(
+                        Swift.Double.self,
+                        forKey: .vcpu_hours
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "billed_cents",
+                        "cents_per_gib_hour",
+                        "cents_per_vcpu_hour",
+                        "early_access_credit_cents",
+                        "free_minutes_credit_cents",
+                        "memory_gib_hours",
+                        "previous_period_vcpu_hours",
+                        "projected_vcpu_hours",
+                        "trial_credit_cents",
+                        "value_cents",
+                        "vcpu_hours"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/linux`.
+            public var linux: Components.Schemas.SandboxUsage.linuxPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos`.
+            public struct macosPayload: Codable, Hashable, Sendable {
+                /// What is billed: the value less the three credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/billed_cents`.
+                public var billed_cents: Swift.Int
+                /// What a Mac minute costs, whatever its shape.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/cents_per_minute`.
+                public var cents_per_minute: Swift.Double
+                /// Usage from before sandbox billing started, covered as early access.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/early_access_credit_cents`.
+                public var early_access_credit_cents: Swift.Int
+                /// Usage the free monthly runner minutes covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/free_minutes_credit_cents`.
+                public var free_minutes_credit_cents: Swift.Int
+                /// Minutes Macs ran this period.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/minutes`.
+                public var minutes: Swift.Int
+                /// Minutes Macs ran in the period before.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/previous_period_minutes`.
+                public var previous_period_minutes: Swift.Int
+                /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/projected_minutes`.
+                public var projected_minutes: Swift.Int?
+                /// Usage a runner trial covered.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/trial_credit_cents`.
+                public var trial_credit_cents: Swift.Int
+                /// What the platform's usage is worth at its rate, before credits.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos/value_cents`.
+                public var value_cents: Swift.Int
+                /// Creates a new `macosPayload`.
+                ///
+                /// - Parameters:
+                ///   - billed_cents: What is billed: the value less the three credits.
+                ///   - cents_per_minute: What a Mac minute costs, whatever its shape.
+                ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+                ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+                ///   - minutes: Minutes Macs ran this period.
+                ///   - previous_period_minutes: Minutes Macs ran in the period before.
+                ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                ///   - trial_credit_cents: Usage a runner trial covered.
+                ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+                public init(
+                    billed_cents: Swift.Int,
+                    cents_per_minute: Swift.Double,
+                    early_access_credit_cents: Swift.Int,
+                    free_minutes_credit_cents: Swift.Int,
+                    minutes: Swift.Int,
+                    previous_period_minutes: Swift.Int,
+                    projected_minutes: Swift.Int? = nil,
+                    trial_credit_cents: Swift.Int,
+                    value_cents: Swift.Int
+                ) {
+                    self.billed_cents = billed_cents
+                    self.cents_per_minute = cents_per_minute
+                    self.early_access_credit_cents = early_access_credit_cents
+                    self.free_minutes_credit_cents = free_minutes_credit_cents
+                    self.minutes = minutes
+                    self.previous_period_minutes = previous_period_minutes
+                    self.projected_minutes = projected_minutes
+                    self.trial_credit_cents = trial_credit_cents
+                    self.value_cents = value_cents
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case billed_cents
+                    case cents_per_minute
+                    case early_access_credit_cents
+                    case free_minutes_credit_cents
+                    case minutes
+                    case previous_period_minutes
+                    case projected_minutes
+                    case trial_credit_cents
+                    case value_cents
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.billed_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .billed_cents
+                    )
+                    self.cents_per_minute = try container.decode(
+                        Swift.Double.self,
+                        forKey: .cents_per_minute
+                    )
+                    self.early_access_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .early_access_credit_cents
+                    )
+                    self.free_minutes_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .free_minutes_credit_cents
+                    )
+                    self.minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .minutes
+                    )
+                    self.previous_period_minutes = try container.decode(
+                        Swift.Int.self,
+                        forKey: .previous_period_minutes
+                    )
+                    self.projected_minutes = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .projected_minutes
+                    )
+                    self.trial_credit_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .trial_credit_cents
+                    )
+                    self.value_cents = try container.decode(
+                        Swift.Int.self,
+                        forKey: .value_cents
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "billed_cents",
+                        "cents_per_minute",
+                        "early_access_credit_cents",
+                        "free_minutes_credit_cents",
+                        "minutes",
+                        "previous_period_minutes",
+                        "projected_minutes",
+                        "trial_credit_cents",
+                        "value_cents"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/macos`.
+            public var macos: Components.Schemas.SandboxUsage.macosPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/period`.
+            public struct periodPayload: Codable, Hashable, Sendable {
+                /// The day after the billing period's last day.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/period/end`.
+                public var end: Swift.String
+                /// The billing period's first day.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxUsage/period/start`.
+                public var start: Swift.String
+                /// Creates a new `periodPayload`.
+                ///
+                /// - Parameters:
+                ///   - end: The day after the billing period's last day.
+                ///   - start: The billing period's first day.
+                public init(
+                    end: Swift.String,
+                    start: Swift.String
+                ) {
+                    self.end = end
+                    self.start = start
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case end
+                    case start
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.end = try container.decode(
+                        Swift.String.self,
+                        forKey: .end
+                    )
+                    self.start = try container.decode(
+                        Swift.String.self,
+                        forKey: .start
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "end",
+                        "start"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/period`.
+            public var period: Components.Schemas.SandboxUsage.periodPayload
+            /// What both platforms' usage is worth, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsage/value_cents`.
+            public var value_cents: Swift.Int
+            /// Creates a new `SandboxUsage`.
+            ///
+            /// - Parameters:
+            ///   - billed_cents: What both platforms bill this period.
+            ///   - currency: The currency of every `_cents` amount, such as `USD`.
+            ///   - days:
+            ///   - linux:
+            ///   - macos:
+            ///   - period:
+            ///   - value_cents: What both platforms' usage is worth, before credits.
+            public init(
+                billed_cents: Swift.Int,
+                currency: Swift.String,
+                days: Components.Schemas.SandboxUsage.daysPayload,
+                linux: Components.Schemas.SandboxUsage.linuxPayload,
+                macos: Components.Schemas.SandboxUsage.macosPayload,
+                period: Components.Schemas.SandboxUsage.periodPayload,
+                value_cents: Swift.Int
+            ) {
+                self.billed_cents = billed_cents
+                self.currency = currency
+                self.days = days
+                self.linux = linux
+                self.macos = macos
+                self.period = period
+                self.value_cents = value_cents
+            }
+            public enum CodingKeys: String, CodingKey {
+                case billed_cents
+                case currency
+                case days
+                case linux
+                case macos
+                case period
+                case value_cents
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.currency = try container.decode(
+                    Swift.String.self,
+                    forKey: .currency
+                )
+                self.days = try container.decode(
+                    Components.Schemas.SandboxUsage.daysPayload.self,
+                    forKey: .days
+                )
+                self.linux = try container.decode(
+                    Components.Schemas.SandboxUsage.linuxPayload.self,
+                    forKey: .linux
+                )
+                self.macos = try container.decode(
+                    Components.Schemas.SandboxUsage.macosPayload.self,
+                    forKey: .macos
+                )
+                self.period = try container.decode(
+                    Components.Schemas.SandboxUsage.periodPayload.self,
+                    forKey: .period
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "billed_cents",
+                    "currency",
+                    "days",
+                    "linux",
+                    "macos",
+                    "period",
+                    "value_cents"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsConcurrencyPoint`.
         public struct SandboxAnalyticsConcurrencyPoint: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsConcurrencyPoint/at`.
@@ -38028,6 +38736,161 @@ public enum Components {
                 case text
                 case tool_name
                 case _type = "type"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux`.
+        public struct SandboxUsageLinux: Codable, Hashable, Sendable {
+            /// What is billed: the value less the three credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/billed_cents`.
+            public var billed_cents: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/cents_per_gib_hour`.
+            public var cents_per_gib_hour: Swift.Double
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/cents_per_vcpu_hour`.
+            public var cents_per_vcpu_hour: Swift.Double
+            /// Usage from before sandbox billing started, covered as early access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/early_access_credit_cents`.
+            public var early_access_credit_cents: Swift.Int
+            /// Usage the free monthly runner minutes covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/free_minutes_credit_cents`.
+            public var free_minutes_credit_cents: Swift.Int
+            /// GiB-hours of memory Linux sandboxes were billed for.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/memory_gib_hours`.
+            public var memory_gib_hours: Swift.Double
+            /// vCPU-hours in the period before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/previous_period_vcpu_hours`.
+            public var previous_period_vcpu_hours: Swift.Double
+            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/projected_vcpu_hours`.
+            public var projected_vcpu_hours: Swift.Int?
+            /// Usage a runner trial covered.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/trial_credit_cents`.
+            public var trial_credit_cents: Swift.Int
+            /// What the platform's usage is worth at its rate, before credits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/value_cents`.
+            public var value_cents: Swift.Int
+            /// vCPU-hours Linux sandboxes were billed for this period.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxUsageLinux/vcpu_hours`.
+            public var vcpu_hours: Swift.Double
+            /// Creates a new `SandboxUsageLinux`.
+            ///
+            /// - Parameters:
+            ///   - billed_cents: What is billed: the value less the three credits.
+            ///   - cents_per_gib_hour:
+            ///   - cents_per_vcpu_hour:
+            ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+            ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+            ///   - memory_gib_hours: GiB-hours of memory Linux sandboxes were billed for.
+            ///   - previous_period_vcpu_hours: vCPU-hours in the period before.
+            ///   - projected_vcpu_hours: Where the period lands at its rate so far; null before a tenth of it has passed.
+            ///   - trial_credit_cents: Usage a runner trial covered.
+            ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+            ///   - vcpu_hours: vCPU-hours Linux sandboxes were billed for this period.
+            public init(
+                billed_cents: Swift.Int,
+                cents_per_gib_hour: Swift.Double,
+                cents_per_vcpu_hour: Swift.Double,
+                early_access_credit_cents: Swift.Int,
+                free_minutes_credit_cents: Swift.Int,
+                memory_gib_hours: Swift.Double,
+                previous_period_vcpu_hours: Swift.Double,
+                projected_vcpu_hours: Swift.Int? = nil,
+                trial_credit_cents: Swift.Int,
+                value_cents: Swift.Int,
+                vcpu_hours: Swift.Double
+            ) {
+                self.billed_cents = billed_cents
+                self.cents_per_gib_hour = cents_per_gib_hour
+                self.cents_per_vcpu_hour = cents_per_vcpu_hour
+                self.early_access_credit_cents = early_access_credit_cents
+                self.free_minutes_credit_cents = free_minutes_credit_cents
+                self.memory_gib_hours = memory_gib_hours
+                self.previous_period_vcpu_hours = previous_period_vcpu_hours
+                self.projected_vcpu_hours = projected_vcpu_hours
+                self.trial_credit_cents = trial_credit_cents
+                self.value_cents = value_cents
+                self.vcpu_hours = vcpu_hours
+            }
+            public enum CodingKeys: String, CodingKey {
+                case billed_cents
+                case cents_per_gib_hour
+                case cents_per_vcpu_hour
+                case early_access_credit_cents
+                case free_minutes_credit_cents
+                case memory_gib_hours
+                case previous_period_vcpu_hours
+                case projected_vcpu_hours
+                case trial_credit_cents
+                case value_cents
+                case vcpu_hours
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.billed_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .billed_cents
+                )
+                self.cents_per_gib_hour = try container.decode(
+                    Swift.Double.self,
+                    forKey: .cents_per_gib_hour
+                )
+                self.cents_per_vcpu_hour = try container.decode(
+                    Swift.Double.self,
+                    forKey: .cents_per_vcpu_hour
+                )
+                self.early_access_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .early_access_credit_cents
+                )
+                self.free_minutes_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .free_minutes_credit_cents
+                )
+                self.memory_gib_hours = try container.decode(
+                    Swift.Double.self,
+                    forKey: .memory_gib_hours
+                )
+                self.previous_period_vcpu_hours = try container.decode(
+                    Swift.Double.self,
+                    forKey: .previous_period_vcpu_hours
+                )
+                self.projected_vcpu_hours = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .projected_vcpu_hours
+                )
+                self.trial_credit_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .trial_credit_cents
+                )
+                self.value_cents = try container.decode(
+                    Swift.Int.self,
+                    forKey: .value_cents
+                )
+                self.vcpu_hours = try container.decode(
+                    Swift.Double.self,
+                    forKey: .vcpu_hours
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "billed_cents",
+                    "cents_per_gib_hour",
+                    "cents_per_vcpu_hour",
+                    "early_access_credit_cents",
+                    "free_minutes_credit_cents",
+                    "memory_gib_hours",
+                    "previous_period_vcpu_hours",
+                    "projected_vcpu_hours",
+                    "trial_credit_cents",
+                    "value_cents",
+                    "vcpu_hours"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunnerOSVersion`.
@@ -168467,6 +169330,741 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get sandbox usage and charges for the current billing period.
+    ///
+    /// What the account's sandboxes are worth this billing period, what early access, a runner trial and the free runner minutes cover, and what is billed, per platform and per day, with where the period lands at its rate so far. The same figures as the dashboard's Sandbox usage card. Macs are priced per minute whatever their shape; Linux sandboxes per vCPU-hour and GiB-hour. Sandboxes share the runners' free minutes, which runners and remote execution spend first. Amounts are in cents of `currency`. Requires an account member or an account token with `account:sandboxes:write`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)`.
+    public enum getSandboxUsage {
+        public static let id: Swift.String = "getSandboxUsage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.getSandboxUsage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxUsage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxUsage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSandboxUsage.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSandboxUsage.Input.Path,
+                headers: Operations.getSandboxUsage.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What both platforms bill this period.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/billed_cents`.
+                        public var billed_cents: Swift.Int
+                        /// The currency of every `_cents` amount, such as `USD`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/currency`.
+                        public var currency: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload`.
+                        public struct daysPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload/date`.
+                            public var date: Swift.String
+                            /// What that day's usage is worth, before credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/daysPayload/value_cents`.
+                            public var value_cents: Swift.Int
+                            /// Creates a new `daysPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - date:
+                            ///   - value_cents: What that day's usage is worth, before credits.
+                            public init(
+                                date: Swift.String,
+                                value_cents: Swift.Int
+                            ) {
+                                self.date = date
+                                self.value_cents = value_cents
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case date
+                                case value_cents
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.date = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .date
+                                )
+                                self.value_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .value_cents
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "date",
+                                    "value_cents"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/days`.
+                        public typealias daysPayload = [Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.daysPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/days`.
+                        public var days: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.daysPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux`.
+                        public struct linuxPayload: Codable, Hashable, Sendable {
+                            /// What is billed: the value less the three credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/billed_cents`.
+                            public var billed_cents: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/cents_per_gib_hour`.
+                            public var cents_per_gib_hour: Swift.Double
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/cents_per_vcpu_hour`.
+                            public var cents_per_vcpu_hour: Swift.Double
+                            /// Usage from before sandbox billing started, covered as early access.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/early_access_credit_cents`.
+                            public var early_access_credit_cents: Swift.Int
+                            /// Usage the free monthly runner minutes covered.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/free_minutes_credit_cents`.
+                            public var free_minutes_credit_cents: Swift.Int
+                            /// GiB-hours of memory Linux sandboxes were billed for.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/memory_gib_hours`.
+                            public var memory_gib_hours: Swift.Double
+                            /// vCPU-hours in the period before.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/previous_period_vcpu_hours`.
+                            public var previous_period_vcpu_hours: Swift.Double
+                            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/projected_vcpu_hours`.
+                            public var projected_vcpu_hours: Swift.Int?
+                            /// Usage a runner trial covered.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/trial_credit_cents`.
+                            public var trial_credit_cents: Swift.Int
+                            /// What the platform's usage is worth at its rate, before credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/value_cents`.
+                            public var value_cents: Swift.Int
+                            /// vCPU-hours Linux sandboxes were billed for this period.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux/vcpu_hours`.
+                            public var vcpu_hours: Swift.Double
+                            /// Creates a new `linuxPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - billed_cents: What is billed: the value less the three credits.
+                            ///   - cents_per_gib_hour:
+                            ///   - cents_per_vcpu_hour:
+                            ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+                            ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+                            ///   - memory_gib_hours: GiB-hours of memory Linux sandboxes were billed for.
+                            ///   - previous_period_vcpu_hours: vCPU-hours in the period before.
+                            ///   - projected_vcpu_hours: Where the period lands at its rate so far; null before a tenth of it has passed.
+                            ///   - trial_credit_cents: Usage a runner trial covered.
+                            ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+                            ///   - vcpu_hours: vCPU-hours Linux sandboxes were billed for this period.
+                            public init(
+                                billed_cents: Swift.Int,
+                                cents_per_gib_hour: Swift.Double,
+                                cents_per_vcpu_hour: Swift.Double,
+                                early_access_credit_cents: Swift.Int,
+                                free_minutes_credit_cents: Swift.Int,
+                                memory_gib_hours: Swift.Double,
+                                previous_period_vcpu_hours: Swift.Double,
+                                projected_vcpu_hours: Swift.Int? = nil,
+                                trial_credit_cents: Swift.Int,
+                                value_cents: Swift.Int,
+                                vcpu_hours: Swift.Double
+                            ) {
+                                self.billed_cents = billed_cents
+                                self.cents_per_gib_hour = cents_per_gib_hour
+                                self.cents_per_vcpu_hour = cents_per_vcpu_hour
+                                self.early_access_credit_cents = early_access_credit_cents
+                                self.free_minutes_credit_cents = free_minutes_credit_cents
+                                self.memory_gib_hours = memory_gib_hours
+                                self.previous_period_vcpu_hours = previous_period_vcpu_hours
+                                self.projected_vcpu_hours = projected_vcpu_hours
+                                self.trial_credit_cents = trial_credit_cents
+                                self.value_cents = value_cents
+                                self.vcpu_hours = vcpu_hours
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case billed_cents
+                                case cents_per_gib_hour
+                                case cents_per_vcpu_hour
+                                case early_access_credit_cents
+                                case free_minutes_credit_cents
+                                case memory_gib_hours
+                                case previous_period_vcpu_hours
+                                case projected_vcpu_hours
+                                case trial_credit_cents
+                                case value_cents
+                                case vcpu_hours
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.billed_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .billed_cents
+                                )
+                                self.cents_per_gib_hour = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .cents_per_gib_hour
+                                )
+                                self.cents_per_vcpu_hour = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .cents_per_vcpu_hour
+                                )
+                                self.early_access_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .early_access_credit_cents
+                                )
+                                self.free_minutes_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .free_minutes_credit_cents
+                                )
+                                self.memory_gib_hours = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .memory_gib_hours
+                                )
+                                self.previous_period_vcpu_hours = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .previous_period_vcpu_hours
+                                )
+                                self.projected_vcpu_hours = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .projected_vcpu_hours
+                                )
+                                self.trial_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .trial_credit_cents
+                                )
+                                self.value_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .value_cents
+                                )
+                                self.vcpu_hours = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .vcpu_hours
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "billed_cents",
+                                    "cents_per_gib_hour",
+                                    "cents_per_vcpu_hour",
+                                    "early_access_credit_cents",
+                                    "free_minutes_credit_cents",
+                                    "memory_gib_hours",
+                                    "previous_period_vcpu_hours",
+                                    "projected_vcpu_hours",
+                                    "trial_credit_cents",
+                                    "value_cents",
+                                    "vcpu_hours"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/linux`.
+                        public var linux: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.linuxPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos`.
+                        public struct macosPayload: Codable, Hashable, Sendable {
+                            /// What is billed: the value less the three credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/billed_cents`.
+                            public var billed_cents: Swift.Int
+                            /// What a Mac minute costs, whatever its shape.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/cents_per_minute`.
+                            public var cents_per_minute: Swift.Double
+                            /// Usage from before sandbox billing started, covered as early access.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/early_access_credit_cents`.
+                            public var early_access_credit_cents: Swift.Int
+                            /// Usage the free monthly runner minutes covered.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/free_minutes_credit_cents`.
+                            public var free_minutes_credit_cents: Swift.Int
+                            /// Minutes Macs ran this period.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/minutes`.
+                            public var minutes: Swift.Int
+                            /// Minutes Macs ran in the period before.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/previous_period_minutes`.
+                            public var previous_period_minutes: Swift.Int
+                            /// Where the period lands at its rate so far; null before a tenth of it has passed.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/projected_minutes`.
+                            public var projected_minutes: Swift.Int?
+                            /// Usage a runner trial covered.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/trial_credit_cents`.
+                            public var trial_credit_cents: Swift.Int
+                            /// What the platform's usage is worth at its rate, before credits.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos/value_cents`.
+                            public var value_cents: Swift.Int
+                            /// Creates a new `macosPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - billed_cents: What is billed: the value less the three credits.
+                            ///   - cents_per_minute: What a Mac minute costs, whatever its shape.
+                            ///   - early_access_credit_cents: Usage from before sandbox billing started, covered as early access.
+                            ///   - free_minutes_credit_cents: Usage the free monthly runner minutes covered.
+                            ///   - minutes: Minutes Macs ran this period.
+                            ///   - previous_period_minutes: Minutes Macs ran in the period before.
+                            ///   - projected_minutes: Where the period lands at its rate so far; null before a tenth of it has passed.
+                            ///   - trial_credit_cents: Usage a runner trial covered.
+                            ///   - value_cents: What the platform's usage is worth at its rate, before credits.
+                            public init(
+                                billed_cents: Swift.Int,
+                                cents_per_minute: Swift.Double,
+                                early_access_credit_cents: Swift.Int,
+                                free_minutes_credit_cents: Swift.Int,
+                                minutes: Swift.Int,
+                                previous_period_minutes: Swift.Int,
+                                projected_minutes: Swift.Int? = nil,
+                                trial_credit_cents: Swift.Int,
+                                value_cents: Swift.Int
+                            ) {
+                                self.billed_cents = billed_cents
+                                self.cents_per_minute = cents_per_minute
+                                self.early_access_credit_cents = early_access_credit_cents
+                                self.free_minutes_credit_cents = free_minutes_credit_cents
+                                self.minutes = minutes
+                                self.previous_period_minutes = previous_period_minutes
+                                self.projected_minutes = projected_minutes
+                                self.trial_credit_cents = trial_credit_cents
+                                self.value_cents = value_cents
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case billed_cents
+                                case cents_per_minute
+                                case early_access_credit_cents
+                                case free_minutes_credit_cents
+                                case minutes
+                                case previous_period_minutes
+                                case projected_minutes
+                                case trial_credit_cents
+                                case value_cents
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.billed_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .billed_cents
+                                )
+                                self.cents_per_minute = try container.decode(
+                                    Swift.Double.self,
+                                    forKey: .cents_per_minute
+                                )
+                                self.early_access_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .early_access_credit_cents
+                                )
+                                self.free_minutes_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .free_minutes_credit_cents
+                                )
+                                self.minutes = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .minutes
+                                )
+                                self.previous_period_minutes = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .previous_period_minutes
+                                )
+                                self.projected_minutes = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .projected_minutes
+                                )
+                                self.trial_credit_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .trial_credit_cents
+                                )
+                                self.value_cents = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .value_cents
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "billed_cents",
+                                    "cents_per_minute",
+                                    "early_access_credit_cents",
+                                    "free_minutes_credit_cents",
+                                    "minutes",
+                                    "previous_period_minutes",
+                                    "projected_minutes",
+                                    "trial_credit_cents",
+                                    "value_cents"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/macos`.
+                        public var macos: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.macosPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/period`.
+                        public struct periodPayload: Codable, Hashable, Sendable {
+                            /// The day after the billing period's last day.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/period/end`.
+                            public var end: Swift.String
+                            /// The billing period's first day.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/period/start`.
+                            public var start: Swift.String
+                            /// Creates a new `periodPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - end: The day after the billing period's last day.
+                            ///   - start: The billing period's first day.
+                            public init(
+                                end: Swift.String,
+                                start: Swift.String
+                            ) {
+                                self.end = end
+                                self.start = start
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case end
+                                case start
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.end = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .end
+                                )
+                                self.start = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .start
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "end",
+                                    "start"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/period`.
+                        public var period: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload
+                        /// What both platforms' usage is worth, before credits.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/json/value_cents`.
+                        public var value_cents: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - billed_cents: What both platforms bill this period.
+                        ///   - currency: The currency of every `_cents` amount, such as `USD`.
+                        ///   - days:
+                        ///   - linux:
+                        ///   - macos:
+                        ///   - period:
+                        ///   - value_cents: What both platforms' usage is worth, before credits.
+                        public init(
+                            billed_cents: Swift.Int,
+                            currency: Swift.String,
+                            days: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.daysPayload,
+                            linux: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.linuxPayload,
+                            macos: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.macosPayload,
+                            period: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload,
+                            value_cents: Swift.Int
+                        ) {
+                            self.billed_cents = billed_cents
+                            self.currency = currency
+                            self.days = days
+                            self.linux = linux
+                            self.macos = macos
+                            self.period = period
+                            self.value_cents = value_cents
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case billed_cents
+                            case currency
+                            case days
+                            case linux
+                            case macos
+                            case period
+                            case value_cents
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.billed_cents = try container.decode(
+                                Swift.Int.self,
+                                forKey: .billed_cents
+                            )
+                            self.currency = try container.decode(
+                                Swift.String.self,
+                                forKey: .currency
+                            )
+                            self.days = try container.decode(
+                                Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.daysPayload.self,
+                                forKey: .days
+                            )
+                            self.linux = try container.decode(
+                                Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.linuxPayload.self,
+                                forKey: .linux
+                            )
+                            self.macos = try container.decode(
+                                Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.macosPayload.self,
+                                forKey: .macos
+                            )
+                            self.period = try container.decode(
+                                Operations.getSandboxUsage.Output.Ok.Body.jsonPayload.periodPayload.self,
+                                forKey: .period
+                            )
+                            self.value_cents = try container.decode(
+                                Swift.Int.self,
+                                forKey: .value_cents
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "billed_cents",
+                                "currency",
+                                "days",
+                                "linux",
+                                "macos",
+                                "period",
+                                "value_cents"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSandboxUsage.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSandboxUsage.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxUsage.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxUsage.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Sandbox usage
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSandboxUsage.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSandboxUsage.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxUsage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxUsage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSandboxUsage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSandboxUsage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSandboxUsage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/usage/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxUsage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSandboxUsage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSandboxUsage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSandboxUsage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSandboxUsage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

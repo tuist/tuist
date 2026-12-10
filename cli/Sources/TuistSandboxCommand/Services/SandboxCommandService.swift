@@ -200,6 +200,12 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(analytics, options: options) { SandboxOutput.analytics($0) }
     }
 
+    func usage(options: SandboxOptions.Values) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let usage = try await sandboxesService.getSandboxUsage(accountHandle: accountHandle, serverURL: serverURL)
+        try output(usage, options: options) { SandboxOutput.usage($0, account: accountHandle) }
+    }
+
     func showSettings(options: SandboxOptions.Values) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let settings = try await sandboxesService.getSandboxSettings(accountHandle: accountHandle, serverURL: serverURL)
