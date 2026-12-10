@@ -291,6 +291,18 @@ covered by this list.
   under a 10-second deadline. rustls on aws-lc-rs offers X25519MLKEM768
   first, so clients that support it get hybrid post-quantum key exchange.
   `disable` (the default) keeps upstream's listener unchanged.
+- **Range queries split by day** (`do_range_query` in
+  [`src/servers/src/http/prometheus.rs`](src/servers/src/http/prometheus.rs),
+  `ParsedPromQuery::split_by_time` in
+  [`src/servers/src/prometheus_handler.rs`](src/servers/src/prometheus_handler.rs)).
+  A PromQL scan opens every SST of its range at once, so a query over weeks
+  needed memory for weeks of files and hit the query memory limit. As Mimir's
+  query frontend does, an HTTP range query longer than a day now runs as
+  one-day pieces on the query's own step grid, two at a time, and the
+  matrices are joined by series. Each piece evaluates its own lookback and
+  range windows, so results match an unsplit query. Queries using
+  `@ start()` or `@ end()`, which depend on the whole range, and aliased or
+  wrapped statements run unsplit. Instant queries and SQL `TQL` are unchanged.
 
 ## Build, release and deploy
 
