@@ -3071,9 +3071,9 @@ defmodule Tuist.Environment do
   def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
 
   @doc """
-  The Xcode bundles macOS sandboxes serve, as `[%{name:, xcode_versions:}]`,
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, os_version:, xcode_versions:}]`,
   from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
-  chart). Each of a bundle's Xcodes is a rack template
+  chart: every runner bundle but a flagged one). Each of a bundle's Xcodes is a rack template
   (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
   """
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
@@ -3149,7 +3149,7 @@ defmodule Tuist.Environment do
   @doc """
   The Xcodes macOS sandboxes serve, the default first, from
   `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
-  renders from `sandboxes.macos.xcodeVersion` and `xcodeVersions`. Empty
+  renders from the runner catalog: its default Xcode, then its Tahoe images. Empty
   when unset: sandboxes then boot only the `macos` template's Xcode.
   `Tuist.Sandboxes.Xcode` validates `xcode_version` against it.
   """

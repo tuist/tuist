@@ -95,7 +95,7 @@ struct SandboxPrebuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @Option(
         name: .long,
-        help: "macOS: the macOS release to prebuild for, such as macos-26. Defaults to the release the Xcode's image runs."
+        help: "macOS: the macOS release to prebuild for, such as macos-26. Defaults to the default release when it serves the Xcode, else macos-26."
     )
     var os: String?
 
