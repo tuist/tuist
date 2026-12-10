@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import Synchronization
 import TestCoverageAttribution
 import Testing
 import TuistCache
@@ -995,4 +996,108 @@ final class TargetsToCacheBinariesGraphMapperTests: TuistUnitTestCase {
             )
             .called(1)
     }
+}
+
+/// #15876: a resource bundle that builds for iOS and tvOS is cached once per platform, and each dependent embeds the
+/// build for its own platform. An artifact stored under the target hash alone, as warms did before, is not read.
+@Suite(.coverageAttribution)
+struct TargetsToCacheBinariesMultiPlatformBundleTests {
+    private let cacheStorage = MockCacheStoring()
+    private let cacheGraphContentHasher = MockCacheGraphContentHashing()
+    private let cacheGraphMutator = MockCacheGraphMutating()
+
+    @Test(.inTemporaryDirectory) func map_replacesAMultiPlatformBundle_withOneCachedBundlePerPlatform() async throws {
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let resources = Target.test(name: "Resources", destinations: [.iPhone, .appleTv], product: .bundle)
+        let framework = Target.test(name: "Framework", destinations: [.iPhone, .appleTv], product: .staticFramework)
+        let project = Project.test(path: path, targets: [framework, resources])
+        let resourcesNode = GraphDependency.target(name: "Resources", path: path)
+        let frameworkNode = GraphDependency.target(name: "Framework", path: path)
+        let input = Graph.test(projects: [path: project], dependencies: [frameworkNode: [resourcesNode], resourcesNode: []])
+        let resourcesGraphTarget = GraphTarget(path: path, target: resources, project: project)
+        let iOSBundle = path.appending(components: "ios", "Resources.bundle")
+        let tvOSBundle = path.appending(components: "tvos", "Resources.bundle")
+        let platformHashes = try #require(resources.cachedBundlePlatformHashes(targetHash: "R"))
+        let iOSHash = try #require(platformHashes[.iOS])
+        let tvOSHash = try #require(platformHashes[.tvOS])
+
+        let fetchedHashes = Captured<Set<String>>([])
+        given(cacheStorage).fetch(.any, cacheCategory: .value(.binaries)).willProduce { items, _ in
+            fetchedHashes.update { $0 = Set(items.map(\.hash)) }
+            return [
+                .test(name: "Resources", hash: "R"): path.appending(components: "stale", "Resources.bundle"),
+                .test(name: "Resources", hash: iOSHash): iOSBundle,
+                .test(name: "Resources", hash: tvOSHash): tvOSBundle,
+            ]
+        }
+        given(cacheGraphMutator)
+            .map(graph: .any, precompiledArtifacts: .any, sources: .any, keepSourceTargets: .any)
+            .willProduce { graph, precompiledArtifacts, _, _ in
+                var graph = graph
+                guard let bundle = precompiledArtifacts[resourcesGraphTarget] else { return graph }
+                graph.dependencies = [frameworkNode: [.bundle(path: bundle)], .bundle(path: bundle): []]
+                return graph
+            }
+
+        let (got, _, _) = try await subject(
+            precomputedTargetHashes: [TargetReference(projectPath: path, name: "Resources"): .test(hash: "R")]
+        ).map(graph: input, environment: MapperEnvironment())
+
+        #expect(fetchedHashes.value == [iOSHash, tvOSHash])
+        #expect(got.dependencies[frameworkNode] == [.bundle(path: iOSBundle), .bundle(path: tvOSBundle)])
+        #expect(got.dependencyConditions[GraphEdge(from: frameworkNode, to: .bundle(path: iOSBundle))] == .when([
+            .ios,
+            .catalyst,
+        ]))
+        #expect(got.dependencyConditions[GraphEdge(from: frameworkNode, to: .bundle(path: tvOSBundle))] == .when([.tvos]))
+    }
+
+    @Test(.inTemporaryDirectory) func map_keepsAMultiPlatformBundleAsSource_whenAPlatformIsMissing() async throws {
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let resources = Target.test(name: "Resources", destinations: [.iPhone, .appleTv], product: .bundle)
+        let project = Project.test(path: path, targets: [resources])
+        let input = Graph.test(projects: [path: project])
+        let platformHashes = try #require(resources.cachedBundlePlatformHashes(targetHash: "R"))
+        let iOSHash = try #require(platformHashes[.iOS])
+
+        given(cacheStorage).fetch(.any, cacheCategory: .value(.binaries)).willReturn([
+            .test(name: "Resources", hash: "R"): path.appending(components: "stale", "Resources.bundle"),
+            .test(name: "Resources", hash: iOSHash): path.appending(components: "ios", "Resources.bundle"),
+        ])
+        let replaced = Captured<[GraphTarget: AbsolutePath]?>(nil)
+        given(cacheGraphMutator)
+            .map(graph: .any, precompiledArtifacts: .any, sources: .any, keepSourceTargets: .any)
+            .willProduce { graph, precompiledArtifacts, _, _ in
+                replaced.update { $0 = precompiledArtifacts }
+                return graph
+            }
+
+        _ = try await subject(
+            precomputedTargetHashes: [TargetReference(projectPath: path, name: "Resources"): .test(hash: "R")]
+        ).map(graph: input, environment: MapperEnvironment())
+
+        #expect(replaced.value == [:])
+    }
+
+    private func subject(precomputedTargetHashes: [TargetReference: TargetContentHash]) -> TargetsToCacheBinariesGraphMapper {
+        let debuggingMetadataReader = MockCachedModuleDebuggingMetadataReading()
+        given(debuggingMetadataReader).sourceMappings(artifact: .any, target: .any).willReturn([])
+        return TargetsToCacheBinariesGraphMapper(
+            config: .test(),
+            cacheGraphContentHasher: cacheGraphContentHasher,
+            decider: CacheProfileTargetReplacementDecider(profile: .allPossible, exceptions: []),
+            configuration: "Debug",
+            cacheGraphMutator: cacheGraphMutator,
+            cacheStorage: cacheStorage,
+            precomputedTargetHashes: precomputedTargetHashes,
+            debuggingMetadataReader: debuggingMetadataReader
+        )
+    }
+}
+
+private final class Captured<Value: Sendable>: Sendable {
+    private let state: Mutex<Value>
+    init(_ value: Value) { state = Mutex(value) }
+    var value: Value { state.withLock { $0 } }
+    func update(_ body: (inout Value) -> Void) { state.withLock { body(&$0) } }
 }

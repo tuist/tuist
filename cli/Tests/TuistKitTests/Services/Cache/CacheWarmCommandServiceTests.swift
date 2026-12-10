@@ -402,6 +402,88 @@
                 .called(1)
         }
 
+        /// A resource bundle's compiled assets only work on the platform they were built for, so a bundle that builds for
+        /// iOS and tvOS has to be stored once per platform. Storing both builds under the target's hash let the last
+        /// platform built overwrite the other one (#15876), and since a warm never replaces a stored hash, a cache that
+        /// already holds such an artifact must not count as warm.
+        @Test(.inTemporaryDirectory) func run_storesAMultiPlatformBundleOncePerPlatform() async throws {
+            let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+            let scratchDirectory = temporaryDirectory.appending(component: "cache-warm")
+            given(xcodeBuildController)
+                .build(
+                    .any, scheme: .any, destination: .any, rosetta: .any, derivedDataPath: .any, clean: .any,
+                    arguments: .any, passthroughXcodeBuildArguments: .any
+                )
+                .willProduce { _, _, _, _, derivedDataPath, _, arguments, _ in
+                    let derivedDataPath = try #require(derivedDataPath)
+                    let (platform, productsDirectoryName) = if arguments
+                        .contains(.destination("generic/platform=tvOS Simulator"))
+                    {
+                        ("tvOS", "Debug-appletvsimulator")
+                    } else {
+                        ("iOS", "Debug-iphonesimulator")
+                    }
+                    let bundle = derivedDataPath.appending(components: [
+                        "Build",
+                        "Products",
+                        productsDirectoryName,
+                        "Fixtures.bundle",
+                    ])
+                    try FileManager.default.createDirectory(atPath: bundle.pathString, withIntermediateDirectories: true)
+                    #expect(FileManager.default.createFile(
+                        atPath: bundle.appending(component: "Platform").pathString,
+                        contents: Data(platform.utf8)
+                    ))
+                }
+
+            try await run(
+                noUpload: false,
+                scratchDirectory: scratchDirectory,
+                schemes: [.test(name: "Bundles-Cache-iOS"), .test(name: "Bundles-Cache-tvOS")],
+                targetDestinations: [.iPhone, .appleTv],
+                fetched: [
+                    CacheItem(name: "Fixtures", hash: "fixtures-hash", source: .local, cacheCategory: .binaries):
+                        temporaryDirectory.appending(components: "Binaries", "Fixtures.bundle"),
+                ]
+            )
+
+            // Mockable reports a failed `verify` through XCTFail, which Swift Testing only records as a warning, so the
+            // matchers capture what the warm looked up and stored and `#expect` checks it.
+            let lookedUpHashes = Captured<[String]>([])
+            verify(cacheStorage)
+                .lookup(
+                    .matching { items in lookedUpHashes.update { $0 = items.map(\.hash).sorted() }; return true },
+                    cacheCategory: .any,
+                    preserving: .any
+                )
+                .called(1)
+            let storedPlatformsByHash = Captured<[String: String]>([:])
+            verify(cacheStorage)
+                .store(
+                    .matching { stored in
+                        storedPlatformsByHash.update { result in
+                            for (item, paths) in stored where item.name == "Fixtures" {
+                                let platform = paths.first(where: { $0.extension == "bundle" }).flatMap {
+                                    FileManager.default.contents(atPath: $0.appending(component: "Platform").pathString)
+                                }
+                                result[item.hash] = platform.map { String(decoding: $0, as: UTF8.self) } ?? "none"
+                            }
+                        }
+                        return true
+                    },
+                    cacheCategory: .any
+                )
+                .called(1)
+
+            let lookedUp = lookedUpHashes.value
+            let storedPlatforms = storedPlatformsByHash.value
+            #expect(lookedUp.count == 2)
+            #expect(!lookedUp.contains("fixtures-hash"))
+            #expect(storedPlatforms.count == 2)
+            #expect(Set(storedPlatforms.values) == ["iOS", "tvOS"])
+            #expect(Set(storedPlatforms.keys) == Set(lookedUp))
+        }
+
         @Test(.inTemporaryDirectory) func run_reclaimsADestinationsBuildOutputBeforeBuildingTheNextOne() async throws {
             let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
             let scratchDirectory = temporaryDirectory.appending(component: "cache-warm")
@@ -1169,6 +1251,13 @@
             return slices
         }
 
+        private final class Captured<Value: Sendable>: Sendable {
+            private let state: Mutex<Value>
+            init(_ value: Value) { state = Mutex(value) }
+            var value: Value { state.withLock { $0 } }
+            func update(_ body: (inout Value) -> Void) { state.withLock { body(&$0) } }
+        }
+
         private final class BuildRecorder: Sendable {
             private struct State {
                 var iOSOutputAtLastBuild: [AbsolutePath]?
@@ -1198,6 +1287,7 @@
             storeError: Error? = nil,
             fingerprints: [String: String] = [:],
             targetProduct: Product = .bundle,
+            targetDestinations: Destinations = [.iPhone, .iPad],
             projectSettings: Settings = .test(),
             fetched: [CacheItem: AbsolutePath] = [:],
             generateOnly: Bool = false,
@@ -1217,7 +1307,13 @@
             }
             given(rootDirectoryLocator).locate(from: .any).willReturn(temporaryDirectory)
             let resolvedConfiguration = configuration ?? "Debug"
-            let target = Target.test(name: "Fixtures", product: targetProduct, sources: targetSources, foreignBuild: foreignBuild)
+            let target = Target.test(
+                name: "Fixtures",
+                destinations: targetDestinations,
+                product: targetProduct,
+                sources: targetSources,
+                foreignBuild: foreignBuild
+            )
             let cached = Target.test(name: "Cached", product: .bundle)
             let project = Project.test(
                 path: temporaryDirectory,

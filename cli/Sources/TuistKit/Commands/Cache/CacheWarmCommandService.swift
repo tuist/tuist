@@ -834,10 +834,6 @@ import XcodeGraph
                 arguments: arguments
             )
 
-            // NOTE: This logic doesn't account for multi-platform bundle targets.
-            // If there's a bundle target for multiple platforms the bundle that we'll end persisting is the one for the last
-            // platform
-            // that we build.
             let bundleProductsDirectory = derivedDataPath
                 .appending(
                     try RelativePath(
@@ -848,6 +844,15 @@ import XcodeGraph
             for bundle in cacheableTargets.filter({ $0.0.target.product == .bundle }) {
                 let bundlePath = bundleProductsDirectory.appending(component: bundle.0.target.productNameWithExtension)
                 guard try await fileSystem.exists(bundlePath) else { continue }
+                // A bundle that builds for several platforms is built by each platform's scheme, and stored once per
+                // platform so one platform's build doesn't replace another's.
+                let hash: String
+                if let platformHashes = bundle.0.target.cachedBundlePlatformHashes(targetHash: bundle.1) {
+                    guard let platformHash = platformHashes[platform] else { continue }
+                    hash = platformHash
+                } else {
+                    hash = bundle.1
+                }
                 // Bundles are built for the simulator SDK, so their Info.plist carries
                 // CFBundleSupportedPlatforms = [iPhoneSimulator]. Left in place, a device archive that
                 // embeds the cached bundle is rejected by App Store Connect with error 90542. Removing
@@ -856,7 +861,7 @@ import XcodeGraph
                 bundlesToStore.append(CacheGraphTargetBuiltArtifact(
                     type: .bundle,
                     graphTarget: bundle.0,
-                    hash: bundle.1,
+                    hash: hash,
                     path: bundlePath,
                     metadata: .init()
                 ))
@@ -1537,21 +1542,33 @@ import XcodeGraph
                 }
             }
 
-            let requestedItems = Set(selectedHashesByCacheableTarget.map { CacheStorableItem(
-                name: $0.key.target.name,
-                hash: $0.value.hash,
-                metadata: .init(
-                    binaryCacheFingerprints: sdkSelection.fingerprints($0.value.binaryCacheFingerprints),
-                    requiresSDKSlices: sdkSelection != .all && !$0.value.binaryCacheFingerprints.isEmpty,
-                    binaryCacheArchitectures: $0.value.binaryCacheArchitectures
-                )
-            ) })
+            let requestedItems = Set(selectedHashesByCacheableTarget.flatMap { target, hash -> [CacheStorableItem] in
+                if let platformHashes = target.target.cachedBundlePlatformHashes(targetHash: hash.hash) {
+                    return platformHashes.values.map { CacheStorableItem(name: target.target.name, hash: $0) }
+                }
+                return [CacheStorableItem(
+                    name: target.target.name,
+                    hash: hash.hash,
+                    metadata: .init(
+                        binaryCacheFingerprints: sdkSelection.fingerprints(hash.binaryCacheFingerprints),
+                        requiresSDKSlices: sdkSelection != .all && !hash.binaryCacheFingerprints.isEmpty,
+                        binaryCacheArchitectures: hash.binaryCacheArchitectures
+                    )
+                )]
+            })
             // Only what to build is decided here, so remote hits are not downloaded.
             let cacheItems = try await cacheStorage.lookup(requestedItems, cacheCategory: .binaries, preserving: [])
 
             await RunMetadataStorage.current.update(
                 binaryCacheItems: selectedHashesByCacheableTarget.reduce(into: [:]) { result, element in
-                    let cacheItem = cacheItems.keys.first(where: { $0.hash == element.value.hash }) ?? CacheItem(
+                    var hit = cacheItems.keys.first(where: { $0.hash == element.value.hash })
+                    if let platformHashes = element.key.target.cachedBundlePlatformHashes(targetHash: element.value.hash) {
+                        let hits = cacheItems.keys.filter { Set(platformHashes.values).contains($0.hash) }
+                        hit = hits.count == platformHashes.count ? hits.first.map {
+                            CacheItem(name: $0.name, hash: element.value.hash, source: $0.source, cacheCategory: .binaries)
+                        } : nil
+                    }
+                    let cacheItem = hit ?? CacheItem(
                         name: element.key.target.name,
                         hash: element.value.hash,
                         source: .miss,
@@ -1581,8 +1598,10 @@ import XcodeGraph
             )
 
             return CacheableTargets(
-                targetsToBuild: cacheableTargets.compactMap {
-                    existingTargetHashes.contains($0.hash) ? nil : ($0.target, $0.hash)
+                targetsToBuild: cacheableTargets.compactMap { cacheable in
+                    let storedHashes = cacheable.target.target.cachedBundlePlatformHashes(targetHash: cacheable.hash)
+                        .map { Array($0.values) } ?? [cacheable.hash]
+                    return storedHashes.allSatisfy(existingTargetHashes.contains) ? nil : (cacheable.target, cacheable.hash)
                 },
                 hashes: reusableHashes,
                 fingerprints: Dictionary(
