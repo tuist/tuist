@@ -3507,7 +3507,9 @@ max by (cluster, env, fleet) (
 - Pending period 10 minutes; severity critical; `affected_service: Runners`.
 - Pinned to the `Incidents` contact point (simplified routing), like the other
   paging rules: it opens a Grafana IRM incident.
-- `noDataState` OK: a pool with no queue has no series.
+- `noDataState` OK: a pool with no queue has no series. `execErrState` OK:
+  the provisioning tool cannot set KeepLast, and a query error must not page
+  (Pulse has its own critical availability rule).
 - `test-runner-pool-stalled-alert.sh` checks the expression with promtool.
 - Publish it only on a server that leaves spent free allowances and a full
   Air share out of the dispatchable age (see

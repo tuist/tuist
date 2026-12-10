@@ -72,7 +72,7 @@
       }
     ],
     "noDataState": "OK",
-    "execErrState": "KeepLast",
+    "execErrState": "OK",
     "for": "10m",
     "keep_firing_for": "0s",
     "isPaused": false,

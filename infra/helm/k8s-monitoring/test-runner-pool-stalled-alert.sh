@@ -10,7 +10,7 @@ jq -e 'length == 1 and all(.[];
   .condition == "C" and .for == "10m" and .labels.severity == "critical" and
   .labels.affected_service == "Runners" and
   .notification_settings.receiver == "Incidents" and
-  .noDataState == "OK" and .execErrState == "KeepLast" and
+  .noDataState == "OK" and .execErrState == "OK" and
   (.data[] | select(.refId == "C") | .model |
     .expression == "A" and .type == "threshold" and
     .conditions[0].evaluator == {params: [1800], type: "gt"}))' "${source}" >/dev/null
