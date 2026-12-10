@@ -41,6 +41,9 @@ type Identity struct {
 	// VM gets as a hot-plugged USB disk (APFSImages.Disks), "" for an APFS
 	// sparse image in the VM's share. The server keeps a lineage per format.
 	Format string `json:"format,omitempty"`
+	// Mount is set by the host, never by a guest: MountGuest for a custom
+	// volume the job's VM loop-mounts itself, "" for one the host mounts.
+	Mount string `json:"mount,omitempty"`
 	// VolumeBytes is the capacity the server chose for this use. Zero from a
 	// server that predates per-volume sizes.
 	VolumeBytes int64 `json:"volume_bytes"`
@@ -245,6 +248,9 @@ func valid(identity Identity, pod, uid string, maxVolumeBytes int64) bool {
 }
 func validKind(identity Identity) bool {
 	if identity.Format != "" && (identity.Format != FormatASIF || (identity.Kind != "" && identity.Kind != KindCheckout)) {
+		return false
+	}
+	if identity.Mount != "" && (identity.Mount != MountGuest || identity.Kind != "" || identity.Format != "") {
 		return false
 	}
 	switch identity.Kind {

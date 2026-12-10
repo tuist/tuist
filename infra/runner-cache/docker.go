@@ -84,30 +84,36 @@ var ErrSuperseded = fmt.Errorf("%w: superseded", ErrWithheld)
 // directory without following links. Anything malformed is no report.
 func ReadDockerReport(path string) (DockerReport, error) {
 	var report DockerReport
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		return report, err
-	}
-	defer root.Close()
-	info, err := root.Lstat(DockerReportName)
-	if err != nil {
-		return report, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > dockerReportLimit {
-		return report, errors.New("invalid docker report")
-	}
-	file, err := root.Open(DockerReportName)
-	if err != nil {
-		return report, err
-	}
-	defer file.Close()
-	if err = json.NewDecoder(io.LimitReader(file, dockerReportLimit)).Decode(&report); err != nil {
+	if err := readGuestReport(path, DockerReportName, &report); err != nil {
 		return DockerReport{}, err
 	}
 	if !validDockerReport(report) {
 		return DockerReport{}, errors.New("invalid docker report")
 	}
 	return report, nil
+}
+
+// readGuestReport decodes a guest-written report in the pod's directory,
+// bounded and without following links.
+func readGuestReport(path, name string, report any) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > dockerReportLimit {
+		return errors.New("invalid guest report")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return json.NewDecoder(io.LimitReader(file, dockerReportLimit)).Decode(report)
 }
 
 func validDockerReport(report DockerReport) bool {
@@ -130,14 +136,14 @@ func validDockerReport(report DockerReport) bool {
 	return true
 }
 
-// exposeDocker links the branch image into the pod's directory, which the
-// guest sees over virtio-fs. A retried attach finds the same link.
-func (b *LocalImages) exposeDocker(slot Slot, path string) error {
+// exposeImage links the branch image into the pod's directory as name, which
+// the guest sees over virtio-fs. A retried attach finds the same link.
+func (b *LocalImages) exposeImage(slot Slot, path, name string) error {
 	image := b.image(slot)
-	link := filepath.Join(path, DockerImageName)
+	link := filepath.Join(path, name)
 	if err := os.Link(image, link); errors.Is(err, os.ErrExist) {
 		if !sameFile(image, link) {
-			return errors.New("docker image link replaced")
+			return errors.New("image link replaced")
 		}
 	} else if err != nil {
 		return err
@@ -164,12 +170,12 @@ func (b *LocalImages) measureDocker(slot Slot) (int64, int64, error) {
 	return allocatedBytes(b.image(slot)), info.Size(), nil
 }
 
-// verifyDocker checks a guest-written image without interpreting it: the pod's
-// link must still be the branch, and the superblock must record a clean unmount
-// with no errors. It never mounts or fscks the image on the host.
-func (b *LocalImages) verifyDocker(slot Slot, path string) error {
-	if !sameFile(b.image(slot), filepath.Join(path, DockerImageName)) {
-		return fmt.Errorf("%w: docker image replaced", ErrPoisoned)
+// verifyExposed checks a guest-written image without interpreting it: the
+// pod's link, name, must still be the branch, and the superblock must record a
+// clean unmount with no errors. It never mounts or fscks the image on the host.
+func (b *LocalImages) verifyExposed(slot Slot, path, name string) error {
+	if !sameFile(b.image(slot), filepath.Join(path, name)) {
+		return fmt.Errorf("%w: guest image replaced", ErrPoisoned)
 	}
 	if err := ext4Clean(b.image(slot)); err != nil {
 		return errors.Join(ErrPoisoned, err)
@@ -194,11 +200,11 @@ func (b *LocalImages) sealDocker(slot Slot, path string) error {
 	if b.MountedGeneration(slot) > 0 {
 		return ErrSuperseded
 	}
-	if err := b.verifyDocker(slot, path); err != nil {
+	if err := b.verifyExposed(slot, path, DockerImageName); err != nil {
 		return err
 	}
 	if !report.Changed {
-		b.keepUnchanged(slot, func() error { return b.verifyDocker(slot, path) })
+		b.keepUnchanged(slot, func() error { return b.verifyExposed(slot, path, DockerImageName) })
 		return ErrUnchanged
 	}
 	if allocatedBytes(b.image(slot)) > DockerPublishBytes {
@@ -321,7 +327,7 @@ func (b *LocalImages) sealDockerMerge(slot Slot, path string, report DockerRepor
 			return errors.Join(ErrPoisoned, err)
 		}
 	case "branch":
-		if err := b.verifyDocker(slot, path); err != nil {
+		if err := b.verifyExposed(slot, path, DockerImageName); err != nil {
 			return err
 		}
 	}
@@ -342,9 +348,9 @@ func (b *LocalImages) sealDockerMerge(slot Slot, path string, report DockerRepor
 	return b.publish(slot)
 }
 
-// releaseDocker removes the pod's directory, which holds only guest-written
+// releaseExposed removes the pod's directory, which holds only guest-written
 // files and the image's link, and the branch image.
-func (b *LocalImages) releaseDocker(slot Slot, path string, suffixes []string) error {
+func (b *LocalImages) releaseExposed(slot Slot, path string, suffixes []string) error {
 	if err := os.RemoveAll(path); err != nil {
 		return err
 	}

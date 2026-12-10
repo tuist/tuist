@@ -707,7 +707,7 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 			}
 			if err == nil {
 				args := []string{"-F", "-m", "0"}
-				if slot.Kind == KindDocker {
+				if guestMounted(slot) {
 					args = dockerFormatArgs
 				}
 				err = b.operation(slot, "format", "empty", func() error {
@@ -730,7 +730,10 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 		source = "local"
 	}
 	if slot.Kind == KindDocker {
-		return b.operation(slot, "mount", "none", func() error { return b.exposeDocker(slot, path) })
+		return b.operation(slot, "mount", "none", func() error { return b.exposeImage(slot, path, DockerImageName) })
+	}
+	if slot.Mount == MountGuest {
+		return b.operation(slot, "mount", "none", func() error { return b.exposeGuest(slot, path) })
 	}
 	grow := filesystemSmaller(image)
 	device, err := b.deviceContext(ctx, image)
@@ -767,6 +770,10 @@ func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err e
 	b.recordBaseline(slot, path)
 	return nil
 }
+
+// guestMounted reports a branch the job's VM loop-mounts: a Docker data root
+// or a MountGuest custom volume. The host never mounts either.
+func guestMounted(slot Slot) bool { return slot.Kind == KindDocker || slot.Mount == MountGuest }
 
 var loopDevice = regexp.MustCompile(`^/dev/loop[0-9]+$`)
 
@@ -829,11 +836,14 @@ func (b *LocalImages) Measure(slot Slot, path string) (int64, int64, error) {
 	if slot.Kind == KindDocker {
 		return b.measureDocker(slot)
 	}
+	if slot.Mount == MountGuest {
+		return measureGuest(path)
+	}
 	return b.MeasureFS(path)
 }
 func (b *LocalImages) detach(slot Slot, path string) error {
-	// The guest mounted a Docker image inside its VM; the host never did.
-	if slot.Kind == KindDocker {
+	// The guest mounted the image inside its VM; the host never did.
+	if guestMounted(slot) {
 		return nil
 	}
 	device, err := b.device(b.image(slot))
@@ -866,6 +876,9 @@ func (b *LocalImages) Seal(slot Slot, path string) (err error) {
 	defer func() { done(err) }()
 	if slot.Kind == KindDocker {
 		return b.sealDocker(slot, path)
+	}
+	if slot.Mount == MountGuest {
+		return b.sealGuest(slot, path)
 	}
 	if b.Cold(slot) && !slot.PublishCold {
 		return ErrWithheld
@@ -1047,8 +1060,8 @@ func (b *LocalImages) verify(slot Slot, path string) error {
 
 func (b *LocalImages) Delete(slot Slot, path string) error {
 	suffixes := []string{"", ".tmp", ".zst", ".gz", ".checking", ".detaching", ".verified", ".entries", ".base", ".cold", ".paths", ".paths.tmp"}
-	if slot.Kind == KindDocker {
-		return b.releaseDocker(slot, path, suffixes)
+	if guestMounted(slot) {
+		return b.releaseExposed(slot, path, suffixes)
 	}
 	if err := b.detach(slot, path); err != nil {
 		return err
@@ -1072,8 +1085,8 @@ func removeMountpoint(path string) error {
 // the server has acknowledged publication. The immutable local master is evictable.
 func (b *LocalImages) Keep(slot Slot, path string) error {
 	suffixes := []string{"", ".verified", ".entries", ".base", ".cold", ".paths"}
-	if slot.Kind == KindDocker {
-		return b.releaseDocker(slot, path, suffixes)
+	if guestMounted(slot) {
+		return b.releaseExposed(slot, path, suffixes)
 	}
 	if err := b.detach(slot, path); err != nil {
 		return err

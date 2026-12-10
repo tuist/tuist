@@ -265,6 +265,22 @@ for provider in api gitlab buildkite bitrise; do
 done
 echo "ok: API, GitLab, Buildkite and Bitrise jobs hand back their Docker cache after the executor, keeping its exit code, and export no checkout"
 
+# With cache volumes routed, every provider also hands back its volumes, after
+# the Docker teardown removed the containers that could still hold them.
+rm -f "${teardown}"/jit/* "${teardown}/calls" "${teardown}/done"
+stage_api
+set +e
+(cd / && env -i PATH=/usr/bin:/bin HOME="${teardown}" TUIST_AGENT_ROOT="${teardown}" \
+  TUIST_RUNNER_JIT_PATH="${teardown}/jit/jit" TUIST_RUNNER_STATE_DIR="${teardown}/bk" \
+  TUIST_RUNNER_SHELL_WORKDIR="${teardown}/work" TMPDIR="${teardown}" \
+  TUIST_DOCKER_CACHE=1 TUIST_CACHE_VOLUME_URL=http://127.0.0.1:1 TEARDOWN_CALLS="${teardown}/calls" \
+  EXECUTOR_DONE="${teardown}/done" EXECUTOR_EXIT=7 bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+provider_rc=$?
+set -e
+test "${provider_rc}" = 7
+printf -- '--docker-teardown after\n--volume-teardown after\n' | cmp - "${teardown}/calls"
+echo "ok: a job with cache volumes routed hands them back after its Docker cache"
+
 # Pod deletion's SIGTERM reaches the executor, the teardown waits for it to
 # finish cancelling instead of racing it, and its own exit code is kept.
 for provider in api gitlab buildkite bitrise; do

@@ -52,13 +52,19 @@ func sendMount(socket string, data []byte, target string) error {
 		return err
 	}
 	defer unix.Close(fd)
+	return sendRequest(socket, data, 30*time.Second, int(ns.Fd()), fd)
+}
+
+// sendRequest sends data with the descriptors to the broker and waits up to
+// timeout for its answer.
+func sendRequest(socket string, data []byte, timeout time.Duration, fds ...int) error {
 	conn, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: socket, Net: "unixpacket"})
 	if err != nil {
 		return fmt.Errorf("cache mount helper unavailable (runner image/controller upgrade required): %w", err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, _, err = conn.WriteMsgUnix(data, unix.UnixRights(int(ns.Fd()), fd), nil); err != nil {
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, _, err = conn.WriteMsgUnix(data, unix.UnixRights(fds...), nil); err != nil {
 		return err
 	}
 	response := make([]byte, 4096)
@@ -93,6 +99,7 @@ func serveMounts(socket, root string, docker func(dockerMessage) (string, error)
 		return err
 	}
 	defer listener.Close()
+	volumes := newGuestVolumes(guestVolumeMounts)
 	if err = os.Chmod(socket, 0666); err != nil {
 		return err
 	}
@@ -107,7 +114,7 @@ func serveMounts(socket, root string, docker func(dockerMessage) (string, error)
 			go func() {
 				defer func() { <-slots; conn.Close() }()
 				_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-				_, _ = conn.Write([]byte(mountReply(conn, sourceRoot, work, docker)))
+				_, _ = conn.Write([]byte(mountReply(conn, sourceRoot, work, docker, volumes)))
 			}()
 		default:
 			_, _ = conn.Write([]byte("mount helper busy"))
@@ -118,7 +125,7 @@ func serveMounts(socket, root string, docker func(dockerMessage) (string, error)
 
 // mountReply serves one request and returns the broker's answer: ok, the
 // supervisor's status for a Docker request, or the error.
-func mountReply(conn *net.UnixConn, root, work *os.Root, docker func(dockerMessage) (string, error)) string {
+func mountReply(conn *net.UnixConn, root, work *os.Root, docker func(dockerMessage) (string, error), volumes *guestVolumes) string {
 	reply := "ok"
 	var handle func(dockerMessage) error
 	if docker != nil {
@@ -127,13 +134,13 @@ func mountReply(conn *net.UnixConn, root, work *os.Root, docker func(dockerMessa
 			return err
 		}
 	}
-	if err := mountRequest(conn, root, work, handle); err != nil {
+	if err := mountRequest(conn, root, work, handle, volumes); err != nil {
 		return err.Error()
 	}
 	return reply
 }
 
-func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMessage) error) error {
+func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMessage) error, volumes *guestVolumes) error {
 	data, control := make([]byte, 4096), make([]byte, unix.CmsgSpace(8*4))
 	n, oobn, flags, _, err := conn.ReadMsgUnix(data, control)
 	if err != nil {
@@ -159,6 +166,12 @@ func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMes
 		}
 		fds = append(fds, rights...)
 	}
+	if message, ok := parseVolumeMessage(data[:n]); ok && flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) == 0 {
+		if volumes == nil {
+			return errors.New("cache volume images unavailable in this sidecar")
+		}
+		return volumes.handle(conn, root, message, fds)
+	}
 	if message, ok := parseDockerMessage(data[:n]); ok && len(fds) == 0 && flags&unix.MSG_TRUNC == 0 {
 		if docker == nil {
 			return errors.New("docker cache unavailable in this sidecar")
@@ -174,8 +187,17 @@ func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMes
 	if err != nil {
 		return err
 	}
-	// os.Root bounds all resolution to this pod's UID-scoped cache subtree.
-	directory, err := root.OpenFile(source, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	// os.Root bounds all resolution to this pod's UID-scoped cache subtree, or
+	// to a volume this broker mounted.
+	var directory *os.File
+	if parts := strings.Split(source, "/"); len(parts) == 3 {
+		if volumes == nil {
+			return errors.New("cache volume images unavailable in this sidecar")
+		}
+		directory, err = volumes.open(parts[0], parts[2])
+	} else {
+		directory, err = root.OpenFile(source, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	}
 	if err != nil {
 		return err
 	}
@@ -184,19 +206,37 @@ func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMes
 	if err != nil || kind != unix.CLONE_NEWNS {
 		return errors.New("invalid mount namespace descriptor")
 	}
+	var local *os.File
+	if workspace != "" {
+		// The same directory as the client's target, as this container sees it.
+		local, err = work.OpenFile(workspace, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		defer local.Close()
+		if !sameDirectory(int(local.Fd()), fds[1]) {
+			return errors.New("workspace is not the client's target")
+		}
+	}
+	return bindWorker(directory, fds[0], fds[1], local)
+}
+
+// bindWorker binds directory at the target descriptor in the namespace
+// descriptor's namespace, and with local, at local in this one first.
+func bindWorker(directory *os.File, nsFD, targetFD int, local *os.File) error {
 	// The files supplied to ExtraFiles must stay open until the worker exits.
 	// Duplicate them so ownership remains with the request's descriptor cleanup.
-	nsFD, err := unix.FcntlInt(uintptr(fds[0]), unix.F_DUPFD_CLOEXEC, 0)
+	nsCopy, err := unix.FcntlInt(uintptr(nsFD), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	ns := os.NewFile(uintptr(nsFD), "namespace")
+	ns := os.NewFile(uintptr(nsCopy), "namespace")
 	defer ns.Close()
-	targetFD, err := unix.FcntlInt(uintptr(fds[1]), unix.F_DUPFD_CLOEXEC, 0)
+	targetDup, err := unix.FcntlInt(uintptr(targetFD), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	targetCopy := os.NewFile(uintptr(targetFD), "target")
+	targetCopy := os.NewFile(uintptr(targetDup), "target")
 	defer targetCopy.Close()
 	executable, err := os.Executable()
 	if err != nil {
@@ -206,16 +246,7 @@ func mountRequest(conn *net.UnixConn, root, work *os.Root, docker func(dockerMes
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "mount-worker")
 	cmd.ExtraFiles = []*os.File{directory, targetCopy, ns}
-	if workspace != "" {
-		// The same directory as the client's target, as this container sees it.
-		local, err := work.OpenFile(workspace, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-		if err != nil {
-			return err
-		}
-		defer local.Close()
-		if !sameDirectory(int(local.Fd()), fds[1]) {
-			return errors.New("workspace is not the client's target")
-		}
+	if local != nil {
 		cmd.Args = append(cmd.Args, "local")
 		cmd.ExtraFiles = append(cmd.ExtraFiles, local)
 	}
@@ -287,7 +318,12 @@ func mountWorker(local bool) error {
 func parseMountRequest(data []byte) (string, string, error) {
 	var source string
 	if err := json.Unmarshal(data, &source); err == nil {
+		// A directory of a host-mounted volume, or scope/volume/name of a volume
+		// this broker mounted.
 		parts := strings.Split(source, "/")
+		if len(parts) == 3 && parts[1] == guestVolumeRoot {
+			parts = []string{parts[0], parts[2]}
+		}
 		if len(parts) != 2 || !directoryPattern.MatchString(parts[0]) || (parts[1] != "data" && !directoryPattern.MatchString(parts[1])) {
 			return "", "", errors.New("invalid volume source")
 		}

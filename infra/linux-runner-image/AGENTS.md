@@ -425,6 +425,21 @@ container jobs can use `/__e/tuist-cache-volume`. The job-start hook passes the
 endpoint and pod identity through GITHUB_ENV. Runner and DinD share only their
 own pod UID subtree. See [behavior and rollout](../runners-controller/cache-volumes.md).
 
+The Linux client asks `/acquire` for `mount: guest`. When the pod's cache
+directory holds `volume.img`, it sends the broker a `{"volume": <scope>}`
+request with its namespace and `<scope>/volume`: the broker loop-mounts the
+image once per pod (`LOOP_CONFIGURE` with autoclear, growing it with resize2fs
+when the host enlarged it) at a private `/mnt/tuist-volumes/<scope>`, binds it
+at `volume/`, and the client binds `<scope>/volume/<name>` subdirectories as
+before (`volume_linux.go`). The job's file metadata then stays on guest ext4
+instead of virtio-fs. `post_job` runs `--volume-teardown` for every provider
+when volumes are routed, after the Docker teardown: the broker unmounts every
+mount of those devices in the runner's namespace (never its own directory),
+then per volume walks ctimes against the mount time (`changed`), syncfs, reads
+`errors_count`, FITRIM, measures, copies `.tuist-paths` beside the image,
+unmounts and writes `volume.json`, `clean` only when the ext4 instance is gone.
+Without a report the host withholds the volume.
+
 Buildkite uses the plugin in [ci/cache-volume](../../ci/cache-volume/AGENTS.md).
 Persist pod-local volume routing to the staged environment before starting the
 agent, then re-export it in the global environment hook after sanitization.

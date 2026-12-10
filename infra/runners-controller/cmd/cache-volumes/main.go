@@ -86,6 +86,10 @@ type request struct {
 	UID          int    `json:"uid"`
 	// RequestedVolumeBytes is forwarded only when valid; anything else is dropped.
 	RequestedVolumeBytes cachevolumes.RequestedSize `json:"requested_volume_bytes"`
+	// Mount is "guest" from a client that loop-mounts the volume's image in
+	// its VM itself (cachevolumes.MountGuest). Older clients bind directories
+	// of a volume the host mounted, so anything else keeps that.
+	Mount string `json:"mount"`
 }
 
 func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +169,9 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	authorizing := time.Now()
 	identity, err := a.authorize(ctx, input.PodUID, start, body)
 	identity.ManagedKey = cachevolumes.ManagedKey(input.Key)
+	if input.Mount == cachevolumes.MountGuest && identity.Kind == "" && identity.Format == "" {
+		identity.Mount = cachevolumes.MountGuest
+	}
 	if err == nil {
 		subject = cachevolumes.SubjectOf(cachevolumes.Slot{Identity: identity, PodName: input.PodName})
 	}

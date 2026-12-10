@@ -185,6 +185,11 @@ post_job() { # [github]
   if [ "${TUIST_DOCKER_CACHE:-}" = "1" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
     "${CACHE_VOLUME_BIN}" --docker-teardown || true
   fi
+  # Unmount the job's cache volumes, which the mount broker loop-mounted in
+  # this VM, and report each beside its image; the host publishes none without.
+  if [ -n "${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+    "${CACHE_VOLUME_BIN}" --volume-teardown || true
+  fi
   # Hand the host what the job's checkout added; the host verifies it and
   # builds the next cached checkout from it. Only GitHub jobs get a checkout
   # grant, and the state file is job-writable, so other providers skip it

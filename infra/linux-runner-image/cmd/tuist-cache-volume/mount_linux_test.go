@@ -16,6 +16,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Args[1] == "volume-unmount" {
+		if err := volumeUnmount(os.Args[2:]); err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "mount-worker" {
 		if err := mountWorker(len(os.Args) == 3 && os.Args[2] == "local"); err != nil {
 			os.Stderr.WriteString(err.Error())
@@ -87,7 +94,7 @@ func testDockerMountServer(t *testing.T, root string, docker func(dockerMessage)
 			if err != nil {
 				return
 			}
-			conn.Write([]byte(mountReply(conn, source, work, docker)))
+			conn.Write([]byte(mountReply(conn, source, work, docker, newGuestVolumes(filepath.Join(root, "..", ".volumes")))))
 			conn.Close()
 		}
 	}()

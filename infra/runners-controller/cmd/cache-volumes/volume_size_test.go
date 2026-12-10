@@ -109,3 +109,28 @@ func TestAcquireIgnoresAMalformedRequestedSize(t *testing.T) {
 		t.Fatalf("authorized with %v", (*bodies)[0])
 	}
 }
+
+func TestAcquireMountsAVolumeInTheGuestOnlyWhenTheClientAsks(t *testing.T) {
+	for _, mount := range []string{"", "host", cachevolumes.MountGuest} {
+		a, _ := sizedAgent(t, http.StatusOK)
+		body, _ := json.Marshal(request{PodName: "runner", PodUID: "uid", Key: "gradle", Mount: mount})
+		req := httptest.NewRequest("POST", "/acquire", bytes.NewReader(body))
+		req.RemoteAddr = "10.0.0.5:1234"
+		w := httptest.NewRecorder()
+		a.serve(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("mount %q: acquisition failed %d", mount, w.Code)
+		}
+		slots, err := a.store.Snapshot()
+		if err != nil || len(slots) != 1 {
+			t.Fatalf("slots %v, %v", slots, err)
+		}
+		want := ""
+		if mount == cachevolumes.MountGuest {
+			want = cachevolumes.MountGuest
+		}
+		if slots[0].Mount != want {
+			t.Fatalf("client asked %q, journaled %q", mount, slots[0].Mount)
+		}
+	}
+}

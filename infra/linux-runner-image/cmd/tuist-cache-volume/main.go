@@ -60,6 +60,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "volume-unmount" {
+		if err := volumeUnmount(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && (os.Args[1] == "mount-server" || os.Args[1] == "mount-worker") {
 		var err error
 		if os.Args[1] == "mount-worker" && (len(os.Args) == 2 || (len(os.Args) == 3 && os.Args[2] == "local")) {
@@ -115,6 +122,13 @@ func main() {
 		fmt.Println("Tuist Docker cache teardown: " + dockerTeardownLinux())
 		return
 	}
+	if opts.volumeTeardown {
+		// Never fails the teardown: without a report the host withholds the volumes.
+		if runtime.GOOS == "linux" {
+			fmt.Println("Tuist cache volume teardown: " + volumeTeardownLinux())
+		}
+		return
+	}
 	if opts.export {
 		// Never fails the teardown: without an export the host keeps its master.
 		if runtime.GOOS == "darwin" {
@@ -154,6 +168,7 @@ type options struct {
 	export         bool
 	docker         bool
 	dockerTeardown bool
+	volumeTeardown bool
 	key            string
 	targets        []string
 	size           int64
@@ -171,6 +186,7 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	export := flags.Bool("checkout-export", false, "Hand the host what the job's checkout added (after the job)")
 	docker := flags.Bool("docker", false, "Move dockerd onto the job's Docker cache volume (before the first step)")
 	dockerTeardown := flags.Bool("docker-teardown", false, "Clean and hand back the job's Docker cache volume (after the job)")
+	volumeTeardown := flags.Bool("volume-teardown", false, "Unmount and hand back the job's cache volumes (after the job)")
 	key := flags.String("key", "", "Stable cache name; change it to invalidate")
 	var targets paths
 	flags.Var(&targets, "path", "Directory to cache (repeatable, up to 16; relative to the working directory)")
@@ -199,6 +215,9 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	}
 	if *dockerTeardown {
 		return options{dockerTeardown: true}, nil
+	}
+	if *volumeTeardown {
+		return options{volumeTeardown: true}, nil
 	}
 	if *detach {
 		return options{detach: true}, nil
@@ -294,6 +313,15 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 	if err != nil || lease == "" || string(proof) != lease {
 		return coldDirectories(absolute)
 	}
+	// The host exposes a volume either mounted, or as an image the broker
+	// mounts in this VM and binds at base/volume.
+	socket := filepath.Join(filepath.Dir(root), ".tuist-cache-mount.sock")
+	sourcePrefix := directory
+	if guest, err := mountGuestVolume(socket, directory, base); err != nil {
+		return err
+	} else if guest {
+		base, sourcePrefix = filepath.Join(base, "volume"), filepath.Join(directory, "volume")
+	}
 	sourceNames, manifest := volumeLayout(base, targets)
 	for _, sourceName := range sourceNames {
 		if err := os.MkdirAll(filepath.Join(base, sourceName), 0777); err != nil {
@@ -313,7 +341,7 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 		if err := os.MkdirAll(path, 0755); err != nil {
 			return err
 		}
-		if err := mount(filepath.Join(filepath.Dir(root), ".tuist-cache-mount.sock"), filepath.Join(directory, sourceName), path); err != nil {
+		if err := mount(socket, filepath.Join(sourcePrefix, sourceName), path); err != nil {
 			return err
 		}
 	}
@@ -375,7 +403,9 @@ func acquire(client *http.Client, key string, size int64) (string, string, bool,
 	if endpoint == "" {
 		return "", "", false, errors.New("cache volumes disabled")
 	}
-	request := map[string]any{"pod_name": os.Getenv("TUIST_CACHE_VOLUME_POD"), "pod_uid": os.Getenv("TUIST_CACHE_VOLUME_UID"), "key": key, "architecture": runtime.GOARCH, "uid": os.Getuid()}
+	// The broker loop-mounts the volume in this VM: file metadata over
+	// virtio-fs made a warm Gradle cache's configuration several times slower.
+	request := map[string]any{"pod_name": os.Getenv("TUIST_CACHE_VOLUME_POD"), "pod_uid": os.Getenv("TUIST_CACHE_VOLUME_UID"), "key": key, "architecture": runtime.GOARCH, "uid": os.Getuid(), "mount": "guest"}
 	if size > 0 {
 		request["requested_volume_bytes"] = size
 	}
