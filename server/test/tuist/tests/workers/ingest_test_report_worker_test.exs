@@ -142,6 +142,39 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     assert Agent.get(objects, & &1) == %{}
   end
 
+  test "a retry writes a processed run whose processing row is all that's stored", %{project: project, user: user} do
+    attrs = attrs(project, user, %{build_system: "xcode"})
+    {:ok, _placeholder} = Tests.create_test(%{attrs | status: "processing", test_modules: []})
+
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    assert :ok = perform_job(IngestTestReportWorker, job_args(attrs.id), attempt: 2)
+
+    assert {:ok, %{status: "success"}} = Tests.get_test(attrs.id)
+  end
+
+  test "a processed run whose report can't be written is marked failed_processing", %{
+    project: project,
+    user: user,
+    objects: objects
+  } do
+    attrs = attrs(project, user, %{build_system: "xcode"})
+    {:ok, _placeholder} = Tests.create_test(%{attrs | status: "processing", test_modules: []})
+
+    processing_args = %{
+      "test_run_id" => attrs.id,
+      "project_id" => project.id,
+      "account_id" => user.account.id,
+      "git_commit_sha" => @sha
+    }
+
+    assert :ok = IngestTestReportWorker.accept(project, attrs, failed_processing: processing_args)
+    args = job_args(attrs.id)
+    Agent.update(objects, &Map.put(&1, args["storage_key"], "not a term"))
+
+    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, args)
+    assert {:ok, %{status: "failed_processing"}} = Tests.get_test(attrs.id)
+  end
+
   test "cancels a report that can't be read", %{project: project, user: user, objects: objects} do
     attrs = attrs(project, user)
     assert :ok = IngestTestReportWorker.accept(project, attrs)

@@ -2,7 +2,8 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
   @moduledoc """
   Writes a test run whose report the server accepted without writing it
   (`TuistWeb.API.TestsController`, every Mix report), so the client doesn't wait while a large run, its
-  test case runs and its coverage evidence are inserted.
+  test case runs and its coverage evidence are inserted. `ProcessXcresultWorker` hands
+  the runs it parsed here too, so the Mac that parsed a bundle doesn't write it.
 
   `accept/3` stores the validated attributes `Tuist.Tests.create_test/1`
   takes in object storage, beside the run's other artifacts
@@ -25,12 +26,13 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
   use Oban.Worker,
     queue: :test_reports,
     max_attempts: 10,
-    unique: [keys: [:project_id, :test_run_id], states: :incomplete, period: :infinity]
+    unique: [keys: [:project_id, :test_run_id, :report_id], states: :incomplete, period: :infinity]
 
   alias Tuist.Projects
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.XcresultProcessing
 
   require Logger
 
@@ -51,18 +53,23 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
   @doc """
   Stores `attrs` (what `Tuist.Tests.create_test/1` takes, `:id` included) and
   enqueues the job that writes them. `:vcs_comment_params`, when given, are
-  queued for the pull request comment once the run is written. Returns `:ok`
+  queued for the pull request comment once the run is written. `:report_id`
+  names the report when several are written into one run (the shards of a
+  processed run); it defaults to the run's id. `:failed_processing`, the
+  arguments of the `ProcessXcresultWorker` job that parsed the report, marks
+  that run `failed_processing` if the report can't be written. Returns `:ok`
   once the job is enqueued; on an error nothing is left behind.
   """
   def accept(project, attrs, opts \\ []) do
-    key = storage_key(project, attrs.id)
+    report_id = Keyword.get(opts, :report_id, attrs.id)
+    key = storage_key(project, report_id)
 
     with :ok <- Storage.put_object(key, :erlang.term_to_binary(attrs, compressed: 6), project.account) do
       gate_sha =
         RunInputs.declare_report(
           project.id,
           Map.get(attrs, :git_commit_sha),
-          attrs.id,
+          report_id,
           Map.get(attrs, :coverage),
           Map.get(attrs, :submission_auth)
         )
@@ -70,10 +77,12 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
       args = %{
         project_id: project.id,
         test_run_id: attrs.id,
+        report_id: report_id,
         storage_key: key,
         shard_plan_id: Map.get(attrs, :shard_plan_id),
         gate_sha: gate_sha,
-        vcs_comment_params: Keyword.get(opts, :vcs_comment_params)
+        vcs_comment_params: Keyword.get(opts, :vcs_comment_params),
+        failed_processing: Keyword.get(opts, :failed_processing)
       }
 
       case args |> new() |> Oban.insert() do
@@ -145,8 +154,13 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
     end
   end
 
-  defp already_written?(%{"shard_plan_id" => nil, "test_run_id" => test_run_id}),
-    do: match?({:ok, _test}, Tests.get_test(test_run_id))
+  # A processed run's row is there from the start, as `processing`, until its report is written.
+  defp already_written?(%{"shard_plan_id" => nil, "test_run_id" => test_run_id}) do
+    case Tests.get_test(test_run_id) do
+      {:ok, %{status: status}} -> status != "processing"
+      _ -> false
+    end
+  end
 
   defp already_written?(_args), do: false
 
@@ -170,15 +184,25 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
       "Gave up writing the test report #{args["test_run_id"]} of project #{project.id}: #{inspect(reason)}; the run is not stored"
     )
 
+    mark_failed_processing(args["failed_processing"])
     finish(project, args)
   end
+
+  # A processed run would otherwise show as processing for good.
+  defp mark_failed_processing(processing_args) when is_map(processing_args) do
+    with {:error, reason} <- XcresultProcessing.mark_test_run_failed(processing_args) do
+      Logger.error("Could not mark the test run #{processing_args["test_run_id"]} failed_processing: #{inspect(reason)}")
+    end
+  end
+
+  defp mark_failed_processing(_processing_args), do: :ok
 
   defp finish(project, args) do
     with {:error, reason} <- Storage.delete_object(args["storage_key"], project.account) do
       Logger.warning("Could not delete the stored test report #{args["storage_key"]}: #{inspect(reason)}")
     end
 
-    RunInputs.report_written(project.id, args["gate_sha"], args["test_run_id"])
+    RunInputs.report_written(project.id, args["gate_sha"], args["report_id"] || args["test_run_id"])
   end
 
   defp final_attempt?(%Oban.Job{attempt: attempt, max_attempts: max_attempts}), do: attempt >= max_attempts

@@ -1,7 +1,9 @@
 defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
   @moduledoc """
   Oban worker that parses an uploaded xcresult archive and writes the
-  structured test run.
+  structured test run: it hands the parsed run to `IngestTestReportWorker`,
+  whose `:test_reports` queue the web nodes run, unless the run's coverage
+  was read off the bundle into a file only this node has.
 
   In the managed deployment the `:process_xcresult` queue only runs on
   external macOS xcresult-processor pods (`TUIST_XCRESULT_PROCESSOR_MODE=true`),
@@ -34,6 +36,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Workers.BroadcastTestCreatedWorker
+  alias Tuist.Tests.Workers.IngestTestReportWorker
   alias Tuist.Tests.XcresultProcessing
 
   require Logger
@@ -124,10 +127,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
         parsed_data = merge_stress_repetitions(parsed_data, test_run_id, args)
 
         try do
-          case replace_test_run(parsed_data, args) do
-            :ok -> complete_processing(args)
-            {:error, reason} -> handle_processing_error(args, attempt, reason)
-          end
+          persist(parsed_data, args, attempt)
         after
           # The coverage the parser streamed to disk is ours once the run is written.
           if is_binary(parsed_data["coverage_path"]), do: File.rm(parsed_data["coverage_path"])
@@ -149,6 +149,15 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
       {:error, reason} ->
         handle_processing_error(args, attempt, reason)
+    end
+  end
+
+  defp persist(parsed_data, args, attempt) do
+    case replace_test_run(parsed_data, args) do
+      :ok -> complete_processing(args)
+      # `IngestTestReportWorker` broadcasts and comments once it writes the run.
+      :handed_off -> :ok
+      {:error, reason} -> handle_processing_error(args, attempt, reason)
     end
   end
 
@@ -462,13 +471,17 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
   end
 
   defp storage_account(project_id) do
+    with {:ok, project} <- project(project_id), do: {:ok, project.account}
+  end
+
+  defp project(project_id) do
     case Projects.get_project_by_id(project_id) do
       nil ->
         {:error, :project_not_found}
 
       project ->
         Tuist.Observability.set_selection(%{selected_project: project})
-        {:ok, project.account}
+        {:ok, project}
     end
   end
 
@@ -493,15 +506,61 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
         run_destinations: normalize_run_destinations(parsed_data["run_destinations"] || []),
         run_errors: parsed_data["errors"] || [],
         execution_mode: parsed_data["execution_mode"] || Map.get(args, "execution_mode"),
-        coverage_evidence: parsed_data["coverage_evidence"],
+        coverage_evidence: coverage_evidence(args, parsed_data),
         xcode_coverage: coverage_attrs(parsed_data)
       })
 
+    # The parse and the attachments need this Mac; the write doesn't. It goes to
+    # `IngestTestReportWorker` on `:test_reports`, which the web nodes run, as a Mix
+    # report's does, so a large run's test case runs and evidence don't hold a
+    # processor slot. Coverage the parser read off the bundle (clients that left the
+    # bundle's report to the server) is a file on this Mac, so that run is written here.
+    write(attrs, args)
+  end
+
+  defp write(%{xcode_coverage: nil} = attrs, args), do: hand_off(attrs, args)
+
+  defp write(attrs, _args) do
     case Tests.create_test(attrs) do
       {:ok, _} -> :ok
       error -> error
     end
   end
+
+  defp hand_off(attrs, args) do
+    with {:ok, project} <- project(args["project_id"]),
+         :ok <-
+           IngestTestReportWorker.accept(project, attrs,
+             report_id: report_id(args),
+             vcs_comment_params: Map.get(args, "vcs_comment_params"),
+             failed_processing: Map.drop(args, ["vcs_comment_params", "coverage_evidence"])
+           ) do
+      :handed_off
+    end
+  end
+
+  # Shards are written into one run, so the report is named after the shard's own
+  # upload, and each attempt and revision of it, as this job is unique on them.
+  defp report_id(%{"shard_index" => shard_index} = args) when is_integer(shard_index) do
+    Enum.join(
+      [args["source_test_run_id"] || args["test_run_id"], args["shard_attempt"] || 0, args["shard_report_revision"] || 0],
+      "-"
+    )
+  end
+
+  defp report_id(args), do: args["test_run_id"]
+
+  # Clients that upload the run's evidence name it with the report, and the bundle no
+  # longer carries it; older clients' bundles do.
+  defp coverage_evidence(%{"coverage_evidence" => %{"storage_key" => key} = evidence}, _parsed_data)
+       when is_binary(key) do
+    Map.reject(
+      %{storage_key: key, overlapped_tests: evidence["overlapped_tests"] || [], status: evidence["status"]},
+      fn {_key, value} -> is_nil(value) end
+    )
+  end
+
+  defp coverage_evidence(_args, parsed_data), do: parsed_data["coverage_evidence"]
 
   # The parser streams a bundle's coverage to a file (`coverage_path`) rather than
   # returning it whole; `Tuist.Tests.Coverage.rows/2` reads it lazily from there.

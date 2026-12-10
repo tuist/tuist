@@ -7,6 +7,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
   alias Tuist.Processor.XCResultProcessor
   alias Tuist.Tests.TestCaseRun
   alias Tuist.Tests.Workers.BroadcastTestCreatedWorker
+  alias Tuist.Tests.Workers.IngestTestReportWorker
   alias Tuist.Tests.Workers.ProcessXcresultWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -22,7 +23,31 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
 
     project = ProjectsFixtures.project_fixture()
 
-    %{account: account, project: project}
+    {:ok, objects} = Agent.start_link(fn -> %{} end)
+    stub(Tuist.Storage, :put_object, fn key, content, _actor -> Agent.update(objects, &Map.put(&1, key, content)) end)
+
+    stub(Tuist.Storage, :get_object, fn key, _actor ->
+      case Agent.get(objects, &Map.get(&1, key)) do
+        nil -> {:error, :not_found}
+        content -> {:ok, content}
+      end
+    end)
+
+    stub(Tuist.Storage, :delete_object, fn key, _actor -> Agent.update(objects, &Map.delete(&1, key)) end)
+
+    %{account: account, project: project, objects: objects}
+  end
+
+  # Performs the job, then the report it handed to `IngestTestReportWorker`, the way the
+  # `:test_reports` queue would.
+  defp process(job) do
+    result = ProcessXcresultWorker.perform(job)
+
+    for %{args: args} <- all_enqueued(worker: IngestTestReportWorker) do
+      perform_job(IngestTestReportWorker, args)
+    end
+
+    result
   end
 
   defp job_args(test_run_id, account_id, project_id, opts \\ []) do
@@ -185,7 +210,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
           extra: %{"coverage_enabled" => false, "reporting_version" => @reporting_version}
         )
 
-      assert :ok = ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok = process(oban_job(args))
     end
   end
 
@@ -278,7 +303,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
           }
         )
 
-      assert :ok = ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok = process(oban_job(args))
       assert_received {:artifact, :main}
       assert_received {:artifact, :stress}
     end
@@ -330,7 +355,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       args =
         job_args(test_run_id, account.id, project.id, extra: %{"stress_storage_key" => "tuist/tests/stress.zip"})
 
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
 
     test "keeps the first pass's execution so a candidate that failed every rerun reads as flaky", %{
@@ -366,7 +391,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       args = job_args(test_run_id, account.id, project.id, extra: %{"stress_storage_key" => "tuist/tests/stress.zip"})
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
 
     test "numbers the reruns after the test case's own attempts", %{account: account, project: project} do
@@ -403,7 +428,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       args = job_args(test_run_id, account.id, project.id, extra: %{"stress_storage_key" => "tuist/tests/stress.zip"})
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
   end
 
@@ -417,7 +442,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       expect(Tuist.Tests, :create_test, fn _attrs -> {:ok, %{id: test_run_id}} end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "downloads + parses + creates the test run", %{account: account, project: project} do
@@ -450,7 +475,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "deserializes ran_at from the persisted job arguments", %{account: account, project: project} do
@@ -465,7 +490,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       args =
         job_args(test_run_id, account.id, project.id, extra: %{"ran_at" => "2026-07-21T02:59:14.935065"})
 
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
 
     test "reports a bundle with no test modules as passed", %{account: account, project: project} do
@@ -492,7 +517,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "keeps a runner error failing even though it carries no test modules", %{
@@ -522,7 +547,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "passes failure status through unchanged", %{account: account, project: project} do
@@ -545,7 +570,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "normalises xcresult platform strings into the canonical snake-case form before passing them to create_test",
@@ -574,7 +599,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "maps unrecognised platform strings to \"unknown\"", %{account: account, project: project} do
@@ -593,7 +618,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "defaults run_destinations to an empty list when parsed data omits them", %{
@@ -609,7 +634,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "uses test_plan_name from parsed data as scheme", %{account: account, project: project} do
@@ -622,7 +647,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "falls back to job args scheme when test_plan_name is nil", %{account: account, project: project} do
@@ -636,7 +661,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "passes ci_project_handle, build_run_id, shard_plan_id, and shard_index to create_test", %{
@@ -665,14 +690,37 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       args = job_args(test_run_id, account.id, project.id, extra: extra)
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
   end
 
   describe "perform/1 failure path" do
-    test "returns an error when the parsed test run cannot be persisted", %{account: account, project: project} do
+    test "returns an error when the parsed run can't be handed to the report writer", %{
+      account: account,
+      project: project
+    } do
       test_run_id = Ecto.UUID.generate()
       expect_local_parse(parsed_data())
+
+      stub(Tuist.Storage, :put_object, fn _key, _content, _actor -> {:error, :unavailable} end)
+      reject(&Tuist.Tests.create_test/1)
+
+      assert {:error, :unavailable} =
+               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
+
+      assert [] == all_enqueued(worker: IngestTestReportWorker)
+    end
+
+    @tag :tmp_dir
+    test "returns an error when the run whose coverage it read can't be persisted", %{
+      account: account,
+      project: project,
+      tmp_dir: tmp_dir
+    } do
+      test_run_id = Ecto.UUID.generate()
+      coverage_path = Path.join(tmp_dir, "coverage.ndjson")
+      File.write!(coverage_path, "")
+      expect_local_parse(Map.put(parsed_data(), "coverage_path", coverage_path))
 
       expect(Tuist.Tests, :create_test, fn _attrs -> {:error, :clickhouse_unavailable} end)
 
@@ -690,7 +738,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert {:error, "parse failed"} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
     end
 
     test "returns error when S3 download fails", %{account: account, project: project} do
@@ -701,7 +749,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert {:error, {:http_error, 500, "server error"}} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
     end
 
     test "uses later Oban attempts to mark the test run as failed processing", %{
@@ -722,7 +770,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert {:cancel, :processing_failed} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
 
       assert_enqueued(worker: BroadcastTestCreatedWorker, args: %{"test_run_id" => test_run_id})
     end
@@ -746,7 +794,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       args = job_args(test_run_id, account.id, project.id, extra: extra)
-      assert {:cancel, :processing_failed} = ProcessXcresultWorker.perform(oban_job(args, 6, 20))
+      assert {:cancel, :processing_failed} = process(oban_job(args, 6, 20))
     end
 
     test "snoozes finalization when the failure status cannot be persisted", %{
@@ -760,7 +808,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       expect(Tuist.Tests, :create_test, fn _attrs -> {:error, :clickhouse_unavailable} end)
 
       assert {:snooze, 300} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
     end
 
     test "snoozes finalization when persisting the failure status raises", %{
@@ -774,7 +822,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       expect(Tuist.Tests, :create_test, fn _attrs -> raise "ClickHouse unavailable" end)
 
       assert {:snooze, 300} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
     end
 
     test "snoozes finalization when the web-tier broadcast cannot be enqueued", %{
@@ -789,7 +837,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       expect(Oban, :insert, fn _changeset -> {:error, :database_unavailable} end)
 
       assert {:snooze, 300} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 6, 20))
     end
 
     test "does not mark as failed_processing on non-final attempt", %{account: account, project: project} do
@@ -804,7 +852,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       reject(&Tuist.Tests.create_test/1)
 
       assert {:error, _} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 1, 3))
     end
 
     for reason <- [:bundle_invalid, :xcresult_not_found] do
@@ -824,7 +872,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
         end)
 
         assert {:cancel, unquote(reason)} =
-                 ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 20))
+                 process(oban_job(job_args(test_run_id, account.id, project.id), 1, 20))
       end
     end
 
@@ -844,7 +892,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert {:cancel, :project_not_found} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, deleted_project_id), 1, 20))
+               process(oban_job(job_args(test_run_id, account.id, deleted_project_id), 1, 20))
     end
   end
 
@@ -858,7 +906,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       reject(&Tuist.Tests.create_test/1)
 
       assert {:error, :parse_timeout} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 1, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 1, 20))
     end
 
     test "stops replaying the bundle once the retry also times out", %{account: account, project: project} do
@@ -874,7 +922,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       end)
 
       assert {:cancel, :parse_timeout} =
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id), 2, 20))
+               process(oban_job(job_args(test_run_id, account.id, project.id), 2, 20))
     end
   end
 
@@ -896,7 +944,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       expect(XCResultProcessor, :process_local, fn _path, _opts -> {:error, :parse_failed} end)
       reject(&Tuist.Tests.create_test/1)
 
-      assert {:error, :parse_failed} = ProcessXcresultWorker.perform(job)
+      assert {:error, :parse_failed} = process(job)
     end
 
     test "marks the run failed without downloading it again after a second timeout", %{
@@ -922,7 +970,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
         {:ok, %{id: test_run_id}}
       end)
 
-      assert {:cancel, :job_timeout} = ProcessXcresultWorker.perform(job)
+      assert {:cancel, :job_timeout} = process(job)
     end
   end
 
@@ -970,6 +1018,91 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
     end
   end
 
+  describe "perform/1 hand-off to the report writer" do
+    test "leaves the write to the :test_reports job", %{account: account, project: project} do
+      test_run_id = Ecto.UUID.generate()
+      expect_local_parse(parsed_data())
+      reject(&Tuist.Tests.create_test/1)
+
+      vcs_params = %{"git_commit_sha" => "abc123", "project_id" => project.id}
+      args = test_run_id |> job_args(account.id, project.id) |> Map.put("vcs_comment_params", vcs_params)
+
+      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+
+      assert [%{queue: "test_reports", args: report_args}] = all_enqueued(worker: IngestTestReportWorker)
+      assert report_args["test_run_id"] == test_run_id
+      assert report_args["report_id"] == test_run_id
+      assert report_args["vcs_comment_params"] == vcs_params
+      assert report_args["failed_processing"]["storage_key"] == @storage_key
+      refute Map.has_key?(report_args["failed_processing"], "vcs_comment_params")
+      # The run isn't written yet, so there is nothing to broadcast.
+      assert [] == all_enqueued(worker: BroadcastTestCreatedWorker)
+    end
+
+    test "writes the run with the evidence the client uploaded", %{account: account, project: project} do
+      test_run_id = Ecto.UUID.generate()
+      key = "test-account/test-project/runs/#{test_run_id}/coverage_evidence.ndjson.deflate"
+      # A bundle from an older client can still carry evidence; the uploaded one is the run's.
+      expect_local_parse(Map.put(parsed_data(), "coverage_evidence", %{"paths" => ["Stale.swift"], "scopes" => []}))
+
+      expect(Tuist.Tests, :create_test, fn attrs ->
+        assert attrs.coverage_evidence == %{
+                 storage_key: key,
+                 overlapped_tests: [%{"module" => "AppModuleTests", "suite" => "AppSuite", "name" => "test_example"}],
+                 status: "collected"
+               }
+
+        assert attrs.xcode_coverage == nil
+        {:ok, %{id: test_run_id}}
+      end)
+
+      args =
+        job_args(test_run_id, account.id, project.id,
+          extra: %{
+            "coverage_evidence" => %{
+              "storage_key" => key,
+              "overlapped_tests" => [%{"module" => "AppModuleTests", "suite" => "AppSuite", "name" => "test_example"}],
+              "status" => "collected"
+            }
+          }
+        )
+
+      assert :ok == process(oban_job(args))
+    end
+
+    test "writes the evidence an older client's bundle carries", %{account: account, project: project} do
+      test_run_id = Ecto.UUID.generate()
+      evidence = %{"paths" => ["App.swift"], "scopes" => []}
+      expect_local_parse(Map.put(parsed_data(), "coverage_evidence", evidence))
+
+      expect(Tuist.Tests, :create_test, fn attrs ->
+        assert attrs.coverage_evidence == evidence
+        {:ok, %{id: test_run_id}}
+      end)
+
+      assert :ok == process(oban_job(job_args(test_run_id, account.id, project.id)))
+    end
+
+    test "names each shard's report after its own upload", %{account: account, project: project} do
+      test_run_id = Ecto.UUID.generate()
+      stub(XCResultProcessor, :process_local, fn _path, _opts -> {:ok, parsed_data()} end)
+      stub(Tuist.Storage, :download_to_file, fn _key, _path, _actor -> {:ok, :done} end)
+
+      for {shard_index, source} <- [{0, Ecto.UUID.generate()}, {1, Ecto.UUID.generate()}] do
+        args =
+          job_args(test_run_id, account.id, project.id,
+            extra: %{"shard_index" => shard_index, "source_test_run_id" => source, "shard_attempt" => 1}
+          )
+
+        assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      end
+
+      report_ids = for %{args: args} <- all_enqueued(worker: IngestTestReportWorker), do: args["report_id"]
+      assert length(Enum.uniq(report_ids)) == 2
+      assert Enum.all?(report_ids, &String.ends_with?(&1, "-1-0"))
+    end
+  end
+
   describe "perform/1 VCS comment refresh" do
     test "enqueues VCS comment after successful processing when vcs_comment_params present", %{
       account: account,
@@ -1000,7 +1133,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
         |> job_args(account.id, project.id)
         |> Map.put("vcs_comment_params", vcs_params)
 
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
     end
 
     test "does not enqueue VCS comment when vcs_comment_params not present", %{
@@ -1014,7 +1147,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       reject(&Tuist.VCS.enqueue_vcs_pull_request_comment/1)
 
       assert :ok ==
-               ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+               process(oban_job(job_args(test_run_id, account.id, project.id)))
     end
 
     test "does not enqueue VCS comment on failed processing", %{
@@ -1040,7 +1173,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
         |> job_args(account.id, project.id)
         |> Map.put("vcs_comment_params", vcs_params)
 
-      assert {:cancel, :processing_failed} = ProcessXcresultWorker.perform(oban_job(args, 6, 20))
+      assert {:cancel, :processing_failed} = process(oban_job(args, 6, 20))
     end
   end
 
@@ -1067,8 +1200,8 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       args_1 =
         job_args(test_run_id, account.id, project.id, extra: %{"shard_index" => 1})
 
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args_0))
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args_1))
+      assert :ok == process(oban_job(args_0))
+      assert :ok == process(oban_job(args_1))
 
       keys = paths |> :ets.tab2list() |> Enum.map(&elem(&1, 0))
 
@@ -1090,7 +1223,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
       stub(Tuist.Tests, :create_test, fn _attrs -> {:ok, %{id: test_run_id}} end)
 
       args = job_args(test_run_id, account.id, project.id)
-      assert :ok == ProcessXcresultWorker.perform(oban_job(args))
+      assert :ok == process(oban_job(args))
 
       assert_received {:download_path, path}
       assert Path.basename(path) =~ "xcresult_#{test_run_id}_"
@@ -1130,7 +1263,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
               }
             )
 
-          Task.async(fn -> ProcessXcresultWorker.perform(oban_job(args)) end)
+          Task.async(fn -> process(oban_job(args)) end)
         end
 
       parsing =
@@ -1253,7 +1386,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorkerTest do
 
       expect(Tuist.Storage, :upload_file, fn ^ips_path, _key, :system, _opts -> {:ok, :uploaded} end)
 
-      assert :ok == ProcessXcresultWorker.perform(oban_job(job_args(test_run_id, account.id, project.id)))
+      assert :ok == process(oban_job(job_args(test_run_id, account.id, project.id)))
 
       [test_case_run_id] =
         ClickHouseRepo.all(from(r in TestCaseRun, where: r.test_run_id == ^test_run_id, select: r.id))

@@ -696,6 +696,69 @@ defmodule TuistWeb.API.TestsControllerTest do
       assert response["message"] =~ "coverage storage key"
     end
 
+    test "a processing report's uploaded evidence goes to the processing job, not the placeholder", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      id = UUIDv7.generate()
+      key = Coverage.evidence_storage_key(project, id)
+
+      expect(Tests, :create_test, fn attrs ->
+        assert attrs.status == "processing"
+        assert attrs.coverage_evidence == nil
+
+        {:ok,
+         %Test{
+           id: attrs.id,
+           duration: 0,
+           project_id: project.id,
+           account_id: attrs.account_id,
+           build_system: "xcode",
+           status: "processing",
+           test_case_runs: []
+         }}
+      end)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+        id: id,
+        duration: 0,
+        is_ci: false,
+        status: "processing",
+        test_modules: [],
+        coverage_evidence: %{storage_key: key, status: "collected", overlapped_tests: []}
+      })
+      |> json_response(:ok)
+
+      assert_enqueued(
+        worker: ProcessXcresultWorker,
+        args: %{
+          "test_run_id" => id,
+          "coverage_evidence" => %{"storage_key" => key, "status" => "collected", "overlapped_tests" => []}
+        }
+      )
+    end
+
+    test "rejects a processing report naming another run's evidence", %{conn: conn, user: user, project: project} do
+      response =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+          id: UUIDv7.generate(),
+          duration: 0,
+          is_ci: false,
+          status: "processing",
+          test_modules: [],
+          coverage_evidence: %{storage_key: Coverage.evidence_storage_key(project, UUIDv7.generate())}
+        })
+        |> json_response(:bad_request)
+
+      assert response["message"] =~ "coverage storage key"
+      refute_enqueued(worker: ProcessXcresultWorker)
+    end
+
     test "creates a test run with gradle build system", %{conn: conn, user: user, project: project} do
       expect(Tests, :get_test, fn _id, _opts -> {:error, :not_found} end)
 
@@ -1388,7 +1451,9 @@ defmodule TuistWeb.API.TestsControllerTest do
          }}
       end)
 
+      TestReports.stub_storage()
       assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      TestReports.write_all()
       {:ok, run} = Tests.get_test(id, preload: [:test_case_runs])
       assert run.actor_account_id == user.account.id
       assert run.claimed_actor_id == "developer-123"
@@ -1441,7 +1506,9 @@ defmodule TuistWeb.API.TestsControllerTest do
         {:ok, %{"status" => "success", "duration" => 10, "test_modules" => []}}
       end)
 
+      TestReports.stub_storage()
       assert :ok = perform_job(ProcessXcresultWorker, job.args)
+      TestReports.write_all()
 
       {:ok, run} = Tests.get_test(test_run_id)
 

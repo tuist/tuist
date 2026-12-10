@@ -25,6 +25,7 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistTestSupport.ProcessorRole
+  alias TuistTestSupport.TestReports
 
   setup :verify_on_exit!
 
@@ -78,6 +79,19 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
 
   test "the xcresult ingestion path only reads and writes granted tables", context do
     assert :ok == process_xcresult_as_processor(context, "success")
+    assert_enqueued(worker: CommentWorker, args: %{"project_id" => context.project.id})
+  end
+
+  @tag :tmp_dir
+  test "a run whose coverage the processor read is written with processor privileges", %{tmp_dir: tmp_dir} = context do
+    coverage_path = Path.join(tmp_dir, "coverage.ndjson")
+    File.write!(coverage_path, "")
+
+    assert :ok ==
+             process_xcresult_as_processor(context, "success", [], coverage_path: coverage_path, write_reports: false)
+
+    # Written on the processor: nothing was handed off, and the comment follows the write.
+    refute_enqueued(worker: Tuist.Tests.Workers.IngestTestReportWorker)
     assert_enqueued(worker: CommentWorker, args: %{"project_id" => context.project.id})
   end
 
@@ -361,18 +375,20 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
     ProcessorRole.as_processor(fn -> ProcessBuildWorker.perform(job) end)
   end
 
-  defp process_xcresult_as_processor(%{account: account, project: project}, status, test_modules \\ []) do
+  # The processor parses the bundle and hands the run to `IngestTestReportWorker`, which a
+  # web node runs with its own privileges; a run whose coverage the parser read off the
+  # bundle (`coverage_path`) is written on the processor.
+  defp process_xcresult_as_processor(%{account: account, project: project}, status, test_modules \\ [], opts \\ []) do
     stub(Storage, :download_to_file, fn _key, _path, _account -> {:ok, :done} end)
+    TestReports.stub_storage()
 
-    stub(XCResultProcessor, :process_local, fn _path, _opts ->
-      {:ok,
-       %{
-         "test_plan_name" => "AppTests",
-         "status" => status,
-         "duration" => 45,
-         "test_modules" => test_modules
-       }}
-    end)
+    parsed =
+      Map.merge(
+        %{"test_plan_name" => "AppTests", "status" => status, "duration" => 45, "test_modules" => test_modules},
+        Map.new(Keyword.take(opts, [:coverage_path]), fn {key, value} -> {to_string(key), value} end)
+      )
+
+    stub(XCResultProcessor, :process_local, fn _path, _opts -> {:ok, parsed} end)
 
     job = %Oban.Job{
       args: %{
@@ -396,7 +412,9 @@ defmodule Tuist.ProcessorRolePrivilegesTest do
       max_attempts: 20
     }
 
-    ProcessorRole.as_processor(fn -> ProcessXcresultWorker.perform(job) end)
+    result = ProcessorRole.as_processor(fn -> ProcessXcresultWorker.perform(job) end)
+    if Keyword.get(opts, :write_reports, true), do: TestReports.write_all()
+    result
   end
 
   # Processors enqueue the pull request comment once ingestion succeeds, so the

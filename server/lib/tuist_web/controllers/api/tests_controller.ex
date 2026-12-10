@@ -813,10 +813,11 @@ defmodule TuistWeb.API.TestsController do
   # A Mix report is answered once it is validated and stored, before the run
   # is written: a large run with coverage evidence can take longer to write
   # than tuist_ex waits. It gets the same 200 as a written run, with no test
-  # case runs, as Xcode remote mode's processing reports already do. Only an
-  # Xcode report parsed on the Mac must stay synchronous, since the CLI
-  # uploads attachments against the test case runs it reads back; the other
-  # clients can move here once verified like tuist_ex.
+  # case runs, as Xcode remote mode's processing reports already do (their
+  # run is written by this job too, once `ProcessXcresultWorker` parsed the
+  # bundle). Only an Xcode report parsed on the Mac must stay synchronous,
+  # since the CLI uploads attachments against the test case runs it reads
+  # back; the other clients can move here once verified like tuist_ex.
   defp respond_async?(body_params) do
     Map.get(body_params, :build_system) == "mix" and Map.get(body_params, :status) != "processing"
   end
@@ -988,6 +989,9 @@ defmodule TuistWeb.API.TestsController do
               shard_index: Map.get(body_params, :shard_index),
               shard_attempt: Map.get(body_params, :shard_attempt),
               shard_report_revision: Map.get(body_params, :shard_report_revision),
+              # The evidence the client uploaded (its storage key validated with the run),
+              # which the bundle no longer carries.
+              coverage_evidence: Map.get(body_params, :coverage_evidence),
               ran_at: processing_ran_at(body_params, test_run),
               vcs_comment_params: vcs_comment_params
             }
@@ -1330,7 +1334,9 @@ defmodule TuistWeb.API.TestsController do
       skip_test_identifiers: Map.get(params, :skip_test_identifiers, []),
       coverage_enabled: Map.get(params, :coverage_enabled),
       stress_new_tests: Map.get(params, :stress_new_tests),
-      coverage_evidence: Map.get(params, :coverage_evidence),
+      # A processing report's evidence is written with the run once its bundle is parsed
+      # (`ProcessXcresultWorker`), not into the placeholder answered here.
+      coverage_evidence: if(Map.get(params, :status) != "processing", do: Map.get(params, :coverage_evidence)),
       coverage: Map.get(params, :coverage),
       xcode_coverage: Map.get(params, :xcode_coverage),
       xcode_coverage_storage_key: Map.get(params, :xcode_coverage_storage_key),
