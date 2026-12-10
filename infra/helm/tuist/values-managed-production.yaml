@@ -1654,13 +1654,10 @@ rackFleet:
       # Alder's own cache, at alder-store-a's machines address, which only
       # alder's minis reach, so they try it before larch's and larch's minis
       # never see it. Not its tailnet address: that changes on every
-      # reinstall. `route: false` runs it unrouted until the prewarm has
-      # fetched the set (`kubectl -n tuist logs
-      # deploy/tuist-tuist-rack-image-cache-alder-store-a -c prewarm`).
+      # reinstall.
       - name: alder-store-a
         address: 10.10.0.12
         site: ber1
-        route: false
     sizeGi: 4096
     prewarm:
       - "bundle-27"
