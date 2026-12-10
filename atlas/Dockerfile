@@ -18,7 +18,7 @@
 # in CI without a moving tag serving a stale image. A reference with both a
 # tag and a digest is pulled by the digest alone, so each image is written
 # out as one literal and its tag and digest change in the same edit.
-ARG BUILDER_IMAGE=hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123-slim@sha256:dd2f7f6045aeb22b7645270a32c32d531671cec4371cec13eb897f064240a176
+ARG BUILDER_IMAGE=hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim@sha256:0f79ca207fc3e2974f95b5f820361dd771262d91217e9ac4d62a91483fee6b05
 ARG RUNNER_IMAGE=debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
 
 # Keep Aube 1.6.2's esbuild behavior, but rebuild its embedded TLS verifier/roots.

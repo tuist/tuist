@@ -7,7 +7,7 @@
     tuist = "4.221.0-canary.34"
     swiftlint = "0.59.1"
     "elixir" = "1.20.5"
-    "erlang" = "29.1.3"
+    "erlang" = "29.2"
     swiftformat = "0.58.7"
     git-cliff = "2.6.0"
     sops = "3.9.3"

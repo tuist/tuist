@@ -68,8 +68,8 @@ RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRR
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl unzip libssl3t64 libncurses6 libtinfo6 \
     && rm -rf /var/lib/apt/lists/*
-ARG ERLANG_VERSION=29.1.3
-ARG ERLANG_SHA256=1436e790ad4d3d0e8737c3f81010df48460be8bb981b24395ffdb50eb2bdf322
+ARG ERLANG_VERSION=29.2
+ARG ERLANG_SHA256=ae41f072f9a07336cdd921c8f53eb81c12ae8fc6d9140dd6c17703f2b51ca30b
 ARG ELIXIR_VERSION=1.20.5
 ARG ELIXIR_SHA256=f424d6f0bb710a1d4898f2645d8ad6cab3f5eab8d71848c0dda2579d3a8e8a06
 ARG HEX_VERSION=2.7.0
