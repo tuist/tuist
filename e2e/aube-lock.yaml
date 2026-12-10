@@ -1,0 +1,223 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+time:
+  '@e2e-dev/core@0.26.1': 2026-12-02T13:32:17.500Z
+  '@e2e-dev/mobile@0.13.1': 2026-12-02T13:32:26.246Z
+  '@napi-rs/image-darwin-arm64@1.16.0': 2026-10-27T06:06:29.308Z
+  '@napi-rs/image-linux-arm64-gnu@1.16.0': 2026-10-27T06:07:11.563Z
+  '@napi-rs/image-linux-arm64-musl@1.16.0': 2026-10-27T06:07:54.345Z
+  '@napi-rs/image-linux-x64-gnu@1.16.0': 2026-10-27T06:06:17.855Z
+  '@napi-rs/image-linux-x64-musl@1.16.0': 2026-10-27T06:07:45.985Z
+  '@napi-rs/image-win32-arm64-msvc@1.16.0': 2026-10-27T06:06:04.006Z
+  '@napi-rs/image-win32-x64-msvc@1.16.0': 2026-10-27T06:05:58.451Z
+  '@napi-rs/image@1.16.0': 2026-10-27T06:08:29.561Z
+  '@types/node@22.20.7': 2026-11-25T11:34:24.378Z
+  agent-device@0.21.45: 2026-11-30T15:04:42.679Z
+  pixelmatch@8.0.0: 2026-10-06T09:14:23.921Z
+  pngjs@7.0.0: 2023-02-20T06:59:21.772Z
+  typescript@5.9.3: 2025-09-30T21:19:38.784Z
+  undici-types@6.21.0: 2024-11-13T13:37:09.135Z
+  zod@4.6.7: 2026-10-12T16:29:37.778Z
+
+importers:
+
+  .:
+    dependencies:
+      '@e2e-dev/core':
+        specifier: '>=0.26.0 <1'
+        version: 0.26.1
+    devDependencies:
+      '@e2e-dev/mobile':
+        specifier: 0.13.1
+        version: 0.13.1(@e2e-dev/core@0.26.1)
+      '@types/node':
+        specifier: '22'
+        version: 22.20.7
+      typescript:
+        specifier: '5'
+        version: 5.9.3
+
+packages:
+
+  '@e2e-dev/core@0.26.1':
+    resolution: {integrity: sha512-A8S8T9yhthJiVSVGq02iS3Ipf1XLD3n7xtO7WJ4wfYojbb9DQt5XWPZ/zWarCo6m5sX2wqnyANaRJlg9vfmsCQ==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      ai: ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
+
+  '@e2e-dev/mobile@0.13.1':
+    resolution: {integrity: sha512-T6nsSm+sTFjjN2GL6wojeGGnQ2Tewzj8Cju4peOjBuEt55VswlLKhLAX+mMvfJ0pWzvivs/VA1q+tChEWMGaIg==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      '@e2e-dev/core': '>=0.26.0 <1'
+      ai: ^7.0.0
+      e2e: '>=0.26.0 <1'
+    peerDependenciesMeta:
+      ai:
+        optional: true
+      e2e:
+        optional: true
+
+  '@napi-rs/image-darwin-arm64@1.16.0':
+    resolution: {integrity: sha512-JJesjwlmWA9m0iN4y0GvHpfZkgAviU4Yhk+qvV+D44obYPisqAhJdMCQMY1/u8Yj/PblijimCMY05fMRvCmrdQ==}
+    engines: {node: '>= 10'}
+    os:
+    - darwin
+    cpu:
+    - arm64
+
+  '@napi-rs/image-linux-arm64-gnu@1.16.0':
+    resolution: {integrity: sha512-S0j/r3ciH+WW/NnsOaLwhol0wly0x0YtljZnfQ4o1YCfkVrcAPMQGgGmPyjKIG/TLQ8tqPd6liuUL4Nms017lA==}
+    engines: {node: '>= 10'}
+    os:
+    - linux
+    cpu:
+    - arm64
+    libc:
+    - glibc
+
+  '@napi-rs/image-linux-arm64-musl@1.16.0':
+    resolution: {integrity: sha512-ILcos5cDYUQw6h2aty8BBlm5B4l4I5y52i0tSSU44HBM8tmGE6sUU1DREPfMx1NLhB2HX4xu1Y9DNQq7tIXhpQ==}
+    engines: {node: '>= 10'}
+    os:
+    - linux
+    cpu:
+    - arm64
+    libc:
+    - musl
+
+  '@napi-rs/image-linux-x64-gnu@1.16.0':
+    resolution: {integrity: sha512-R2LnMJzHxztTYyySZnyWIiZmDxgK7pq8DWYT1jAuryCXcGmhUhM14BgEnQKj5h3zvDVbtf1czm6DSD9f8PDl4g==}
+    engines: {node: '>= 10'}
+    os:
+    - linux
+    cpu:
+    - x64
+    libc:
+    - glibc
+
+  '@napi-rs/image-linux-x64-musl@1.16.0':
+    resolution: {integrity: sha512-UXcwFSIEEHia8/JhJO6H3uehQmTrsG8UK8tpD1qpzi8WHxUVgLJyuoVS3zKm8cmqlYq0No1cyqU6h2OnArShOw==}
+    engines: {node: '>= 10'}
+    os:
+    - linux
+    cpu:
+    - x64
+    libc:
+    - musl
+
+  '@napi-rs/image-win32-arm64-msvc@1.16.0':
+    resolution: {integrity: sha512-C1lmWAajIqkiYyVb0aBz0svCWIbzFAT6YpNoQ/QC/QsyNaQ602WSLSoq4ixnNhBPQrlro/Va3n/KANv4iqp4GA==}
+    engines: {node: '>= 10'}
+    os:
+    - win32
+    cpu:
+    - arm64
+
+  '@napi-rs/image-win32-x64-msvc@1.16.0':
+    resolution: {integrity: sha512-jdmbjZhvR1T++hTZpi5CYASA+2Js9tuUQGtQ0fVtrtbGt82sGkYrrax8gAVNsgyvEu9/B2yxbB/4mlJcXkwt0Q==}
+    engines: {node: '>= 10'}
+    os:
+    - win32
+    cpu:
+    - x64
+
+  '@napi-rs/image@1.16.0':
+    resolution: {integrity: sha512-kciiEskvG7m6t0+VwJ/dUT5Zn79mKr1/RAAmjvG8TfK6aG9dI1lZqohtt8QGSQjdhRkyYJ85YKW686gQGFgzWw==}
+    engines: {node: '>= 10'}
+
+  '@types/node@22.20.7':
+    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
+
+  agent-device@0.21.45:
+    resolution: {integrity: sha512-23JuSUoJpqiP3935W38CsxmUqEGpiYp9/HxQK019GXlbAqqHH7youuPO8z0xcMLdw6YHQct36S1q/3T15YYZyA==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
+
+  pixelmatch@8.0.0:
+    resolution: {integrity: sha512-cIqOLfh5k52us715qf3B3+kTOxZv+WDv77HN7xokLScYQGYQHi4m/ynoDIPpvF2LvCyUJGyvzY64i0QCXtzu1g==}
+    hasBin: true
+
+  pngjs@7.0.0:
+    resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
+    engines: {node: '>=14.19.0'}
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
+snapshots:
+
+  '@e2e-dev/core@0.26.1':
+    dependencies:
+      '@napi-rs/image': 1.16.0
+      pixelmatch: 8.0.0
+      zod: 4.6.7
+
+  '@e2e-dev/mobile@0.13.1(@e2e-dev/core@0.26.1)':
+    dependencies:
+      '@e2e-dev/core': 0.26.1
+      '@napi-rs/image': 1.16.0
+      agent-device: 0.21.45
+      zod: 4.6.7
+
+  '@napi-rs/image-darwin-arm64@1.16.0': {}
+
+  '@napi-rs/image-linux-arm64-gnu@1.16.0': {}
+
+  '@napi-rs/image-linux-arm64-musl@1.16.0': {}
+
+  '@napi-rs/image-linux-x64-gnu@1.16.0': {}
+
+  '@napi-rs/image-linux-x64-musl@1.16.0': {}
+
+  '@napi-rs/image-win32-arm64-msvc@1.16.0': {}
+
+  '@napi-rs/image-win32-x64-msvc@1.16.0': {}
+
+  '@napi-rs/image@1.16.0':
+    optionalDependencies:
+      '@napi-rs/image-darwin-arm64': 1.16.0
+      '@napi-rs/image-linux-arm64-gnu': 1.16.0
+      '@napi-rs/image-linux-arm64-musl': 1.16.0
+      '@napi-rs/image-linux-x64-gnu': 1.16.0
+      '@napi-rs/image-linux-x64-musl': 1.16.0
+      '@napi-rs/image-win32-arm64-msvc': 1.16.0
+      '@napi-rs/image-win32-x64-msvc': 1.16.0
+
+  '@types/node@22.20.7':
+    dependencies:
+      undici-types: 6.21.0
+
+  agent-device@0.21.45: {}
+
+  pixelmatch@8.0.0:
+    dependencies:
+      pngjs: 7.0.0
+
+  pngjs@7.0.0: {}
+
+  typescript@5.9.3: {}
+
+  undici-types@6.21.0: {}
+
+  zod@4.6.7: {}

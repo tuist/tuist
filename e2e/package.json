@@ -1,0 +1,37 @@
+{
+  "name": "@tuist/e2e",
+  "version": "0.0.0",
+  "description": "Tuist-hosted iOS simulators for e2e",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "engines": { "node": "^22.22.3 || >=24.8.0" },
+  "peerDependencies": { "@e2e-dev/mobile": "^0.13.1" },
+  "devDependencies": {
+    "@e2e-dev/mobile": "0.13.1",
+    "@types/node": "22",
+    "typescript": "5"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "aube run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "e2e"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "sideEffects": false
+}

@@ -309,6 +309,14 @@
       "cliff_config": "deepagents-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["deepagents-sandbox/**/*"]
+    },
+    {
+      "name": "e2e",
+      "tag_prefix": "e2e@",
+      "tag_regex": "^e2e@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "e2e/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["e2e/**/*"]
     }
   ]
 }
