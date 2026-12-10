@@ -41,6 +41,21 @@ func (f *File) Size() int64      { return f.size }
 func (f *File) ChunkSize() int64 { return f.chunkSize }
 func (f *File) Close() error     { return f.f.Close() }
 
+// Readahead asks the kernel to read chunks, in order, into the page cache
+// with runs of adjacent chunks merged into one request, so the disk sees a
+// few large reads instead of one small read per fault.
+func (f *File) Readahead(chunks []int) {
+	for n := 0; n < len(chunks); {
+		end := n + 1
+		for end < len(chunks) && chunks[end] == chunks[end-1]+1 {
+			end++
+		}
+		start := int64(chunks[n]) * f.chunkSize
+		_ = unix.Fadvise(int(f.f.Fd()), start, min(int64(chunks[end-1]+1)*f.chunkSize, f.size)-start, unix.FADV_WILLNEED)
+		n = end
+	}
+}
+
 // Chunk answers nil for a chunk that is a hole in the file (a pause punches
 // the guest's zero blocks), without reading it. A chunk it reads is dropped
 // from the page cache: the guest holds its own copy from here on, and the

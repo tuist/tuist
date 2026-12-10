@@ -35,6 +35,12 @@ const (
 
 	handshakeTimeout = 30 * time.Second
 	fetchAttempts    = 3
+
+	// prefetchWindow is how many Prefetch chunks are read ahead at once.
+	prefetchWindow = 512
+	// maxWorkingSetBytes bounds a WorkingSet: a resume faults on about
+	// 150 MiB at the median and 600 MiB at p90 (2026-12-10).
+	maxWorkingSetBytes = 1 << 30
 )
 
 // fetchBackoff is a variable so tests do not wait it out.
@@ -64,7 +70,9 @@ type Server struct {
 
 	chunks, installed, faulted, filled atomic.Int64
 	zero, faults, bytes                atomic.Int64
-	// faultedAt holds, by chunk, when a fault claimed it (Unix ns).
+	prefetched, prefetchNext           atomic.Int64
+	// faultedAt holds, by chunk, when the guest first faulted on it before
+	// it was installed (Unix ns), whoever was fetching it.
 	faultedAt                                      []atomic.Int64
 	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
 }
@@ -131,6 +139,44 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
+	if len(opts.Prefetch) > 0 {
+		ra, _ := src.(Readaheader)
+		if ra != nil {
+			ra.Readahead(opts.Prefetch[:min(prefetchWindow, len(opts.Prefetch))])
+		}
+		for range opts.PrefetchWorkers {
+			wg.Go(func() {
+				for ctx.Err() == nil {
+					select {
+					case i := <-s.faultQ:
+						if err := s.fetch(ctx, i, &s.faulted); err != nil {
+							cancel(err)
+							return
+						}
+						continue
+					default:
+					}
+					n := int(s.prefetchNext.Add(1) - 1)
+					if n >= len(opts.Prefetch) {
+						return
+					}
+					// Keep the next window read ahead of the one being
+					// installed: two windows of page cache at most.
+					if ra != nil && n%prefetchWindow == 0 && n+prefetchWindow < len(opts.Prefetch) {
+						ra.Readahead(opts.Prefetch[n+prefetchWindow : min(n+2*prefetchWindow, len(opts.Prefetch))])
+					}
+					i := opts.Prefetch[n]
+					if i < 0 || i >= chunks || !s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+						continue
+					}
+					if err := s.fetch(ctx, i, &s.prefetched); err != nil {
+						cancel(err)
+						return
+					}
+				}
+			})
+		}
+	}
 	for range opts.FillWorkers {
 		wg.Go(func() {
 			if opts.FillAfter != nil {
@@ -179,11 +225,52 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	return err
 }
 
+// WorkingSet answers, in order, the chunks the guest faulted on so far and
+// those Options.Prefetch installed (which the guest may have touched
+// without a fault): the Prefetch for its next resume. Once that passes
+// maxWorkingSetBytes it starts over from this run's faults, so chunks the
+// guest stopped touching do not stay in it forever.
+func (s *Server) WorkingSet() []int {
+	if s.faultedAt == nil {
+		return nil
+	}
+	in := make([]bool, len(s.faultedAt))
+	n := 0
+	for i := range s.faultedAt {
+		if s.faultedAt[i].Load() != 0 {
+			in[i] = true
+			n++
+		}
+	}
+	limit := int(maxWorkingSetBytes / s.src.ChunkSize())
+	carried := 0
+	for _, i := range s.opts.Prefetch {
+		if i >= 0 && i < len(in) && !in[i] {
+			carried++
+		}
+	}
+	if n+carried <= limit {
+		for _, i := range s.opts.Prefetch {
+			if i >= 0 && i < len(in) {
+				in[i] = true
+			}
+		}
+	}
+	set := make([]int, 0, min(n+carried, limit))
+	for i, ok := range in {
+		if ok && len(set) < limit {
+			set = append(set, i)
+		}
+	}
+	return set
+}
+
 // Stats is a snapshot of what Serve installed so far.
 func (s *Server) Stats() Stats {
 	return Stats{
 		Chunks: int(s.chunks.Load()), Faulted: int(s.faulted.Load()), Filled: int(s.filled.Load()),
-		Zero: int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
+		Prefetched: int(s.prefetched.Load()),
+		Zero:       int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
 		Released:     s.released.Load(),
 		FaultWait:    time.Duration(s.faultWait.Load()),
 		FaultQueue:   time.Duration(s.faultQueue.Load()),
@@ -292,8 +379,10 @@ func (s *Server) events(ctx context.Context) error {
 				continue
 			}
 			i := int(offset / uint64(s.src.ChunkSize()))
+			if s.state[i].Load() != chunkInstalled {
+				s.faultedAt[i].CompareAndSwap(0, time.Now().UnixNano())
+			}
 			if s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
-				s.faultedAt[i].Store(time.Now().UnixNano())
 				s.faultQ <- i
 			} else if s.state[i].Load() == chunkInstalled {
 				if err := s.zeroPage(addr); err != nil {
@@ -355,10 +444,17 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 	}
 	s.state[i].Store(chunkInstalled)
 	if at := s.faultedAt[i].Load(); at != 0 {
-		wait := time.Since(time.Unix(0, at))
+		// A prefetch or fill may have started reading before the guest
+		// touched the chunk; it then waited only on the rest of the read.
+		faulted := time.Unix(0, at)
+		wait := time.Since(faulted)
+		read := readStart
+		if faulted.After(read) {
+			read = faulted
+		}
 		s.faultWait.Add(int64(wait))
-		s.faultQueue.Add(int64(readStart.Sub(time.Unix(0, at))))
-		s.faultRead.Add(int64(readEnd.Sub(readStart)))
+		s.faultQueue.Add(int64(read.Sub(faulted)))
+		s.faultRead.Add(int64(max(readEnd.Sub(read), 0)))
 		for {
 			longest := s.faultWaitMax.Load()
 			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {

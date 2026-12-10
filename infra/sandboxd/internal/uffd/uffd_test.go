@@ -259,6 +259,33 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	}
 }
 
+func TestPrefetchInstallsTheLastWorkingSetAndCarriesIt(t *testing.T) {
+	src := newSource()
+	// The fill is held, as while a resume waits for the guest: only the
+	// prefetch may install chunks before the guest looks.
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: make(chan struct{}),
+		Prefetch: []int{7, 1, 3, 99}, PrefetchWorkers: 2})
+	deadline := time.Now().Add(20 * time.Second)
+	for r.srv.Stats().Prefetched < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("prefetch never finished: %+v", r.srv.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	at := 5*testChunk + 7*pageSize
+	if got := r.touch(t, strconv.Itoa(at)); got != digest(src.data[at:at+pageSize]) {
+		t.Fatalf("guest read the wrong page")
+	}
+	if s := r.srv.Stats(); s.Prefetched != 3 || s.Faulted != 1 || s.Filled != 0 || src.calls.Load() != 4 {
+		t.Fatalf("stats %+v after %d fetches, expected three prefetched chunks and one faulted", s, src.calls.Load())
+	}
+	// The chunks the prefetch installed may have been touched without a
+	// fault, so they stay in the next working set beside the new fault.
+	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[1 3 5 7]" {
+		t.Fatalf("working set %s, expected [1 3 5 7]", got)
+	}
+}
+
 func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 	src := newSource()
 	r := start(t, src, Options{FaultWorkers: 4})
