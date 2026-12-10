@@ -39,7 +39,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
       account_id: sandbox.account_id,
       command: Keyword.get(attrs, :command, "true"),
       stdin: Keyword.get(attrs, :stdin, false),
-      deadline_at: DateTime.add(DateTime.utc_now(:second), 3600)
+      default_timeout: Keyword.get(attrs, :default_timeout, false),
+      deadline_at: Keyword.get(attrs, :deadline_at, DateTime.add(DateTime.utc_now(:second), 3600))
     })
   end
 
@@ -77,7 +78,11 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{residency_work_id: "commands"} = Repo.reload!(sandbox)
 
       expect(Nodes, :call, started())
-      assert {:ok, %{id: second}} = Commands.start(Repo.reload!(sandbox), %{command: "tail -f log"})
+      assert {:ok, %{id: second}} = Commands.start(Repo.reload!(sandbox), %{command: "tail -f log", timeout_ms: 60_000})
+
+      # Only a command without its own timeout follows the sandbox's extensions.
+      assert %SandboxCommand{default_timeout: true} = Repo.get!(SandboxCommand, first)
+      assert %SandboxCommand{default_timeout: false} = Repo.get!(SandboxCommand, second)
 
       assert sandbox |> Commands.list() |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([first, second])
       enqueued = all_enqueued(worker: CommandWatchWorker)
@@ -580,19 +585,30 @@ defmodule Tuist.Sandboxes.CommandsTest do
   end
 
   describe "CommandWatchWorker" do
-    test "kills a command still running past its deadline" do
+    test "kills a command still running past its deadline, with a note saying why" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
-      command = running_command(sandbox)
+      command = running_command(sandbox, deadline_at: DateTime.add(DateTime.utc_now(:second), -1))
 
       expect(Nodes, :call, guest_read("running - 0 0 -", ""))
 
-      expect(Nodes, :call, fn "node-a", "exec", %{env: %{"TUIST_REASON" => "timeout"}}, _opts ->
+      expect(Nodes, :call, fn "node-a", "exec", %{env: %{"TUIST_REASON" => "timeout", "TUIST_NOTE" => note}}, _opts ->
+        assert note =~ "reached its timeout"
         {:ok, %{"exit_code" => 0}}
       end)
 
-      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) - 1}
+      # The job's own deadline predates a later extension; the row's wins.
+      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) + 60_000}
       assert {:snooze, 5} = perform_job(CommandWatchWorker, args)
       assert %Sandbox{residency_work_id: "commands"} = Repo.reload!(sandbox)
+    end
+
+    test "leaves a command running whose deadline an extension moved past the job's" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
+      command = running_command(sandbox, deadline_at: DateTime.add(DateTime.utc_now(:second), 3600))
+      expect(Nodes, :call, guest_read("running - 0 0 -", ""))
+
+      args = %{sandbox_id: sandbox.id, command_id: command.id, deadline_ms: System.system_time(:millisecond) - 1}
+      assert {:snooze, 15} = perform_job(CommandWatchWorker, args)
     end
 
     test "records a command that is gone without a reader and gives the sandbox back" do

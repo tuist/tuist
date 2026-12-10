@@ -69,7 +69,11 @@ func fixture(t *testing.T, handler http.Handler) (*gateway, *httptest.Server, *a
 			w.WriteHeader(401)
 			return
 		}
-		if code := status.Load(); code != 200 {
+		if code := status.Load(); code == 409 {
+			w.WriteHeader(409)
+			_, _ = io.WriteString(w, `{"reason":"expired","sandbox_id":"`+testID+`","expires_at":"2026-12-08T10:02:05Z"}`)
+			return
+		} else if code != 200 {
 			w.WriteHeader(int(code))
 			return
 		}
@@ -210,6 +214,12 @@ func TestHTTPIsolation(t *testing.T) {
 	status.Store(503)
 	if got := request(t, server, "GET", "/stream", headers).StatusCode; got != 503 {
 		t.Fatalf("control outage: %d", got)
+	}
+	status.Store(409)
+	res = request(t, server, "GET", "/stream", headers)
+	body, _ = io.ReadAll(res.Body)
+	if res.StatusCode != 503 || !strings.Contains(string(body), "paused when its lifetime ended at 10:02 UTC on 8 Dec") || !strings.Contains(string(body), "tuist sandbox extend "+testID) {
+		t.Fatalf("expired sandbox: %d %s", res.StatusCode, body)
 	}
 }
 

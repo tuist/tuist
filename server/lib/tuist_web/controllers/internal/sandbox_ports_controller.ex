@@ -21,7 +21,7 @@ defmodule TuistWeb.Internal.SandboxPortsController do
     with {:ok, port} <- Ports.validate(id, params["token"]),
          # A link never resumes a paused/expired sandbox or spends compute
          # merely because someone visits it. Resume explicitly through the API.
-         true <- port.sandbox.state == :running and not expired?(port.sandbox) do
+         :ok <- available(port.sandbox) do
       if op == "connect" do
         case Sandboxes.open_port(port.sandbox, port.port, resume: false) do
           {:ok, relay} -> json(conn, Map.take(relay, [:relay_host, :relay_port, :ticket]))
@@ -31,12 +31,25 @@ defmodule TuistWeb.Internal.SandboxPortsController do
         json(conn, %{})
       end
     else
-      false -> send_resp(conn, :conflict, "")
+      {:unavailable, body} -> conn |> put_status(:conflict) |> json(body)
       _ -> send_resp(conn, :unauthorized, "")
     end
   end
 
   def create(conn, _params), do: send_resp(conn, :bad_request, "")
+
+  # Only a viewer the token admits gets the reason, so the gateway can tell
+  # them why the application is gone and how to bring it back.
+  defp available(sandbox) do
+    cond do
+      expired?(sandbox) -> unavailable(sandbox, "expired")
+      sandbox.state != :running -> unavailable(sandbox, to_string(sandbox.state))
+      true -> :ok
+    end
+  end
+
+  defp unavailable(sandbox, reason),
+    do: {:unavailable, %{reason: reason, sandbox_id: sandbox.id, expires_at: sandbox.expires_at}}
 
   defp expired?(%{expires_at: nil}), do: false
   defp expired?(%{expires_at: expires}), do: DateTime.compare(expires, Tuist.Time.utc_now()) != :gt

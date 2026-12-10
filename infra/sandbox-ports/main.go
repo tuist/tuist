@@ -44,6 +44,10 @@ type admission struct {
 	Host   string `json:"relay_host"`
 	Port   int    `json:"relay_port"`
 	Ticket string `json:"ticket"`
+	// Set on a 409 refusal: why an admitted viewer's sandbox is not running.
+	Reason    string `json:"reason"`
+	SandboxID string `json:"sandbox_id"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 func main() {
@@ -96,6 +100,11 @@ func (g *gateway) control(ctx context.Context, id, operation string, values map[
 		return admission{}, 503, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusConflict {
+		var refusal admission
+		_ = json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&refusal)
+		return refusal, res.StatusCode, errors.New("sandbox unavailable")
+	}
 	if res.StatusCode != http.StatusOK {
 		return admission{}, res.StatusCode, errors.New("authorization refused")
 	}
@@ -173,11 +182,35 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			setCookie(w, sessionCookie, "", -1)
 			g.signIn(w, r, id)
 		} else {
-			http.Error(w, "Sandbox unavailable. Resume it and keep the application running.", 503)
+			http.Error(w, unavailableMessage(relay), 503)
 		}
 		return
 	}
 	g.proxy(w, r, id, token, relay)
+}
+
+// Tells an admitted viewer why the application is gone and how to bring it
+// back. Only the server's 409 carries a reason; anything else is an outage.
+func unavailableMessage(refusal admission) string {
+	sandbox := "<sandbox-id>"
+	if exposureID.MatchString(refusal.SandboxID) {
+		sandbox = refusal.SandboxID
+	}
+	restart := "Then start the application again in a long-running `tuist sandbox exec`; pausing stopped it."
+	switch refusal.Reason {
+	case "expired":
+		when := "its lifetime ended"
+		if at, err := time.Parse(time.RFC3339, refusal.ExpiresAt); err == nil {
+			when += " at " + at.UTC().Format("15:04 UTC on 2 Jan")
+		}
+		return "This sandbox paused when " + when + ".\n\nResume it with `tuist sandbox resume " + sandbox + "` and keep it running longer with `tuist sandbox extend " + sandbox + " --lifetime-minutes <minutes>`. " + restart + "\n"
+	case "paused", "archived":
+		return "This sandbox is " + refusal.Reason + ".\n\nResume it with `tuist sandbox resume " + sandbox + "`. " + restart + "\n"
+	case "":
+		return "Sandbox unavailable. Try again in a moment.\n"
+	default:
+		return "This sandbox is " + refusal.Reason + " and not serving the application. Try again once it is running.\n"
+	}
 }
 
 func (g *gateway) signIn(w http.ResponseWriter, r *http.Request, id string) {

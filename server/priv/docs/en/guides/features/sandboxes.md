@@ -43,7 +43,7 @@ This creates a Linux sandbox. Pass `--platform macos` for a Mac. Pass `--xcode` 
 tuist sandbox exec <sandbox-id> -- xcodebuild -version
 ```
 
-The command runs with `bash -l` in the sandbox, which resumes first if it's paused. `tuist` streams its output however long it runs and exits with the command's status; Ctrl-C cancels it in the sandbox. Pass `--cwd`, `--env NAME=VALUE` and `--timeout` (up to six hours) as needed.
+The command runs with `bash -l` in the sandbox, which resumes first if it's paused. `tuist` streams its output however long it runs and exits with the command's status; Ctrl-C cancels it in the sandbox. Pass `--cwd`, `--env NAME=VALUE` and `--timeout` (up to six hours) as needed. Without `--timeout`, a command stops after an hour; extending the sandbox with `tuist sandbox extend` moves that deadline to the sandbox's new expiry, so a server you started keeps running as long as the sandbox does. A command stopped by its timeout or by the end of the sandbox's lifetime says so at the end of its output.
 
 The command runs detached from `tuist`, so it survives a dropped connection. To fit a long build into a tool call with a time limit, such as an agent's, pass `--wait <seconds>`: when they pass first, `tuist` leaves the command running, exits with 75 and prints the `tuist sandbox exec <sandbox-id> --attach <command-id> --stdout-offset … --stderr-offset …` command that continues its output where it stopped and exits with the command's status.
 
@@ -76,7 +76,7 @@ tuist sandbox expose <sandbox-id> 3200
 
 The command prints a stable HTTPS URL and exits. Open it in your browser and sign in to Tuist. Each viewer needs permission to run commands in that sandbox; copying the URL does not grant access. HTTP streaming and WebSockets work through the same URL. Linux sandboxes are not supported yet.
 
-Start the application separately and keep it running. Exposing a port does not start it, resume a paused sandbox, or extend its lifetime. For example, start your installed `serve-sim` in the foreground with `tuist sandbox exec`, using `--wait` if you want the CLI to return while the command stays running. Keep serve-sim's own remote-access authentication enabled: versions that use `--auth-token` require the matching `#token=…` fragment on the HTTPS URL. Tuist preserves that fragment through sign-in and passes the application's authentication headers and cookies through; it does not replace serve-sim's authentication. Do not put application secrets in the URL query string.
+Start the application separately and keep it running. Exposing a port does not start it, resume a paused sandbox, or extend its lifetime: when the lifetime ends, the sandbox pauses, the application stops, and the URL shows when that happened and how to resume. `tuist sandbox expose` prints when the sandbox expires; run `tuist sandbox extend` to keep it running, or `tuist sandbox port-forward --keep-alive` to extend it for as long as a forward runs. For example, start your installed `serve-sim` in the foreground with `tuist sandbox exec`, using `--wait` if you want the CLI to return while the command stays running. Keep serve-sim's own remote-access authentication enabled: versions that use `--auth-token` require the matching `#token=…` fragment on the HTTPS URL. Tuist preserves that fragment through sign-in and passes the application's authentication headers and cookies through; it does not replace serve-sim's authentication. Do not put application secrets in the URL query string.
 
 ```bash
 tuist sandbox ports <sandbox-id>

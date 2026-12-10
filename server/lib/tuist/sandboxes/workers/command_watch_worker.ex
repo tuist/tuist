@@ -23,12 +23,16 @@ defmodule Tuist.Sandboxes.Workers.CommandWatchWorker do
   # holding a running command anyone can read; give the sandbox back.
   @give_up_after_ms to_timeout(minute: 10)
 
+  @timeout_note "tuist: this command reached its timeout and was stopped. Without --timeout a command runs for an hour, or until the sandbox's lifetime ends when you extend the sandbox; pass --timeout (up to 21600 seconds) for longer."
+
+  # The deadline is read from the row on every check, not from the job's
+  # args, because `Sandboxes.extend/2` moves it.
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "command_id" => id, "deadline_ms" => deadline}}) do
+  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "command_id" => id}}) do
     with %SandboxCommand{status: :running} = command <- Repo.get(SandboxCommand, id),
          %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(sandbox_id) do
       if sandbox.state == :running do
-        check(sandbox, command, deadline)
+        check(sandbox, command, DateTime.to_unix(command.deadline_at, :millisecond))
       else
         _ = Commands.record(sandbox, command, :lost, nil)
         :ok
@@ -43,7 +47,7 @@ defmodule Tuist.Sandboxes.Workers.CommandWatchWorker do
 
     case Commands.probe(sandbox, command.id) do
       {:ok, :running, _code} when now >= deadline ->
-        _ = Commands.kill(sandbox, command.id, "timeout")
+        _ = Commands.kill(sandbox, command.id, "timeout", &Sandboxes.exec_running/3, @timeout_note)
         {:snooze, 5}
 
       {:ok, :running, _code} ->

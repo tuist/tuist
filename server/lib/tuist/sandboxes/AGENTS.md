@@ -989,7 +989,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   started again by every resume or restore (`running_or_resume/1`, or the
   node report that brings up a `creating` or `resuming` one whose caller
   never recorded the answer, `start_reported_lifetime/2`) and by
-  `extend/2` (`POST .../extend`, MCP `extend_sandbox`). Every minute
+  `extend/2` (`POST .../extend`, MCP `extend_sandbox`). `extend/2` also moves
+  the `deadline_at` of running commands started without a timeout
+  (`default_timeout`) to the new expiry, so a server such as serve-sim lives as
+  long as its sandbox; explicit timeouts and the one-hour default for
+  never-extended sandboxes stay, since API customers rely on them. The
+  `CommandWatchWorker` reads the deadline from the row, not its job args, and
+  leaves a note on the command's stderr when the timeout kills it. Every minute
   `ExpireSandboxesWorker` (`expire_sandboxes/0`) ends an expired running one
   hard: `Commands.cancel_expired/2` kills its commands without resuming it,
   appends a note to each one's stderr (written before the kill marker, so a

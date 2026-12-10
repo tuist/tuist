@@ -89,13 +89,16 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     connect = %{id: port.id, operation: "connect", token: token}
     assert %{"ticket" => "single-use"} = gateway |> post("/_internal/sandboxes/ports", connect) |> json_response(200)
     sandbox = sandbox |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
-    gateway |> post("/_internal/sandboxes/ports", connect) |> response(409)
+    assert %{"reason" => "paused"} = gateway |> post("/_internal/sandboxes/ports", connect) |> json_response(409)
 
     sandbox
     |> Ecto.Changeset.change(state: :running, expires_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
     |> Repo.update!()
 
-    gateway |> post("/_internal/sandboxes/ports", connect) |> response(409)
+    assert %{"reason" => "expired", "expires_at" => expires_at} =
+             gateway |> post("/_internal/sandboxes/ports", connect) |> json_response(409)
+
+    assert is_binary(expires_at)
     :ok = Ports.unexpose(sandbox, 3200)
     gateway |> post("/_internal/sandboxes/ports", connect) |> response(401)
   end

@@ -42,6 +42,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.UsageEvent
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
@@ -2119,6 +2120,11 @@ defmodule Tuist.Sandboxes do
   new one, `seconds` from now, or its current length again when `seconds`
   is nil. Answers `{:error, :no_lifetime}` for one without a lifetime, such
   as an Amp Orb's or a Claude session's, whose integration ends it.
+
+  Commands running without a timeout of their own get the new expiry as
+  their deadline when it is later than their current one, so extending a
+  sandbox keeps a long-running server such as serve-sim running with it.
+  Commands started with an explicit timeout keep it.
   """
   def extend(%Sandbox{id: id}, seconds) do
     with_sandbox_lock(id, fn ->
@@ -2130,9 +2136,28 @@ defmodule Tuist.Sandboxes do
           {:error, {:invalid_state, state}}
 
         %Sandbox{} = sandbox ->
-          sandbox |> Sandbox.lifetime_changeset(seconds || sandbox.lifetime_seconds) |> Repo.update()
+          Repo.transaction(fn -> extend_lifetime(sandbox, seconds || sandbox.lifetime_seconds) end)
       end)
     end)
+  end
+
+  defp extend_lifetime(%Sandbox{id: id} = sandbox, seconds) do
+    case sandbox |> Sandbox.lifetime_changeset(seconds) |> Repo.update() do
+      {:ok, extended} ->
+        Repo.update_all(
+          from(c in SandboxCommand,
+            where:
+              c.sandbox_id == ^id and c.status == :running and c.default_timeout and
+                c.deadline_at < ^extended.expires_at
+          ),
+          set: [deadline_at: extended.expires_at, updated_at: DateTime.utc_now(:second)]
+        )
+
+        extended
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
   end
 
   @doc """
@@ -2264,7 +2289,7 @@ defmodule Tuist.Sandboxes do
   end
 
   defp commands_running?(%Sandbox{id: id}) do
-    Repo.exists?(from(c in Tuist.Sandboxes.SandboxCommand, where: c.sandbox_id == ^id and c.status == :running))
+    Repo.exists?(from(c in SandboxCommand, where: c.sandbox_id == ^id and c.status == :running))
   end
 
   # Every pause flushes the guest's page cache first: an archive or disk

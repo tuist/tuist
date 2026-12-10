@@ -1996,6 +1996,40 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{lifetime_seconds: 86_400} = Repo.reload!(sandbox)
     end
 
+    test "extend/2 moves running default-timeout commands to the new expiry and leaves explicit timeouts" do
+      sandbox = sandbox_fixture(state: :running, lifetime_seconds: 7200, expires_at: ago(-600))
+      soon = DateTime.add(DateTime.utc_now(:second), 300)
+
+      command = fn attrs ->
+        Repo.insert!(
+          struct(
+            %SandboxCommand{
+              id: Ecto.UUID.generate(),
+              sandbox_id: sandbox.id,
+              account_id: sandbox.account_id,
+              command: "serve-sim",
+              deadline_at: soon
+            },
+            attrs
+          )
+        )
+      end
+
+      server = command.(default_timeout: true)
+      bounded = command.(default_timeout: false)
+      finished = command.(default_timeout: true, status: :exited)
+      later = DateTime.add(DateTime.utc_now(:second), 86_400)
+      beyond = command.(default_timeout: true, deadline_at: later)
+
+      assert {:ok, %Sandbox{expires_at: expires_at}} = Sandboxes.extend(sandbox, 14_400)
+
+      assert Repo.reload!(server).deadline_at == expires_at
+      assert Repo.reload!(bounded).deadline_at == soon
+      assert Repo.reload!(finished).deadline_at == soon
+      # An extension never shortens a deadline.
+      assert Repo.reload!(beyond).deadline_at == later
+    end
+
     test "extend/2 refuses a sandbox an integration owns" do
       orb = sandbox_fixture(state: :running, amp_orb_id: "orb-1")
       assert {:error, :no_lifetime} = Sandboxes.extend(orb, 3600)

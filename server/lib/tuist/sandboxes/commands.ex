@@ -231,8 +231,9 @@ defmodule Tuist.Sandboxes.Commands do
   `:residency` (a residency the caller already holds on the sandbox, such
   as a thread's run, for the command to run under instead of the shared
   `commands` one; it outlives the command and its holder ends it),
-  `:env`, `:cwd` (default the workspace), `:timeout_ms` (default one hour, at
-  most six), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
+  `:env`, `:cwd` (default the workspace), `:timeout_ms` (default one hour,
+  pushed back to the new expiry whenever the sandbox is extended, see
+  `Tuist.Sandboxes.extend/2`; at most six hours when given), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
   otherwise the command reads an empty stdin), `:id` (a UUID the client
   chose, so that sending the request again answers the command it started
   instead of starting another), `:await_setup` (`false` to start without
@@ -341,6 +342,7 @@ defmodule Tuist.Sandboxes.Commands do
       cwd: Map.get(params, :cwd),
       stdin: Map.get(params, :stdin) == true,
       track_activation: Map.get(params, :track_activation) == true,
+      default_timeout: is_nil(Map.get(params, :timeout_ms)),
       deadline_at: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
     }
     |> Ecto.Changeset.change()
