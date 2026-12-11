@@ -1231,6 +1231,8 @@ defmodule Tuist.Sandboxes do
   # A disk snapshot clone that failed fell back to its archive or the template.
   defp boot_source({:archive, _source}, _data), do: "archive"
   defp boot_source(_source, %{"disk_snapshot_archive" => true}), do: "disk_snapshot_archive"
+  # A repository's warm VM already booted its disk snapshot: the claim is warm.
+  defp boot_source(_source, %{"disk_snapshot_id" => id, "warm" => true}) when is_binary(id), do: "warm"
   defp boot_source(_source, %{"disk_snapshot_id" => id}) when is_binary(id), do: "disk_snapshot"
   # The template booted after the disk snapshot (or its archive) could not:
   # its duration includes the failed attempt, so it is not a template boot's.
