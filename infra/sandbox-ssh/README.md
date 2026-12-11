@@ -10,6 +10,8 @@ ssh <account>@tuist.run       # the account's newest running, else paused, sandb
 ssh <name>@tuist.run          # the sandbox with that name, such as brisk-otter
 ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
 ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
+ssh tuist.run new --repository tuist/app   # a Mac with the repository cloned and prebuilt
+ssh -A abcd@tuist.run         # macOS: forward the member's SSH agent into the session
 ssh tuist.run ssh-key add < ~/.ssh/other.pub   # added at once
 ssh tuist.run ssh-key rm <fingerprint or name>
 ```
@@ -66,8 +68,18 @@ added" email. It outlives the key that added it until the member removes it.
   gateway made for this session in the guest's `~/.ssh/authorized_keys` with
   a ten-minute `expiry-time` (via exec; later sessions prune expired ones),
   and admits a relay connection to the guest's port 22. The gateway signs in
-  to the guest's own sshd as `admin` with that key. The guest image must have
-  Remote Login on.
+  to the guest's own sshd with that key as the user the server names (the
+  user sandbox commands run as; `admin` from servers that name none). The
+  guest image must have Remote Login on.
+
+`ssh -A` forwards the member's agent on macOS only: the gateway asks the
+guest's sshd for agent forwarding and carries each `auth-agent@openssh.com`
+channel sshd opens to a new one on the member's connection. Linux sessions
+are a PTY stream with no channel back to the client, so they say they have
+no agent. `new --repository owner/name` implies `--macos` and passes the
+repository to the same create the API runs: a repository connected to one
+of the account's projects gives a Mac with it in `~/work/<name>`, and any
+other gives a bare Mac, which the lobby says.
 
 ## Deploying
 

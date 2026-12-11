@@ -123,19 +123,27 @@ defmodule Tuist.Sandboxes.SSH do
     end
   end
 
-  @doc "Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes` would."
-  def create(key, account_name, platform, name \\ nil)
+  @doc """
+  Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes`
+  would. Options are `:name` and `:repository` (`owner/name`, a Mac cloned and
+  prepared from it when it is connected to one of the account's projects).
+  """
+  def create(key, account_name, platform, opts \\ [])
 
-  def create(%UserSSHKey{} = key, account_name, platform, name) when platform in ["linux", "macos"] do
+  def create(%UserSSHKey{} = key, account_name, platform, opts) when platform in ["linux", "macos"] do
+    params =
+      for {field, value} <- [name: opts[:name], repository: opts[:repository]],
+          is_binary(value),
+          into: %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
+          do: {to_string(field), value}
+
     with %{} = account <- Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found},
-         params = %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
-         params = if(name, do: Map.put(params, "name", name), else: params),
          {:ok, %{id: id}} <- Query.run(:create, account, params, key.user) do
       {:ok, %{Repo.get!(Sandbox, id) | account: account}}
     end
   end
 
-  def create(_key, _account_name, _platform, _name), do: {:error, :invalid_platform}
+  def create(_key, _account_name, _platform, _opts), do: {:error, :invalid_platform}
 
   @doc """
   Opens a terminal in the sandbox `id`, resuming it: a relay to the guest's
@@ -241,6 +249,7 @@ defmodule Tuist.Sandboxes.SSH do
       id: sandbox.id,
       name: sandbox.name,
       account: sandbox.account.name,
+      repository: sandbox.repository,
       platform: if(sandbox.platform == :darwin, do: "macos", else: "linux"),
       state: to_string(sandbox.state),
       created_at: sandbox.inserted_at

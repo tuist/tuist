@@ -153,4 +153,11 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert :ok = SSH.keepalive(key, linux.id)
     assert %{last_active_at: %DateTime{}} = Repo.get!(Sandboxes.Sandbox, linux.id)
   end
+
+  test "create hands the repository to the Mac's create", %{user: user, key: key} do
+    # A repository is checked before any Mac is placed, so a malformed one
+    # fails the create rather than making a bare Mac.
+    assert {:error, :invalid_parameters} =
+             SSH.create(key, user.account.name, "macos", repository: "not a repository")
+  end
 end

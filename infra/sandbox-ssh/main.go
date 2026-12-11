@@ -81,12 +81,13 @@ func (e *controlError) Error() string {
 }
 
 type sandbox struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Account   string `json:"account"`
-	Platform  string `json:"platform"`
-	State     string `json:"state"`
-	CreatedAt string `json:"created_at"`
+	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
+	Account    string `json:"account"`
+	Repository string `json:"repository,omitempty"`
+	Platform   string `json:"platform"`
+	State      string `json:"state"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type connection struct {
@@ -382,8 +383,11 @@ type request struct {
 	term       string
 	rows, cols uint32
 	command    string
-	resizes    chan [2]uint32
-	signals    chan string
+	// agent is the member's connection when they asked to forward their
+	// SSH agent (ssh -A): agent channels the sandbox opens go back on it.
+	agent   ssh.Conn
+	resizes chan [2]uint32
+	signals chan string
 }
 
 func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan *ssh.Request) {
@@ -422,6 +426,9 @@ func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan
 					default:
 					}
 				}
+			case "auth-agent-req@openssh.com":
+				req.agent = conn
+				_ = r.Reply(true, nil)
 			case "shell", "exec":
 				if r.Type == "exec" {
 					var p struct{ Command string }
@@ -494,7 +501,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		if platform == "" {
 			return 1
 		}
-		created, err := g.create(ctx, key, resolved.Account, platform, "", out)
+		created, err := g.create(ctx, key, resolved.Account, platform, "", "", out)
 		if err != nil {
 			return 1
 		}
@@ -623,7 +630,7 @@ func ask(t *term.Terminal, prompt string) (string, error) {
 	return t.ReadLine()
 }
 
-func (g *gateway) create(ctx context.Context, key, account, platform, name string, out io.Writer) (sandbox, error) {
+func (g *gateway) create(ctx context.Context, key, account, platform, name, repository string, out io.Writer) (sandbox, error) {
 	fmt.Fprintf(out, "Creating a %s sandbox in %s...\n", platform, account)
 	var created struct {
 		Sandbox sandbox `json:"sandbox"`
@@ -632,11 +639,24 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name strin
 	if name != "" {
 		values["name"] = name
 	}
+	if repository != "" {
+		values["repository"] = repository
+	}
 	if err := g.control(ctx, "create", key, values, &created); err != nil {
 		fmt.Fprintf(out, "Could not create it: %v\n", err)
 		return sandbox{}, err
 	}
 	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
+	// The server makes a bare Mac when the repository is connected to none
+	// of the account's projects, as its API does; say so instead of leaving
+	// the member to look for a checkout.
+	switch {
+	case repository != "" && created.Sandbox.Repository != "":
+		_, base, _ := strings.Cut(created.Sandbox.Repository, "/")
+		fmt.Fprintf(out, "%s is in ~/work/%s; on a first Mac for it, the clone and prebuild finish before your first command runs.\n", created.Sandbox.Repository, base)
+	case repository != "":
+		fmt.Fprintf(out, "%s is not connected to a Tuist project of %s, so this Mac has no checkout. Connect it under Project settings > Integrations.\n", repository, account)
+	}
 	fmt.Fprintf(out, "Or ssh %s.%s, once ~/.ssh/config has the rule `%s` prints (OpenSSH 10+).\n", target(created.Sandbox), hostName, sshConfigCommand())
 	return created.Sandbox, nil
 }
@@ -775,7 +795,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		fmt.Fprintf(out, "\nConnect with: ssh <name or id>@%s\n", hostName)
 		return 0
 	case "new":
-		account, platform, name := conn.Permissions.Extensions["handle"], "linux", ""
+		account, platform, name, repository := conn.Permissions.Extensions["handle"], "linux", "", ""
 		for i := 1; i < len(rest); i++ {
 			switch {
 			case rest[i] == "--macos":
@@ -785,6 +805,12 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 				i++
 			case strings.HasPrefix(rest[i], "--name="):
 				name = strings.TrimPrefix(rest[i], "--name=")
+			// Only Macs are prepared from a repository, so it implies --macos.
+			case rest[i] == "--repository" && i+1 < len(rest):
+				repository, platform = rest[i+1], "macos"
+				i++
+			case strings.HasPrefix(rest[i], "--repository="):
+				repository, platform = strings.TrimPrefix(rest[i], "--repository="), "macos"
 			case rest[i] == "--account" && i+1 < len(rest):
 				account = rest[i+1]
 				i++
@@ -792,7 +818,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 				account = strings.TrimPrefix(rest[i], "--account=")
 			}
 		}
-		created, err := g.create(ctx, key, account, platform, name, out)
+		created, err := g.create(ctx, key, account, platform, name, repository, out)
 		if err != nil {
 			return 1
 		}
@@ -821,7 +847,8 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		fmt.Fprintf(out, "Commands:\n"+
 			"  ls [--json]                          your sandboxes in every account\n"+
 			"  new [--account <handle>] [--macos] [--name <name>]\n"+
-			"                                       create a sandbox\n"+
+			"      [--repository <owner/name>]      create a sandbox; a repository gives\n"+
+			"                                       a Mac with it cloned and prebuilt\n"+
 			"  ssh <name or id>                     open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
@@ -953,6 +980,9 @@ func (g *gateway) attach(ctx context.Context, key, id string, channel ssh.Channe
 	var err error
 	switch target.Kind {
 	case "pty":
+		if req.agent != nil {
+			fmt.Fprintf(channel.Stderr(), "SSH agent forwarding works with macOS sandboxes only; this session has no agent.\r\n")
+		}
 		code, err = attachPTY(ctx, target, channel, req)
 	case "ssh":
 		code, err = attachSSH(ctx, target, signer, channel, req)
@@ -1133,11 +1163,22 @@ func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channe
 	}
 	client := ssh.NewClient(sshConn, chans, reqs)
 	defer client.Close()
+	// Before the session asks for it, so no agent channel is refused.
+	var agents <-chan ssh.NewChannel
+	if req.agent != nil {
+		agents = client.HandleChannelOpen("auth-agent@openssh.com")
+		go forwardAgent(agents, req.agent)
+	}
 	session, err := client.NewSession()
 	if err != nil {
 		return 0, err
 	}
 	defer session.Close()
+	if agents != nil {
+		// sshd then sets SSH_AUTH_SOCK in the session. A guest that refuses
+		// still gets its shell, as with ssh -A to any server.
+		_, _ = session.SendRequest("auth-agent-req@openssh.com", true, nil)
+	}
 	if req.pty {
 		if err := session.RequestPty(req.term, int(req.rows), int(req.cols), ssh.TerminalModes{}); err != nil {
 			return 0, err
@@ -1170,6 +1211,39 @@ func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channe
 		return exit.ExitStatus(), nil
 	}
 	return 0, err
+}
+
+// forwardAgent carries each agent channel the guest's sshd opens, one per
+// process that talks to SSH_AUTH_SOCK, to a new agent channel on the
+// member's connection, which their ssh client answers from their agent.
+func forwardAgent(guest <-chan ssh.NewChannel, member ssh.Conn) {
+	for opened := range guest {
+		go func() {
+			down, downReqs, err := member.OpenChannel("auth-agent@openssh.com", nil)
+			if err != nil {
+				_ = opened.Reject(ssh.ConnectionFailed, "the client has no agent")
+				return
+			}
+			go ssh.DiscardRequests(downReqs)
+			up, upReqs, err := opened.Accept()
+			if err != nil {
+				down.Close()
+				return
+			}
+			go ssh.DiscardRequests(upReqs)
+			done := make(chan struct{})
+			go func() {
+				_, _ = io.Copy(down, up)
+				_ = down.CloseWrite()
+				close(done)
+			}()
+			_, _ = io.Copy(up, down)
+			_ = up.CloseWrite()
+			<-done
+			up.Close()
+			down.Close()
+		}()
+	}
 }
 
 // lineWriter turns \n into \r\n for a client terminal in raw mode.
