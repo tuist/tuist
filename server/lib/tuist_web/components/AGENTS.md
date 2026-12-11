@@ -10,6 +10,7 @@
 - The project sidebar accepts `previews_available` from the authorized layout.
   Keep Xcode/Gradle's default Previews entry; other build systems gain it after
   their first preview upload without database queries during component rendering.
+- `Logs` renders each message as escaped plain text. Bazel log lines are output of the customer's build, so never render them as HTML or Markdown.
 - Preview cards show app/build metadata and a single truncated first nonblank release-notes line. Share the plain-text summary helper with the previews table; never render notes as HTML or Markdown. Full notes remain on the preview detail page.
 - `Runs.RanByBadge.run_ran_by_badge_cell/1` is shared by command/run tables and persistent build-entity activity. Render CI with the shared settings badge, verified or historical local actors with the user badge, opaque local actor claims with a distinct laptop icon and neutral styling (no suffix or tooltip), and missing environment/attribution as Unknown. Nullable environment must not become local or expose an inferred actor.
 - `LayoutComponents.head_canonical_link` shares canonical URLs across marketing, docs, and app layouts. Project descriptions fall back to page and project identity; preserve explicit descriptions and keep social URL metadata aligned with the canonical URL.
