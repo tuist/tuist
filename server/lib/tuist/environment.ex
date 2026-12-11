@@ -3246,16 +3246,23 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  Least-privilege database role the internal Atlas query runner drops to via
-  `SET LOCAL ROLE` before executing operator-supplied SQL. Set to `tuist_ops_ro`
-  by the chart in managed environments (requires `GRANT tuist_ops_ro TO
-  tuist_web` — see `infra/cnpg/tuist-ops-ro-grants.sql`). Unset in dev/test, where
-  queries run as the default role.
+  Database role the internal Atlas query runner logs in as, with
+  `atlas_db_readonly_password/0`, to run operator-supplied SQL. `Tuist.Release`
+  grants it SELECT on every column except credentials. Set to `tuist_ops_ro` by
+  the chart in managed CNPG environments. Unset in dev/test, where queries run
+  on the application pool.
   """
   def atlas_db_readonly_role do
     case System.get_env("TUIST_ATLAS_DB_READONLY_ROLE") do
       role when role in [nil, ""] -> nil
       role -> role
+    end
+  end
+
+  def atlas_db_readonly_password do
+    case System.get_env("TUIST_ATLAS_DB_READONLY_PASSWORD") do
+      password when password in [nil, ""] -> nil
+      password -> password
     end
   end
 

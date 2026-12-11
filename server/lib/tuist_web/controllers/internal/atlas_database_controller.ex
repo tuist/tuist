@@ -17,20 +17,26 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
   @doc """
   Run a read-only SQL statement. Body: `{"query": "...", "limit": n}`.
 
-  Runs through the least-privilege `tuist_ops_ro` role (when configured) so a
-  write is blocked by role privileges, not only by the read-only transaction.
+  When `TUIST_ATLAS_DB_READONLY_ROLE` is set, the statement runs on a
+  connection logged in as that role, which can read every column except
+  credentials such as `oauth_tokens.value`, the bearer tokens the API accepts.
   """
   def query(conn, %{"query" => sql} = params) when is_binary(sql) do
-    opts =
-      [role: Environment.atlas_db_readonly_role()] ++
-        case params do
-          %{"limit" => limit} when is_integer(limit) and limit > 0 -> [limit: limit]
-          _ -> []
-        end
+    limit_opts =
+      case params do
+        %{"limit" => limit} when is_integer(limit) and limit > 0 -> [limit: limit]
+        _ -> []
+      end
 
-    case Database.execute(sql, opts) do
-      {:ok, result} ->
-        json(conn, Database.to_json_map(result))
+    with {:ok, login_opts} <- login_opts(),
+         {:ok, result} <- Database.execute(sql, login_opts ++ limit_opts) do
+      json(conn, Database.to_json_map(result))
+    else
+      {:error, :login_not_configured} ->
+        conn |> put_status(:service_unavailable) |> json(%{error: "read-only database login is not configured"})
+
+      {:error, {:login_failed, reason}} ->
+        conn |> put_status(:service_unavailable) |> json(%{error: "read-only database login failed: #{reason}"})
 
       {:error, reason} ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})
@@ -39,6 +45,16 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
 
   def query(conn, _params) do
     conn |> put_status(:bad_request) |> json(%{error: "missing query"})
+  end
+
+  # A role without its password must not fall back to the application pool,
+  # which reads every credential.
+  defp login_opts do
+    case {Environment.atlas_db_readonly_role(), Environment.atlas_db_readonly_password()} do
+      {nil, _} -> {:ok, []}
+      {_role, nil} -> {:error, :login_not_configured}
+      {role, password} -> {:ok, [login: {role, password}]}
+    end
   end
 
   @doc "List app-owned tables with size + estimated-row stats."

@@ -52,6 +52,20 @@ environment.
                   {{- end }}
                   key: uri
             {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
+            {{- if .Values.server.managedSecrets }}
+            # The internal Atlas SQL runner logs in as this role on a connection
+            # of its own; Tuist.Release grants it every column but credentials.
+            # Optional so a missing Secret disables the runner (503) rather than
+            # keeping the server from starting.
+            - name: TUIST_ATLAS_DB_READONLY_ROLE
+              value: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
+            - name: TUIST_ATLAS_DB_READONLY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-tuist-ops-ro") }}
+                  key: password
+                  optional: true
+            {{- end }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}

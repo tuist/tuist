@@ -194,12 +194,16 @@ defmodule Tuist.Ops.Database do
 
   @redacted "[REDACTED]"
 
-  # Credentials whose names don't say so: OAuth access tokens and codes, and
-  # device codes, which are bearer secrets while pending.
+  # Credentials whose names don't say so: OAuth access tokens and codes,
+  # device codes, which are bearer secrets while pending, and stored client
+  # secrets.
   @secret_columns MapSet.new([
                     {"oauth_tokens", "value"},
                     {"oauth_tokens", "previous_code"},
-                    {"device_codes", "code"}
+                    {"device_codes", "code"},
+                    # Boruta keeps a pushed authorization request's client
+                    # secret here (`%{type: "basic", value: secret}`).
+                    {"authorization_requests", "client_authentication"}
                   ])
 
   # Named like a credential but public by design: the value an organization
@@ -238,7 +242,9 @@ defmodule Tuist.Ops.Database do
   `list_table_columns/2`, as a credential: its values are redacted and it
   cannot be sorted or filtered on. Matched by name and type, so a new
   credential column is covered without listing it here. The ad-hoc SQL runner
-  (`execute/2`) does not redact: it runs the query the operator wrote.
+  (`execute/2`) does not redact: it runs the query the operator wrote. For
+  Atlas it logs in as a role `Tuist.Release` grants no SELECT on these
+  columns.
   """
   def secret_column?(table, %{"name" => name, "type" => type}) do
     cond do
@@ -603,17 +609,24 @@ defmodule Tuist.Ops.Database do
        write-shaped SELECT (e.g. `SELECT pg_terminate_backend(...)`),
        Postgres itself blocks side effects at this level.
 
+  With `login: {username, password}` the statement runs on a connection of
+  its own, opened as that role and closed afterwards, instead of on the
+  application pool. Postgres privileges then bound what it reads: a statement
+  can always switch back to the role it logged in as (`set_config('role',
+  'none', true)`), so switching the pool's role down for it would bound
+  nothing. Settings the statement changes also end with that connection.
+
   Returns `{:ok, %{columns: [...], rows: [[...]], num_rows: n,
   truncated?: bool}}` or `{:error, reason}`.
   """
   def execute(sql, opts \\ []) do
     limit = opts |> Keyword.get(:limit, @max_rows) |> clamp_limit()
-    role = Keyword.get(opts, :role)
+    login = Keyword.get(opts, :login)
 
     with :ok <- validate_grammar(sql) do
       started = System.monotonic_time(:microsecond)
 
-      case run_read_only(sql, limit, role) do
+      case with_login(login, fn -> run_read_only(sql, limit) end) do
         {:ok, result} ->
           {:ok, Map.put(result, :duration_us, System.monotonic_time(:microsecond) - started)}
 
@@ -648,7 +661,33 @@ defmodule Tuist.Ops.Database do
 
   defp validate_grammar(_), do: {:error, "Query must be a string"}
 
-  defp run_read_only(sql, limit, role) do
+  defp with_login(nil, fun), do: fun.()
+
+  defp with_login({username, password}, fun) do
+    {:ok, repo} =
+      Repo.start_link(
+        name: nil,
+        username: username,
+        password: password,
+        pool: DBConnection.ConnectionPool,
+        pool_size: 1
+      )
+
+    previous = Repo.put_dynamic_repo(repo)
+
+    try do
+      fun.()
+    rescue
+      # The login itself failed (wrong password after a rotation, missing
+      # role): not something the statement did.
+      error in DBConnection.ConnectionError -> {:error, {:login_failed, Exception.message(error)}}
+    after
+      Repo.put_dynamic_repo(previous)
+      Supervisor.stop(repo)
+    end
+  end
+
+  defp run_read_only(sql, limit) do
     # Pin one connection for the whole operation so the advisory-lock cleanup
     # below runs on the same backend that executed the statement — whether the
     # transaction committed or rolled back.
@@ -657,12 +696,6 @@ defmodule Tuist.Ops.Database do
         Repo.transaction(fn ->
           {:ok, _} = Repo.query("SET TRANSACTION READ ONLY")
           {:ok, _} = Repo.query("SET LOCAL statement_timeout = #{@statement_timeout_ms}")
-          # When a `role` is given (the internal Atlas runner passes `tuist_ops_ro`),
-          # drop to it for the duration of the transaction so the statement
-          # executes with a least-privilege role that has no write grants at all —
-          # writes are then blocked by privileges, not only by `SET TRANSACTION
-          # READ ONLY`. Resets automatically at transaction end.
-          maybe_set_local_role(role)
 
           if cursorable?(sql) do
             fetch_via_cursor(sql, limit)
@@ -681,17 +714,6 @@ defmodule Tuist.Ops.Database do
       Repo.query("SELECT pg_advisory_unlock_all()")
       result
     end)
-  end
-
-  defp maybe_set_local_role(nil), do: :ok
-
-  defp maybe_set_local_role(role) when is_binary(role) do
-    if !Regex.match?(~r/\A[a-zA-Z_][a-zA-Z0-9_]*\z/, role) do
-      raise ArgumentError, "invalid database role: #{inspect(role)}"
-    end
-
-    {:ok, _} = Repo.query(~s(SET LOCAL ROLE "#{role}"))
-    :ok
   end
 
   # SELECT / WITH go through a server-side cursor so we pull only `limit + 1`

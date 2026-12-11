@@ -4524,9 +4524,9 @@ postgresql:
       # infra/cnpg/tuist-processor-grants.sql (see README in that dir).
       processor:
         name: tuist_processor
-      # Read-only role for the /ops/db inspection UI. Granted
-      # `pg_read_all_data` declaratively via `inRoles` so it can SELECT
-      # against every table without per-object GRANTs to maintain.
+      # Read-only role for the internal Atlas SQL runner, the PDC tunnel and
+      # break-glass psql. Tuist.Release grants it SELECT on every column
+      # except credentials on each migrate; it is not in pg_read_all_data.
       opsRo:
         name: tuist_ops_ro
       # Read-only role for the Grafana "Tuist Product Usage" dashboard, reaching
