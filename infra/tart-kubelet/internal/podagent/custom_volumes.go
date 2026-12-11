@@ -120,8 +120,13 @@ func (c *CustomVolumes) token(ctx context.Context) (string, error) {
 		return c.tokenValue, nil
 	}
 	ttl := int64(600)
+	// Bound to this host's Node: the server grants a request only for the node
+	// its token names, so one host cannot speak for another's Pods.
 	token, err := c.Kube.CoreV1().ServiceAccounts(c.Namespace).CreateToken(ctx, c.ServiceAccount,
-		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &ttl}}, metav1.CreateOptions{})
+		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{
+			ExpirationSeconds: &ttl,
+			BoundObjectRef:    &authenticationv1.BoundObjectReference{APIVersion: "v1", Kind: "Node", Name: c.Node},
+		}}, metav1.CreateOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +158,15 @@ func (c *CustomVolumes) request(ctx context.Context, operation string, body any,
 		return 0, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		// A Node-bound token dies with its Node object, so a re-registered
+		// Node needs a new one rather than the cached one until it expires.
+		c.tokenMu.Lock()
+		if c.tokenValue == token {
+			c.tokenValue = ""
+		}
+		c.tokenMu.Unlock()
+	}
 	if response.StatusCode != 200 {
 		return response.StatusCode, fmt.Errorf("cache metadata status %d", response.StatusCode)
 	}
