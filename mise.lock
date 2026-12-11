@@ -771,44 +771,45 @@ url = "https://github.com/realm/SwiftLint/releases/download/0.59.1/portable_swif
 url_api = "https://api.github.com/repos/realm/SwiftLint/releases/assets/246629280"
 
 [[tools.tuist]]
-version = "4.221.0-canary.26"
+version = "4.221.0-canary.29"
 backend = "aqua:tuist/tuist"
 unsupported_platforms = ["windows-x64"]
 
 [tools.tuist."platforms.linux-arm64"]
-checksum = "sha256:f44cca50b9626b1b8164968f01bfbc9fe72dd2248ad76785c55272b154b2ecf6"
+checksum = "sha256:0f31f172ca4dd27febef6c110ced80d0538474483ef729e89a16be5b71b5b825"
 checksum_source = "mise-versions"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist-linux-aarch64.tar.gz"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802442"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-aarch64.tar.gz"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568695"
 
 [tools.tuist."platforms.linux-arm64-musl"]
-checksum = "sha256:f44cca50b9626b1b8164968f01bfbc9fe72dd2248ad76785c55272b154b2ecf6"
+checksum = "sha256:0f31f172ca4dd27febef6c110ced80d0538474483ef729e89a16be5b71b5b825"
 checksum_source = "mise-versions"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist-linux-aarch64.tar.gz"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802442"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-aarch64.tar.gz"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568695"
 
 [tools.tuist."platforms.linux-x64"]
-checksum = "sha256:a5002f69f0c7a984f217e0485e64fabade9e8a7cbb6543b819038f80b25fd018"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802439"
+checksum = "sha256:0edf971224b51883270656ac44a47d4604e4dd27c4b31139bdaa02f5b1d4056c"
+checksum_source = "mise-versions"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568684"
 
 [tools.tuist."platforms.linux-x64-musl"]
-checksum = "sha256:a5002f69f0c7a984f217e0485e64fabade9e8a7cbb6543b819038f80b25fd018"
+checksum = "sha256:0edf971224b51883270656ac44a47d4604e4dd27c4b31139bdaa02f5b1d4056c"
 checksum_source = "mise-versions"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802439"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568684"
 
 [tools.tuist."platforms.macos-arm64"]
-checksum = "sha256:b068f6bf7dfffbbc8c5609e363018f8a9b03defde211cd8104ef58c42f54e546"
+checksum = "sha256:37740283e9d5677040abae489d9d48f2c23124694e4d1661d8c865652c51d9c1"
 checksum_source = "mise-versions"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist.zip"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802457"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist.zip"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568679"
 
 [tools.tuist."platforms.macos-x64"]
-checksum = "sha256:b068f6bf7dfffbbc8c5609e363018f8a9b03defde211cd8104ef58c42f54e546"
+checksum = "sha256:37740283e9d5677040abae489d9d48f2c23124694e4d1661d8c865652c51d9c1"
 checksum_source = "mise-versions"
-url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.26/tuist.zip"
-url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/860802457"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist.zip"
+url_api = "https://api.github.com/repos/tuist/tuist/releases/assets/863568679"
 
 [[tools.xcodes]]
 version = "2.1.0"
