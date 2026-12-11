@@ -107,7 +107,9 @@ unblocks.
    Mac restarts. Snapshots hold disks, not memory, so a sandbox created from
    one starts its processes afresh, and there is no in-place restore of an
    existing sandbox: create a new one from the snapshot and delete the old.
-   An account holds at most 20. Not yet in the CLI or MCP. Unblocks snapshot
+   An account holds at most 20. The CLI (`tuist sandbox snapshots`, `create
+   --snapshot`) and MCP (`*_sandbox_snapshot(s)`, `create_sandbox` with
+   `snapshot_id`) cover the same calls. Unblocks snapshot
    capabilities, `from`/template options (ComputeSDK's `snapshotId`), AI SDK
    harness templates, Mastra checkpoints, and Harbor task images built once
    instead of per trial. The ComputeSDK adapter implements snapshot create,

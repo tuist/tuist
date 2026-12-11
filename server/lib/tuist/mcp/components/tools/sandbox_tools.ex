@@ -27,7 +27,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :device_ui,
                      :screenshot,
                      :delete_device,
-                     :install_simulator_app
+                     :install_simulator_app,
+                     :create_snapshot
                    ]
 
   # Prebuilds keep their script's output, which can hold secrets: only
@@ -81,6 +82,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(action, account, args, command_subject(conn))
   end
 
+  defp run(:create_snapshot, account, args, conn) do
+    Query.run(:create_snapshot, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
   defp run(:install_simulator_app, account, args, conn) do
     Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
@@ -102,6 +107,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # repository Mac's boot signs in, so it is judged by the caller's own cache
   # access, as the HTTP API judges it.
   defp guest_subject(action, conn) when action in @command_actions, do: command_subject(conn)
+  # A snapshot holds whatever the guest stores, as a command could read it.
+  defp guest_subject(:create_snapshot, conn), do: command_subject(conn)
 
   defp guest_subject(_action, conn) do
     subject = MCPTool.authenticated_subject(conn.assigns)
@@ -283,6 +290,75 @@ defmodule Tuist.MCP.Components.Tools.CreatePrebuild do
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_prebuild, conn, args)
 end
 
+defmodule Tuist.MCP.Components.Tools.ListSandboxSnapshots do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_snapshots",
+    title: "List Sandbox Snapshots",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_snapshots)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_snapshots))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the account's sandbox snapshots, newest first, with the sandbox each was taken of, its platform, `status` and `expires_at`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_snapshots, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxSnapshot do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_snapshot",
+    title: "Get Sandbox Snapshot",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:show_snapshot)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:show_snapshot))
+
+  @impl EMCP.Tool
+  def description, do: "Get a sandbox snapshot by its `snapshot_id`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:show_snapshot, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSandboxSnapshot do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_sandbox_snapshot",
+    title: "Create Sandbox Snapshot",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_snapshot)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_snapshot))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Save a sandbox's disks as a snapshot that `create_sandbox` boots new sandboxes from with `snapshot_id`, kept for `expires_in_seconds` (an hour to 30 days, a week by default). A paused sandbox is saved as it is; a running one is paused, saved and resumed, and a macOS one restarts, so its running commands end. Snapshots hold disks, not memory. Returns the snapshot once it is `ready`. An account holds up to 20; delete ones you no longer need with `delete_sandbox_snapshot`. Requires guest access, like `start_sandbox_command`, to a sandbox that serves no integration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_snapshot, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSandboxSnapshot do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_sandbox_snapshot",
+    title: "Delete Sandbox Snapshot",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_snapshot)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_snapshot))
+
+  @impl EMCP.Tool
+  def description,
+    do: "Delete a sandbox snapshot by its `snapshot_id`. This cannot be undone. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_snapshot, conn, args)
+end
+
 defmodule Tuist.MCP.Components.Tools.ListSandboxes do
   @moduledoc false
   use Tuist.MCP.Tool,
@@ -404,7 +480,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
   @impl EMCP.Tool
   def description,
     do: """
-    Boot a Linux or macOS sandbox from a template, or a macOS one from its repository's ready snapshot, and return it once it runs. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
+    Boot a Linux or macOS sandbox from a template, a macOS one from its repository's ready snapshot, or any sandbox from one of the account's snapshots (`snapshot_id`, from `create_sandbox_snapshot`), and return it once it runs. With `snapshot_id`, leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`: the snapshot fixes them. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
 
     #{xcode_guidance()}
 

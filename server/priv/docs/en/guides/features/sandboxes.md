@@ -355,11 +355,12 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 
 A snapshot saves a sandbox's files, so you can create new sandboxes that start with them: set up a project once, then give each agent task a fresh copy of it. It holds the sandbox's disks, not its memory, so processes in a new sandbox start afresh.
 
-| Task | API |
-| --- | --- |
-| Snapshot a sandbox | `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`, optionally with `name` and `expires_in_seconds` |
-| Create a sandbox from a snapshot | `POST /api/accounts/{account_handle}/sandboxes` with `{"snapshot_id": "<id>"}` |
-| List, show or delete snapshots | `GET .../sandboxes/snapshots`, `GET` or `DELETE .../sandboxes/snapshots/{snapshot_id}` |
+| Task | CLI | API | MCP |
+| --- | --- | --- | --- |
+| Snapshot a sandbox | `tuist sandbox snapshots create <sandbox-id>` (`--name`, `--expires-in-hours`) | `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`, optionally with `name` and `expires_in_seconds` | `create_sandbox_snapshot` |
+| Create a sandbox from a snapshot | `tuist sandbox create --snapshot <snapshot-id>` | `POST /api/accounts/{account_handle}/sandboxes` with `{"snapshot_id": "<id>"}` | `create_sandbox` with `snapshot_id` |
+| List or show snapshots | `tuist sandbox snapshots list`, `show <snapshot-id>` | `GET .../sandboxes/snapshots`, `GET .../sandboxes/snapshots/{snapshot_id}` | `list_sandbox_snapshots`, `get_sandbox_snapshot` |
+| Delete a snapshot | `tuist sandbox snapshots delete <snapshot-id> --yes` | `DELETE .../sandboxes/snapshots/{snapshot_id}` | `delete_sandbox_snapshot` |
 
 - **The sandbox keeps going.** A running Linux sandbox is paused briefly while its disks are saved, and its processes carry on. A running Mac restarts, so its processes stop.
 - **A new sandbox runs the snapshot's platform, image and disk size.** You can still choose its shape and lifetime.
