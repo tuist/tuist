@@ -1921,13 +1921,12 @@ converge writes:
   nexthop on a dead link has to be skipped, which the pod cannot set itself;
   and `accept_ra = 0` for `all` and `default`, so `wan0`, created at runtime,
   never takes router advertisements from upstream. IPv6 forwarding stays off.
-  On the edges `--rack-edge-netdev-budget-host` lists (chart
-  `rackLinuxFleet.edgeNetdevBudgetHosts`, by hostname) it also doubles the softirq budget
+  At the sites `--rack-edge-netdev-budget-site` lists (chart
+  `rackLinuxFleet.edgeNetdevBudgetSites`) it also doubles the softirq budget
   (`net.core.netdev_budget` 600, `netdev_budget_usecs` 4000), so a busy
-  uplink's receive rings drain before the NIC drops packets. Adding an edge
-  changes its configuration hash, which restarts networkd, resolved,
-  containerd and the kubelet there: add a site's edges one at a time, while
-  its runners are cordoned.
+  uplink's receive rings drain before the NIC drops packets. Adding a site
+  changes its edges' configuration hash, which restarts networkd, resolved,
+  containerd and the kubelet there: add one while its runners are cordoned.
 
 Another role gets these files removed, so a role change cleans up; the
 sysctls' values stay in the kernel until the host reboots.

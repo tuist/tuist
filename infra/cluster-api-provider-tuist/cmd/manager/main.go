@@ -383,12 +383,12 @@ func main() {
 			rackLinuxAMTProducts = append(rackLinuxAMTProducts, v)
 			return nil
 		})
-	var rackEdgeNetdevBudgetHosts []string
-	flag.Func("rack-edge-netdev-budget-host",
-		"A rack edge, by its RackLinuxHost spec.hostname, that runs twice the kernel's softirq budget (net.core.netdev_budget 600, netdev_budget_usecs 4000). "+
-			"Repeatable. Adding an edge restarts networkd, resolved, containerd and the kubelet on it, so add one edge at a time.",
+	var rackEdgeNetdevBudgetSites []string
+	flag.Func("rack-edge-netdev-budget-site",
+		"A rack site whose edges run twice the kernel's softirq budget (net.core.netdev_budget 600, netdev_budget_usecs 4000). "+
+			"Repeatable. Adding a site restarts networkd, resolved, containerd and the kubelet on its edges, one edge at a time.",
 		func(v string) error {
-			rackEdgeNetdevBudgetHosts = append(rackEdgeNetdevBudgetHosts, v)
+			rackEdgeNetdevBudgetSites = append(rackEdgeNetdevBudgetSites, v)
 			return nil
 		})
 	var rackLinuxAMTAddressRange, rackLinuxAMTGateway string
@@ -1179,7 +1179,7 @@ func main() {
 		EgressProxyGroup:      egressProxyGroup,
 		EgressProxyTags:       egressProxyTags,
 		AMTProducts:           rackLinuxAMTProducts,
-		EdgeNetdevBudgetHosts: rackEdgeNetdevBudgetHosts,
+		EdgeNetdevBudgetSites: rackEdgeNetdevBudgetSites,
 		NodeBinary:            rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")

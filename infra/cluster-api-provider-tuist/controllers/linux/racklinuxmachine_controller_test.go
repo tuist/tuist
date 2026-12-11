@@ -769,3 +769,75 @@ func TestRackLinuxMachineKeepsTheFirstEdgesWANOnItsFirstUplink(t *testing.T) {
 		})
 	}
 }
+
+// A site's edges take a new configuration in turn, since applying one restarts
+// networkd and the kubelet: an edge holds its new configuration while the
+// site's other edge has not applied its own, applied it under a minute ago,
+// failed to, or its Node is not Ready. An edge at another site never holds it.
+func TestRackLinuxMachineRollsANewConfigurationThroughASitesEdgesInTurn(t *testing.T) {
+	long, recent := metav1.NewTime(time.Now().Add(-5*time.Minute)), metav1.NewTime(time.Now().Add(-10*time.Second))
+	for name, tc := range map[string]struct {
+		applied   string
+		at        metav1.Time
+		agentErr  string
+		notReady  bool
+		otherSite bool
+		holds     bool
+	}{
+		"other edge settled":           {applied: "other", at: long},
+		"other edge still applying":    {applied: "older", at: long, holds: true},
+		"other edge applied just now":  {applied: "other", at: recent, holds: true},
+		"other edge failed to apply":   {applied: "other", at: long, agentErr: "networkd failed", holds: true},
+		"other edge's Node not Ready":  {applied: "other", at: long, notReady: true, holds: true},
+		"edge at another site pending": {applied: "older", at: long, otherSite: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
+				Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
+				Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+			}
+			other := claimedEdgeHost("dev-2")
+			other.Name, other.Spec.Hostname = "other-edge", "ber1-edge-b"
+			if tc.otherSite {
+				other.Spec.Location.Site = "larch"
+			}
+			otherMachine := &infrav1.RackLinuxMachine{
+				ObjectMeta: metav1.ObjectMeta{Name: "other-edge", Namespace: rackTestNamespace},
+				Spec:       infrav1.RackLinuxMachineSpec{Host: "other-edge"},
+			}
+			ready := corev1.ConditionTrue
+			if tc.notReady {
+				ready = corev1.ConditionFalse
+			}
+			otherNode := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge-b"},
+				Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}},
+			}
+			h := newRackMachineHarness(t, "v1.34.8", append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine(), node, other, otherMachine, otherNode)...)
+			first := h.reconcile(t)
+			if first.Status.NodeConfig == nil {
+				t.Fatal("the edge's first configuration was held")
+			}
+
+			otherMachine.Status.NodeConfig = &infrav1.RackNodeConfig{Hash: "other"}
+			otherMachine.Status.Agent = &infrav1.RackNodeAgentStatus{AppliedHash: tc.applied, AppliedAt: &tc.at, Error: tc.agentErr}
+			if err := h.c.Status().Update(context.Background(), otherMachine); err != nil {
+				t.Fatal(err)
+			}
+			h.r.ControlPlaneVersion = func(context.Context) (string, error) { return "v1.34.9", nil }
+			second := h.reconcile(t)
+
+			held := second.Status.NodeConfig.Hash == first.Status.NodeConfig.Hash
+			if held != tc.holds {
+				t.Fatalf("held the new configuration: %v, want %v", held, tc.holds)
+			}
+			if held && len(h.applier.applies) != 1 {
+				t.Fatal("converged a held configuration")
+			}
+			if c := conditions.Get(second, HostConvergedCondition); held && (c == nil || c.Reason != "WaitingForSiteEdge") {
+				t.Fatalf("HostConverged %+v, want WaitingForSiteEdge", c)
+			}
+		})
+	}
+}
