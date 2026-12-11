@@ -40,6 +40,21 @@ defmodule TuistWeb.Plugs.BoundedParsersPlugTest do
     assert :sys.get_state(name).used == 0
   end
 
+  test "passes on a request an earlier plug already answered", %{name: name, opts: opts} do
+    # `WebhookPlug` answers a verified webhook without halting.
+    sent =
+      :post
+      |> Plug.Test.conn("/webhooks/github", large_body(2_000_000))
+      |> put_req_header("content-type", "application/json")
+      |> send_resp(200, "OK")
+
+    conn = BoundedParsersPlug.call(sent, opts)
+    assert conn.state == :sent
+    assert conn.status == 200
+    # No hook can run after the send, so the share goes back at once.
+    assert :sys.get_state(name).used == 0
+  end
+
   test "gives the share back when the body fails to parse", %{name: name, opts: opts} do
     assert_raise Plug.Parsers.ParseError, fn -> post("{" <> String.duplicate("a", 2_000_000), opts) end
     assert :sys.get_state(name).used == 0

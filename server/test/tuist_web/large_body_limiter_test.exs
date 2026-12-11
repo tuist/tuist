@@ -25,6 +25,21 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     pid
   end
 
+  # The limiter learns of a death from its own monitor, after the test does.
+  defp wait_until(condition, attempts \\ 100) do
+    cond do
+      condition.() ->
+        :ok
+
+      attempts > 0 ->
+        Process.sleep(10)
+        wait_until(condition, attempts - 1)
+
+      true ->
+        flunk("condition never held")
+    end
+  end
+
   test "small bodies never take a share", %{name: name} do
     for _ <- 1..10, do: assert(LargeBodyLimiter.admit(name, 1_000_000) == :ok)
     assert :sys.get_state(name).used == 0
@@ -35,10 +50,11 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     assert_receive {:admitted, ^first, :ok}
 
     big = holder(name, 3_000_000)
-    refute_receive {:admitted, ^big, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 3_000_000 end)
     # Fits the room left, but waits behind the larger body ahead of it.
     small = holder(name, 1_000_001)
-    refute_receive {:admitted, ^small, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_001 end)
+    refute_received {:admitted, ^small, _}
 
     send(first, :release)
     assert_receive {:released, ^first, :ok}
@@ -51,7 +67,7 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     first = holder(name, 5_000_000)
     assert_receive {:admitted, ^first, :ok}
     waiting = holder(name, 2_000_000)
-    refute_receive {:admitted, ^waiting, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 2_000_000 end)
 
     Process.exit(first, :kill)
 
@@ -75,7 +91,7 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     first = holder(name, 5_000_000)
     assert_receive {:admitted, ^first, :ok}
     waiting = holder(name, 4_000_000)
-    refute_receive {:admitted, ^waiting, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_000 end)
 
     # The wait is 5 seconds; refusing sooner shows it never queued.
     {microseconds, result} = :timer.tc(fn -> LargeBodyLimiter.admit(name, 2_000_000) end)
@@ -87,12 +103,13 @@ defmodule TuistWeb.LargeBodyLimiterTest do
     first = holder(name, 5_000_000)
     assert_receive {:admitted, ^first, :ok}
     dead = holder(name, 4_000_000)
-    refute_receive {:admitted, ^dead, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_000 end)
 
     Process.exit(dead, :kill)
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 0 end)
     # Its bytes no longer count against the line, so this one may wait.
     next = holder(name, 4_000_000)
-    refute_receive {:admitted, ^next, _}, 50
+    wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_000 end)
 
     send(first, :release)
     assert_receive {:admitted, ^next, :ok}

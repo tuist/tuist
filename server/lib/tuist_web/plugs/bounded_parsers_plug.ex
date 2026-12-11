@@ -13,12 +13,19 @@ defmodule TuistWeb.Plugs.BoundedParsersPlug do
   def init(opts), do: Plug.Parsers.init(opts)
 
   def call(conn, opts) do
-    conn
-    |> Plug.Parsers.call(opts)
-    |> register_before_send(fn conn ->
+    conn = Plug.Parsers.call(conn, opts)
+
+    # An earlier plug can answer without halting, as `WebhookPlug` does when
+    # its handler sends the response, and a sent conn takes no more hooks.
+    if conn.state in [:sent, :chunked, :file, :upgraded] do
       LargeBodyLimiter.release_held()
       conn
-    end)
+    else
+      register_before_send(conn, fn conn ->
+        LargeBodyLimiter.release_held()
+        conn
+      end)
+    end
   rescue
     # The error's conn has read the body; the one passed in has not.
     error in OverloadedError ->
