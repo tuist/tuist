@@ -542,7 +542,7 @@ What each outcome does to the generated graph:
 
 `TestImpactSelector.decide` returns the modules to prune, empty for a run with a reason. The impact run's ID goes into `RunMetadataStorage.testImpactRunId`, so every `createTest` of the invocation sends `test_impact_run_id`, including the skipped-run upload of an invocation whose modules hashing all skipped.
 
-A target some of whose tests the skip file removed doesn't store its selective-testing hash when it passes, the way a target narrowed by `-only-testing` doesn't: the tests it skipped never ran at that hash, and a later run, one with a reason included, would otherwise skip the whole target by hash.
+A target stores its selective-testing hash once every one of its tests passed or was skipped by coverage: a skipped test is verified at that hash by the evidence that skipped it, so a target some of whose tests the skip file removed is stored when the rest pass, and a target coverage skipped whole (a `{module}` entry, pruned or `-skip-testing`) is stored when the run passes. Otherwise coverage's own narrowing would keep the hash from ever being stored at an unchanged hash, and hashing could skip the target only after a run that executed it in full. A target narrowed by `-only-testing` still stores nothing: what the caller left out was verified by neither. A later run then skips the target by hash, before building it, until its hash changes.
 
 `TestImpactSkipList` turns the skip list into what xcodebuild receives:
 

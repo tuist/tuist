@@ -1192,14 +1192,14 @@ public struct TestService { // swiftlint:disable:this type_body_length
         if let selectiveTestingGraph = shard.selectiveTestingGraph {
             // A target the plan split across shards is stored only once every shard holding part of it
             // passed its part. One this shard holds whole is stored once it passed, unless the request
-            // narrowed it.
+            // narrowed it. Tests coverage-based selection skipped count as verified at this hash, so a
+            // target whose other tests passed is stored, and so is one coverage skipped whole once the
+            // shard passed.
             let requestedTestIdentifiers = ShardTestSelection.onlyTestIdentifiers(requestRestrictions)
             let storable = { (names: Set<String>) in
-                (
-                    requestedTestIdentifiers.isEmpty
-                        ? names
-                        : names.intersection(Self.fullyRunTestTargetNames(requestedTestIdentifiers))
-                ).subtracting(testImpactSkipList.narrowedModules)
+                requestedTestIdentifiers.isEmpty
+                    ? names
+                    : names.intersection(Self.fullyRunTestTargetNames(requestedTestIdentifiers))
             }
             let moduleOutcomes = await moduleOutcomes(resultBundlePath: resultBundlePath)
             let passingNames = passingTargetNames(
@@ -1220,7 +1220,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 try await storeSuccessfulTestHashesFromGraph(
                     selectiveTestingGraph: selectiveTestingGraph,
                     passingTargetNames: storable(passingNames)
-                        .filter { shardIndicesBySplitTarget[$0] == nil },
+                        .filter { shardIndicesBySplitTarget[$0] == nil }
+                        .union(storable(testError == nil ? Set(testImpactSkipList.modules) : [])),
                     cacheStorage: hashUploadStorage
                 )
                 try await storeSplitTestTargetHashes(
@@ -1586,13 +1587,15 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 : [],
             withholding: stressResult
         )
+        // The modules coverage skipped whole were pruned when the products were built, so they're
+        // stored once the run passed, as the ones whose other tests passed are.
+        let coverageSkippedNames = testError == nil ? await Self.testImpactSkippedTargetNames() : []
+        let storableNames = passingNames.union(coverageSkippedNames)
         try await storeSuccessfulTestHashesFromGraph(
             selectiveTestingGraph: selectiveTestingGraph,
-            passingTargetNames: (
-                onlyTestIdentifiers.isEmpty
-                    ? passingNames
-                    : passingNames.intersection(Self.fullyRunTestTargetNames(onlyTestIdentifiers))
-            ).subtracting(await Self.testImpactNarrowedTargetNames()),
+            passingTargetNames: onlyTestIdentifiers.isEmpty
+                ? storableNames
+                : storableNames.intersection(Self.fullyRunTestTargetNames(onlyTestIdentifiers)),
             cacheStorage: hashUploadStorage
         )
 
@@ -2227,7 +2230,23 @@ public struct TestService { // swiftlint:disable:this type_body_length
                     testPlanConfiguration: testPlanConfiguration,
                     action: action,
                     passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
-                ).subtracting(await Self.testImpactNarrowedTargetNames())
+                )
+                // Coverage-based selection pruned the modules it skipped whole from the generated
+                // scheme, so they come from the initial graph, within what the run asked for.
+                let selections = testSchemeRun.testTargets.map(\.description)
+                    + XcodeBuildTestCommandService.testIdentifiers(for: "-only-testing", in: passthroughXcodeBuildArguments)
+                let skippedByCoverage = await Self.testImpactSkippedTargetNames()
+                let coverageSkippedNames = (
+                    selections.isEmpty
+                        ? skippedByCoverage
+                        : skippedByCoverage.intersection(Self.fullyRunTestTargetNames(selections))
+                ).subtracting(passthroughSkippedTestTargetNames(passthroughXcodeBuildArguments))
+                let coverageSkippedTargets = initialTestTargets(
+                    mapperEnvironment: mapperEnvironment,
+                    schemes: [testScheme],
+                    testPlanConfiguration: testPlanConfiguration,
+                    action: action
+                ).filter { coverageSkippedNames.contains($0.target.name) }
 
                 do {
                     try await self.testScheme(
@@ -2288,6 +2307,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                         for: [testScheme], testPlanConfiguration: testPlanConfiguration, graph: graph, action: action
                     )
                     .filter { fullyRunTargetNames.contains($0.target.name) }
+                    passingTestTargets += coverageSkippedTargets
                 }
             }
         } catch {
@@ -3183,11 +3203,11 @@ public struct TestService { // swiftlint:disable:this type_body_length
         testIdentifier.split(separator: "/", maxSplits: 1).first.map(String.init) ?? testIdentifier
     }
 
-    /// The targets coverage-based test selection ran only some tests of, through the skip file, in
-    /// an unsharded run. Shards read theirs from the shard.
-    private static func testImpactNarrowedTargetNames() async -> Set<String> {
+    /// The targets coverage-based test selection skipped whole in an unsharded run, which the generated
+    /// project left out. Shards read theirs from the shard.
+    private static func testImpactSkippedTargetNames() async -> Set<String> {
         guard let identifiers = await RunMetadataStorage.current.testImpactSkip else { return [] }
-        return TestImpactSkipList(identifiers: identifiers).narrowedModules
+        return Set(TestImpactSkipList(identifiers: identifiers).modules)
     }
 
     /// The targets `-only-testing` selects whole, without another identifier narrowing them.
