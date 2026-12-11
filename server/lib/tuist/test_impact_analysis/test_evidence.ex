@@ -75,6 +75,12 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # holding a connection. What a replica behind could get wrong is covered
   # by `PendingFailure` (decisions) and `confirm_numbering!/3` (numbering).
   @settings [max_threads: 4]
+  # The reads of the baseline's blobs (decisions and carry), as
+  # `Tuist.ClickHouseRepo` reads: ClickHouse doesn't notice a caller that
+  # stopped waiting and would compute such a read to the end, holding CPU
+  # that concurrent requests, such as shard plans, wait on. It stops them
+  # first, with TIMEOUT_EXCEEDED.
+  @blobs_read_opts [settings: @settings ++ [max_execution_time: 15], timeout: to_timeout(second: 20)]
   @write_timeout to_timeout(minute: 5)
   # How long a writer waits for every replica to hold what it wrote.
   @confirm_attempts 30
@@ -806,7 +812,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
             all: ids == :all,
             refused: refused
           }),
-          settings: @settings
+          @blobs_read_opts
         ).rows,
         fn [id, sha, status, at, run_id] ->
           %{test_case_id: id, commit_sha: sha, status: status(status), recorded_at: at, test_run_id: run_id}
@@ -1091,7 +1097,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         base_run_ids: run.baseline_run_ids,
         base_run_pins: Coverage.report_pins(project_id, run.baseline_run_ids)
       }),
-      settings: @settings
+      @blobs_read_opts
     )
     |> Map.fetch!(:rows)
     |> Map.new(fn [path, blob] -> {path, blob} end)
