@@ -158,8 +158,8 @@ parents read from the commit objects), and whether the checkout is dirty
 for coverage or for selection, whose diff leaves them out). A dirty run's impact
 request also sends `uncommitted_files` (`Git.uncommitted_files/1`: every tracked
 change against HEAD with its working-tree and HEAD blobs, fallbacks included),
-which is what lets the server use it as a baseline; the command line tool and the
-Gradle plugin don't send it yet. What reaches the remote
+which is what lets the server use it as a baseline; the command line tool sends it
+too, the Gradle plugin doesn't yet. What reaches the remote
 is `Git.history/4`'s `remote_access`: `:history` only with `--cover` (the base
 branch fetched and a shallow clone deepened within the server's budget until
 the merge base is found), `:base_head` otherwise (a checkout without the base
