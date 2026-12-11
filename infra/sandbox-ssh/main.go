@@ -14,6 +14,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -88,11 +89,13 @@ type sandbox struct {
 }
 
 type connection struct {
-	Kind      string  `json:"kind"`
-	RelayHost string  `json:"relay_host"`
-	RelayPort int     `json:"relay_port"`
-	Ticket    string  `json:"ticket"`
-	Sandbox   sandbox `json:"sandbox"`
+	Kind      string `json:"kind"`
+	RelayHost string `json:"relay_host"`
+	RelayPort int    `json:"relay_port"`
+	Ticket    string `json:"ticket"`
+	// User is the macOS guest user the session key was installed for.
+	User    string  `json:"user"`
+	Sandbox sandbox `json:"sandbox"`
 }
 
 func main() {
@@ -1058,8 +1061,8 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 }
 
 // attachSSH carries the session to a macOS guest's sshd through the port
-// relay, as the guest user `admin` (`/Users/runner` links to its home),
-// with the session's own key.
+// relay, as the guest user the server installed the session's own key for
+// (`admin` from servers that don't say).
 func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channel ssh.Channel, req *request) (int, error) {
 	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
 	if err != nil {
@@ -1071,7 +1074,7 @@ func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channe
 		return 0, err
 	}
 	config := &ssh.ClientConfig{
-		User: "admin",
+		User: cmp.Or(target.User, "admin"),
 		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		// The relay ticket is what authenticates the guest: only that
 		// sandbox's host accepted it, for its own loopback port 22.

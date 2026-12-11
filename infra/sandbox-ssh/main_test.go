@@ -114,7 +114,7 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.sessionKey = body["session_public_key"]
 		f.mu.Unlock()
-		answers["connect"] = connection{Kind: "ssh", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: sandbox{ID: linux.ID, Account: "marek", Platform: "macos", State: "paused"}}
+		answers["connect"] = connection{Kind: "ssh", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", User: "runner", Sandbox: sandbox{ID: linux.ID, Account: "marek", Platform: "macos", State: "paused"}}
 	}
 	switch body["operation"] {
 	case "resolve":
@@ -462,7 +462,7 @@ func fakeMacGuest(t *testing.T, control *fakeControl) string {
 	config := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 		control.mu.Lock()
 		defer control.mu.Unlock()
-		if meta.User() == "admin" && control.sessionKey != "" && keyLine(key) == control.sessionKey {
+		if meta.User() == "runner" && control.sessionKey != "" && keyLine(key) == control.sessionKey {
 			return nil, nil
 		}
 		return nil, errors.New("not the session key")
