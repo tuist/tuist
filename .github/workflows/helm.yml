@@ -354,6 +354,8 @@ jobs:
           bash infra/helm/pomerium/test-access-tiers.sh
       - name: Test sandbox HTTPS rollout gates and isolation
         run: python3 infra/helm/tuist/test-sandbox-ports.py
+      - name: Test macOS sandboxes boot the runner images and defaults
+        run: python3 infra/helm/tuist/test-macos-sandbox-images.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.

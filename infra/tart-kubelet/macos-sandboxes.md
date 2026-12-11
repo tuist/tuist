@@ -69,23 +69,26 @@ Managed Agents admission. Pause, stop-worker and delete remain available.
 
 Each Xcode a macOS sandbox can boot is a template of its own,
 `macos-xcode-<xcode-dashes>`, whose image is that Xcode's CI runner image (the
-stacked build on a stacked rack). `macos` boots the default Xcode
-(`sandboxes.macos.xcodeVersion`), which is also served as its
-`macos-xcode-<version>` name, so a sandbox that pins the default keeps it when
-the default moves. Callers pick one with an exact `xcode_version`
+stacked build on a stacked rack). Sandboxes serve the images runners run, with
+the runners' defaults: the chart derives every template from `runnersFleet`
+(`tuist.macosSandboxDefault` and the helpers after it), and
+`infra/helm/tuist/test-macos-sandbox-images.py` fails when the two drift.
+`macos` boots the runner catalog's default Xcode on its default macOS release,
+and the default's Tahoe image is also served as its `macos-xcode-<version>`
+name, so a sandbox that pins the default keeps it when the default moves. Callers pick one with an exact `xcode_version`
 (`Tuist.Sandboxes.Xcode` in the server); nothing reads a repository's
 `.xcode-version`.
 
-- **Which Xcodes.** `sandboxes.macos.xcodeVersions` lists the Xcodes beyond the
-  default, each from `runnersFleet.xcodeVersions`. Only the rack serves them; the
-  hosts staging and canary borrow serve the default alone.
-  The server validates against `TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, which the
-  chart renders from the same list.
+- **Which Xcodes.** Every Tahoe image of the runner catalog
+  (`runnersFleet.xcodeVersions`) is a template; only the rack serves them. The
+  rented fleet serves the default alone, and only while the default is a Tahoe
+  image. The server validates against `TUIST_MACOS_SANDBOX_XCODE_VERSIONS`,
+  which the chart renders from the same catalog.
 - **Disk.** Their catalog pools carry `tuist.dev/macos-sandbox-template=true`,
   which ranks their images first in the rack's golden budget
   (`internal/podagent/budget.go`), so every rack host keeps them and each
   template is an APFS clone of the CI golden that costs no disk of its own. The
-  chart fails to render when the default plus the list exceeds
+  chart fails to render when the images a deploy resolved exceed
   `rackFleet.runners.goldenBudget`. A template whose golden CI does drop keeps
   its blocks (about 73 GB) until it is collected.
 - **Preparation.** The host prepares the default image before it connects and
@@ -103,8 +106,8 @@ the default moves. Callers pick one with an exact `xcode_version`
   (`TartRuntime.selectXcode`), as a CI runner does at its claim
   (`infra/runner-image/AGENTS.md`). The selection lives on the VM's disk. An
   image without the script or the Xcode keeps its own, logged, not failed.
-- **Bundles.** `sandboxes.macos.bundles` names Xcode bundles
-  (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
+- **Bundles.** The rack serves every rendered `runnersFleet.bundles` entry but
+  one behind the `runner_xcode_bundle_rollout` flag: each of a bundle's Xcodes is a
   template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
   stacked image, whose pools rank with the sandbox Xcodes' in the golden
   budget. The server boots one for every create of a bundled Xcode, once a
@@ -112,13 +115,14 @@ the default moves. Callers pick one with an exact `xcode_version`
   a bundled Xcode has no template of its own. Every rack host already holds
   bundle-27 for CI, so its templates cost no disk.
 - **macOS release.** A bundle's image runs the release the bundle names
-  (`osVersion`, Tahoe without one); `macos` and an Xcode's own image run
-  Tahoe. A create or prebuild that names `os_version` (`macos-27`), or whose
+  (`osVersion`, Tahoe without one), an Xcode's own image Tahoe, and `macos`
+  the runner catalog's default release. A create without `os_version` runs on
+  the default release when that serves its Xcode, else on Tahoe. A create or prebuild that names `os_version` (`macos-27`), or whose
   repository pins `os` in its `tuist.toml`, boots the template of a served
   bundle of that release holding its Xcode (`Tuist.Sandboxes.Xcode.template_for/3`)
   and is refused when none does. So sandboxes run a release other than Tahoe
-  only once `sandboxes.macos.bundles` lists one of its bundles, such as
-  `bundle-27-macos-27`, which needs room for its image in the golden budget.
+  through its bundle (`runnersFleet.macosVersions[].bundle`, such as
+  `bundle-27-macos-27`), and the chart refuses a release with images of its own.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
   sandboxes keep running and resuming. Every 30 minutes the host deletes the

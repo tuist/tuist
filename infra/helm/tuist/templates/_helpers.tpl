@@ -2103,111 +2103,175 @@ and follows a release together.
 {{- end -}}
 
 {{/*
-The Xcodes macOS sandboxes serve, as a JSON array of version strings with
-`sandboxes.macos.xcodeVersion` (the default) first, then each
-`sandboxes.macos.xcodeVersions` entry. Each one is a sandbox template,
-`macos-xcode-<xcode-dashes>`, that boots the Xcode's catalog runner image, and
-`macos` boots the default; an Xcode a rendered bundle holds has no catalog image
-and is served through `tuist.macosSandboxBundles` instead. A version beyond the default needs the rack's
-golden budget, which keeps the served images on every rack host
-(`tuist.dev/macos-sandbox-template` on their catalog pools), and has to be in
-`runnersFleet.xcodeVersions`. The server validates `xcode_version` against
-this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
+The image macOS sandboxes boot by default, as JSON `{xcodeVersion, osVersion,
+key}`: the runner catalog's default Xcode (`runnersFleet.xcodeVersions`,
+`default: true`) on its default macOS release (`runnersFleet.macosVersions`,
+Tahoe without one), the pair a runner profile gets when it names neither.
+`key` is the image key that pair runs: on Tahoe the Xcode's own
+(`tuist.macosSandboxImageKey`), on any other release the bundle of that
+release holding it (`runnersFleet.macosVersions[].bundle`), whose
+`xcode-select` default it has to be, since the `macos` template that boots it
+selects no Xcode in the guest. The server reads the same defaults from the
+runner catalog (`Tuist.Sandboxes.Xcode`), so sandboxes and runners cannot
+disagree on them.
+*/}}
+{{- define "tuist.macosSandboxDefault" -}}
+{{- $macos := .Values.sandboxes.macos -}}
+{{- range (list "xcodeVersion" "xcodeVersions" "bundles") -}}
+{{- if hasKey $macos . -}}
+{{- fail (printf "sandboxes.macos.%s was removed: macOS sandboxes serve every runnersFleet image and default to the runner catalog's default Xcode and macOS release" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $xcodeVersion := "" -}}
+{{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
+{{- if .default -}}
+{{- $xcodeVersion = .xcodeVersion | toString -}}
+{{- end -}}
+{{- end -}}
+{{- if not $xcodeVersion -}}
+{{- fail "macOS sandboxes boot the runner catalog's default Xcode: mark one runnersFleet.xcodeVersions entry default" -}}
+{{- end -}}
+{{- $osVersion := "macos-26" -}}
+{{- range (.Values.runnersFleet.macosVersions | default list) -}}
+{{- if .default -}}
+{{- $osVersion = .osVersion | toString -}}
+{{- end -}}
+{{- end -}}
+{{- $key := "" -}}
+{{- if eq $osVersion "macos-26" -}}
+{{- $key = include "tuist.macosSandboxImageKey" (dict "root" . "xcodeVersion" $xcodeVersion) -}}
+{{- else -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if and (not .flagged) (eq .osVersion $osVersion) (has $xcodeVersion .xcodeVersions) -}}
+{{- if ne $xcodeVersion (last .xcodeVersions) -}}
+{{- fail (printf "macOS sandboxes: the default Xcode %s is in %s but is not its default (%s), so the macos template would run the wrong Xcode" $xcodeVersion .name (last .xcodeVersions)) -}}
+{{- end -}}
+{{- $key = .name -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* Before a deploy resolves the bundle's digest it does not render; the
+release's own image key then names the image by its semver tag, as an
+unresolved catalog image does (`tuist.macosRunnerImage`). */ -}}
+{{- if not $key -}}
+{{- range (.Values.runnersFleet.macosVersions | default list) -}}
+{{- if and (eq (.osVersion | toString) $osVersion) (or (not (hasKey . "xcodeVersions")) (has $xcodeVersion (default list .xcodeVersions))) -}}
+{{- $key = .bundle | default (printf "%s-%s" $xcodeVersion $osVersion) | toString -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $key -}}
+{{- fail (printf "macOS sandboxes: the default release %s does not build the default Xcode %s (runnersFleet.macosVersions)" $osVersion $xcodeVersion) -}}
+{{- end -}}
+{{- dict "xcodeVersion" $xcodeVersion "osVersion" $osVersion "key" $key | toJson -}}
+{{- end -}}
+
+{{/*
+The Xcodes macOS sandboxes serve with an image of their own, as a JSON array
+of version strings: the default Xcode (`tuist.macosSandboxDefault`) first,
+then every Tahoe image of the runner catalog (`tuist.macosCatalogImages`).
+Each is a rack template, `macos-xcode-<xcode-dashes>`, that boots the Xcode's
+Tahoe image; the Xcodes a bundle holds are served through
+`tuist.macosSandboxBundles`. With `sandboxes.macos.image` set, sandboxes boot
+only that image, as the default. The server validates `xcode_version` against
+this list and the bundles' Xcodes (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
 */}}
 {{- define "tuist.macosSandboxXcodeVersions" -}}
-{{- $macos := .Values.sandboxes.macos -}}
-{{- $versions := list ($macos.xcodeVersion | toString) -}}
-{{- $catalog := list -}}
-{{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
-{{- $catalog = append $catalog (.xcodeVersion | toString) -}}
+{{- $default := include "tuist.macosSandboxDefault" . | fromJson -}}
+{{- $versions := list $default.xcodeVersion -}}
+{{- if not .Values.sandboxes.macos.image -}}
+{{- range (include "tuist.macosCatalogImages" . | fromJsonArray) -}}
+{{- if contains "-macos-" .xcodeVersion -}}
+{{- fail (printf "macOS sandboxes serve a release other than Tahoe only through its bundle (runnersFleet.macosVersions[].bundle), but %s is an image of its own" .xcodeVersion) -}}
 {{- end -}}
-{{- $bundled := list -}}
-{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
-{{- if not .flagged -}}
-{{- $bundled = concat $bundled .xcodeVersions -}}
-{{- end -}}
-{{- end -}}
-{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
-{{- range ($macos.xcodeVersions | default list) -}}
-{{- $version := . | toString -}}
-{{- if not (has $version $versions) -}}
-{{- if not (has $version $catalog) -}}
-{{- fail (printf "sandboxes.macos.xcodeVersions: %s is not in runnersFleet.xcodeVersions" $version) -}}
-{{- end -}}
-{{- if has $version $bundled -}}
-{{- fail (printf "sandboxes.macos.xcodeVersions: %s is in an Xcode bundle and has no image of its own; serve it through sandboxes.macos.bundles" $version) -}}
-{{- end -}}
-{{- if $macos.image -}}
-{{- fail "sandboxes.macos.xcodeVersions needs the catalog images: leave sandboxes.macos.image empty" -}}
-{{- end -}}
-{{- $versions = append $versions $version -}}
+{{- if not (has .xcodeVersion $versions) -}}
+{{- $versions = append $versions .xcodeVersion -}}
 {{- end -}}
 {{- end -}}
-{{- if and (gt (len $versions) 1) (lt $budget (len $versions)) -}}
-{{- fail (printf "sandboxes.macos.xcodeVersions: %d Xcodes need rackFleet.runners.goldenBudget of at least %d, which keeps their images on every rack host" (len $versions) (len $versions)) -}}
 {{- end -}}
 {{- toJson $versions -}}
 {{- end -}}
 
 {{/*
-The Xcode bundles macOS sandboxes serve (`sandboxes.macos.bundles`), as a JSON
-array of `{name, xcodeVersions}` from `tuist.macosBundles`, so a bundle whose
-pools do not render yet is left out. Each Xcode of a bundle is a sandbox
-template on the rack, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the
-bundle's stacked image; the server picks one for every create of a bundled
-Xcode (`Tuist.Sandboxes.Xcode`), and the claim selects
-the Xcode in the guest. The bundle's image ranks with the sandbox Xcodes' in
-the golden budget, which has to hold them all.
+The Xcode bundles macOS sandboxes serve, as a JSON array of `{name,
+osVersion, xcodeVersions}`: every bundle runners render (`tuist.macosBundles`)
+but one still behind the `runner_xcode_bundle_rollout` flag, whose Xcodes keep
+their own images. Each Xcode of a bundle is a rack template,
+`macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's stacked image;
+the server picks one for every create of a bundled Xcode
+(`Tuist.Sandboxes.Xcode`), and the claim selects the Xcode in the guest.
 */}}
 {{- define "tuist.macosSandboxBundles" -}}
-{{- $macos := .Values.sandboxes.macos -}}
-{{- $rendered := include "tuist.macosBundles" . | fromJsonArray -}}
 {{- $bundles := list -}}
-{{- range ($macos.bundles | default list) -}}
-{{- $name := . | toString -}}
-{{- if $macos.image -}}
-{{- fail "sandboxes.macos.bundles needs the catalog images: leave sandboxes.macos.image empty" -}}
-{{- end -}}
-{{- if not (and (dig "enabled" false ($.Values.rackFleet.runners | default dict)) (dig "stackedImages" false ($.Values.rackFleet.runners | default dict))) -}}
-{{- fail "sandboxes.macos.bundles needs a rack running stacked images (rackFleet.runners.stackedImages)" -}}
-{{- end -}}
-{{- range $rendered -}}
-{{- if eq .name $name -}}
-{{- if .flagged -}}
-{{- fail (printf "sandboxes.macos.bundles: %s is still behind the runner_xcode_bundle_rollout flag; serve it to sandboxes once runnersFleet.bundles drops flagged" $name) -}}
-{{- end -}}
+{{- if not .Values.sandboxes.macos.image -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
 {{- $bundles = append $bundles . -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if $bundles -}}
-{{- $images := add (len (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray)) (len $bundles) -}}
-{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
-{{- if lt $budget (int $images) -}}
-{{- fail (printf "sandboxes.macos.bundles: %d sandbox images need rackFleet.runners.goldenBudget of at least %d, which keeps them on every rack host" (int $images) (int $images)) -}}
-{{- end -}}
+{{- $rack := .Values.rackFleet.runners | default dict -}}
+{{- if and $bundles (not (and (dig "enabled" false $rack) (dig "stackedImages" false $rack))) -}}
+{{- fail "macOS sandboxes serve the runner bundles from a rack running stacked images (rackFleet.runners.stackedImages)" -}}
 {{- end -}}
 {{- $bundles | toJson -}}
 {{- end -}}
 
 {{/*
-The image key a macOS sandbox of Xcode `xcodeVersion` boots: the name of the
-rendered, unflagged Tahoe bundle that holds it (`tuist.macosBundles`), since a
-bundled Xcode has no image of its own, or else the Xcode itself. A template
-of this key selects no Xcode in the guest, so the Xcode has to be the bundle's
-`xcode-select` default, its last (`infra/macos-xcode-image/AGENTS.md`); other
-Xcodes of a bundle boot its `macos-<bundle>-xcode-*` templates
-(`sandboxes.macos.bundles`).
+The image keys macOS sandbox templates boot, as a JSON array: the default's,
+each served Xcode's Tahoe image and each served bundle. Their catalog pools
+rank first in the rack's golden budget (`tuist.dev/macos-sandbox-template`),
+which has to hold them all when set, so every rack host keeps the images
+sandboxes clone from.
+*/}}
+{{- define "tuist.macosSandboxImageKeys" -}}
+{{- $keys := list (include "tuist.macosSandboxDefault" . | fromJson).key -}}
+{{- range (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray) -}}
+{{- with include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .) -}}
+{{- $keys = append $keys . -}}
+{{- end -}}
+{{- end -}}
+{{- range (include "tuist.macosSandboxBundles" . | fromJsonArray) -}}
+{{- $keys = append $keys .name -}}
+{{- end -}}
+{{- $keys = uniq $keys -}}
+{{- /* Only images a deploy resolved count: a render without digests has no
+bundles, so it would count every bundled Xcode as an image of its own. */ -}}
+{{- $digests := .Values.runnersFleet.runnerImageDigests | default dict -}}
+{{- $resolved := list -}}
+{{- range $keys -}}
+{{- if get $digests . -}}
+{{- $resolved = append $resolved . -}}
+{{- end -}}
+{{- end -}}
+{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
+{{- if and (gt $budget 0) (lt $budget (len $resolved)) -}}
+{{- fail (printf "macOS sandboxes serve %d runner images (%s), which need rackFleet.runners.goldenBudget of at least %d to stay on every rack host" (len $resolved) (join ", " $resolved) (len $resolved)) -}}
+{{- end -}}
+{{- $keys | toJson -}}
+{{- end -}}
+
+{{/*
+The Tahoe image key a macOS sandbox of Xcode `xcodeVersion` boots: the name of
+the rendered, unflagged Tahoe bundle that holds it (`tuist.macosBundles`),
+since a bundled Xcode has no image of its own, or else the Xcode's own catalog
+image. A template of this key selects no Xcode in the guest, so a bundled
+Xcode has one only as the bundle's `xcode-select` default, its last
+(`infra/macos-xcode-image/AGENTS.md`); empty for any other, which boots its
+bundle's `macos-<bundle>-xcode-*` template, and for an Xcode Tahoe runs no
+image of.
 */}}
 {{- define "tuist.macosSandboxImageKey" -}}
 {{- $xcodeVersion := .xcodeVersion | toString -}}
-{{- $key := $xcodeVersion -}}
+{{- $key := "" -}}
+{{- range (include "tuist.macosCatalogImages" .root | fromJsonArray) -}}
+{{- if eq .xcodeVersion $xcodeVersion -}}
+{{- $key = $xcodeVersion -}}
+{{- end -}}
+{{- end -}}
 {{- range (include "tuist.macosBundles" .root | fromJsonArray) -}}
 {{- if and (not .flagged) (eq .osVersion "macos-26") (has $xcodeVersion .xcodeVersions) -}}
-{{- if ne $xcodeVersion (last .xcodeVersions) -}}
-{{- fail (printf "sandboxes.macos: Xcode %s is in %s but is not its default (%s), so a template booting %s's image would run the wrong Xcode; serve it through sandboxes.macos.bundles instead" $xcodeVersion .name (last .xcodeVersions) .name) -}}
-{{- end -}}
-{{- $key = .name -}}
+{{- $key = ternary .name "" (eq $xcodeVersion (last .xcodeVersions)) -}}
 {{- end -}}
 {{- end -}}
 {{- $key -}}

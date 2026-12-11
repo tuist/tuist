@@ -1,11 +1,13 @@
 {{- if .Values.sandboxes.macos.enabled }}
 {{- $namespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 {{- if ne $namespace "tuist-sandboxes" }}{{ fail "macOS sandbox host identity currently requires the tuist-sandboxes namespace" }}{{- end }}
+{{- /* The runner catalog's default Xcode on its default release
+(`tuist.macosSandboxDefault`), which the `macos` template boots. */}}
+{{- $default := include "tuist.macosSandboxDefault" . | fromJson }}
+{{- $defaultKey := $default.key }}
 {{- $image := .Values.sandboxes.macos.image }}
 {{- $rackImage := $image }}
 {{- if not $image }}
-{{- /* A default Xcode a bundle holds boots the bundle's image (`tuist.macosSandboxImageKey`). */}}
-{{- $defaultKey := include "tuist.macosSandboxImageKey" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
 {{- $image = include "tuist.macosRunnerImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = $image }}
 {{- /* The rack boots the image its CI pools run: on a stacked rack that is the
@@ -22,11 +24,13 @@ only its overlay on the encrypted store and reads the base from Tart's cache. */
 {{- end }}
 {{- end }}
 {{- /*
-Each fleet's templates: `templateName` boots the default image, and
-`macos-xcode-<xcode-dashes>` each Xcode the fleet serves, the default included,
-so a sandbox that pins the default by version keeps it when the default moves.
-The rack serves every `tuist.macosSandboxXcodeVersions` entry, from the images
-its CI pools run; the rented fleet only the default.
+Each fleet's templates. Sandboxes serve the images runners run: `templateName`
+boots the default, `macos-xcode-<xcode-dashes>` each Xcode's Tahoe image
+(`tuist.macosSandboxXcodeVersions`), so a sandbox that pins the default by
+version keeps it when the default moves, and `macos-<bundle>-xcode-*` each
+Xcode of each runner bundle (`tuist.macosSandboxBundles`). The rack serves them
+all; the rented fleet only the default, and only while it is a Tahoe image,
+since its hosts do not run a later macOS.
 */}}
 {{- $xcodeVersions := include "tuist.macosSandboxXcodeVersions" . | fromJsonArray }}
 {{- $rackRunners := .Values.rackFleet.runners | default dict }}
@@ -36,15 +40,16 @@ its CI pools run; the rented fleet only the default.
 {{- $rackTemplates := list (dict "template" $templateName "image" $rackImage) }}
 {{- if not .Values.sandboxes.macos.image }}
 {{- $runnersTemplates = append $runnersTemplates (dict "template" (printf "macos-xcode-%s" (first $xcodeVersions | replace "." "-")) "image" $image) }}
-{{- range $xcodeVersions }}
-{{- $xcodeKey := include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .) }}
+{{- range $xcodeVersion := $xcodeVersions }}
+{{- with $xcodeKey := include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" $xcodeVersion) }}
 {{- $xcodeImage := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- if $stackedRack }}
 {{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- $xcodeImage = . }}
 {{- end }}
 {{- end }}
-{{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-xcode-%s" (. | replace "." "-")) "image" $xcodeImage) }}
+{{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-xcode-%s" ($xcodeVersion | replace "." "-")) "image" $xcodeImage) }}
+{{- end }}
 {{- end }}
 {{- /* Each Xcode of a sandbox bundle boots the bundle's stacked image. */}}
 {{- range $bundle := (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
@@ -56,7 +61,10 @@ its CI pools run; the rented fleet only the default.
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $fleets := list (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
+{{- $fleets := list (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
+{{- if or .Values.sandboxes.macos.image (eq $default.osVersion "macos-26") }}
+{{- $fleets = prepend $fleets (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) }}
+{{- end }}
 {{- if not .Values.sandboxes.enabled }}
 apiVersion: v1
 kind: Namespace
@@ -157,11 +165,18 @@ bundle's stacked image as its templates do. The default Xcode's own bundle
 boots the default image already, so listing it would warm the image twice. */}}
 {{- $warmImages := list (dict "bundle" "" "image" (ternary $rackImage $image $onRack)) }}
 {{- /* Only a rack running stacked images has bundle templates to claim with. */}}
-{{- range $bundle := (and $stackedRack $onRack | ternary ($warm.bundles | default list) list) }}
-{{- if not (has $bundle ($.Values.sandboxes.macos.bundles | default list)) }}
-{{- fail (printf "sandboxes.macos.warm.bundles: %s is not one of sandboxes.macos.bundles" $bundle) }}
+{{- /* The bundles `runnersFleet` names, keyed like their images, whether or not
+a deploy resolved them yet. */}}
+{{- $sandboxBundles := list }}
+{{- range ($.Values.runnersFleet.bundles | default list) }}
+{{- $osVersion := .osVersion | default "macos-26" | toString }}
+{{- $sandboxBundles = append $sandboxBundles (ternary (.name | toString) (printf "%s-%s" .name $osVersion) (eq $osVersion "macos-26")) }}
 {{- end }}
-{{- if eq $bundle (include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" $.Values.sandboxes.macos.xcodeVersion)) }}
+{{- range $bundle := (and $stackedRack $onRack | ternary ($warm.bundles | default list) list) }}
+{{- if not (has $bundle $sandboxBundles) }}
+{{- fail (printf "sandboxes.macos.warm.bundles: %s is not a runnersFleet bundle sandboxes serve (%s)" $bundle (join ", " $sandboxBundles)) }}
+{{- end }}
+{{- if eq $bundle $defaultKey }}
 {{- fail (printf "sandboxes.macos.warm.bundles: %s boots the default image, which the pools without a bundle warm already" $bundle) }}
 {{- end }}
 {{- /* Like the bundle's templates, its pools wait for its stacked image. */}}
@@ -210,7 +225,7 @@ spec:
   autoscaling:
     enabled: true
     # Rendered explicitly: the CRD defaults an absent floor to 1.
-    minWarmPoolFloor: {{ $warm.minWarmPoolFloor | default 0 }}
+    minWarmPoolFloor: {{ ternary ($warm.defaultMinWarmPoolFloor | default $warm.minWarmPoolFloor | default 0) ($warm.minWarmPoolFloor | default 0) (eq $warmImage.bundle "") }}
     maxLearnedWarmPoolFloor: {{ $warm.maxLearnedWarmPoolFloor | default 0 }}
     maxReplicas: {{ $warm.maxReplicas | default 1 }}
 {{- end }}
