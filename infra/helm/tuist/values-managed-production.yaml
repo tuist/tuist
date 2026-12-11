@@ -113,9 +113,9 @@ server:
     debianSuite: trixie
   # Two new pods at a time: at the autoscaler's 7 replicas, one at a time took
   # about 2:50 of every deploy. Each pod holds TUIST_DATABASE_POOL_SIZE (15)
-  # direct connections, so 9 pods at the peak need 135 of the cluster's
-  # max_connections (200) beside the PgBouncer pool, the registry and the
-  # migration job. Raise max_connections before going to 3.
+  # direct connections, and terminating pods keep theirs for up to the 60 s
+  # grace period while maxSurge does not count them, so postgresql.cnpg
+  # max_connections budgets all 7 old and 7 new pools (helm:server-rollout).
   strategy:
     rollingUpdate:
       maxSurge: 2
@@ -751,24 +751,25 @@ postgresql:
     # sizes that fit the instance.
     #   - shared_buffers ≈ 25% of memory limit (Postgres rule of thumb)
     #   - effective_cache_size ≈ 75% (planner hint; counts Linux page cache)
-    #   - work_mem sized so 200 connections × work_mem stays << memory
-    #     limit even when several sorts run concurrently (here 200 × 32 MB
-    #     = 6.4 GB max footprint, comfortably below 16 GB)
+    #   - work_mem is per sort/hash operation; max_connections below is an
+    #     admission ceiling for idle rollout pools, not a load target
+    #     (steady state is about 140 backends)
     #   - maintenance_work_mem bumped from the 64 MB default so VACUUM
     #     and index rebuilds aren't artificially slow
     #
-    # The web tier autoscales to 5 replicas, each holding a direct pool of
-    # TUIST_DATABASE_POOL_SIZE (15): 5 x 15 = 75, plus the processor, the
-    # migration job, and replication/monitoring/superuser overhead. The
-    # operator default max_connections of 100 is too tight for that at peak
-    # (and during a deploy surge). Raise it so the direct topology fits with
-    # headroom; ~200 connections cost ~2 GiB, well inside the 16Gi limit.
+    # One rollout of the web tier at its 7 autoscaled replicas can keep all
+    # old pools (TUIST_DATABASE_POOL_SIZE 15) open through their 60 s
+    # termination grace while all replacements connect: 2 x 7 x 15 = 210.
+    # Two overlapping PgBouncers x 3 db/user pairs x 20 = 120 more, plus 30
+    # for migrations, replication, monitoring and reserved slots: 360, plus
+    # 40 spare. At 200, every deploy on 2026-12-11 hit 53300. Same budget
+    # as canary; see "Canary rollout backend budget" in infra/cnpg/README.md.
     #
     # pg_stat_statements is preloaded for per-query latency observability:
     # queries grouped by parameterized fingerprint, with calls / mean /
     # stddev / max.
     parameters:
-      max_connections: "200"
+      max_connections: "400"
       shared_buffers: "4GB"
       effective_cache_size: "12GB"
       work_mem: "32MB"

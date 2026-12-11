@@ -145,8 +145,12 @@ There is no separate cluster-bootstrap step, so this is safe to flip on an exist
 
 ### Canary rollout backend budget
 
-Canary sets `max_connections: "300"` locally; production and self-hosted defaults
-are unchanged. The two web pods keep direct pools of 30. During one fixed-size
+Canary sets `max_connections: "300"` and production `"400"` by the same budget
+below; self-hosted defaults are unchanged. Production's web tier autoscales to
+7 pods with pools of 15 and rolls with `maxSurge: 2`, so its web share is
+2 × 7 × 15 = 210 and its total 360. On 2026-12-11, at 200, every production
+deploy hit `53300` while terminating pods still held their pools.
+The two canary web pods keep direct pools of 30. During one fixed-size
 rollout, both old pods can retain those pools throughout their 60-second
 termination grace period while both replacements connect: 4 × 30 = 120.
 Kubernetes excludes terminating pods from the surge limit, so neither counting
