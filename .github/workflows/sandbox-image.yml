@@ -54,11 +54,11 @@ jobs:
     runs-on: tuist-linux
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
       - uses: ./.github/actions/mise
@@ -71,7 +71,7 @@ jobs:
         run: node --test infra/claude-code-runners/spawn-runner.test.mjs
       - name: Test sandbox deployment
         run: node --test .github/scripts/sandbox-deployment.test.mjs
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/sandbox-image/go.mod
           cache-dependency-path: infra/sandbox-image/go.sum
@@ -81,9 +81,9 @@ jobs:
       - name: Vet
         working-directory: infra/sandbox-image
         run: go vet ./...
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build guest for validation
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -97,14 +97,14 @@ jobs:
       # The template builds without a layer cache: importing and exporting its
       # multi-GiB rootfs layers takes longer than rebuilding them.
       - name: Validate template build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: false
       - name: Validate execution gateway build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -112,7 +112,7 @@ jobs:
           platforms: linux/amd64
           push: false
       - name: Validate provider build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/amp-orbs
           platforms: linux/amd64
@@ -127,7 +127,7 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp:rw,exec,size=64m --tmpfs /state:rw,exec,uid=10001,gid=10001 --entrypoint bash amp-orb-provider:test -ec 'mkdir -p "$HOME"; amp --version; bash -n /opt/tuist-amp-orbs/*.sh'
           docker run --rm --read-only --tmpfs /tmp:rw,exec,size=64m --entrypoint bash -v "$PWD/infra/amp-orbs:/tests:ro" amp-orb-provider:test /tests/run-provider.test.sh
       - name: Validate Claude Code orchestrator build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/claude-code-runners
           platforms: linux/amd64
@@ -155,14 +155,14 @@ jobs:
       image_tag: ${{ steps.version.outputs.image_tag }}
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -185,7 +185,7 @@ jobs:
       # guest layers from this builder.
       - name: Build guest for validation
         if: steps.existing.outputs.exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -206,7 +206,7 @@ jobs:
           set -euo pipefail
           ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
             bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         if: steps.existing.outputs.exists != 'true'
         with:
           context: infra/sandbox-image
@@ -241,7 +241,7 @@ jobs:
             bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
       - name: Publish ci template
         if: steps.existing-ci.outputs.exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -278,7 +278,7 @@ jobs:
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish execution gateway
         if: steps.existing-gateway.outputs.exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/sandbox-image
           file: infra/sandbox-image/Dockerfile
@@ -296,7 +296,7 @@ jobs:
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish provider
         if: steps.existing-provider.outputs.exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/amp-orbs
           platforms: linux/amd64
@@ -314,7 +314,7 @@ jobs:
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish Claude Code orchestrator
         if: steps.existing-claude-code.outputs.exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: infra/claude-code-runners
           platforms: linux/amd64

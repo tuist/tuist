@@ -1,0 +1,35 @@
+name: Action pins
+
+# Fails when a deploy or release workflow, a composite action, or a reusable
+# workflow they call runs a third-party action by tag instead of commit SHA.
+# See .github/scripts/action-pins-check.py.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/**
+      - renovate.json
+  pull_request:
+    paths:
+      - .github/**
+      - renovate.json
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Deploy and release paths pin third-party actions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/
+            /renovate.json
+          sparse-checkout-cone-mode: false
+      - run: python3 -m pip install PyYAML==6.0.3
+      - run: python3 .github/scripts/action-pins-check.py

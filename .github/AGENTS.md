@@ -135,7 +135,11 @@ rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
 Deploy and release workflows and the composite actions under `actions/` use
 third-party actions by full commit SHA with the exact version in a trailing
 comment (`@<sha> # v4.4.0`). Renovate pins new references in those files and
-bumps SHA and comment together. `tuist/*` actions stay on major tags.
+bumps SHA and comment together. `tuist/*` actions stay on major tags. Reusable
+workflows they call, such as `sandbox-image.yml`, follow the same rule:
+`scripts/action-pins-check.py` (`action-pins.yml`) takes the file patterns from
+`renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
+a tag reference. Pin new references in called workflows by hand.
 
 ## Server production deployment
 
