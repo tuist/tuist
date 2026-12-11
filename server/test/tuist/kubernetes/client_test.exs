@@ -720,6 +720,32 @@ defmodule Tuist.Kubernetes.ClientTest do
     end
 
     @tag :tmp_dir
+    test "reviews a token for the apiserver's own audiences when given none", %{tmp_dir: tmp_dir} do
+      expect(Req, :request, fn request_opts ->
+        assert JSON.decode!(request_opts[:body])["spec"] == %{"token" => "pod-token", "audiences" => []}
+
+        {:ok,
+         %Req.Response{
+           status: 201,
+           body: %{
+             "status" => %{
+               "authenticated" => true,
+               "audiences" => ["https://kubernetes.default.svc"],
+               "user" => %{
+                 "username" => "system:serviceaccount:a:b",
+                 "extra" => %{"authentication.kubernetes.io/node-name" => ["node-a"]}
+               }
+             }
+           }
+         }}
+      end)
+
+      assert {:ok,
+              %{username: "system:serviceaccount:a:b", extra: %{"authentication.kubernetes.io/node-name" => ["node-a"]}}} =
+               Client.create_bound_token_review("pod-token", nil, in_cluster_opts(tmp_dir))
+    end
+
+    @tag :tmp_dir
     test "is unauthenticated when the token is rejected or validated for another audience", %{tmp_dir: tmp_dir} do
       opts = in_cluster_opts(tmp_dir)
 

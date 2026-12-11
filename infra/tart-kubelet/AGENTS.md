@@ -492,7 +492,9 @@ delete the host's legacy token Secret.
   the chart's policy checks). The CAPI provider's node access controller
   grants them when a Pod binds, so the first reconcile can see a 403: the Pod
   stays Pending `WaitingForNodeAccess` and is retried after 2 s, doubling up to
-  30 s while the 403 lasts. Never list or
+  30 s while the 403 lasts. The cache-volume agent's token is bound to the
+  host's own Node instead: the server grants a cache request only for the node
+  its token names. Never list or
   watch Secrets, and never read a Secret or ConfigMap a Pod does not name.
 - ConfigMaps tart-kubelet lists itself (golden budgets, upcoming runner
   images) must live in the runner namespace (`--custom-cache-namespace`), the

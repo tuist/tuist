@@ -159,8 +159,9 @@ rules:
 #   other workloads off it.
 # - Tokens: for another account, only bound to a Pod bound to its Node (the
 #   node access controller grants `tuist-bind-token` on those Pods by name),
-#   so one host cannot speak as another's sandbox control Pod. Only its own
-#   and the cache-volume agent's tokens are not Pod-bound.
+#   so one host cannot speak as another's sandbox control Pod. Its own tokens
+#   are not Pod-bound, and the cache-volume agent's are bound to its own
+#   Node, which the server matches against every request's node.
 #
 # The policy applies to identities bound to the ClusterRole above (the
 # `tuist-macos-host` marker), not to the Linux kubelets that share the
@@ -297,11 +298,13 @@ spec:
     - expression: >-
         request.resource.resource != "serviceaccounts" ||
         (request.namespace == {{ .Release.Namespace | quote }} && request.name == "tart-kubelet-" + variables.node) ||
-        (request.namespace == {{ $runnerNamespace | quote }} && request.name == {{ $cacheServiceAccount | quote }}) ||
+        (request.namespace == {{ $runnerNamespace | quote }} && request.name == {{ $cacheServiceAccount | quote }} &&
+         has(object.spec.boundObjectRef) && has(object.spec.boundObjectRef.kind) && object.spec.boundObjectRef.kind == "Node" &&
+         has(object.spec.boundObjectRef.name) && object.spec.boundObjectRef.name == variables.node) ||
         (has(object.spec.boundObjectRef) && has(object.spec.boundObjectRef.kind) && object.spec.boundObjectRef.kind == "Pod" &&
          has(object.spec.boundObjectRef.name) &&
          authorizer.group("").resource("pods").namespace(request.namespace).name(object.spec.boundObjectRef.name).check("tuist-bind-token").allowed())
-      message: A macOS host may mint only its own tokens, the cache-volume agent's, and ones bound to a Pod on its own Node.
+      message: A macOS host may mint only its own tokens, the cache-volume agent's bound to its own Node, and ones bound to a Pod on its own Node.
     - expression: >-
         !variables.isNode || object.metadata.name == variables.node
       message: A macOS host may write only its own Node.

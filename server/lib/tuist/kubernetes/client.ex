@@ -241,15 +241,22 @@ defmodule Tuist.Kubernetes.Client do
   this does not narrow the principal to a ServiceAccount; the caller compares
   the username itself.
 
+  A nil `audience` reviews the token for the apiserver's own audiences, as a
+  Pod's automounted token claims.
+
   Returns `{:error, :unauthenticated}` when the token is rejected or does not
   claim `audience`.
   """
-  def create_bound_token_review(token, audience, opts \\ []) when is_binary(token) and is_binary(audience) do
+  def create_bound_token_review(token, audience, opts \\ [])
+      when is_binary(token) and (is_binary(audience) or is_nil(audience)) do
+    # No audiences means the apiserver's own.
+    audiences = List.wrap(audience)
+
     body =
       JSON.encode!(%{
         "apiVersion" => "authentication.k8s.io/v1",
         "kind" => "TokenReview",
-        "spec" => %{"token" => token, "audiences" => [audience]}
+        "spec" => %{"token" => token, "audiences" => audiences}
       })
 
     case request(:post, "/apis/authentication.k8s.io/v1/tokenreviews",
@@ -260,7 +267,7 @@ defmodule Tuist.Kubernetes.Client do
          ) do
       {:ok, %{"status" => %{"authenticated" => true, "user" => %{"username" => username} = user} = status}}
       when is_binary(username) ->
-        if audience in (status["audiences"] || [audience]) do
+        if Enum.all?(audiences, &(&1 in (status["audiences"] || audiences))) do
           {:ok, %{username: username, uid: user["uid"], extra: Map.get(user, "extra") || %{}}}
         else
           {:error, :unauthenticated}
