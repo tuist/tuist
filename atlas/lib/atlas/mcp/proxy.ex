@@ -104,7 +104,9 @@ defmodule Atlas.MCP.Proxy do
   """
   def call_upstream_tool(server_name, conn, tool_name, arguments) when is_map(arguments) do
     with {:ok, server} <- fetch_server(server_name),
-         true <- caller_allowed?(server, conn) || {:error, "MCP upstream #{server_name} is not available to you."} do
+         true <-
+           (not Tool.shared_slack_session?(conn) and caller_allowed?(server, conn)) ||
+             {:error, "MCP upstream #{server_name} is not available to you."} do
       server
       |> with_session(
         conn,
@@ -209,8 +211,11 @@ defmodule Atlas.MCP.Proxy do
 
   defp proxy_config, do: Config.get()
 
+  # Upstream sessions belong to the MCP user, which for the Slack agent is a
+  # shared operator, and upstreams carry no Atlas scope that could check the
+  # person writing. Slack sessions get no proxied tools at all.
   defp server_allowed?(conn, %Server{} = server) do
-    caller_allowed?(server, conn) and
+    not Tool.shared_slack_session?(conn) and caller_allowed?(server, conn) and
       (not restricted_mcp_session?(conn) or server_tool_group(server) in allowed_tool_groups(conn))
   end
 

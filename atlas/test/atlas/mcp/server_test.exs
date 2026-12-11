@@ -488,6 +488,42 @@ defmodule Atlas.MCP.ServerTest do
     end
   end
 
+  test "Slack sessions cannot discover or call tools that use the operator's own upstream sessions" do
+    stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
+    stub(Users, :has_scope?, fn %User{}, _scope -> true end)
+    reject(&Req.request/1)
+    reject(&Req.get/2)
+
+    conn = %{
+      assigns: %{
+        current_user: %User{},
+        audit_interface: "slack",
+        mcp_claims: %{
+          "slack_agent" => "systems_investigator",
+          "mcp_tool_groups" => ["contracts", "admin", "hardware", "observability"],
+          "slack_requester_scopes" => Atlas.Authorization.all_scopes()
+        }
+      }
+    }
+
+    response = Server.handle_message(conn, %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+    names = Enum.map(response["result"]["tools"], & &1["name"])
+
+    for name <- ~w(ovh_set_server_display_name get_mcp_connection_status) do
+      refute name in names
+
+      response =
+        Server.handle_message(conn, %{
+          "jsonrpc" => "2.0",
+          "id" => 2,
+          "method" => "tools/call",
+          "params" => %{"name" => name, "arguments" => %{"serviceName" => "ns1.example", "displayName" => "x"}}
+        })
+
+      assert response["error"]["message"] =~ "not available"
+    end
+  end
+
   test "shared Slack contexts cannot discover or dispatch flag tools even with every scope" do
     stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
     stub(Users, :has_scope?, fn %User{}, _scope -> true end)

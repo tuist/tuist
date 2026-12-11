@@ -1213,6 +1213,8 @@ defmodule Atlas.MCP.Server do
               SaveMyGmailAttachment,
               ListOVHInvoices,
               SaveOVHInvoice,
+              SetOVHServerDisplayName,
+              GetMCPConnectionStatus,
               ListOVHSupportTickets,
               GetOVHSupportTicket,
               CreateOVHSupportTicket,

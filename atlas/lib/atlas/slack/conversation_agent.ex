@@ -322,7 +322,7 @@ defmodule Atlas.Slack.ConversationAgent do
       credit query and one debit query with small page sizes, then summarize
       the biggest movements and call out uncertainty.
     - If a request is about production systems, infrastructure, metrics,
-      incidents, deploys, or Grafana, delegate it to the systems_investigator
+      incidents, or deploys, delegate it to the systems_investigator
       sub-agent when that role is available.
     - For finance questions, do not answer from the lightweight account tools
       alone. Use Atlas MCP finance tools such as get_finance_overview and
@@ -1655,7 +1655,9 @@ defmodule Atlas.Slack.ConversationAgent do
   defp systems_investigator_prompt do
     """
     You are an Atlas systems sub-agent for production-system investigations.
-    Use the MCP tools to inspect Atlas and upstream systems such as Grafana.
+    Use the Atlas MCP tools available to you. Grafana and the other upstream
+    MCP servers are not available in Slack: when a question needs them, say so
+    and suggest asking through a personal Atlas MCP connection instead.
     Prefer read-only investigation. Return a concise finding with evidence,
     likely impact, and concrete next steps. Do not change production state
     unless the Slack user explicitly asks for that action.
