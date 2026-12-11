@@ -161,17 +161,31 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # and searches `~/Library/Developer/Toolchains` before the mount, so a link
   # there, refreshed once per boot before anything builds, gives every boot the
   # same commands. Xcode then warns that the mount's copy is already registered.
+  # Finding the mount (`xcodebuild -showComponent`) takes seconds, so a Mac
+  # starts it at create (`Devices.boot_in_background/2`) and a command that
+  # arrives meanwhile waits for that run instead of starting its own.
   @link_metal_toolchain """
   __tuist_link_metal_toolchain() {
-    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount
+    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount holder i=0
     [ ! -d "$link" ] || return 0
     booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
     [ "$(cat "$marker" 2> /dev/null)" != "$booted" ] || return 0
-    mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
-    if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
-      mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+    mkdir -p "${marker%/*}" || return 0
+    until mkdir "$marker.lock" 2> /dev/null; do
+      holder=$(cat "$marker.lock/pid" 2> /dev/null) || holder=
+      if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then rm -rf "$marker.lock"; continue; fi
+      i=$((i + 1)); [ "$i" -le 120 ] || return 0
+      sleep 0.25
+    done
+    echo $$ > "$marker.lock/pid"
+    if [ ! -d "$link" ] && [ "$(cat "$marker" 2> /dev/null)" != "$booted" ]; then
+      mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
+      if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
+        mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+      fi
+      printf '%s' "$booted" > "$marker" || true
     fi
-    mkdir -p "${marker%/*}" && printf '%s' "$booted" > "$marker" || true
+    rm -rf "$marker.lock"
   }
   __tuist_link_metal_toolchain
   unset -f __tuist_link_metal_toolchain
