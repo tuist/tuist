@@ -19,6 +19,26 @@ sandboxPorts:
     certificateIssuer: letsencrypt-cloudflare
     originHostname: ports-origin.tuist.dev
 
+# `ssh tuist.run` (infra/sandbox-ssh), as on staging since 2026-12-08.
+# tuist.run's apex is a DNS-only CNAME to the origin below, kept by hand in
+# the tuist.run Cloudflare zone: the proxy does not carry SSH.
+sandboxSsh:
+  enabled: true
+  host: tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  hostKeySecretName: tuist-sandbox-ssh-host-key
+  hostKeyGenerated: true
+  proxyProtocol: true
+  service:
+    annotations:
+      load-balancer.hetzner.cloud/name: tuist-production-sandbox-ssh
+      load-balancer.hetzner.cloud/location: fsn1
+      load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
+      load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
+      external-dns.alpha.kubernetes.io/hostname: ssh-origin.tuist.dev
+      external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+
 dataNetworkPolicy:
   # Live on staging and canary since 2026-11-25 with no drops.
   enabled: true
