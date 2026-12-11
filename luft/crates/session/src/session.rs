@@ -65,11 +65,8 @@ impl Session<OAuthClient> {
     pub fn from_env() -> Result<Self, Error> {
         let server = std::env::var("LUFT_URL").unwrap_or_else(|_| "https://luft.work".into());
         let server = Url::parse(&server).map_err(|_| Error::InvalidServerUrl(server))?;
-        Ok(Self::new(
-            server,
-            &Directories::from_env(),
-            OAuthClient::new(),
-        ))
+        let directories = Directories::from_env().ok_or(Error::NoHomeDirectory)?;
+        Ok(Self::new(server, &directories, OAuthClient::new()))
     }
 }
 

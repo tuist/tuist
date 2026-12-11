@@ -326,7 +326,7 @@ Desktop account data honors `TUIST_XDG_DATA_HOME`/`XDG_DATA_HOME` on Linux and
 Windows. Locks honor the corresponding state-home variables, with macOS/Linux
 defaulting to `~/.local/state/tuist/luft`, and Windows to `%LOCALAPPDATA%/tuist/luft`.
 Only absolute overrides apply, and `TUIST_` takes precedence over plain XDG.
-These directory-variable names remain unchanged; `Directories::from_env` appends `luft` after resolving them. `TUIST_URL` does not select the Luft server. Windows credentials are local, never placed in roaming `%APPDATA%` by default.
+These directory-variable names remain unchanged; `Directories::from_env` appends `luft` after resolving them. `~` is `HOME`, or the account's passwd home when `HOME` is unset or empty, and must be absolute; otherwise the desktop app refuses to start rather than keep credentials in the working directory or `/tmp`, where another local user could plant them. `TUIST_URL` does not select the Luft server. Windows credentials are local, never placed in roaming `%APPDATA%` by default.
 
 Saved account files contain Luft access and refresh tokens, like the isolated canonical
 file. They are atomically replaced and private (`0600` on Unix; Windows inherits

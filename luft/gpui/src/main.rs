@@ -71,11 +71,12 @@ fn main() -> anyhow::Result<()> {
             _ => urls.push(arg),
         }
     }
-    let Some(instance) = Instance::start(&tuist_credentials::Directories::from_env().state, urls)?
-    else {
+    let directories =
+        tuist_credentials::Directories::from_env().ok_or(tuist_session::Error::NoHomeDirectory)?;
+    let Some(instance) = Instance::start(&directories.state, urls)? else {
         return Ok(());
     };
-    let accounts = Accounts::new(tuist_credentials::Directories::from_env());
+    let accounts = Accounts::new(directories);
     let session = Arc::new(accounts.session_from_env()?);
     // Startup reads happen before the UI event loop. Later session work runs
     // on the background executor so a peer's refresh lock cannot freeze input.

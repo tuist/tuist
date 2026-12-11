@@ -10,6 +10,8 @@ pub enum Error {
     /// The stored tokens are not JWTs the clients understand.
     InvalidCredentials,
     InvalidServerUrl(String),
+    /// Neither `HOME` nor the account names a home directory for the credentials.
+    NoHomeDirectory,
     Store(StoreError),
     Lock(LockError),
     Server(tuist_oauth::Error),
@@ -33,6 +35,9 @@ impl std::fmt::Display for Error {
                 f.write_str("the saved credentials are invalid; sign in again")
             }
             Self::InvalidServerUrl(url) => write!(f, "{url} is not a valid server URL"),
+            Self::NoHomeDirectory => f.write_str(
+                "no home directory for the Luft session; set HOME (LOCALAPPDATA on Windows) to an absolute path",
+            ),
             Self::Store(error) => write!(f, "{error}"),
             Self::Lock(error) => write!(f, "{error}"),
             Self::Server(error) => write!(f, "{error}"),
