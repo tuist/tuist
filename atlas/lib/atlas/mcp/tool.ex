@@ -131,6 +131,37 @@ defmodule Atlas.MCP.Tool do
     end
   end
 
+  @doc """
+  Spends the caller's approval for this exact outbound send, or files a request
+  for one and returns the error that hands its link to the agent.
+
+  Agents that send mail also read mail an outsider wrote and production data,
+  so one obeyed sentence in that mail could otherwise send the data out. Only a
+  person over their own MCP connection can approve a send; the Slack agent acts
+  as a fixed operator and is refused. `approval_args` are what the person sees
+  and what the approval pins, recorded under `atlas`/`approval_tool`.
+  """
+  def authorize_send(conn, approval_tool, approval_args, label)
+      when is_binary(approval_tool) and is_map(approval_args) and is_binary(label) do
+    case conn do
+      %{assigns: %{current_user: %User{} = user, audit_interface: "mcp"}} ->
+        case Atlas.MCP.authorize_tool_call(user, "atlas", approval_tool, approval_args) do
+          {:ok, _approval} ->
+            :ok
+
+          {:approval_required, approval} ->
+            {:error,
+             "#{label} needs the approval of the person you work for, for this exact message. Ask them to approve " <>
+               "request #{approval.id} at #{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} (it expires at " <>
+               "#{DateTime.to_iso8601(approval.expires_at)}), then repeat the call with identical arguments. " <>
+               "Never approve it yourself."}
+        end
+
+      _conn ->
+        {:error, "#{label} needs a person's approval and is only callable over Atlas MCP."}
+    end
+  end
+
   @max_page_size 100
   @default_page_size 20
 

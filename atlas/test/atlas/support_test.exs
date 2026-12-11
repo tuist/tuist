@@ -389,6 +389,36 @@ defmodule Atlas.SupportTest do
       assert resolved_thread.status == "resolved"
     end
 
+    test "refuses a reply whose recipients differ from the ones the caller had approved" do
+      suffix = System.unique_integer([:positive])
+      {email, inbox_email} = inbound_email!("customer-#{suffix}.example", "expected-root-#{suffix}")
+      {:ok, %{thread: thread}} = Support.ingest_inbound(email, inbox_email.id)
+      actor = insert_user!()
+      current = Support.reply_recipients(thread, true)
+      assert current == {["maya@customer-#{suffix}.example"], []}
+
+      assert {:error, :recipients_changed} =
+               Support.reply(
+                 thread,
+                 %{
+                   "body" => "Here you go.",
+                   "reply_all" => true,
+                   "expected_recipients" => {["other@evil.example"], []}
+                 },
+                 actor
+               )
+
+      assert [%{kind: "inbound"}] = Support.get_thread(thread.id).messages
+      refute_enqueued(worker: DeliverReply)
+
+      assert {:ok, _} =
+               Support.reply(
+                 thread,
+                 %{"body" => "Here you go.", "reply_all" => true, "expected_recipients" => current},
+                 actor
+               )
+    end
+
     test "sends a queued reply at most once" do
       suffix = System.unique_integer([:positive])
       {email, inbox_email} = inbound_email!("customer-#{suffix}.example", "delivery-root-#{suffix}")

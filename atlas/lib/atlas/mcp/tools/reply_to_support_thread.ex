@@ -49,11 +49,12 @@ defmodule Atlas.MCP.Tools.ReplyToSupportThread do
   @impl EMCP.Tool
   def description,
     do:
-      "Queue a reply to a customer support conversation through contact@tuist.dev. The body is written in Markdown and delivered as sanitized HTML (with a plain-text fallback)."
+      "Queue a reply to a customer support conversation through contact@tuist.dev. The body is written in Markdown and delivered as sanitized HTML (with a plain-text fallback). Every reply needs the person's approval of the exact reply: the first call files a request and returns a link, the person approves it in Atlas, and the same call with identical arguments then queues it once. Never approve it yourself."
 
   def execute(conn, %{"thread_id" => id} = args) do
     with :ok <- Tool.authorize_scope(conn, "support:write", "Support tools"),
-         {:ok, reply_attrs} <- reply_attrs(args) do
+         {:ok, reply_attrs} <- reply_attrs(args),
+         {:ok, reply_attrs} <- approve(conn, id, reply_attrs) do
       case Support.reply(id, reply_attrs, Tool.current_user(conn)) do
         {:ok, %{thread: thread, message: message}} ->
           {:ok, %{thread: SupportSerializer.thread(thread), message: SupportSerializer.message(message)}}
@@ -64,6 +65,10 @@ defmodule Atlas.MCP.Tools.ReplyToSupportThread do
         {:error, :body_required} ->
           {:error, "body is required."}
 
+        {:error, :recipients_changed} ->
+          {:error,
+           "The conversation's recipients changed since the reply was approved. Call again to request a new approval."}
+
         {:error, reason} ->
           {:error, "Could not queue support reply: #{inspect(reason)}"}
       end
@@ -71,6 +76,68 @@ defmodule Atlas.MCP.Tools.ReplyToSupportThread do
   end
 
   def execute(_conn, _args), do: {:error, "thread_id and body are required."}
+
+  @preview_chars 20_000
+
+  # The thread's sender, and anyone they copied, may be whoever wrote the mail
+  # the agent just read, so the person approves the resolved recipients, the
+  # text and each file's whole text, and the reply goes to those
+  # recipients or to nobody.
+  defp approve(conn, id, reply_attrs) do
+    case Support.get_thread(id) do
+      nil ->
+        {:error, "Support conversation not found: #{id}"}
+
+      thread ->
+        {to, cc} = recipients = Support.reply_recipients(thread, reply_attrs["reply_all"] in [true, "true", "on"])
+
+        with {:ok, attachments} <- summarize_attachments(reply_attrs["attachments"]),
+             :ok <-
+               Tool.authorize_send(
+                 conn,
+                 "reply-to-support-thread",
+                 %{
+                   "thread_id" => thread.id,
+                   "to_emails" => to,
+                   "cc_emails" => cc,
+                   "body" => reply_attrs["body"],
+                   "attachments" => attachments
+                 },
+                 "Replying to a support conversation"
+               ) do
+          {:ok, Map.put(reply_attrs, "expected_recipients", recipients)}
+        end
+    end
+  end
+
+  defp summarize_attachments(attachments) do
+    Enum.reduce_while(attachments, {:ok, []}, fn attachment, {:ok, summaries} ->
+      case attachment_summary(attachment) do
+        {:ok, summary} -> {:cont, {:ok, summaries ++ [summary]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  # The person must be able to read everything that leaves, so a file goes out
+  # from an agent only when its whole text fits on the approval.
+  defp attachment_summary(attachment) do
+    if String.valid?(attachment.body) and not String.contains?(attachment.body, <<0>>) and
+         String.length(attachment.body) <= @preview_chars do
+      {:ok,
+       %{
+         "filename" => attachment.filename,
+         "content_type" => attachment.content_type,
+         "byte_size" => byte_size(attachment.body),
+         "sha256" => :sha256 |> :crypto.hash(attachment.body) |> Base.encode16(case: :lower),
+         "text" => attachment.body
+       }}
+    else
+      {:error,
+       "#{attachment.filename} cannot be approved: agents may attach only text files of at most #{@preview_chars} " <>
+         "characters, so the person can read all of it. Send other files from the Atlas support inbox."}
+    end
+  end
 
   defp reply_attrs(args) do
     with {:ok, attachments} <- decode_attachments(Map.get(args, "attachments", [])) do
