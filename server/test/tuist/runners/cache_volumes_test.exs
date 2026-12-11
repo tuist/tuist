@@ -769,6 +769,53 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
+  test "places a Linux repository on at most half the fleet, however concurrent its jobs", %{job: job} do
+    now = DateTime.utc_now()
+    {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), attrs("gradle"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", use.id)
+    volume_id = Repo.get!(Usage, use.id).volume_id
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second))
+    weights = Map.new(@peers, &{&1, 1})
+
+    holders =
+      Enum.filter(@peers, fn node ->
+        Enum.any?(
+          CacheVolumes.prefetch_heads("linux", @peers, now, node: node, weights: weights),
+          &(Repo.get!(Usage, &1.id).volume_id == volume_id)
+        )
+      end)
+
+    assert length(holders) == 3
+  end
+
+  test "keeps a Linux host's custom list within its byte budget, skipping heads that do not fit", %{job: job} do
+    now = DateTime.utc_now()
+
+    uses =
+      for {key, gb} <- [{"first", 60}, {"too-big", 90}, {"small", 30}] do
+        {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs(key), :key, key))
+        {use, gb * 1_000_000_000}
+      end
+
+    complete(job)
+
+    [first, too_big, small] =
+      for {use, bytes} <- uses do
+        assert {:ok, %{action: "keep"}} =
+                 publish_report("node", use.id, %{"size_bytes" => bytes, "capacity_bytes" => 2 * bytes})
+
+        Repo.get!(Usage, use.id).volume_id
+      end
+
+    used_hours_ago(first, now, [1])
+    used_hours_ago(too_big, now, [2])
+    used_hours_ago(small, now, [3])
+
+    listed = for head <- CacheVolumes.prefetch_heads("linux", ["node"], now), do: Repo.get!(Usage, head.id).volume_id
+    assert listed == [first, small]
+  end
+
   defp concurrent_uses(volume_id, start) do
     start = DateTime.truncate(start, :second)
 
