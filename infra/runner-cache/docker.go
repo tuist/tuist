@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // KindDocker is a repository's Docker data root. The guest loop-mounts the
@@ -96,7 +98,7 @@ func ReadDockerReport(path string) (DockerReport, error) {
 // readGuestReport decodes a guest-written report in the pod's directory,
 // bounded and without following links.
 func readGuestReport(path, name string, report any) error {
-	root, err := os.OpenRoot(path)
+	root, err := openPodDir(path)
 	if err != nil {
 		return err
 	}
@@ -139,16 +141,72 @@ func validDockerReport(report DockerReport) bool {
 // exposeImage links the branch image into the pod's directory as name, which
 // the guest sees over virtio-fs. A retried attach finds the same link.
 func (b *LocalImages) exposeImage(slot Slot, path, name string) error {
+	dir, err := openPodDir(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
 	image := b.image(slot)
-	link := filepath.Join(path, name)
-	if err := os.Link(image, link); errors.Is(err, os.ErrExist) {
-		if !sameFile(image, link) {
+	if err := linkInto(image, dir, name); errors.Is(err, os.ErrExist) {
+		if !sameFileIn(image, dir, name) {
 			return errors.New("image link replaced")
 		}
 	} else if err != nil {
 		return err
 	}
-	return writeMarker(slot, path)
+	return writeMarkerIn(slot, dir)
+}
+
+// openPodDir opens the volume's directory in the pod's share. The guest writes
+// that share and can replace the directory with a link before the host
+// exposes a volume in it. Any link there is refused, so the host's links and
+// files never land elsewhere, where teardown (which removes only the link)
+// would leave them holding disk.
+func openPodDir(path string) (*os.Root, error) {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	base := filepath.Base(path)
+	root, err := parent.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	// os.Root follows a link that stays inside the parent, so check that the
+	// directory opened is the one named, not a link to another.
+	named, err := parent.Lstat(base)
+	if err == nil && named.IsDir() {
+		var opened os.FileInfo
+		if opened, err = root.Stat("."); err == nil && os.SameFile(named, opened) {
+			return root, nil
+		}
+	}
+	root.Close()
+	return nil, fmt.Errorf("%s is not the pod's volume directory", path)
+}
+
+// linkInto hard-links image into dir as name, never following a link at name.
+func linkInto(image string, dir *os.Root, name string) error {
+	d, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := unix.Linkat(unix.AT_FDCWD, image, int(d.Fd()), name, 0); err != nil {
+		return &os.LinkError{Op: "linkat", Old: image, New: filepath.Join(dir.Name(), name), Err: err}
+	}
+	return nil
+}
+
+// sameFileIn reports whether name in dir, never followed, is the image itself.
+func sameFileIn(image string, dir *os.Root, name string) bool {
+	a, err := os.Stat(image)
+	if err != nil {
+		return false
+	}
+	b, err := dir.Lstat(name)
+	return err == nil && b.Mode().IsRegular() && os.SameFile(a, b)
 }
 
 // sameFile reports whether link, never followed, is the image itself.
@@ -246,9 +304,13 @@ func (b *LocalImages) ExposeDockerHead(ctx context.Context, slot Slot, path stri
 	if slot.Kind != KindDocker || merge.Generation <= 0 || !validHead(saved.Identity) || !scopePattern.MatchString(slot.Scope) {
 		return errors.New("invalid docker merge head")
 	}
+	dir, err := openPodDir(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
 	clone := b.image(slot) + ".merge"
-	link := filepath.Join(path, DockerMergeImageName)
-	if offered, err := b.dockerMerge(slot); err == nil && offered == merge && sameFile(clone, link) {
+	if offered, err := b.dockerMerge(slot); err == nil && offered == merge && sameFileIn(clone, dir, DockerMergeImageName) {
 		return nil
 	}
 	if !b.HasMaster(saved.Identity) {
@@ -259,7 +321,10 @@ func (b *LocalImages) ExposeDockerHead(ctx context.Context, slot Slot, path stri
 			return err
 		}
 	}
-	for _, stale := range []string{link, clone, b.image(slot) + ".merge.json"} {
+	if err := dir.Remove(DockerMergeImageName); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, stale := range []string{clone, b.image(slot) + ".merge.json"} {
 		if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -280,7 +345,7 @@ func (b *LocalImages) ExposeDockerHead(ctx context.Context, slot Slot, path stri
 	if err := syncFile(b.image(slot) + ".merge.json"); err != nil {
 		return err
 	}
-	return os.Link(clone, link)
+	return linkInto(clone, dir, DockerMergeImageName)
 }
 
 func (b *LocalImages) dockerMerge(slot Slot) (dockerMerge, error) {

@@ -455,6 +455,11 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `host` lineage per volume beside the guest-mounted `sparse` one: the host
   kernel must never mount a master a guest wrote at the block level.
 
+- The guest writes `pods/<uid>`, so it can replace a volume's directory there
+  with a link. Every host write into that directory and every guest report read
+  goes through `openPodDir`, which refuses any link at the name (`os.Root` alone
+  follows links that stay inside its parent), and links through the held
+  descriptor (`linkInto`). Never build such a path with `filepath.Join` for a write.
 - Replacement-image tests must keep the original inode allocated (rename it
   aside before creating the replacement). Unlinking and immediately recreating
   a file can reuse its inode on Linux, so it does not reliably exercise the

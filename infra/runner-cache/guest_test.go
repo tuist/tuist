@@ -183,3 +183,65 @@ func TestOnlyCustomVolumesMountInTheGuest(t *testing.T) {
 		t.Error("custom volume refused a guest mount")
 	}
 }
+
+// A guest writes its pod's directory over virtio-fs, so it can plant a link
+// where the host is about to expose a volume. Any link there must refuse the
+// attach: following one put the branch's hard link and the marker into the
+// cache root, where teardown (which removes only the link) left them holding
+// disk.
+func TestExposedVolumeRefusesALinkAtItsDirectory(t *testing.T) {
+	for _, target := range []string{"../../masters", ".", "elsewhere"} {
+		for name, slot := range map[string]Slot{"guest": guestSlot(first), "docker": dockerSlot(first)} {
+			t.Run(name+" to "+target, func(t *testing.T) {
+				b, _ := newLocal(t)
+				store, err := Open(b.Root, b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				pod := filepath.Join(b.Root, "pods", "p")
+				if err := os.MkdirAll(filepath.Join(pod, "elsewhere"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(pod, slot.Scope)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.Acquire(context.Background(), slot.Identity, "job", "p"); err == nil {
+					t.Fatal("attached through a link at the volume's directory")
+				}
+				for _, dir := range []string{filepath.Join(b.Root, "masters"), pod, filepath.Join(pod, "elsewhere")} {
+					entries, err := os.ReadDir(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, entry := range entries {
+						if entry.Name() != "elsewhere" && entry.Name() != slot.Scope {
+							t.Errorf("host wrote %s into %s", entry.Name(), dir)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestDockerMergeOfferRefusesALinkAtItsDirectory(t *testing.T) {
+	head := savedDockerHead(3)
+	b, _ := newLocal(t)
+	slot := dockerSlot(first)
+	path := attachDocker(t, b, slot)
+	writeDockerHeadMaster(t, b, slot, head)
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ExposeDockerHead(context.Background(), slot, path, head); err == nil {
+		t.Fatal("offered the head through a link at the volume's directory")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
+		t.Fatalf("host wrote %v through the link", entries)
+	}
+}

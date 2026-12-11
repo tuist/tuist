@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // MountGuest is a custom volume the job's VM loop-mounts itself, as it does a
@@ -61,7 +60,13 @@ func ReadVolumeReport(path string) (VolumeReport, error) {
 // exposeGuest links the branch into the pod's directory with an empty
 // directory for the guest to bind its root at, and writes the lease proof.
 func (b *LocalImages) exposeGuest(slot Slot, path string) error {
-	if err := os.Mkdir(filepath.Join(path, VolumeRootName), 0755); err != nil && !os.IsExist(err) {
+	dir, err := openPodDir(path)
+	if err != nil {
+		return err
+	}
+	err = dir.Mkdir(VolumeRootName, 0755)
+	dir.Close()
+	if err != nil && !os.IsExist(err) {
 		return err
 	}
 	return b.exposeImage(slot, path, VolumeImageName)

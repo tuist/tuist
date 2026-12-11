@@ -813,12 +813,15 @@ func (b *LocalImages) deviceContext(ctx context.Context, image string) (string, 
 	return device, nil
 }
 func writeMarker(slot Slot, path string) error {
-	root, err := os.OpenRoot(path)
+	root, err := openPodDir(path)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if err = root.Remove(".tuist-volume"); err != nil && !os.IsNotExist(err) {
+	return writeMarkerIn(slot, root)
+}
+func writeMarkerIn(slot Slot, root *os.Root) error {
+	if err := root.Remove(".tuist-volume"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	f, err := root.OpenFile(".tuist-volume", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
