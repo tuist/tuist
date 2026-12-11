@@ -1667,11 +1667,24 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"exit_code" => 0}}
       end)
 
-      assert {:ok, %{stdout: stdout, stderr: stderr}} = Sandboxes.exec(sandbox, ["yes"])
+      assert {:ok, %{stdout: stdout, stderr: stderr, stdout_truncated: true, stderr_truncated: false}} =
+               Sandboxes.exec(sandbox, ["yes"])
+
       assert byte_size(stdout) == 1_048_576
       assert String.valid?(stderr)
       assert stderr =~ "tail"
     end
+  end
+
+  test "exec/3 does not flag output of exactly the cap as truncated" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+    expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+      opts[:on_stream].({:stdout, :binary.copy("a", 1_048_576)})
+      {:ok, %{"exit_code" => 0}}
+    end)
+
+    assert {:ok, %{stdout_truncated: false, stderr_truncated: false}} = Sandboxes.exec(sandbox, ["yes"])
   end
 
   describe "limits and shapes" do

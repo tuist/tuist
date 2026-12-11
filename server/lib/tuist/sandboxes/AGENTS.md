@@ -1203,7 +1203,8 @@ socket, the poller and the caller share a replica:
   clones live only in the clone command's environment; git output is
   redacted before it is logged.
 - Exec output is capped at 1 MiB per stream as frames arrive (the node
-  stops streaming past 2 MiB) and returned with invalid UTF-8 replaced.
+  stops streaming past 2 MiB) and returned with invalid UTF-8 replaced;
+  `stdout_truncated` and `stderr_truncated` say a stream was cut.
   An exec's command is one `bash -lc` argument, which Linux caps at 128 KiB
   (`E2BIG`, answered as 502 `node_rejected`).
 - `Tuist.Sandboxes.Files` (`PUT`/`GET /:sandbox_id/files?path=`) writes and

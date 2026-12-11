@@ -248,7 +248,12 @@ defmodule TuistWeb.API.SandboxesController do
     properties: %{
       exit_code: %Schema{type: :integer, nullable: true},
       stdout: %Schema{type: :string},
-      stderr: %Schema{type: :string}
+      stderr: %Schema{type: :string},
+      stdout_truncated: %Schema{
+        type: :boolean,
+        description: "Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it."
+      },
+      stderr_truncated: %Schema{type: :boolean, description: "Whether stderr was cut at 1 MiB."}
     },
     required: [:exit_code, :stdout, :stderr]
   }
@@ -920,7 +925,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox commands"],
     summary: "Run a command.",
     description:
-      "Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).",
+      "Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.",
     operation_id: "execSandboxCommand",
     parameters: @sandbox_parameters,
     request_body:
@@ -959,10 +964,10 @@ defmodule TuistWeb.API.SandboxesController do
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
         {:ok, %{exit_code: 0} = result} ->
           Commands.record_api_success(sandbox)
-          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr, :stdout_truncated, :stderr_truncated]))
 
         {:ok, result} ->
-          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr, :stdout_truncated, :stderr_truncated]))
 
         {:error, reason} ->
           sandbox_error(conn, reason)

@@ -2846,12 +2846,19 @@ defmodule Tuist.Sandboxes do
 
     {stdout, stderr} = drain_output(ref)
     {stdout, stderr} = if Keyword.get(opts, :raw_output), do: {stdout, stderr}, else: {utf8(stdout), utf8(stderr)}
-    Process.delete({ref, :stdout})
-    Process.delete({ref, :stderr})
+
+    output = %{
+      stdout: stdout,
+      stderr: stderr,
+      stdout_truncated: Process.get({ref, :stdout, :truncated}, false),
+      stderr_truncated: Process.get({ref, :stderr, :truncated}, false)
+    }
+
+    for stream <- [:stdout, :stderr], key <- [{ref, stream}, {ref, stream, :truncated}], do: Process.delete(key)
 
     case result do
-      {:ok, data} when is_map(data) -> {:ok, %{exit_code: data["exit_code"], stdout: stdout, stderr: stderr}}
-      {:ok, _data} -> {:ok, %{exit_code: nil, stdout: stdout, stderr: stderr}}
+      {:ok, data} when is_map(data) -> {:ok, Map.put(output, :exit_code, data["exit_code"])}
+      {:ok, _data} -> {:ok, Map.put(output, :exit_code, nil)}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -2872,6 +2879,9 @@ defmodule Tuist.Sandboxes do
     key = {ref, stream}
     size = Process.get(key, 0)
     room = @exec_output_limit_bytes - size
+
+    # Recorded so the caller can tell a cut stream from a complete one.
+    if byte_size(data) > max(room, 0), do: Process.put({ref, stream, :truncated}, true)
 
     if room > 0 do
       chunk = if byte_size(data) > room, do: binary_part(data, 0, room), else: data

@@ -106,8 +106,9 @@ unblocks.
    LangGraph thread needs the app to store the mapping). Returned by show and list,
    filterable, names unique per account. Today keyed lookups run a command in
    every running sandbox and cannot find a paused one.
-7. **An `exec` that takes the script in the body or on stdin, and reports
-   truncation** (two). Output past 1 MiB is dropped silently.
+7. **An `exec` that takes the script in the body or on stdin** (two). Output
+   past 1 MiB is dropped, which `stdout_truncated` and `stderr_truncated` now
+   report.
 8. **Egress policy and outbound header injection** (AI SDK, OpenCore, Claude
    Agent SDK, Harbor). For `setNetworkPolicy`, Harbor's `no-network` and
    `allowlist` task policies, and credential brokering instead of
