@@ -62,7 +62,7 @@ Amp clones the repository, runs your `.agents/setup` script and sets up Git cred
 
 When a thread goes idle, Amp pauses its orb. The next message resumes it with its files intact.
 
-- **Linux:** Running processes survive a pause. An orb that has been paused for a long time moves to archive storage and is restored on the next message, without its processes. Linux orbs keep their files until Amp deletes the thread's orb.
+- **Linux:** Running processes survive a pause. An orb that has been paused for a long time moves to archive storage and is restored on the next message, usually with its memory and running processes. The restore downloads the stored memory first, so it can take tens of seconds. Linux orbs keep their files until Amp deletes the thread's orb.
 - **macOS:** An orb paused, or in an error state, for 7 days is deleted. The thread's next message starts a fresh orb, and Amp runs `.agents/setup` again. The first macOS orb on a machine installs the Amp CLI, so it can take up to two minutes to start.
 
 An orb that stays idle without Amp pausing it, for example because a pause never arrived, is paused after ten minutes with almost no CPU use.
