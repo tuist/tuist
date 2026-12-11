@@ -335,6 +335,13 @@ server:
       # Faster than the hourly production default so staging lifecycle drills
       # move into drain promptly after the one-day eligibility window.
       value: "*/5 * * * *"
+    # Kura analytics webhooks accept only the tenant key of the account a
+    # body names, not the fleet key (TUIST-X10-06). Staging's managed pods
+    # receive tenant keys from the controller; set this in another
+    # environment only after its tuist_kura_analytics_webhooks_verified_count
+    # shows no key="fleet" signatures.
+    - name: TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY
+      value: "true"
     # Runner platforms whose fleets can reach their region's private
     # cache endpoint — the dispatch gate for handing out
     # `cache_endpoint_url` (Catalog.fleet_on_cluster_network?/1).
