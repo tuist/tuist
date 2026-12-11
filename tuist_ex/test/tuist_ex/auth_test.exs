@@ -779,7 +779,8 @@ defmodule TuistEx.AuthTest do
       {:ok, 200, %{"access_token" => "access", "refresh_token" => "next-refresh"}}
     end)
 
-    assert {:ok, "access"} = Auth.token(url: "https://tuist.example", environment: context.environment)
+    assert {:ok, "access"} =
+             Auth.token(url: "https://tuist.example", environment: context.environment)
 
     assert credentials(context.directory) == %{
              "accessToken" => "access",
