@@ -447,7 +447,7 @@ msgstr ""
 msgid "No SSO organization is configured for this email. Check the address and ask your organization admin to verify the SSO domain setup."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:814
+#: lib/tuist_web/controllers/auth_controller.ex:834
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Please log in instead."
 msgstr ""
@@ -615,7 +615,7 @@ msgstr ""
 msgid "Link single sign-on?"
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:611
+#: lib/tuist_web/controllers/auth_controller.ex:631
 #, elixir-autogen, elixir-format
 msgid "Log in to your Tuist account to link it to your organization's single sign-on."
 msgstr ""
@@ -882,7 +882,7 @@ msgstr ""
 msgid "This passkey is already registered."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:905
+#: lib/tuist_web/authentication.ex:917
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr ""
@@ -957,7 +957,7 @@ msgstr ""
 msgid "Use a passkey"
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:518
+#: lib/tuist_web/controllers/auth_controller.ex:527
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Log in with its email and password instead."
 msgstr ""
@@ -983,7 +983,7 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:698
+#: lib/tuist_web/controllers/auth_controller.ex:718
 #: lib/tuist_web/live/device_authorization_live.ex:40
 #, elixir-autogen, elixir-format
 msgid "Sign in to Tuist"
@@ -1004,7 +1004,7 @@ msgstr ""
 msgid "Sign in to the Tuist app?"
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:754
+#: lib/tuist_web/controllers/auth_controller.ex:774
 #: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
 #, elixir-autogen, elixir-format
 msgid "Sign-in link expired"
@@ -1015,7 +1015,7 @@ msgstr ""
 msgid "Signing in gives whoever started it access to your Tuist account. If you did not start it, cancel."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:732
+#: lib/tuist_web/controllers/auth_controller.ex:752
 #, elixir-autogen, elixir-format
 msgid "That code is incorrect or has expired. Check it and try again."
 msgstr ""
@@ -1025,7 +1025,7 @@ msgstr ""
 msgid "This sign-in link has expired or was already used. Start the sign-in again."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:738
+#: lib/tuist_web/controllers/auth_controller.ex:758
 #, elixir-autogen, elixir-format
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr ""
@@ -1631,12 +1631,12 @@ msgstr ""
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:958
+#: lib/tuist_web/authentication.ex:970
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:927
+#: lib/tuist_web/authentication.ex:939
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr ""
