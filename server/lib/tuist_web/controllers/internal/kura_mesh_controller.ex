@@ -177,7 +177,7 @@ defmodule TuistWeb.Internal.KuraMeshController do
     case authorize_registration(conn, params) do
       {:ok, account, credential_kind} ->
         json(conn, %{
-          peers: Mesh.self_hosted_peer_urls(account),
+          peers: peer_urls(account, credential_kind),
           account_handle: account.name,
           account_aliases: Identity.handles(account),
           endpoint_redirects: Identity.endpoint_redirects(account),
@@ -305,6 +305,9 @@ defmodule TuistWeb.Internal.KuraMeshController do
         {:error, :unauthorized}
     end
   end
+
+  defp peer_urls(account, :managed), do: account |> Mesh.self_hosted_peer_urls() |> Mesh.dialable_from_managed()
+  defp peer_urls(account, :self_hosted), do: Mesh.self_hosted_peer_urls(account)
 
   defp peer_roles(account, :managed), do: Mesh.peer_roles(account)
   defp peer_roles(_account, :self_hosted), do: []

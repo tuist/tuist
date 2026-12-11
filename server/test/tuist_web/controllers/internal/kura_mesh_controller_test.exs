@@ -698,6 +698,46 @@ defmodule TuistWeb.Internal.KuraMeshControllerTest do
     assert %{"peers" => []} = json_response(conn, 200)
   end
 
+  # TUIST-X8-06: a node picks its own node_url at enrollment, and managed pods
+  # dial every self-hosted peer they are handed from inside Tuist's network.
+  test "on a hosted deployment, hands managed pods only the enrolled peers outside Tuist's network",
+       %{conn: conn, account: account, client: client, secret: secret} do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Billing, :effective_plan, fn _ -> :enterprise end)
+    stub(Tuist.Environment, :kura_control_plane_configured?, fn -> true end)
+    stub(Tuist.Environment, :kura_control_plane_client_id, fn -> "static-kura-client" end)
+    stub(Tuist.Environment, :kura_control_plane_client_secret, fn -> "static-kura-secret" end)
+
+    internal = ["http://169.254.169.254/latest/meta-data/", "https://kubernetes.default.svc:443", "http://10.0.0.1:6379"]
+    public = "https://kura.acme.example:7443"
+
+    for node_url <- [public | internal] do
+      conn
+      |> recycle()
+      |> basic_auth(client.client_id, secret)
+      |> post(~p"/_internal/kura/mesh/enroll", %{csr: csr_pem(), node_url: node_url})
+      |> json_response(201)
+    end
+
+    tenant = Identity.tenant_id(account)
+
+    assert %{"peers" => [^public]} =
+             build_conn()
+             |> basic_auth(ManagedCredentials.client_id(tenant), ManagedCredentials.secret(tenant))
+             |> get(~p"/_internal/kura/mesh/peers?tenant_id=#{tenant}")
+             |> json_response(200)
+
+    # The account's own self-hosted nodes share the customer's network and
+    # still see every peer.
+    assert %{"peers" => peers} =
+             build_conn()
+             |> basic_auth(client.client_id, secret)
+             |> get(~p"/_internal/kura/mesh/peers")
+             |> json_response(200)
+
+    assert Enum.sort(peers) == Enum.sort([public | internal])
+  end
+
   test "rejects the peer view for a customer credential on a hosted account without the self-hosted-cache entitlement",
        %{conn: conn, client: client, secret: secret} do
     stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
