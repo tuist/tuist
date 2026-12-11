@@ -1460,6 +1460,77 @@ final class TestServiceTests: TuistUnitTestCase {
         try await assertSkippedTestReport(emptyScheme: .noTestPlans, action: .build)
     }
 
+    // swiftlint:disable:next function_body_length
+    func test_run_testWithoutBuilding_reports_the_impact_run_the_build_left_in_derived_data() async throws {
+        // An unsharded build/test split shares only `-derivedDataPath`: the build-only run leaves its
+        // run metadata next to the `.xctestrun`, unless another build replaced the products since.
+        for staleMetadata in [false, true] {
+            runMetadataStorage = RunMetadataStorage()
+            createTestService.reset()
+            let path = try temporaryPath().appending(component: "stale-\(staleMetadata)")
+            let derivedDataPath = path.appending(component: "DerivedData")
+            let buildProductsPath = derivedDataPath.appending(components: "Build", "Products")
+            try await fileSystem.makeDirectory(at: buildProductsPath)
+            let xctestrunPath = buildProductsPath.appending(component: "App_iphonesimulator.xctestrun")
+            let metadataPath = buildProductsPath.appending(component: RunMetadata.fileName)
+            try Data().write(to: xctestrunPath.url)
+            try await fileSystem.writeAsJSON(
+                RunMetadata(
+                    graph: nil,
+                    binaryCacheItems: [:],
+                    selectiveTestingCacheItems: [:],
+                    targetContentHashSubhashes: [:],
+                    buildRunId: nil,
+                    testImpactRunId: "IMPACT-RUN-ID"
+                ),
+                at: metadataPath
+            )
+            let buildDate = Date(timeIntervalSince1970: 1_000_000)
+            try FileManager.default.setAttributes([.modificationDate: buildDate], ofItemAtPath: metadataPath.pathString)
+            try FileManager.default.setAttributes(
+                [.modificationDate: staleMetadata ? buildDate.addingTimeInterval(60) : buildDate],
+                ofItemAtPath: xctestrunPath.pathString
+            )
+            givenSkippedTestsGraph(emptyScheme: .removed, path: path)
+            given(configLoader)
+                .loadConfig(path: .any)
+                .willReturn(.test(project: .testGeneratedProject(), fullHandle: "tuist/tuist"))
+            given(xcodebuildController)
+                .version()
+                .willReturn(nil)
+            var uploadedImpactRunIds: [String?] = []
+            given(createTestService)
+                .createTest(
+                    fullHandle: .any, serverURL: .any, id: .any, testSummary: .any,
+                    buildRunId: .any, gitBranch: .any, gitCommitSHA: .any, gitRef: .any,
+                    gitRemoteURLOrigin: .any, isCI: .any, modelIdentifier: .any,
+                    macOSVersion: .any, xcodeVersion: .any, ciRunId: .any,
+                    ciProjectHandle: .any, ciHost: .any, ciProvider: .any,
+                    shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any, skipTestIdentifiers: .any,
+                    stressNewTests: .any, gitHistory: .any, coverage: .any, coverageEnabled: .any,
+                    testImpactRunId: .any
+                )
+                .willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, impactRunId in
+                    uploadedImpactRunIds.append(impactRunId)
+                    return .init(
+                        duration: 0, id: "test-id", project_id: 1, test_case_runs: [],
+                        _type: .test, url: "https://tuist.dev/tuist/tuist/tests/test-runs/test-id"
+                    )
+                }
+
+            try await testRun(
+                schemeName: "ProjectSchemeOne",
+                path: path,
+                action: .testWithoutBuilding,
+                passthroughXcodeBuildArguments: ["-derivedDataPath", derivedDataPath.pathString],
+                skipQuarantine: true,
+                mode: .remote
+            )
+
+            XCTAssertEqual(uploadedImpactRunIds, [staleMetadata ? nil : "IMPACT-RUN-ID"])
+        }
+    }
+
     func test_build_skips_report_when_workspace_scheme_is_removed() async throws {
         try await assertSkippedTestReport(emptyScheme: .workspaceRemoved, action: .build)
     }

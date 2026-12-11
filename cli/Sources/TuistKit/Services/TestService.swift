@@ -479,7 +479,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         }
         let testImpactOutcome = await testImpactSelector?.outcome
         await RunMetadataStorage.current.update(testImpactRunId: testImpactOutcome?.runID)
-        let testImpactSkipList = testImpactOutcome?.skipList
+        var testImpactSkipList = testImpactOutcome?.skipList
         if !isSharding {
             await RunMetadataStorage.current.update(testImpactSkip: testImpactSkipList?.identifiers)
         }
@@ -532,6 +532,17 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 validating: $0,
                 relativeTo: currentPath
             )
+        }
+
+        // Without a bundle, the build-only run left its selection next to the `.xctestrun` it wrote.
+        if action == .testWithoutBuilding,
+           let buildProductsPath = try await buildProductsWithRunMetadata(
+               derivedDataPath: derivedDataPath,
+               passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+           )
+        {
+            await RunMetadataStorage.current.restoreMetadata(from: buildProductsPath)
+            testImpactSkipList = await RunMetadataStorage.current.testImpactSkip.map { TestImpactSkipList(identifiers: $0) }
         }
 
         let passedResultBundlePath = resultBundlePath
@@ -828,13 +839,21 @@ public struct TestService { // swiftlint:disable:this type_body_length
             // that cache raw xctestrun output (rather than an `.xctestproducts` bundle) can then
             // hand it to a later `tuist test --without-building -- -xctestrun <path>` invocation,
             // which reuses the graph and skips project generation entirely.
-            for xctestrunDirectory in try await xctestrunOutputDirectories(derivedDataPath: derivedDataPath)
+            // The run metadata goes there too, so a later `--without-building` run that only shares the
+            // derived data reports the coverage-based selection this build made.
+            for xctestrunDirectory in try await xctestrunOutputDirectories(
+                derivedDataPath: try await buildDerivedDataPath(
+                    derivedDataPath,
+                    passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+                )
+            )
                 where !writtenGraphDirectories.contains(xctestrunDirectory)
             {
                 try await fileSystem.writeAsJSON(
                     selectiveTestingGraph,
                     at: xctestrunDirectory.appending(component: SelectiveTestingGraph.fileName)
                 )
+                await RunMetadataStorage.current.writeMetadata(to: xctestrunDirectory)
                 writtenGraphDirectories.insert(xctestrunDirectory)
             }
         }
@@ -853,6 +872,42 @@ public struct TestService { // swiftlint:disable:this type_body_length
             .collect()
             .isEmpty
         return hasXctestrun ? [buildProductsPath] : []
+    }
+
+    /// The derived data a build writes into: `--derived-data-path`, else `-derivedDataPath` after `--`.
+    private func buildDerivedDataPath(
+        _ derivedDataPath: AbsolutePath?,
+        passthroughXcodeBuildArguments: [String]
+    ) async throws -> AbsolutePath? {
+        if let derivedDataPath { return derivedDataPath }
+        guard let passed = passedValue(for: "-derivedDataPath", arguments: passthroughXcodeBuildArguments) else { return nil }
+        return try AbsolutePath(validating: passed, relativeTo: try await Environment.current.currentWorkingDirectory())
+    }
+
+    /// The `Build/Products` directory holding the run metadata a build-only run wrote next to its
+    /// `.xctestrun` files, nil when there is none or when an `.xctestrun` there is newer than it:
+    /// another build, made without Tuist, replaced the products since.
+    private func buildProductsWithRunMetadata(
+        derivedDataPath: AbsolutePath?,
+        passthroughXcodeBuildArguments: [String]
+    ) async throws -> AbsolutePath? {
+        guard let buildProductsPath = try await xctestrunOutputDirectories(
+            derivedDataPath: try await buildDerivedDataPath(
+                derivedDataPath,
+                passthroughXcodeBuildArguments: passthroughXcodeBuildArguments
+            )
+        ).first,
+            let metadata = try? await fileSystem.fileMetadata(at: buildProductsPath.appending(component: RunMetadata.fileName))
+        else { return nil }
+        let xctestruns = try await fileSystem.glob(directory: buildProductsPath, include: ["*.xctestrun"]).collect()
+        for xctestrun in xctestruns {
+            if let xctestrunMetadata = try? await fileSystem.fileMetadata(at: xctestrun),
+               xctestrunMetadata.lastModificationDate > metadata.lastModificationDate
+            {
+                return nil
+            }
+        }
+        return buildProductsPath
     }
 
     // MARK: - Coverage-based test selection
