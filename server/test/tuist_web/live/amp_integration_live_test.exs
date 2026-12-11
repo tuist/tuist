@@ -158,7 +158,7 @@ defmodule TuistWeb.AmpIntegrationLiveTest do
       exp: System.system_time(:second) + 600
     }
 
-    conn = conn |> log_in_user(operator) |> put_session(:operator_grants, %{account.name => grant})
+    conn = conn |> log_in_operator(operator) |> put_session(:operator_grants, %{account.name => grant})
     {:ok, view, _} = live(conn, "/#{account.name}/settings/integrations")
     view |> with_target("#amp-integration") |> render_hook("disconnect", %{})
     refute AmpIntegrations.get(account.id).enabled

@@ -59,8 +59,12 @@ defmodule TuistTestSupport.Cases.ConnCase do
   def log_in_user(conn, user, auth \\ %{}) do
     token = Tuist.Accounts.generate_user_session_token(user, auth)
 
+    # A real sign-in also records its method in the browser session
+    # (`TuistWeb.BrowserSession.put_authentication/4`).
+    session = if auth[:auth_method], do: %{auth_method: auth[:auth_method]}, else: %{}
+
     conn
-    |> Phoenix.ConnTest.init_test_session(%{})
+    |> Phoenix.ConnTest.init_test_session(session)
     |> Plug.Conn.put_session(:user_token, token)
   end
 

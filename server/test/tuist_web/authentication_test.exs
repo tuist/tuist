@@ -1080,7 +1080,7 @@ defmodule TuistWeb.AuthenticationTest do
         exp: System.system_time(:second) + 600
       }
 
-      conn = conn |> log_in_user(operator) |> put_session(:operator_grants, %{organization.account.name => grant})
+      conn = conn |> log_in_operator(operator) |> put_session(:operator_grants, %{organization.account.name => grant})
       protected_path = ~p"/#{organization.account.name}/projects"
       assert conn |> get(protected_path) |> html_response(200)
       assert {:ok, _, _} = live(conn, protected_path)

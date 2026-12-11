@@ -474,9 +474,14 @@ defmodule TuistWeb.OperatorGrant do
   @doc """
   Controller plug: attach the session grant for the current
   `account_handle` onto `current_user.operator_grant`.
+
+  Grants live in the ordinary session cookie, which a slow response from
+  before a new sign-in can write back, so loading one checks the session
+  token again (`Accounts.operator_session?/1`), as accepting it did.
   """
   def load_operator_grant(conn, _opts) do
     with %User{} = user <- conn.assigns[:current_user],
+         true <- Accounts.operator_session?(conn.assigns[:current_user_session]),
          account_handle when is_binary(account_handle) <- conn.params["account_handle"],
          %{} = claims <- active_session_grant(get_session(conn, @session_key), account_handle) do
       log_grant_context(claims)
@@ -506,7 +511,8 @@ defmodule TuistWeb.OperatorGrant do
     claims = active_session_grant(session[@session_key], account_handle)
 
     socket =
-      if match?(%User{}, current_user) and is_binary(account_handle) and is_map(claims) do
+      if match?(%User{}, current_user) and is_binary(account_handle) and is_map(claims) and
+           Accounts.operator_session?(socket.assigns[:current_user_session]) do
         log_grant_context(claims)
         log_live_grant_view(socket, params)
         Phoenix.Component.assign(socket, :current_user, %{current_user | operator_grant: claims})
@@ -614,9 +620,15 @@ defmodule TuistWeb.OperatorGrant do
   end
 
   # The "google sso identity under the @tuist.dev org" signal from the
-  # requirement: only auto-route operators who actually authenticated
-  # via Google Workspace. Keeps password sessions on the normal path.
-  defp google_authenticated?(conn), do: get_session(conn, :auth_method) == :google
+  # requirement: only operators whose session signed in through Google
+  # Workspace accept grants or are auto-routed. Password and passkey
+  # sessions stay on the normal path. The cookie's sign-in method alone
+  # would accept a Google account outside the Workspace, so on Tuist-hosted
+  # the session token must also carry the operator domain's hosted-domain
+  # claim (`Accounts.operator_session?/1`), the same rule `/ops` applies.
+  defp google_authenticated?(conn) do
+    get_session(conn, :auth_method) == :google and Accounts.operator_session?(conn.assigns[:current_user_session])
+  end
 
   defp redirect_to_ops?(%User{operator_grant: grant} = user, account_handle, project_handle)
        when is_binary(account_handle) do
