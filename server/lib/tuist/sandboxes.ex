@@ -1736,11 +1736,11 @@ defmodule Tuist.Sandboxes do
   # installer DaemonSet) is installed before the create, outside its
   # deadline: pulling the `ci` image took 140 s on staging.
   defp install_template(node_name, %Sandbox{template: template} = sandbox) do
-    with {:ok, _pid, node} <- Nodes.lookup(node_name),
+    with {:ok, sent_on, node} <- Nodes.lookup(node_name),
          %{} = install <- install_args(node, sandbox) do
       started = System.monotonic_time(:millisecond)
 
-      case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+      case install_template_call(node_name, install, sent_on) do
         {:ok, data} ->
           verb = if data["installed"], do: "installed", else: "already present"
 
@@ -1766,6 +1766,34 @@ defmodule Tuist.Sandboxes do
     else
       {:error, :image_not_runnable} = error -> error
       _holds_it_or_disconnected -> :ok
+    end
+  end
+
+  # A server rollout closes the node's socket, but the node finishes the
+  # install (it runs detached from the connection) and shares one in-flight
+  # install among callers. So the same install goes once more after the node
+  # reconnects: it joins the running one or answers already present. On
+  # 2026-12-11 a production Claude Code session failed this way during a 40 s
+  # account image install.
+  defp install_template_call(node_name, install, sent_on) do
+    case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+      {:error, reason} = error when reason in [:not_connected, :node_disconnected] ->
+        case Nodes.await_reconnect(node_name, sent_on, @reconnect_wait_ms) do
+          {:ok, _pid, _info} ->
+            Logger.info("sandboxes: node dropped the template install, sending it again",
+              node: node_name,
+              tag: install.tag,
+              reason: inspect(reason)
+            )
+
+            Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout)
+
+          _ ->
+            error
+        end
+
+      result ->
+        result
     end
   end
 
