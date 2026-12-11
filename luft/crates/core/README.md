@@ -283,9 +283,13 @@ The theme catalog is `tuist_app_theme()` on Apple (static process-lifetime JSON;
 never free it) and `AppCore.theme()` on Android
 (`Java_dev_tuist_guild_AppCore_theme`). Both return `theme::json()`:
 `{"default": "noora", "themes": [{"id", "name", "appearance": null | "light" | "dark",
-"light": {"<token>": "#rrggbb", ...}, "dark": {...}}, ...]}`. Noora comes first and
-follows the system (`appearance` null); Omarchy themes have one appearance, and
-edges should force it on system chrome. Edges store only the chosen `id` and fall
+"light": {"<token>": "#rrggbb", ...}, "dark": {...}, "contrast": {"light": {...}, "dark": {...}},
+"card": {...}}, ...]}`. Noora comes first (`appearance` null). Omarchy and custom themes
+are made for one appearance, which `appearance` names; for the other, `light` or
+`dark` holds a companion palette (Noora's, with the theme's accent where it stays
+legible), so an edge can follow the system appearance with any theme, as the Apple
+edge does. `contrast` holds both palettes with text and borders strengthened for
+the system's Increase Contrast setting. Edges store only the chosen `id` and fall
 back to `default` for an unknown one.
 
 A thread's agent can restyle the app with the `set_theme` tool the live socket

@@ -96,8 +96,21 @@
                     )
                     return [:]
                 }
+                let parts = path.split(separator: "/").map(String.init)
+                if parts.count == 2, parts[0] == "lounges" || parts[0] == "dms" {
+                    view.navigation = AppNavigation(
+                        tab: parts[0] == "dms" ? .dms : .lounges,
+                        lounge_id: parts[0] == "lounges" ? parts[1] : nil, dm_id: parts[0] == "dms" ? parts[1] : nil,
+                        path: path, revision: view.navigation.revision + 1
+                    )
+                    return [:]
+                }
                 guard let tab = AppNavigation.Tab(rawValue: String(path.dropFirst())) else { throw unavailable }
                 view.navigation = AppNavigation(tab: tab, path: path, revision: view.navigation.revision + 1)
+                return [:]
+            case "navigation_back":
+                let tab = view.navigation.tab
+                view.navigation = AppNavigation(tab: tab, path: "/\(tab.rawValue)", revision: view.navigation.revision + 1)
                 return [:]
             case "select_organization":
                 guard let name = args["name"] as? String,
@@ -111,7 +124,23 @@
                 view.generation += 1
                 return [:]
             case "organizations": return ["organizations": []]
-            case "lounges": return ["available": true, "lounges": [], "directs": []]
+            case "lounges":
+                func lounge(_ id: String, _ kind: String, _ title: String, unread: Int, message: String) -> [String: Any] {
+                    [
+                        "id": id, "kind": kind, "title": title, "members": [["id": 2, "handle": "alex", "online": true]],
+                        "last_position": 1, "unread": unread,
+                        "last_message": [
+                            "id": "\(id)-message", "position": 1, "body": message,
+                            "author": ["id": 2, "handle": "alex"], "mine": false,
+                        ],
+                    ]
+                }
+                return ["available": true, "lounges": [
+                    lounge("preview-lounge", "lounge", "#releases", unread: 3, message: "Simulated lounge — no connection."),
+                    lounge("preview-quiet", "lounge", "#design", unread: 0, message: "Simulated lounge — no connection."),
+                ], "directs": [
+                    lounge("preview-direct", "direct", "alex", unread: 1, message: "Simulated message — no connection."),
+                ]]
             case "palette":
                 let labels = args["labels"] as? [String: String] ?? [:]
                 let query = args["query"] as? String ?? ""
@@ -120,7 +149,7 @@
                 }
                 let items = destinations + [
                     ["kind": "thread", "id": "preview-thread", "title": "Review navigation", "url": "/threads/preview-thread"],
-                    ["kind": "action", "id": "new_conversation", "title": "New conversation", "url": "/threads/new"],
+                    ["kind": "action", "id": "new_conversation", "title": labels["new_conversation"] ?? "New Thread", "url": "/threads/new"],
                 ]
                 return ["items": items.filter { query.isEmpty || ($0["title"] ?? "").localizedCaseInsensitiveContains(query) }]
             case "cached_threads", "threads":

@@ -4,6 +4,8 @@ struct LogInView: View {
     let client: AppClient
     @State private var selfHosted = false
     @State private var server = ""
+    /// The provider whose button was tapped, so only that one shows progress.
+    @State private var provider: String?
 
     var body: some View {
         GeometryReader { geometry in
@@ -21,19 +23,12 @@ struct LogInView: View {
         }
         .disabled(client.signingIn)
         .background(Noora.backgroundPrimary.ignoresSafeArea())
-        .alert("Self-hosted", isPresented: $selfHosted) {
-            TextField(text: $server, prompt: Text(verbatim: "https://example.com")) { Text("Server URL") }
-                .autocorrectionDisabled()
-            #if os(iOS)
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            #endif
-            Button("Sign in") { signIn(server: server.trimmingCharacters(in: .whitespaces), provider: "tuist") }
-                .disabled(!secure(URL(string: server.trimmingCharacters(in: .whitespaces))))
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Use the root address of your Tuist server")
+        .sheet(isPresented: $selfHosted) {
+            SelfHostedSignInSheet(server: $server) { url in
+                signIn(server: url, provider: "tuist")
+            }
         }
+        .onChange(of: client.signingIn) { _, signingIn in if !signingIn { provider = nil } }
     }
 
     private var welcome: some View {
@@ -52,6 +47,9 @@ struct LogInView: View {
             Text("A new way to work is in the air.")
                 .font(.body)
                 .foregroundStyle(Noora.labelSecondary)
+            Text("Sign in to start threads and follow their work across your devices.")
+                .font(.subheadline)
+                .foregroundStyle(Noora.labelSecondary)
         }
         .multilineTextAlignment(.center)
     }
@@ -61,22 +59,23 @@ struct LogInView: View {
             Button {
                 signIn(server: "https://luft.work", provider: "tuist")
             } label: {
-                providerLabel("Sign in with Tuist", icon: "TuistLogo")
-                    .opacity(client.signingIn ? 0 : 1)
-                    .overlay {
-                        if client.signingIn { ProgressView().tint(Noora.primaryLabel) }
-                    }
+                progressLabel(for: "tuist", tint: Noora.primaryLabel) {
+                    providerLabel("Sign in with Tuist", icon: "TuistLogo")
+                }
             }
             .prominentGlassButtonStyle()
             .tint(Noora.primary)
-            provider("Sign in with Apple", icon: "AppleLogo", id: "apple")
+            .keyboardShortcut(.defaultAction)
+            AppleSignInButton(signingIn: provider == "apple") {
+                signIn(server: "https://luft.work", provider: "apple")
+            }
             provider("Sign in with Google", icon: "GoogleLogo", id: "google")
             provider("Sign in with GitHub", icon: "GitHubLogo", id: "github")
             Button {
                 server = client.view.profiles.map(\.server).last { !$0.hasPrefix("https://luft.work") } ?? ""
                 selfHosted = true
             } label: {
-                Label("Self-hosted server", systemImage: "server.rack")
+                Label("Sign In to a Self-Hosted Server…", systemImage: "server.rack")
                     .font(.subheadline.weight(.medium))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -91,10 +90,18 @@ struct LogInView: View {
         Button {
             signIn(server: "https://luft.work", provider: id)
         } label: {
-            providerLabel(title, icon: icon)
+            progressLabel(for: id, tint: Noora.labelPrimary) { providerLabel(title, icon: icon) }
         }
         .glassButtonStyle()
         .foregroundStyle(Noora.labelPrimary)
+    }
+
+    /// Swaps the label for a spinner only on the provider that was tapped.
+    private func progressLabel(for id: String, tint: Color, @ViewBuilder _ label: () -> some View) -> some View {
+        let busy = client.signingIn && provider == id
+        return label()
+            .opacity(busy ? 0 : 1)
+            .overlay { if busy { ProgressView().tint(tint) } }
     }
 
     private func providerLabel(_ title: LocalizedStringKey, icon: String) -> some View {
@@ -111,11 +118,137 @@ struct LogInView: View {
         .frame(maxWidth: .infinity, minHeight: 44)
     }
 
-    private func secure(_ url: URL?) -> Bool {
-        url?.scheme == "https" || (url?.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(url?.host ?? ""))
+    private func signIn(server: String, provider: String) {
+        self.provider = provider
+        Task { await client.signIn(server: server, provider: provider) }
+    }
+}
+
+/// A custom Sign in with Apple button: solid black in light mode and white in dark, the
+/// system font at 43% of the button's height and Apple's logo matched to the title, per the HIG.
+/// AuthenticationServices' own button runs its native authorization request on tap, while
+/// Luft signs in through the Luft server's web flow, so this button starts that flow instead.
+private struct AppleSignInButton: View {
+    let signingIn: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    /// As tall as the other providers' buttons: their 44-point label plus the button style's padding.
+    @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
+    private var height: CGFloat { max(56, scaledHeight) }
+
+    var body: some View {
+        let foreground: Color = colorScheme == .dark ? .black : .white
+        Button(action: action) {
+            // Apple's logo symbol set in the title's font, so it matches the text's height and scales with it.
+            HStack(spacing: 6) {
+                Image(systemName: "apple.logo")
+                    .accessibilityHidden(true)
+                Text("Sign in with Apple")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .font(.system(size: (height * 0.43).rounded(), weight: .medium))
+            .padding(.horizontal, height * 0.3)
+            .opacity(signingIn ? 0 : 1)
+            .overlay { if signingIn { ProgressView().tint(foreground) } }
+            .frame(maxWidth: .infinity, minHeight: height)
+            .foregroundStyle(foreground)
+            .background(colorScheme == .dark ? Color.white : Color.black, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sign in with Apple")
     }
 
-    private func signIn(server: String, provider: String) {
-        Task { await client.signIn(server: server, provider: provider) }
+    /// The other providers' corners: capsules on iOS 26's glass buttons, rounded rectangles elsewhere.
+    private var shape: AnyShape {
+        #if os(iOS)
+            if #available(iOS 26, *) { return AnyShape(Capsule()) }
+        #endif
+        return AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Signs in to a self-hosted Luft server by its root HTTPS address.
+private struct SelfHostedSignInSheet: View {
+    @Binding var server: String
+    let signIn: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { server.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        #if os(macOS)
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Sign In to a Self-Hosted Server")
+                    .font(.headline)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Server URL")
+                    field
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                    Text(help)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Sign In", action: confirm)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!secure)
+                }
+            }
+            .padding(24)
+            .frame(width: 440)
+            .task { focused = true }
+        #else
+            NavigationStack {
+                Form {
+                    Section {
+                        field
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                    } footer: {
+                        Text(help)
+                    }
+                }
+                .navigationTitle("Self-Hosted Server")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Sign In", action: confirm).disabled(!secure)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+            .task { focused = true }
+        #endif
+    }
+
+    private var field: some View {
+        TextField("Server URL", text: $server, prompt: Text(verbatim: "https://example.com"))
+            .textContentType(.URL)
+            .autocorrectionDisabled()
+            .focused($focused)
+            .onSubmit { if secure { confirm() } }
+    }
+
+    private var help: LocalizedStringKey {
+        "Enter the root address of your Luft server. Use an https:// address: sign-in sends your credentials, so unencrypted http is only allowed for localhost."
+    }
+
+    private var secure: Bool {
+        let url = URL(string: trimmed)
+        return url?.scheme == "https" || (url?.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(url?.host ?? ""))
+    }
+
+    private func confirm() {
+        dismiss()
+        signIn(trimmed)
     }
 }

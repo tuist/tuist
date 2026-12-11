@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One result of the core's `palette`: a destination, New conversation, a thread, a lounge or a DM.
+/// One result of the core's `palette`: a destination, New Thread, a thread, a lounge or a DM.
 struct PaletteItem: Decodable, Equatable {
     /// `destination`, `action`, `thread`, `lounge` or `dm`, decided by the Rust core.
     let kind: String
@@ -30,7 +30,7 @@ struct PaletteItem: Decodable, Equatable {
         case "lounge": "Lounge"
         case "dm": "DM"
         case "action": "Action"
-        default: "Go to"
+        default: "Go To"
         }
     }
 }
@@ -45,7 +45,7 @@ extension AppClient {
             "dms": String(localized: "DMs"),
             "profile": String(localized: "Profile"),
             "ops": String(localized: "Ops"),
-            "new_conversation": String(localized: "New conversation"),
+            "new_conversation": String(localized: "New Thread"),
         ]
         let data = try await call("palette", ["query": query, "labels": labels])
         return try JSONDecoder().decode(

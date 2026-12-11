@@ -10,10 +10,14 @@ final class Themes {
     struct Theme: Identifiable {
         let id: String
         let name: String
-        /// The appearance an Omarchy theme imposes; nil follows the system.
+        /// The appearance an Omarchy or custom theme was made for; nil for Noora.
+        /// Every theme follows the system: the core gives the other appearance a companion palette.
         let appearance: ColorScheme?
         fileprivate let light: [String: String]
         fileprivate let dark: [String: String]
+        /// Both appearances with stronger text and borders, for Increase Contrast.
+        fileprivate let contrastLight: [String: String]
+        fileprivate let contrastDark: [String: String]
         /// NSH theme override files for cards, by appearance ("light", "dark").
         fileprivate let card: [String: Any]
 
@@ -24,8 +28,11 @@ final class Themes {
                 .flatMap { String(data: $0, encoding: .utf8) }
         }
 
-        fileprivate func hex(_ token: String, dark isDark: Bool) -> String? {
-            (isDark ? dark : light)[token]
+        fileprivate func hex(_ token: String, dark isDark: Bool, highContrast: Bool = false) -> String? {
+            let normal = (isDark ? dark : light)[token]
+            guard highContrast else { return normal }
+            // A custom theme saved before the core sent contrast values keeps its normal ones.
+            return (isDark ? contrastDark : contrastLight)[token] ?? normal
         }
 
         /// A token's color in this theme for an appearance, for previews.
@@ -60,7 +67,9 @@ final class Themes {
         let catalog = tuist_app_theme()
             .flatMap { try? JSONSerialization.jsonObject(with: Data(String(cString: $0).utf8)) } as? [String: Any]
         let themes = (catalog?["themes"] as? [[String: Any]] ?? []).map(Self.theme)
-        self.catalog = themes.isEmpty ? [Theme(id: "noora", name: "Tuist", appearance: nil, light: [:], dark: [:], card: [:])] : themes
+        self.catalog = themes.isEmpty ? [Theme(
+            id: "noora", name: "Tuist", appearance: nil, light: [:], dark: [:], contrastLight: [:], contrastDark: [:], card: [:]
+        )] : themes
         custom = UserDefaults.standard.dictionary(forKey: Self.customKey).map(Self.theme)
         selectedID = UserDefaults.standard.string(forKey: Self.key) ?? catalog?["default"] as? String ?? "noora"
     }
@@ -81,13 +90,16 @@ final class Themes {
             appearance: (theme["appearance"] as? String).map { $0 == "dark" ? .dark : .light },
             light: theme["light"] as? [String: String] ?? [:],
             dark: theme["dark"] as? [String: String] ?? [:],
+            contrastLight: (theme["contrast"] as? [String: Any])?["light"] as? [String: String] ?? [:],
+            contrastDark: (theme["contrast"] as? [String: Any])?["dark"] as? [String: String] ?? [:],
             card: theme["card"] as? [String: Any] ?? [:]
         )
     }
 }
 
 /// Noora's semantic colors in the selected theme. Each color follows the
-/// system light/dark appearance, and views redraw when the theme changes.
+/// system light/dark appearance and Increase Contrast, and views redraw when
+/// the theme changes.
 enum Noora {
     static var backgroundPrimary: Color { color("surface-background-primary") }
     static var backgroundSecondary: Color { color("surface-background-secondary") }
@@ -102,17 +114,22 @@ enum Noora {
 
     private static func color(_ name: String) -> Color {
         let theme = Themes.shared.selected
-        let light = rgb(theme.hex(name, dark: false))
-        let dark = rgb(theme.hex(name, dark: true))
+        let value = { (dark: Bool, highContrast: Bool) in
+            rgb(theme.hex(name, dark: dark, highContrast: highContrast))
+        }
         #if os(iOS)
             return Color(uiColor: UIColor { traits in
-                let (r, g, b) = traits.userInterfaceStyle == .dark ? dark : light
+                let (r, g, b) = value(traits.userInterfaceStyle == .dark, traits.accessibilityContrast == .high)
                 return UIColor(red: r, green: g, blue: b, alpha: 1)
             })
         #else
             return Color(nsColor: NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                let (r, g, b) = isDark ? dark : light
+                let match = appearance.bestMatch(from: [
+                    .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+                ])
+                let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+                let highContrast = match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua
+                let (r, g, b) = value(isDark, highContrast)
                 return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
             })
         #endif
@@ -145,8 +162,9 @@ struct ThemePicker: View {
         #endif
     }
 
+    /// Every theme follows the system, so each swatch shows the current appearance.
     private func swatch(_ theme: Themes.Theme) -> some View {
-        let dark = theme.appearance.map { $0 == .dark } ?? (colorScheme == .dark)
+        let dark = colorScheme == .dark
         return ZStack {
             Circle().fill(theme.color("surface-background-primary", dark: dark))
             Circle().strokeBorder(theme.color("surface-border-primary", dark: dark), lineWidth: 1)

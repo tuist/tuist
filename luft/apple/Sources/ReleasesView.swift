@@ -126,9 +126,13 @@ private struct ReleaseList: View {
 
     var body: some View {
         List {
-            if let error = surface.error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
+            if let error = surface.error {
+                // Data stays fresh on its own; Retry only recovers from a failure.
+                Text(LocalizedStringKey(error)).foregroundStyle(Noora.labelDestructive)
+                Button("Retry") { Task { await surface.load("releases") } }.disabled(surface.busy)
+            }
             if let active = surface.activeHash {
-                Section("Active release") { Text(verbatim: active).font(.caption.monospaced()).textSelection(.enabled) }
+                Section("Active Release") { Text(verbatim: active).font(.caption.monospaced()).textSelection(.enabled) }
             }
             ForEach(surface.rows) { row in
                 NavigationLink {
@@ -142,10 +146,9 @@ private struct ReleaseList: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            if surface.rows.isEmpty, !surface.busy, surface.error == nil { Text("No releases") }
-            Button("Refresh releases") { Task { await surface.load("releases") } }.disabled(surface.busy)
+            if surface.rows.isEmpty, !surface.busy, surface.error == nil { Text("No Releases") }
         }
-        .overlay { if surface.busy { ProgressView("Loading releases") } }
+        .overlay { if surface.busy { ProgressView("Loading Releases…") } }
         .task { visible = true; await surface.load("releases") }
         .onDisappear { visible = false; surface.clear(keepList: true) }
         .refreshable { await surface.load("releases") }
@@ -171,7 +174,10 @@ private struct ReleaseDetail: View {
 
     var body: some View {
         Form {
-            if let error = surface.error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
+            if let error = surface.error {
+                Text(LocalizedStringKey(error)).foregroundStyle(Noora.labelDestructive)
+                Button("Retry") { Task { await surface.load("release_open", hash: hash) } }.disabled(surface.busy)
+            }
             if surface.client.view.generation == surface.generation, let detail = surface.detail {
                 Section("Release") {
                     Text(verbatim: detail.title)
@@ -184,19 +190,19 @@ private struct ReleaseDetail: View {
                     if let date = detail.active_at { LabeledContent("Activated", value: date) }
                 }
                 if !detail.blockers.isEmpty {
-                    Section("Release blockers") {
+                    Section("Release Blockers") {
                         ForEach(Array(detail.blockers.enumerated()), id: \.offset) { _, blocker in Text(verbatim: blocker) }
                     }
                 }
                 if let blockers = detail.merge_blockers, !blockers.isEmpty {
-                    Section("Merge blockers") {
+                    Section("Merge Blockers") {
                         ForEach(Array(blockers.enumerated()), id: \.offset) { _, blocker in Text(verbatim: blocker) }
                     }
                 }
-                Section("Exact changes") {
+                Section("Exact Changes") {
                     ForEach(detail.review_changes) { change in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: change.path.isEmpty ? String(localized: "Definition root") : change.path)
+                            Text(verbatim: change.path.isEmpty ? String(localized: "Definition Root") : change.path)
                                 .font(.headline.monospaced())
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(LocalizedStringKey(change.kind)).foregroundStyle(.secondary)
@@ -206,17 +212,17 @@ private struct ReleaseDetail: View {
                             code(change.after)
                         }
                     }
-                    if detail.review_changes.isEmpty { Text("No definition changes") }
+                    if detail.review_changes.isEmpty { Text("No Definition Changes") }
                 }
-                Section("Full definitions") {
-                    DisclosureGroup("Baseline definition") { code(detail.baseline_text) }
-                    DisclosureGroup("Candidate definition") { code(detail.definition_text) }
+                Section("Full Definitions") {
+                    DisclosureGroup("Baseline Definition") { code(detail.baseline_text) }
+                    DisclosureGroup("Candidate Definition") { code(detail.definition_text) }
                 }
                 Section {
                     ForEach(detail.actions, id: \.self) { action in
-                        Button(action == "approve" ? String(localized: "Approve release") :
-                            action == "merge" ? String(localized: "Merge into main") :
-                            String(localized: "Activate release"))
+                        Button(action == "approve" ? String(localized: "Approve Release") :
+                            action == "merge" ? String(localized: "Merge into Main") :
+                            String(localized: "Activate Release"))
                         {
                             if action == "activate" {
                                 confirmActivation = true
@@ -235,17 +241,16 @@ private struct ReleaseDetail: View {
                     }
                 }
             }
-            Button("Reload release") { Task { await surface.load("release_open", hash: hash) } }.disabled(surface.busy)
         }
         #if os(macOS)
         .formStyle(.grouped)
         #endif
         .textSelection(.enabled)
-        .navigationTitle("Release review")
-        .overlay { if surface.busy { ProgressView("Loading release") } }
+        .navigationTitle("Release Review")
+        .overlay { if surface.busy { ProgressView("Loading Release…") } }
         .alert("Activate Release?", isPresented: $confirmActivation, presenting: surface.detail) { detail in
             Button("Cancel", role: .cancel) {}
-            Button("Activate release") {
+            Button("Activate Release") {
                 guard !surface.busy, surface.detail?.hash == detail.hash,
                       surface.detail?.actions.contains("activate") == true else { return }
                 Task { await surface.load("release_activate", hash: detail.hash) }

@@ -1,5 +1,8 @@
 import AVFoundation
 import SwiftUI
+#if os(iOS)
+    import AppIntents
+#endif
 
 struct AppMessage: Decodable, Identifiable {
     let id: String
@@ -269,7 +272,12 @@ struct StartConversationView: View {
     // Observed: the field, Start and the dictation bar follow its phase.
     @StateObject private var voice = VoiceInput()
     @State private var dictationStarted = false
+    @State private var confirmingDiscard = false
     @State private var mentions = Mentions(context: "new_thread")
+    #if os(iOS)
+        /// Siri's tip for the Start Thread shortcut, until the person closes it.
+        @AppStorage("siri-tip-start-thread") private var showingSiriTip = true
+    #endif
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -316,6 +324,8 @@ struct StartConversationView: View {
                     Text("Ask a question, explore an idea, or solve a problem with Tuist.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Noora.labelSecondary)
+                    SiriTipView(intent: StartConversationIntent(), isVisible: $showingSiriTip)
+                        .padding(.top, 8)
                 }
             }
             .padding(32)
@@ -340,7 +350,7 @@ struct StartConversationView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
             }
-            .navigationTitle(Text(verbatim: "Luft"))
+            .navigationTitle("New Thread")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !runners.isEmpty {
@@ -356,40 +366,61 @@ struct StartConversationView: View {
             }
         }
     #else
+        /// A macOS sheet has no title bar, so the title leads its content and its
+        /// buttons sit at the bottom trailing edge, like Mail's and Calendar's sheets.
         private var layout: some View {
-            Group {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(outgoing == nil ? "New Thread" : "Thread")
+                    .font(.headline)
+                    .padding([.horizontal, .top], 20)
                 if let outgoing, let message = outgoing.decode(AppMessage.self) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 12) {
-                                MessageRow(message: message) { _ in }
-                                OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
-                            }
-                            .padding()
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            MessageRow(message: message) { _ in }
+                            OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
                         }
-                        if let error {
-                            Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive).padding(.horizontal)
-                        }
-                        ReplyComposer(
-                            reply: $content, disabled: true, sending: starting, voice: voice, mentions: mentions,
-                            focus: $focused, attachments: $attachments
-                        ) {}
                         .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(width: 640, height: 480)
-                    .background(Noora.backgroundPrimary)
+                    if let error {
+                        Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive).padding(.horizontal)
+                    }
+                    ReplyComposer(
+                        reply: $content, disabled: true, sending: starting, voice: voice, mentions: mentions,
+                        focus: $focused, attachments: $attachments
+                    ) {}
+                    .padding()
                 } else {
                     composeForm
                 }
-            }
-            .navigationTitle(outgoing == nil ? String(localized: "New conversation") : String(localized: "Conversation"))
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(starting)
+                HStack {
+                    if starting { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Cancel", action: cancel)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(starting)
                 }
+                .padding([.horizontal, .bottom], 20)
             }
-            .interactiveDismissDisabled(starting)
+            .frame(width: outgoing == nil ? 480 : 640, height: outgoing == nil ? 380 : 520)
+            .background(Noora.backgroundPrimary)
+            // A typed draft survives an accidental dismissal; Cancel asks before discarding it.
+            .interactiveDismissDisabled(starting || hasDraft)
+            .confirmationDialog("Discard this draft?", isPresented: $confirmingDiscard) {
+                Button("Discard Draft", role: .destructive) { dismiss() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your message hasn’t been sent.")
+            }
+        }
+
+        /// Words or files the person added that leaving would lose.
+        private var hasDraft: Bool {
+            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        }
+
+        private func cancel() {
+            if hasDraft, outgoing == nil { confirmingDiscard = true } else { dismiss() }
         }
 
         private var composeForm: some View {
@@ -411,7 +442,6 @@ struct StartConversationView: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(width: 480, height: 320)
         }
     #endif
 
@@ -513,6 +543,12 @@ struct ConversationView: View {
     @State private var mentions = Mentions(context: "thread")
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @ScaledMetric(relativeTo: .body) private var scaledPromptsTarget: CGFloat = 44
+    /// The floating Prompts button grows with Dynamic Type, never below a 44-point target.
+    private var promptsTarget: CGFloat { max(44, scaledPromptsTarget) }
 
     /// Shared threads name who wrote each prompt.
     private var shared: Bool { thread?.participants?.isEmpty == false }
@@ -554,7 +590,7 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if hasOlder {
-                        Button(loadingOlder ? LocalizedStringKey("Loading earlier messages…") : LocalizedStringKey("Load earlier messages")) {
+                        Button(loadingOlder ? LocalizedStringKey("Loading Earlier Messages…") : LocalizedStringKey("Load Earlier Messages")) {
                             Task { await loadOlder() }
                         }
                         .disabled(loadingOlder)
@@ -574,7 +610,7 @@ struct ConversationView: View {
                                         generation: client.view.generation
                                     )
                                 } label: {
-                                    Label("Open record", systemImage: "doc.text.magnifyingglass")
+                                    Label("Open Record", systemImage: "doc.text.magnifyingglass")
                                         .frame(minHeight: 44)
                                 }
                                 .id(message.id)
@@ -680,7 +716,7 @@ struct ConversationView: View {
             VStack(alignment: .trailing, spacing: 8) {
                 if let status = thread?.ship_status {
                     ShipStatusView(status: status, busy: sending, canArchive: thread?.can_archive == true,
-                                   archive: { confirmingArchive = true },
+                                   archive: { requestArchive() },
                                    reconcile: thread?.ship_request_id == nil ? nil : { Task { await ship(reconcile: true) } })
                 }
                 if thread?.state == "workspace_unavailable" || thread?.state == "resuming_workspace" {
@@ -694,7 +730,7 @@ struct ConversationView: View {
                     Text("The owner must authorize future messages with their current sign-in. This does not resume previous work.")
                         .font(.callout).foregroundStyle(Noora.labelSecondary)
                     if thread?.can_reauthorize == true {
-                        Button("Authorize future messages") {
+                        Button("Authorize Future Messages") {
                             Task { await reauthorize() }
                         }
                         .disabled(sending)
@@ -724,11 +760,11 @@ struct ConversationView: View {
                         // Floats over the messages, right above Send, so it is in reach of the thumb.
                         promptsButton
                             .labelStyle(.iconOnly)
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.body.weight(.medium))
                             .glassButtonStyle()
                             .controlSize(.large)
                             .buttonBorderShape(.circle)
-                            .frame(width: 44, height: 44)
+                            .frame(width: promptsTarget, height: promptsTarget)
                             .padding(.trailing, 4)
                     #endif
                 }
@@ -753,6 +789,26 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
+                #if os(macOS)
+                    // In the split view the window title is the list's, so the detail names its thread
+                    // once, in its own toolbar; Thread Details lives behind the Info button.
+                    if let thread {
+                        ToolbarItem(placement: .principal) {
+                            VStack(spacing: 1) {
+                                Text(verbatim: thread.title ?? thread.goal ?? "")
+                                    .font(.headline).lineLimit(1)
+                                if let subtitle = subtitle(thread) {
+                                    Text(verbatim: subtitle).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: 360)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isHeader)
+                        }
+                        .sharedBackgroundHidden()
+                    }
+                #endif
                 if thread?.can_ship == true {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Ship", systemImage: "arrow.up.circle") { Task { await ship() } }
@@ -761,6 +817,15 @@ struct ConversationView: View {
                             .accessibilityIdentifier("ship-thread")
                     }
                 }
+                #if os(macOS)
+                    ToolbarItem(placement: .primaryAction) { promptsButton }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Thread Details", systemImage: "info.circle") { showingDetails = true }
+                            .help("Thread Details")
+                            .accessibilityIdentifier("session-details")
+                            .disabled(thread == nil)
+                    }
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         if thread?.section != "archived" {
@@ -780,73 +845,55 @@ struct ConversationView: View {
                         if thread?.section == "archived" {
                             Button("Restore", systemImage: "tray.and.arrow.up") { Task { await archive(false) } }
                         } else {
-                            Button("Archive", systemImage: "archivebox", role: .destructive) { confirmingArchive = true }
+                            // Archiving is undone with Restore, so it isn't destructive.
+                            Button("Archive", systemImage: "archivebox") { requestArchive() }
                         }
                     } label: {
-                        Label("Session actions", systemImage: "ellipsis")
+                        Label("Thread Actions", systemImage: "ellipsis")
                     }
-                    .help("Session actions")
+                    .help("Thread Actions")
                     .accessibilityIdentifier("session-actions")
                     .disabled(thread == nil || updatingArchive)
                 }
-                #if os(macOS)
-                    ToolbarItem(placement: .primaryAction) { promptsButton }
+                #if os(iOS)
+                    if let thread {
+                        ToolbarItem(placement: .principal) {
+                            Button { showingDetails = true } label: {
+                                VStack(spacing: 1) {
+                                    Text(verbatim: thread.title ?? thread.goal ?? "")
+                                        .font(.headline).lineLimit(1)
+                                    if shared {
+                                        ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
+                                    } else if let detail = titleDetail(thread) {
+                                        Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                    }
+                                }
+                                .foregroundStyle(Noora.labelPrimary)
+                                .padding(.horizontal, 20).padding(.vertical, 6)
+                                .frame(minHeight: 44)
+                                .titlePill()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Thread Details")
+                            .accessibilityIdentifier("session-details")
+                        }
+                        .sharedBackgroundHidden()
+                    }
                 #endif
             }
-            // Jump only once the sheet is gone, so the scroll is not lost under it.
-            .sheet(isPresented: $showingPrompts, onDismiss: {
-                if let target = chosenPrompt {
+            .focusedSceneValue(\.threadActions, threadActions)
+            // Jump only once the prompts are gone, so the scroll is not lost under them.
+            .onChange(of: showingPrompts) { _, showing in
+                if !showing, let target = chosenPrompt {
                     chosenPrompt = nil
                     pendingJump = target
                 }
-            }) {
-                PromptIndex(
-                    prompts: messages.filter { $0.role == "user" },
-                    hasOlder: hasOlder,
-                    loading: loadingOlder,
-                    older: { await loadOlder() },
-                    choose: { target in
-                        chosenPrompt = target
-                        showingPrompts = false
-                    }
-                )
             }
             .task(id: scenePhase == .active ? id : nil) {
                 guard scenePhase == .active else { return }
                 await follow()
             }
             .task { await mentions.load(client) }
-            .toolbar {
-                if let thread {
-                    ToolbarItem(placement: .principal) {
-                        Button { showingDetails = true } label: {
-                            VStack(spacing: 1) {
-                                Text(verbatim: thread.title ?? thread.goal ?? "")
-                                    .font(.headline).lineLimit(1)
-                                if shared {
-                                    ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
-                                } else if let detail = titleDetail(thread) {
-                                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
-                                }
-                            }
-                            .foregroundStyle(Noora.labelPrimary)
-                            #if os(macOS)
-                                .frame(maxWidth: 360)
-                                .fixedSize(horizontal: false, vertical: true)
-                            #endif
-                            #if os(iOS)
-                            .padding(.horizontal, 20).padding(.vertical, 6)
-                            .frame(minHeight: 44)
-                            .titlePill()
-                            #endif
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Session details")
-                        .accessibilityIdentifier("session-details")
-                    }
-                    .sharedBackgroundHidden()
-                }
-            }
             .task { await snoozeChoices.follow(client) }
             // The Live Activity's Snooze opens the thread with its choices over it. Dialog
             // buttons take the presenting view's tint; the choices read as plain text.
@@ -876,13 +923,12 @@ struct ConversationView: View {
             .sheet(isPresented: $showingDetails) {
                 if let thread { SessionDetails(thread: thread) }
             }
+            // Only a working thread asks: archiving it stops its run, which Restore doesn't bring back.
             .alert("Archive Thread?", isPresented: $confirmingArchive) {
                 Button("Cancel", role: .cancel) {}
-                Button("Archive", role: .destructive) { Task { await archive(true) } }
+                Button("Stop and Archive", role: .destructive) { Task { await archive(true) } }
             } message: {
-                Text(thread?.working == true
-                    ? "Its run stops. You can find it under Archived."
-                    : "You can find it under Archived.")
+                Text("Its run stops. You can find it under Archived.")
             }
             // The live socket: server changes and the agent's calls to this app's tools.
             .task(id: scenePhase == .active ? id : nil) {
@@ -906,6 +952,71 @@ struct ConversationView: View {
         .help("Prompts")
         .accessibilityHint("Choose a prompt to jump back to it")
         .disabled(thread == nil)
+        // A popover beside the button on the Mac and a regular-width iPad; a sheet with detents on iPhone.
+        #if os(macOS)
+            .popover(isPresented: $showingPrompts, arrowEdge: .bottom) { promptIndex(sheet: false) }
+        #else
+            .popover(isPresented: Binding(
+                get: { showingPrompts && horizontalSizeClass == .regular },
+                set: { showingPrompts = $0 }
+            )) { promptIndex(sheet: false) }
+            .sheet(isPresented: Binding(
+                get: { showingPrompts && horizontalSizeClass != .regular },
+                set: { showingPrompts = $0 }
+            )) { promptIndex(sheet: true) }
+        #endif
+    }
+
+    private func promptIndex(sheet: Bool) -> some View {
+        PromptIndex(
+            prompts: messages.filter { $0.role == "user" },
+            hasOlder: hasOlder,
+            loading: loadingOlder,
+            older: { await loadOlder() },
+            choose: { target in
+                chosenPrompt = target
+                showingPrompts = false
+            },
+            sheet: sheet
+        )
+    }
+
+    /// The toolbar title's second line on the Mac: who shares the thread, or where it runs and its state.
+    private func subtitle(_ thread: AppConversation) -> String? {
+        guard shared else { return titleDetail(thread) }
+        let names = ([thread.owner] + (thread.participants ?? [])).compactMap { $0?.handle }
+        return names.map { "@\($0)" }.formatted(.list(type: .and))
+    }
+
+    /// The open thread's actions for the menu bar's Thread menu.
+    private var threadActions: ThreadActions? {
+        guard let thread else { return nil }
+        let archived = thread.section == "archived"
+        return ThreadActions(
+            canShip: thread.can_ship == true && !sending,
+            ship: { Task { await ship() } },
+            canSnooze: !archived,
+            snoozeChoices: snoozeChoices,
+            working: thread.working,
+            snoozed: thread.snooze != nil,
+            snooze: { until in Task { await snooze(until: until) } },
+            pickSnoozeTime: { pickingSnoozeTime = true },
+            archived: archived,
+            canArchive: !updatingArchive,
+            archive: { requestArchive() },
+            restore: { Task { await archive(false) } },
+            showPrompts: { showingPrompts = true },
+            showDetails: { showingDetails = true }
+        )
+    }
+
+    /// Archives at once, since Restore undoes it; a working thread first confirms that its run stops.
+    private func requestArchive() {
+        if thread?.working == true {
+            confirmingArchive = true
+        } else {
+            Task { await archive(true) }
+        }
     }
 
     /// Shows a newer latest page. Once earlier pages are loaded, messages that
@@ -1094,13 +1205,17 @@ struct ConversationView: View {
 private struct JumpToLatestButton: View {
     let unseen: Bool
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var circle: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var scaledTarget: CGFloat = 44
+    /// Grows with Dynamic Type, never below a 44-point target.
+    private var target: CGFloat { max(44, scaledTarget) }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Noora.labelPrimary)
-                .frame(width: 40, height: 40)
+                .frame(width: max(40, circle), height: max(40, circle))
                 .interactiveGlass(in: Circle())
                 .overlay(alignment: .topTrailing) {
                     if unseen {
@@ -1110,7 +1225,7 @@ private struct JumpToLatestButton: View {
                             .offset(x: 1, y: -1)
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: target, height: target)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1154,45 +1269,66 @@ private struct PromptIndex: View {
     let loading: Bool
     let older: () async -> Void
     let choose: (String) -> Void
+    /// Presented as a sheet, on iPhone or in compact width, which needs its own Close button.
+    var sheet = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                if hasOlder {
-                    Button(loading ? LocalizedStringKey("Loading earlier prompts…") : LocalizedStringKey("Load earlier prompts")) { Task { await older() } }
-                        .disabled(loading).frame(minHeight: 44)
-                }
-                if prompts.isEmpty {
-                    Text("No prompts in loaded history.").foregroundStyle(Noora.labelSecondary)
-                }
-                ForEach(prompts) { message in
-                    Button { choose(message.id) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: message.content.trimmingCharacters(in: .whitespacesAndNewlines))
-                                .lineLimit(2).multilineTextAlignment(.leading)
-                                .foregroundStyle(Noora.labelPrimary)
-                            if let date = message.createdDate {
-                                Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
-                                    .font(.caption).foregroundStyle(Noora.labelSecondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .accessibilityElement(children: .combine)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Jump to this message")
-                }
+        #if os(macOS)
+            // A popover: its title leads the content, and clicking outside or Escape closes it.
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Prompts")
+                    .font(.headline)
+                    .padding([.horizontal, .top], 16)
+                    .padding(.bottom, 8)
+                list
             }
-            .navigationTitle("Prompts")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .frame(width: 360, height: 420)
+        #else
+            NavigationStack {
+                list
+                    .navigationTitle("Prompts")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if sheet {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                        }
+                    }
+            }
+            // A popover takes the content's size; a sheet takes its detents.
+            .frame(width: sheet ? nil : 380, height: sheet ? nil : 440)
+            .presentationDetents([.medium, .large])
+        #endif
+    }
+
+    private var list: some View {
+        List {
+            if hasOlder {
+                Button(loading ? LocalizedStringKey("Loading Earlier Prompts…") : LocalizedStringKey("Load Earlier Prompts")) { Task { await older() } }
+                    .disabled(loading).frame(minHeight: 44)
+            }
+            if prompts.isEmpty {
+                Text("No prompts in loaded history.").foregroundStyle(Noora.labelSecondary)
+            }
+            ForEach(prompts) { message in
+                Button { choose(message.id) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: message.content.trimmingCharacters(in: .whitespacesAndNewlines))
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(Noora.labelPrimary)
+                        if let date = message.createdDate {
+                            Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                .font(.caption).foregroundStyle(Noora.labelSecondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Jump to this message")
+            }
         }
-        .frame(idealWidth: 380, idealHeight: 440)
-        .presentationDetents([.medium, .large])
     }
 }
 

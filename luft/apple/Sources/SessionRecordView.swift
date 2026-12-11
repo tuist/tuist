@@ -178,7 +178,7 @@ struct NativeResourceView: View {
                     }
                     if resource.connected, resource.items.isEmpty { Text("No records") }
                     if resource.hasMore {
-                        Button("Load more records") { Task { await resource.call("query", ["input": ["next": true]]) } }
+                        Button("Load More Records") { Task { await resource.call("query", ["input": ["next": true]]) } }
                             .disabled(resource.busy)
                     }
                 }
@@ -289,13 +289,13 @@ private struct NativeResourceDetail: View {
 private struct ResourceStatus: View {
     let resource: NativeResource
     var body: some View {
-        if let error = resource.error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
+        if let error = resource.error { Text(LocalizedStringKey(error)).foregroundStyle(Noora.labelDestructive) }
         if let warning = resource.warning { Text(LocalizedStringKey(warning)).foregroundStyle(.secondary) }
         if resource.canRetry {
-            Button("Retry submission") { Task { await resource.call("retry") } }.disabled(resource.busy)
+            Button("Retry Submission") { Task { await resource.call("retry") } }.disabled(resource.busy)
         }
         if !resource.connected, !resource.busy {
-            Button("Open again") { Task { await resource.call("open") } }
+            Button("Open Again") { Task { await resource.call("open") } }
         }
     }
 }
@@ -363,14 +363,14 @@ struct CollectionsView: View {
 
     var body: some View {
         List {
-            if let error { Text(LocalizedStringKey(error)).foregroundStyle(.red) }
+            if let error { Text(LocalizedStringKey(error)).foregroundStyle(Noora.labelDestructive) }
             ForEach(collections) { collection in
                 NavigationLink {
                     NativeResourceView(client: client, generation: client.view.generation, entry: .collection(collection.id))
                 } label: { Text(verbatim: collection.title) }
             }
             if collections.isEmpty, !loading, error == nil { Text("No collections") }
-            if error != nil { Button("Try again") { Task { await load() } } }
+            if error != nil { Button("Try Again") { Task { await load() } } }
         }
         .navigationTitle("Collections")
         .overlay { if loading { ProgressView() } }
