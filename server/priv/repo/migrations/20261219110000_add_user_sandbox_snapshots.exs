@@ -61,11 +61,17 @@ defmodule Tuist.Repo.Migrations.AddUserSandboxSnapshots do
                      concurrently: true
                    )
 
+    # Roll back binaries first; only these new columns are removed.
     alter table(:sandbox_disk_snapshots) do
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :created_by_account_token_id
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :created_by_user_id
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :guest_grant
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :name
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :expires_at
     end
   end
