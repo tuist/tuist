@@ -35,7 +35,6 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.UUID
 import java.util.Properties
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 class TuistTestShardingService(
@@ -124,11 +123,10 @@ private fun createShardsApi(
     token: String,
     httpClients: TuistHttpClients = TuistHttpClients()
 ): ShardsApi {
-    // Branch a short-timeout variant off the shared OkHttp client so the
-    // proxy (and connection pool) from [httpClients] is reused.
+    // Branch off the shared OkHttp client so the proxy, connection pool and
+    // timeouts from [httpClients] are reused. A busy server can take longer
+    // than 10 s to plan, and a timeout is never retried.
     val client = httpClients.okHttp.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .header("Authorization", "Bearer $token")
