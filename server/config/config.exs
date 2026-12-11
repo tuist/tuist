@@ -428,6 +428,8 @@ config :logger, :console,
     :reconciling,
     # Tuist.Sandboxes structured fields
     :sandbox_id,
+    :assigned_node,
+    :reported_state,
     :agent_environment_id,
     :anthropic_environment_id,
     :environment_id,
