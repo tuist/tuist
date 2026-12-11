@@ -971,7 +971,29 @@ defmodule Tuist.Kura do
          )}
 
       true ->
-        :ok
+        claim_provisioner_node_ref(account, ref)
+    end
+  end
+
+  # An instance name belongs to one account for good: telemetry binds a managed
+  # pod's eviction and snapshot ids to the account by its instances' names
+  # (`Tuist.Kura.Usage.bind_managed_event_ids/3`), and destroyed rows still
+  # count there. Names are `kura-<tenant>-<cluster_id>`, so two tenants could
+  # only meet through a cluster id ending in `-<another cluster id>`, which
+  # the regions test rules out; this refuses one anyway. Both callers run in a
+  # transaction, and the lock holds a concurrent claim of the same name by
+  # another account until this one commits or rolls back.
+  defp claim_provisioner_node_ref(%Account{id: account_id} = account, ref) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["kura_provisioner_node_ref:" <> ref])
+
+    taken? =
+      Repo.exists?(from(s in Server, where: s.provisioner_node_ref == ^ref and s.account_id != ^account_id))
+
+    if taken? do
+      {:error,
+       account_handle_error(account, "produces a Kura instance name another account already uses; contact Tuist support")}
+    else
+      :ok
     end
   end
 

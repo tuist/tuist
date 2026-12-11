@@ -139,9 +139,9 @@ defmodule Tuist.Kura.Usage do
   rows the same account wrote that way. `handles` are the account's
   `Identity.handles/1`.
 
-  The instance check relies on `provisioner_node_ref`s (`kura-<tenant>-<cluster_id>`)
-  being unique across accounts, which holds while no `cluster_id` is another
-  one with a `<x>-` prefix.
+  An instance name another account also holds is not trusted, so ids from
+  its pods are namespaced. `Tuist.Kura` refuses new servers whose name another
+  account holds, which keeps such shared names to rows that predate the rule.
   """
   def bind_managed_event_ids(%Account{} = account, handles, {events, evictions, snapshots}) do
     handles = MapSet.new(handles)
@@ -152,7 +152,16 @@ defmodule Tuist.Kura.Usage do
         MapSet.new()
       else
         from(s in Server,
+          as: :server,
           where: s.account_id == ^account.id and not is_nil(s.provisioner_node_ref),
+          where:
+            not exists(
+              from(o in Server,
+                where: o.provisioner_node_ref == parent_as(:server).provisioner_node_ref,
+                where: o.account_id != ^account.id,
+                select: 1
+              )
+            ),
           select: s.provisioner_node_ref
         )
         |> Repo.all()

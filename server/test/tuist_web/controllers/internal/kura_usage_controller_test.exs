@@ -13,10 +13,12 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
   alias Tuist.Kura.EvictionEvent
   alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.SelfHostedClients
+  alias Tuist.Kura.Server
   alias Tuist.Kura.StorageSnapshot
   alias Tuist.Kura.Usage
   alias Tuist.Kura.UsageEvent
   alias Tuist.OAuth.Clients
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.KuraFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -280,6 +282,34 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
       assert final_rows("kura_usage_events", attacker.id) == [["managed:#{attacker.id}:#{usage_id}"]]
       assert final_rows("kura_eviction_events", attacker.id) == [["managed:#{attacker.id}:#{eviction_id}"]]
       assert final_rows("kura_storage_snapshots", attacker.id) == [["managed:#{attacker.id}:#{snapshot_id}"]]
+    end
+
+    test "does not trust an instance name another account also holds from before names were unique", %{conn: conn} do
+      attacker = AccountsFixtures.organization_fixture(name: "acme").account
+      KuraFixtures.active_server_fixture(attacker)
+      shared = KuraFixtures.active_server_fixture(AccountsFixtures.organization_fixture().account)
+
+      Repo.insert!(%Server{
+        account_id: attacker.id,
+        region: shared.region,
+        status: :destroyed,
+        provisioner_node_ref: shared.provisioner_node_ref
+      })
+
+      eviction_id = "evict:#{managed_pod_host(shared)}:segment-1"
+
+      response =
+        conn
+        |> put_req_header("authorization", managed_authorization("acme"))
+        |> post("/_internal/kura/usage", %{
+          "schema_version" => 1,
+          "events" => [],
+          "evictions" => [build_eviction(%{"event_id" => eviction_id, "node_id" => managed_pod_host(shared)})],
+          "storage_snapshots" => []
+        })
+
+      assert %{"accepted" => 0} = json_response(response, 202)
+      assert final_rows("kura_eviction_events", attacker.id) == [["managed:#{attacker.id}:#{eviction_id}"]]
     end
 
     test "rejects the deployment-wide credential once it is no longer accepted", %{conn: conn, kura_client: client} do

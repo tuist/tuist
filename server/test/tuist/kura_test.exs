@@ -507,6 +507,40 @@ defmodule Tuist.KuraTest do
               _} = changeset.errors[:account_handle]
     end
 
+    test "refuses an instance name another account's server already holds, even a destroyed one", %{account: account} do
+      other = AccountsFixtures.organization_fixture().account
+      region = Regions.get("local-controller")
+      {:ok, ref} = region.provisioner.provision(account, region, %Server{})
+
+      Repo.insert!(%Server{
+        account_id: other.id,
+        region: "local-controller",
+        status: :destroyed,
+        url: "https://other.example.com",
+        provisioner_node_ref: ref
+      })
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert {"produces a Kura instance name another account already uses; contact Tuist support", _} =
+               changeset.errors[:account_handle]
+
+      assert Repo.aggregate(from(s in Server, where: s.provisioner_node_ref == ^ref), :count) == 1
+    end
+
+    test "reuses an instance name the same account held before", %{account: account} do
+      assert {:ok, first} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      first |> Ecto.Changeset.change(status: :destroyed) |> Repo.update!()
+
+      assert {:ok, second} =
+               Kura.create_server(%{account_id: account.id, region: "local-controller", image_tag: "0.5.2"})
+
+      assert second.provisioner_node_ref == first.provisioner_node_ref
+    end
+
     test "ignores unknown string keys instead of raising", %{account: account} do
       assert {:ok, server} =
                Kura.create_server(%{
