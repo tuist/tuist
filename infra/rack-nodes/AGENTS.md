@@ -869,12 +869,15 @@ the sum of the images (~1.4 TB). On 2026-11-27, 15 such sessions beside the
 stored images filled the 1 TiB volume. At 64 GiB on ber1-store-a every fetch
 of a 58.8 GiB image ran out of space and was retried, about 200 GB/h over the
 WAN from 2026-10-16 to 10-18 (#14320). ber1-store-a's 928 GB `/data` belongs
-to its Kura region, so production's cache is on larch-store-a, whose `/data`
-is 12.7 TB: 4 TiB, prewarming every image a rack pool runs, sized for the
-Xcode bundles beside the per-Xcode images (the arithmetic is beside `sizeGi`
-in `values-managed-production.yaml`). larch-store-a has 12.2 GiB of
-allocatable memory, most of it requested by Kura, so production caps zot at
-2 GiB (`resources`).
+to its Kura region, so production's cache was on larch-store-a alone until
+alder-store-a got its own. Each is 2 TiB, prewarming every image a rack pool
+runs, sized for the four Xcode bundles the racks run since early December
+(the arithmetic is beside `sizeGi` in `values-managed-production.yaml`); a
+rack pool on per-Xcode images again needs the earlier 4 TiB. On alder-store-a
+the cache shares the 7 TiB `/data` with the rack Kura region's claims until
+those move to the thin pool, so what it reserves Kura cannot place.
+larch-store-a has 12.2 GiB of allocatable memory, most of it requested by
+Kura, so production caps zot at 2 GiB (`resources`).
 
 The claim is named after its size, because a claim cannot shrink: a new
 `sizeGi` makes a new volume, which the cache fills again from the upstream,

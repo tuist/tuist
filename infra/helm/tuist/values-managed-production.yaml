@@ -1654,19 +1654,22 @@ rackFleet:
   # host's digest request is stored untagged, and retention deletes it an hour
   # after it lands, pulled or not, so the next request fetches it again.
   #
-  # 4 TiB, from GHCR's manifests at runner-image@0.70.0 (1 TiB filled on
-  # 2026-11-27): the rack's 20 images (10 Xcodes on macOS 26 and 27, 58-76
-  # GB each) are 1,109 GB of distinct blobs; a release adds ~50-60 GB of
-  # runner overlays, kept a day after the rack's last pull. zot stages every
-  # fetch whole in `.sync` (it copies the blobs it already holds into the
-  # staging dir), the hosts ask for a release's 20 digests at once, and the
-  # prewarm's tag fetch of the same image is a separate fetch: ~1.4 TB of
-  # staging. That is ~2.7 TB at a release today. Through the Xcode bundle
-  # overlap, five bundles beside the per-Xcode images add an estimated
-  # ~0.55 TB stored and as much staging, ~3.8 TB at a release. Dropping the
-  # per-Xcode images once the bundles carry every account takes it back
-  # under 1.5 TB: then shrink it to 2048 (a new volume, filled again from
-  # ghcr.io). Memory
+  # 2 TiB per cache. zot stages every fetch whole in `.sync` (it copies the
+  # blobs it already holds into the staging dir), the hosts ask for a
+  # release's digests at once, and the prewarm's tag fetch of the same image
+  # is a separate fetch, so a release briefly needs the stored set plus about
+  # twice the images it fetches. Since early December the racks run only the
+  # bundles: at runner-image@0.86.3 the four bundles and their bases are
+  # 405 GiB of distinct blobs (zot reported 469 GB stored on larch-store-a on
+  # 2026-12-11), a release adds ~10 GiB of overlays, and the four bundle
+  # images are 436 GiB, so a release peaks near 1.3 TiB. The largest daily
+  # rise of larch-store-a's /data from 3 to 11 December, while its cache
+  # served both racks, was ~690 GiB, a cache peak near 1.1 TiB. It was 4 TiB
+  # while the rack also ran ten per-Xcode images (1,109 GB of distinct blobs
+  # at runner-image@0.70.0, ~3.8 TB at a release); a rack pool on per-Xcode
+  # images again needs that back. A full cache fails the fetch and the mini
+  # pulls from ghcr.io; the Rack image cache alert reports it. A new size is a
+  # new volume, filled again from ghcr.io. Memory
   # is larch-store-a's tight resource (12.2 GiB allocatable, ~10.5 GiB already
   # requested by Kura), so the limit is half the chart's default.
   imageCache:
@@ -1683,7 +1686,7 @@ rackFleet:
       - name: alder-store-a
         address: 10.10.0.12
         site: ber1
-    sizeGi: 4096
+    sizeGi: 2048
     prewarm:
       - "bundle-27"
       - "bundle-27-macos-27"
