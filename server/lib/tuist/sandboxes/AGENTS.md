@@ -187,7 +187,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   into each other's idle cores, and nodes left whole take runners. Remote
   execution VMs still go to the node with the most free memory.
 - macOS placement (`MacosCapacity.place/3`) spreads instead: after warm VMs,
-  the host with the most granted slots free wins, ties at random. Don't
+  the host with the most granted slots free wins, ties at random. A host's
+  warm VMs come from its last report (`warm_reported_at`), so creates placed
+  there since, or still creating, count as claims of them. Don't
   rely on `Nodes.connected_nodes/0`'s order: it is by name, so it fills one
   site's hosts (ber1) before another's (larch).
 - Bursting and metering: a Linux agent sandbox boots with
