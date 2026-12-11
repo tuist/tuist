@@ -192,7 +192,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
             // `xcodebuild` is always the remote command.
             if let remoteArguments = RemoteXcodeBuildCommand.delegatedArguments(in: processedArguments) {
                 do {
-                    var command = try RemoteXcodeBuildCommand.parse(remoteArguments)
+                    let command = try RemoteXcodeBuildCommand.parse(remoteArguments)
                     try await command.run()
                 } catch { RemoteXcodeBuildCommand.exit(withError: error) }
                 return
