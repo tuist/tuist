@@ -35,7 +35,7 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
         "local_cache_target_hits" => %{"type" => "array", "items" => %{"type" => "string"}},
         "remote_cache_target_hits" => %{"type" => "array", "items" => %{"type" => "string"}},
         "ran_at" => %{"type" => "string"},
-        "session_url" => %{"type" => "string"}
+        "session_url" => %{"type" => ["string", "null"]}
       },
       "required" => [
         "id",
@@ -59,6 +59,7 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
     }
 
   alias Tuist.CommandEvents
+  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Storage
@@ -72,7 +73,8 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
       "Get detailed information about a specific cache run, including a temporary download URL (valid for 15 minutes) " <>
         "for its session archive, the CLI's logs of the run. The URL is presigned and not checked for existence: a " <>
         "run whose session was never uploaded, or has since been pruned, answers 404 on download. The cache_run_id " <>
-        "can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/runs/{id}."
+        "can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/runs/{id}. " <>
+        "It is null for callers who are not members of the project, such as visitors of a public project."
 
   def execute(conn, %{"cache_run_id" => cache_run_id}) do
     cache_run_id = MCPTool.resource_id(cache_run_id)
@@ -102,18 +104,20 @@ defmodule Tuist.MCP.Components.Tools.GetCacheRun do
          local_cache_target_hits: event.local_cache_target_hits,
          remote_cache_target_hits: event.remote_cache_target_hits,
          ran_at: Formatter.iso8601(event.created_at, naive: :utc),
-         session_url: session_url(event, project)
+         session_url: session_url(conn.assigns, event, project)
        }}
     end
   end
 
-  defp session_url(event, project) do
-    object_key = CommandEvents.get_session_key(event.id, project)
+  defp session_url(assigns, event, project) do
+    if Authorization.authorize_request(assigns, :read_session, project, :run) do
+      object_key = CommandEvents.get_session_key(event.id, project)
 
-    Storage.generate_download_url(object_key, project.account,
-      expires_in: @session_url_expires_in,
-      content_disposition: ~s(attachment; filename="session.zip")
-    )
+      Storage.generate_download_url(object_key, project.account,
+        expires_in: @session_url_expires_in,
+        content_disposition: ~s(attachment; filename="session.zip")
+      )
+    end
   end
 
   defp get_cache_run(id) do

@@ -88,6 +88,9 @@ capi:
     cidr: 172.30.241.0/24
 
 kuraController:
+  # Tenant-bound Kura credentials (TUIST-X10-01), staging first.
+  managedCredentials:
+    enabled: true
   privateReplication:
     enabled: true
   stableDNS:

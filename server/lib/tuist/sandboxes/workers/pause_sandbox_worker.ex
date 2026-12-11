@@ -21,9 +21,11 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
 
   @disks_loading_snooze_seconds 60
   @busy_snooze_seconds 15
+  @node_snooze_seconds 60
+  @node_wait_seconds 30 * 60
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "residency_epoch" => epoch}}) do
+  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "residency_epoch" => epoch}} = job) do
     case Sandboxes.pause_idle(sandbox_id, residency_epoch: epoch) do
       {:ok, _paused_or_skipped} ->
         :ok
@@ -66,15 +68,34 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
         Logger.info("sandboxes: scheduled pause waits for guest work to end", sandbox_id: sandbox_id)
         {:snooze, @busy_snooze_seconds}
 
+      {:error, :not_connected} ->
+        wait_for_node(job, sandbox_id)
+
       {:error, reason} ->
         retry_or_fail(sandbox_id, reason)
+    end
+  end
+
+  # No daemon holds the node's connection: a daemon Pod being replaced (a
+  # deploy, a restart) is away for a minute or more, longer than the three
+  # attempts' backoff. On 2026-12-11 a deploy replaced xnmp9's daemon during a
+  # restore's pause, and the job spent its attempts within two minutes while
+  # the row stayed `running`. The node's next report, or this job once it is
+  # back, settles the row. A node away for longer is an outage worth failing
+  # the job for.
+  defp wait_for_node(%Oban.Job{inserted_at: inserted_at}, sandbox_id) do
+    if DateTime.diff(DateTime.utc_now(), inserted_at, :second) < @node_wait_seconds do
+      Logger.info("sandboxes: scheduled pause waits for its node to reconnect", sandbox_id: sandbox_id)
+      {:snooze, @node_snooze_seconds}
+    else
+      retry_or_fail(sandbox_id, :not_connected)
     end
   end
 
   # A server rollout closes every node socket while pauses are in flight, and
   # the node finishes a pause without its caller. The next attempt pauses once
   # the node reconnects, or finds the pause done; a node that stays away
-  # answers `:not_connected` and spends the retries.
+  # answers `:not_connected` (`wait_for_node/2`).
   defp retry_or_fail(sandbox_id, :node_disconnected) do
     Logger.info("sandboxes: scheduled pause lost its node connection", sandbox_id: sandbox_id)
     {:snooze, @busy_snooze_seconds}

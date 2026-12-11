@@ -9,12 +9,14 @@ defmodule Tuist.Runners.APIJobsTest do
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.APIJobs.Job
+  alias Tuist.Runners.Billing
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobReportToken
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.ExpireAPIJobWorker
   alias Tuist.Runners.WorkflowJob
@@ -286,6 +288,150 @@ defmodule Tuist.Runners.APIJobsTest do
     assert [%{"event_type" => "runner_job.completed", "payload" => payload}] = delivered_events()
     assert payload["object"]["conclusion"] == "failure"
   end
+
+  describe "a finish report sent while the VM keeps running" do
+    # The report token lives inside the job's VM, so the job decides when
+    # the report arrives, or whether it does. Only the Pod stopping says
+    # the VM is done.
+    setup %{account: account} do
+      started_at = DateTime.add(DateTime.utc_now(), -2, :second)
+      job = running_job(account, "pod-api-early", "runner-api-early", started_at)
+
+      assert :ok =
+               APIJobs.record_job_finished("runner-api-early", account.id, %{
+                 workflow_job_id: job.workflow_job_id,
+                 conclusion: "success"
+               })
+
+      %{job: job, started_at: started_at, reported_end: session("pod-api-early").job_ended_at}
+    end
+
+    test "keeps the concurrency slot until the Pod stops", %{account: account} do
+      assert Repo.exists?(from(c in Claim, where: c.pod_name == "pod-api-early" and c.account_id == ^account.id))
+
+      Claims.release_by_pod_name("pod-api-early")
+
+      refute Repo.exists?(from(c in Claim, where: c.pod_name == "pod-api-early"))
+    end
+
+    test "bills the VM time that followed the report", %{account: account, reported_end: reported_end} do
+      stopped_at = DateTime.add(reported_end, 900, :second)
+
+      # Still running a quarter of an hour later, the VM counts as in flight.
+      in_flight = Billing.in_flight_units_by_platform(account.id, reported_end, stopped_at)
+      assert Map.get(in_flight, :linux, 0) > 0
+
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-early", stopped_at)
+
+      assert DateTime.compare(session("pod-api-early").job_ended_at, DateTime.add(stopped_at, -60, :second)) == :eq
+    end
+
+    test "leaves a normal teardown outside the billed window", %{reported_end: reported_end} do
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-early", DateTime.add(reported_end, 20, :second))
+
+      assert DateTime.compare(session("pod-api-early").job_ended_at, reported_end) == :eq
+    end
+
+    test "never bills past the Pod's earliest reported stop", %{reported_end: reported_end} do
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-early", DateTime.add(reported_end, 900, :second))
+      earlier_stop = DateTime.add(reported_end, 30, :second)
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-early", earlier_stop)
+
+      session = session("pod-api-early")
+      assert DateTime.compare(session.ended_at, earlier_stop) == :eq
+      refute DateTime.after?(session.job_ended_at, session.ended_at)
+    end
+  end
+
+  describe "a job that never sends its finish report" do
+    test "is billed from its start to the Pod's stop", %{account: account} do
+      started_at = DateTime.add(DateTime.utc_now(), -2, :second)
+      running_job(account, "pod-api-silent", "runner-api-silent", started_at)
+      stopped_at = DateTime.add(started_at, 900, :second)
+
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-silent", stopped_at)
+
+      session = session("pod-api-silent")
+      assert DateTime.compare(session.job_started_at, started_at) == :eq
+      assert DateTime.compare(session.job_ended_at, DateTime.add(stopped_at, -60, :second)) == :eq
+    end
+
+    test "does not bill a Pod for an attempt of the job that ran on another Pod", %{account: account} do
+      started_at = DateTime.add(DateTime.utc_now(), -2, :second)
+      job = running_job(account, "pod-api-first", "runner-api-first", started_at)
+
+      # Requeued and minted again on another Pod while the first is still up.
+      Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^job.workflow_job_id),
+        set: [pod_name: "pod-api-second", started_at: DateTime.utc_now()]
+      )
+
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-first", DateTime.add(started_at, 900, :second))
+
+      session = session("pod-api-first")
+      assert is_nil(session.job_started_at)
+      assert is_nil(session.job_ended_at)
+    end
+
+    test "never bills more than the six-hour session bound", %{account: account} do
+      started_at = DateTime.add(DateTime.utc_now(), -2, :second)
+      running_job(account, "pod-api-wedged", "runner-api-wedged", started_at)
+
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-api-wedged", DateTime.add(started_at, 2, :day))
+
+      bound = DateTime.add(started_at, RunnerSessions.max_session_lifetime_seconds(), :second)
+      assert DateTime.compare(session("pod-api-wedged").job_ended_at, bound) == :eq
+    end
+
+    test "leaves a GitHub job's window to GitHub", %{account: account} do
+      started_at = DateTime.add(DateTime.utc_now(), -2, :second)
+      job = running_job(account, "pod-gh", "runner-gh", started_at)
+
+      Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^job.workflow_job_id),
+        set: [provider: "github"]
+      )
+
+      {:ok, _} = RunnerSessions.close_by_pod_name("pod-gh", DateTime.add(started_at, 900, :second))
+
+      session = session("pod-gh")
+      assert is_nil(session.job_started_at)
+      assert is_nil(session.job_ended_at)
+    end
+  end
+
+  defp running_job(account, pod_name, runner_name, started_at) do
+    {:ok, job, :created} = APIJobs.create_job(account, attrs(%{idempotency_key: pod_name}))
+
+    {:ok, claim} =
+      Claims.attempt(job.workflow_job_id, account.id, "linux-amd64", pod_name, %{
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16
+      })
+
+    :ok = Claims.mark_running(job.workflow_job_id, runner_name, claim.claimed_at)
+
+    Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^job.workflow_job_id),
+      set: [started_at: started_at]
+    )
+
+    {:ok, _} =
+      RunnerSessions.open(%{
+        workflow_job_id: job.workflow_job_id,
+        executed_workflow_job_id: job.workflow_job_id,
+        account_id: account.id,
+        fleet_name: "linux-amd64",
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16,
+        pod_name: pod_name,
+        runner_name: runner_name,
+        started_at: started_at
+      })
+
+    job
+  end
+
+  defp session(pod_name), do: Repo.one!(from(s in RunnerSession, where: s.pod_name == ^pod_name))
 
   test "dispatch_started/1 sends runner_job.started", %{account: account} do
     subscribe(account)

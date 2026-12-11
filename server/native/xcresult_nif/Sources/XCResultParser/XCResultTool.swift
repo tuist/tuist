@@ -68,7 +68,8 @@ public func executeXCResultTool(_ arguments: [String], standardOutputTo outputUR
 
     return XCResultToolOutput(
         standardOutput: "",
-        standardError: try String(contentsOf: errorURL, encoding: .utf8),
+        // Diagnostics only: never fail a command because its stderr is not valid UTF-8.
+        standardError: String(decoding: try Data(contentsOf: errorURL), as: UTF8.self),
         succeeded: process.terminationStatus == 0
     )
 }

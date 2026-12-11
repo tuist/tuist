@@ -4,6 +4,7 @@ defmodule TuistWeb.Authorization do
   """
   use Gettext, backend: TuistWeb.Gettext
 
+  alias Tuist.Accounts
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
   alias Tuist.Projects
@@ -13,19 +14,21 @@ defmodule TuistWeb.Authorization do
 
   def init(opts), do: opts
 
+  # The browser `/ops` panel: an operator, and on Tuist-hosted a session that
+  # itself signed in through the operator Workspace's Google SSO
+  # (`Accounts.operator_session?/1`), so a password, passkey or other provider
+  # session of an operator account doesn't open it.
   def call(conn, [:current_user, :read, :ops]) do
-    user = Authentication.current_user(conn)
+    authorize_operator!(Authentication.current_user(conn))
+    authorize_operator_session!(conn.assigns[:current_user_session])
+    conn
+  end
 
-    cond do
-      is_nil(user) ->
-        raise UnauthorizedError, dgettext("dashboard", "You need to be authenticated to access this page.")
-
-      Authorization.authorize(:ops_read, user, :ops) == :ok ->
-        conn
-
-      true ->
-        raise UnauthorizedError, dgettext("dashboard", "Only operations roles can access this page.")
-    end
+  # `/api/ops`, authenticated with an API token rather than a browser session:
+  # the operator check alone.
+  def call(conn, [:current_user, :read, :ops_api]) do
+    authorize_operator!(Authentication.current_user(conn))
+    conn
   end
 
   def call(%Plug.Conn{assigns: %{current_preview: %Preview{} = preview}} = conn, [:current_user, :read, :preview]) do
@@ -33,17 +36,28 @@ defmodule TuistWeb.Authorization do
   end
 
   def on_mount([:current_user, :read, :ops], _params, _session, socket) do
-    user = Authentication.current_user(socket)
+    authorize_operator!(Authentication.current_user(socket))
+    authorize_operator_session!(socket.assigns[:current_user_session])
+    {:cont, socket}
+  end
 
+  defp authorize_operator!(user) do
     cond do
       is_nil(user) ->
         raise UnauthorizedError, dgettext("dashboard", "You need to be authenticated to access this page.")
 
-      Authorization.authorize(:ops_read, user, :ops) == :ok ->
-        {:cont, socket}
+      Authorization.authorize(:ops_read, user, :ops) != :ok ->
+        raise UnauthorizedError, dgettext("dashboard", "Only operations roles can access this page.")
 
       true ->
-        raise UnauthorizedError, dgettext("dashboard", "Only operations roles can access this page.")
+        :ok
+    end
+  end
+
+  defp authorize_operator_session!(session) do
+    if !Accounts.operator_session?(session) do
+      raise UnauthorizedError,
+            dgettext("dashboard", "Sign in with your Tuist Google Workspace account to access this page.")
     end
   end
 

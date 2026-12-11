@@ -35,7 +35,8 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   def place(sandbox, node_filter \\ fn _node -> true end, opts \\ []) do
     darwin = Enum.filter(Nodes.connected_nodes(), &(&1[:platform] == "darwin"))
     claims_warm = Keyword.get(opts, :claims_warm, true)
-    warm? = &warm?(&1, sandbox, opts[:disk_snapshot])
+    claimed = unreported_claims(darwin, sandbox)
+    warm? = &(warm_count(&1, sandbox, opts[:disk_snapshot]) > Map.get(claimed, &1.name, 0))
 
     {nodes, full} =
       darwin
@@ -279,13 +280,46 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     node[:platform] == "darwin" and allowed?(node) and template_status(node, template) == :ok
   end
 
-  defp warm?(node, sandbox, nil) do
+  # The warm VMs of the sandbox's shape the host reported, of its template or,
+  # for a create from a disk snapshot, cloned from that snapshot.
+  defp warm_count(node, sandbox, nil) do
     shape = "#{sandbox.vcpus}x#{sandbox.memory_mb}"
-    Enum.any?(Map.get(node, :templates, []), &(&1.name == sandbox.template and shape in Map.get(&1, :warm, [])))
+
+    node
+    |> Map.get(:templates, [])
+    |> Enum.filter(&(&1.name == sandbox.template))
+    |> Enum.map(fn template -> Enum.count(Map.get(template, :warm, []), &(&1 == shape)) end)
+    |> Enum.sum()
   end
 
-  defp warm?(node, sandbox, disk_snapshot_id) do
-    "#{sandbox.vcpus}x#{sandbox.memory_mb}" in (node |> Map.get(:warm_snapshots, %{}) |> Map.get(disk_snapshot_id, []))
+  defp warm_count(node, sandbox, disk_snapshot_id) do
+    shape = "#{sandbox.vcpus}x#{sandbox.memory_mb}"
+    node |> Map.get(:warm_snapshots, %{}) |> Map.get(disk_snapshot_id, []) |> Enum.count(&(&1 == shape))
+  end
+
+  # Sandboxes of this template and shape placed on each host that its last
+  # report of warm VMs may not reflect yet: still creating, or created after
+  # it. Each may have claimed a warm VM the report lists, so a host counts as
+  # warm only while it reports more. Without this, a second create right after
+  # a first one went to the same host for the warm VM the first had taken,
+  # waited there for a CI slot and booted cold (16-17 s, 2026-12-11).
+  defp unreported_claims(nodes, sandbox) do
+    reported_at = Map.new(nodes, &{&1.name, Map.get(&1, :warm_reported_at)})
+
+    from(s in Sandbox,
+      where:
+        s.node_name in ^Map.keys(reported_at) and s.id != ^sandbox.id and s.template == ^sandbox.template and
+          s.vcpus == ^sandbox.vcpus and s.memory_mb == ^sandbox.memory_mb and
+          s.inserted_at > ago(10, "minute"),
+      select: {s.node_name, s.state, s.inserted_at}
+    )
+    |> Repo.all()
+    |> Enum.filter(fn {node_name, state, inserted_at} ->
+      at = reported_at[node_name]
+      # Rows keep whole seconds, so one inserted in the report's second counts.
+      state == :creating or is_nil(at) or not DateTime.before?(inserted_at, DateTime.truncate(at, :second))
+    end)
+    |> Enum.frequencies_by(fn {node_name, _state, _inserted_at} -> node_name end)
   end
 
   def allowed?(node), do: grant_status(node) == :ok

@@ -448,17 +448,61 @@ struct SupportTests {
         ) == nil)
     }
 
-    @Test(arguments: ["https://api.github.com/asset", "https://artifacts.example.com/asset"])
-    func sourceControlEnvironmentTokenIsNotHostScoped(location: String) async throws {
-        let header = try await Environment.$values.withValue([
+    @Test(arguments: [
+        // Default hosts over HTTPS, with or without the default port.
+        ("https://github.com/o/r/releases/download/1.0/A.zip", nil, true),
+        ("https://API.GitHub.com:443/repos/o/r/releases/assets/1", nil, true),
+        // Any other host, a look-alike, another port, plain HTTP or embedded credentials do not.
+        ("https://artifacts.example.com/A.zip", nil, false),
+        ("https://github.com.attacker.example/A.zip", nil, false),
+        ("https://github.com:8443/A.zip", nil, false),
+        ("http://github.com/A.zip", nil, false),
+        ("https://user:pass@github.com/A.zip", nil, false),
+        // Listed hosts opt in, a port only when listed with it; `*` restores SwiftPM's behaviour.
+        ("https://artifacts.example.com/A.zip", " Artifacts.Example.com , other.example", true),
+        ("https://artifacts.example.com:8443/A.zip", "artifacts.example.com", false),
+        ("https://artifacts.example.com:8443/A.zip", "artifacts.example.com:8443", true),
+        ("https://artifacts.example.com:443/A.zip", "artifacts.example.com:443", true),
+        ("http://artifacts.example.com/A.zip", "artifacts.example.com", false),
+        ("http://artifacts.example.com/A.zip", "*", true),
+    ] as [(String, String?, Bool)])
+    func sourceControlEnvironmentTokenIsScopedToGitHubAndListedHosts(
+        location: String, hosts: String?, sent: Bool
+    ) async throws {
+        var environment = [
             "SWIFTPM_SOURCE_CONTROL_TOKEN": "environment-token",
             "GITHUB_TOKEN": "unrelated-token",
-        ]) {
-            try await Environment.withNetrc(.empty) {
+        ]
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = hosts
+        let netrc = Netrc(configuration: .init(disableKeychain: true), sources: [])
+        let header = try await Environment.$values.withValue(environment) {
+            try await Environment.withNetrc(netrc) {
                 try await HTTPAuthorization.header(for: try #require(URL(string: location)))
             }
         }
-        #expect(header == "Basic " + Data("token:environment-token".utf8).base64EncodedString())
+        #expect(header == (sent ? "Basic " + Data("token:environment-token".utf8).base64EncodedString() : nil))
+    }
+
+    @Test
+    func netrcStillAuthenticatesHostsTheSourceControlTokenSkips() async throws {
+        try await withTemporaryDirectory { root in
+            let netrcFile = root.appendingPathComponent("netrc")
+            try await fileSystem.atomicWrite(
+                "machine artifacts.example.com login ci password from-file", to: netrcFile
+            )
+            let netrc = try await Netrc.resolve(SwifterPMNetrcConfiguration(path: netrcFile, disableKeychain: true), environment: [:]
+            )
+            let header = try await Environment.$values.withValue([
+                "SWIFTPM_SOURCE_CONTROL_TOKEN": "environment-token",
+            ]) {
+                try await Environment.withNetrc(netrc) {
+                    try await HTTPAuthorization.header(
+                        for: try #require(URL(string: "https://artifacts.example.com/A.zip"))
+                    )
+                }
+            }
+            #expect(header == "Basic " + Data("ci:from-file".utf8).base64EncodedString())
+        }
     }
 
     @Test(arguments: ["https://api.github.com/asset", "https://artifacts.example.com/asset"])

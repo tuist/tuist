@@ -774,9 +774,9 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.ex:1637
 #: lib/tuist_web/live/build_run_live.html.heex:1121
 #: lib/tuist_web/live/mix_build_live.html.heex:257
-#: lib/tuist_web/live/run_detail_live.ex:351
-#: lib/tuist_web/live/run_detail_live.ex:385
-#: lib/tuist_web/live/test_run_live.ex:1536
+#: lib/tuist_web/live/run_detail_live.ex:355
+#: lib/tuist_web/live/run_detail_live.ex:389
+#: lib/tuist_web/live/test_run_live.ex:1543
 #, elixir-autogen, elixir-format
 msgid "Hit"
 msgstr ""
@@ -825,9 +825,9 @@ msgstr ""
 #: lib/tuist_web/live/cargo_builds_live.ex:154
 #: lib/tuist_web/live/mix_build_live.ex:336
 #: lib/tuist_web/live/mix_build_live.ex:353
-#: lib/tuist_web/live/run_detail_live.ex:357
-#: lib/tuist_web/live/run_detail_live.ex:391
-#: lib/tuist_web/live/test_run_live.ex:1542
+#: lib/tuist_web/live/run_detail_live.ex:361
+#: lib/tuist_web/live/run_detail_live.ex:395
+#: lib/tuist_web/live/test_run_live.ex:1549
 #: lib/tuist_web/live/xcode_builds_live.ex:401
 #: lib/tuist_web/live/xcode_builds_live.ex:404
 #: lib/tuist_web/live/xcode_builds_live.html.heex:105
@@ -858,9 +858,9 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:1136
 #: lib/tuist_web/live/mix_build_live.ex:337
 #: lib/tuist_web/live/mix_build_live.ex:371
-#: lib/tuist_web/live/run_detail_live.ex:358
-#: lib/tuist_web/live/run_detail_live.ex:392
-#: lib/tuist_web/live/test_run_live.ex:1543
+#: lib/tuist_web/live/run_detail_live.ex:362
+#: lib/tuist_web/live/run_detail_live.ex:396
+#: lib/tuist_web/live/test_run_live.ex:1550
 #, elixir-autogen, elixir-format
 msgid "Missed"
 msgstr ""
@@ -1109,9 +1109,9 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:1130
 #: lib/tuist_web/live/mix_build_live.ex:335
 #: lib/tuist_web/live/mix_build_live.ex:362
-#: lib/tuist_web/live/run_detail_live.ex:356
-#: lib/tuist_web/live/run_detail_live.ex:390
-#: lib/tuist_web/live/test_run_live.ex:1541
+#: lib/tuist_web/live/run_detail_live.ex:360
+#: lib/tuist_web/live/run_detail_live.ex:394
+#: lib/tuist_web/live/test_run_live.ex:1548
 #, elixir-autogen, elixir-format
 msgid "Remote"
 msgstr ""
@@ -1125,7 +1125,7 @@ msgstr ""
 
 #: lib/tuist_web/helpers/build_entity_labels.ex:90
 #: lib/tuist_web/live/remote_execution_live.ex:494
-#: lib/tuist_web/live/run_detail_live.ex:41
+#: lib/tuist_web/live/run_detail_live.ex:45
 #, elixir-autogen, elixir-format
 msgid "Run"
 msgstr ""

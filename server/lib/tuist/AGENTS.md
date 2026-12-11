@@ -27,7 +27,7 @@
 
 - Public overview values use `KeyValueStore`, opting into shared Redis with a bounded Cachex fallback. `KeyValueStore.LoadLimiter` only admits and coalesces misses; it never stores values. Soft timeouts retain worker slots until remote work finishes. Propagate `$callers` to workers for sandbox and mock ownership. Keep docs/marketing `ContentCache` independent of analytics.
 - `OIDC` keeps built-in repository providers separate from account-configured workload providers with account-wide CI access. Custom identities require a target account, exact policy issuer/audience/typed claims and verification by that policy's own public HTTPS JWKS endpoint. Unsigned hints only prefilter bounded verification work; recheck current account-policy evidence before issuing a CI-only `all_projects: true` credential. This intentionally covers current and future projects; existing project authorization must still enforce current account ownership. Never cache authorization or interpret custom repository claims as a VCS grant. See [oidc/AGENTS.md](oidc/AGENTS.md) for SSRF, algorithm, fetch, cache and request bounds.
-- `SCIM.provision_user/2` preserves existing stored membership roles unless the identity provider supplies a recognized role. Apply the SSO enrollment default only when creating a membership, including reactivation after deprovisioning. Explicit role changes, group removals and deactivation remain authoritative; keep role resolution inside the existing transaction and membership lock.
+- `SCIM.provision_user/2` preserves existing stored membership roles unless the identity provider supplies a recognized role. Apply the SSO enrollment default only when creating a membership, including reactivation after deprovisioning. Explicit role changes, group removals and deactivation remain authoritative; keep role resolution inside the existing transaction and membership lock. It attaches an existing non-member only with proof that they belong to the organization (its own SCIM provenance, its trusted login domain, or a linked identity from its SSO provider); membership puts a user under the organization's SSO and two-factor enforcement, so an email alone must never attach them.
 - Ecto schemas, contexts, and domain services.
 - `Kura.Origins` discards counts for deleted accounts when persisting a batch. It locks surviving account keys within the write transaction so concurrent deletion cannot invalidate the batch or discard other accounts' counts.
 - Plain Cargo test schemes (`cargo test` and `cargo test · <label>`) mark unmeasured case timings. Preserve their outcomes and reliability counts, but exclude their zero placeholders from `test_cases.recent_durations`, raw case-duration queries, and both daily duration aggregate views. Do not exclude measured zero timings from nextest or other runners. Deploy the ClickHouse view-query migration before releasing plain-Cargo reporting.
@@ -84,6 +84,31 @@
   never `:zip.unzip`, which does not stop an entry that inflates past its
   declared size. It rejects archives over the caller's declared byte and entry
   limits as `:archive_too_large`, and both workers fail those runs without retrying.
+  It also refuses entry names with shell quoting or substitution characters
+  (`'`, `"`, `` ` ``, `$`, `\`, control characters) as defense in depth, and
+  `XCResultProcessor` refuses a bundle path holding them after either archive
+  format is extracted (AppleArchive uploads bypass the zip extractor). xcresult
+  runs fail once as `:bundle_invalid`, build runs as `:corrupt_archive`. Native tools must still take extracted
+  paths as arguments, never inside a shell string.
+- Extracted uploads never contain symbolic links, so later reads cannot leave
+  the extraction directory. `ZipExtractor` writes every entry as a regular
+  file (a link entry holds its target as text); the NIF's AppleArchive
+  extraction refuses any entry other than a directory or regular file and
+  reports `unsupported_entry`, which `XCResultProcessor` fails once as
+  `:bundle_invalid`. Xcode result bundles hold only those two entry types.
+- The processor must always be able to delete an extraction. The NIF drops the
+  archive's flags, modes, ACLs and extended attributes (an immutable entry or a
+  mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path
+  that appears twice, compared case-insensitively as APFS does, as
+  `duplicate_entry`, also `:bundle_invalid`; any other entry it fails to
+  create fails the extraction as a retryable error. It applies the zip
+  extractor's byte and entry limits before writing each entry and reports
+  `archive_too_large`, which fails once like the zip path.
+- `Processor.XCResultTempDirs` creates extraction directories, with their
+  creation time in the name, and sweeps those older than 30 minutes (longer
+  than `ProcessXcresultWorker`'s job timeout) at start and every 10 minutes,
+  wherever the `process_xcresult` queue runs. A job Oban kills at its timeout
+  never runs its own cleanup.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to

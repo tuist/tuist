@@ -8,6 +8,12 @@ name: Sandboxd Image
 # The production cascade builds once and promotes it through
 # canary/production; staging builds through server-deployment.yml. Manual
 # dispatch publishes a branch's tag for validation on staging.
+#
+# Every image the build job pushes gets a GitHub build provenance attestation
+# from the attest job, signed as this workflow. Deploys verify it before they
+# roll a tag out ("Verify sandbox image provenance" in server-deployment.yml
+# and remote-execution-deployment.yml), so an image pushed under one of these
+# tags by anything else does not reach the nodes.
 
 on:
   pull_request:
@@ -49,11 +55,11 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/sandboxd/go.mod
           cache-dependency-path: infra/sandboxd/go.sum
@@ -70,9 +76,9 @@ jobs:
         run: |
           git fetch --quiet --shallow-since=120.days origin "${{ inputs.commit_sha || github.sha }}"
           bash infra/sandboxd/validation/agent-compat.sh 3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Validate build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infra/sandboxd/Dockerfile
@@ -92,16 +98,17 @@ jobs:
       cancel-in-progress: false
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
+      digest: ${{ steps.publish.outputs.digest }}
     runs-on: tuist-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -120,7 +127,8 @@ jobs:
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - id: publish
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         if: steps.existing.outputs.exists != 'true'
         with:
           context: .
@@ -130,3 +138,25 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
           cache-from: type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
+
+  # Signs what the build job pushed. A job of its own, so the OIDC token that
+  # signing needs is never available to the build's actions and scripts.
+  # When it fails, re-run it: the tag stays unattested, and deploys refuse it,
+  # until it succeeds.
+  attest:
+    needs: build
+    if: needs.build.outputs.digest != ''
+    # A signing failure must not skip the deploy that waits on this
+    # workflow: a reporting deploy proceeds, an enforcing one stops at its
+    # provenance check with the unsigned image named.
+    continue-on-error: true
+    permissions:
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.digest }}

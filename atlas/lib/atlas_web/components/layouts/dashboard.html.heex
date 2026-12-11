@@ -82,6 +82,13 @@
             selected={String.starts_with?(@current_path, "/commercial/sales/feature-interests")}
           />
           <.sidebar_item
+            :if={Atlas.Users.has_scope?(@current_user, "accounts:read")}
+            label={gettext("Unverified mail")}
+            icon="mail"
+            navigate={~p"/commercial/sales/unverified-mail"}
+            selected={@current_path == ~p"/commercial/sales/unverified-mail"}
+          />
+          <.sidebar_item
             :if={Atlas.Users.has_scope?(@current_user, "licenses:read")}
             label={gettext("Licenses")}
             icon="lock"

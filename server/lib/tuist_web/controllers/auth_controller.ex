@@ -347,6 +347,15 @@ defmodule TuistWeb.AuthController do
 
     case Accounts.get_oauth2_identity(auth.provider, auth.uid, provider_organization_id) do
       {:ok, oauth2_identity} ->
+        if not linked_sso_sign_in_allowed?(oauth2_identity.user, auth.provider, sso_organization) do
+          log(
+            :warning,
+            "Refused sign-in of user #{oauth2_identity.user.id} via custom SSO provider #{auth.provider}: the account is no longer a member, managed by the organization's SCIM, or on its trusted domain."
+          )
+
+          raise_sso_unauthorized(:existing_user_not_member)
+        end
+
         user = record_returning_mailbox_proof(oauth2_identity.user, auth)
         Authentication.log_in_user(conn, user, auth_params)
 
@@ -526,7 +535,7 @@ defmodule TuistWeb.AuthController do
 
   defp log_in_linked_sso_user(conn, existing_user, invitation, auth_params, sso_organization, return_to) do
     if invitation &&
-         not Accounts.sso_automatic_enrollment_allowed?(sso_organization, existing_user.email) do
+         not Accounts.sso_automatically_enrolls?(sso_organization, existing_user) do
       conn
       |> put_session(:user_return_to, ~p"/auth/invitations/#{invitation.token}")
       |> Authentication.log_in_user(
@@ -544,14 +553,25 @@ defmodule TuistWeb.AuthController do
   # Custom providers let an admin configure arbitrary profile endpoints, and a
   # linked identity signs in to the whole account, so a reported email only
   # identifies an account on a verified domain or one the organization's SCIM
-  # provisioning created.
+  # provisioning created and nobody has claimed since.
   defp can_link_existing_user?(_user, provider, _organization) when provider not in [:okta, :oauth2], do: true
   defp can_link_existing_user?(_user, _provider, nil), do: false
 
   defp can_link_existing_user?(user, _provider, %Organization{} = organization) do
-    user.provisioned_by_organization_id == organization.id ||
+    Tuist.SCIM.managed_only_by?(user, organization) ||
       Accounts.sso_identity_linking_allowed?(organization, user.email)
   end
+
+  # A linked identity keeps signing in only while the trust that allowed the
+  # link holds, or while the account is a member: an organization that linked
+  # an account its SCIM created and then deprovisioned it must not keep
+  # signing in once the address's owner claimed the account.
+  defp linked_sso_sign_in_allowed?(user, provider, %Organization{} = organization) when provider in [:okta, :oauth2] do
+    Accounts.belongs_to_organization?(user, organization) or can_link_existing_user?(user, provider, organization)
+  end
+
+  defp linked_sso_sign_in_allowed?(user, provider, organization),
+    do: can_link_existing_user?(user, provider, organization)
 
   # Being signed in proves ownership of the account whatever email the provider
   # reports. Linking still waits for confirmation, since a provider that signs

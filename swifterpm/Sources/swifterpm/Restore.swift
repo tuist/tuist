@@ -269,11 +269,25 @@ enum WorkspaceRestorer {
             try? await fileSystem.removePath(archivePath)
             let remoteURL = try artifactURL(downloadURL)
             progress?.downloadingBinaryArtifact(identity: identity, target: targetName)
-            try await HTTPClient.download(
-                url: remoteURL,
-                destination: archivePath,
-                headers: try await HTTPClient.binaryArtifactHeaders(for: remoteURL)
-            )
+            let headers = try await HTTPClient.binaryArtifactHeaders(for: remoteURL)
+            do {
+                try await HTTPClient.download(url: remoteURL, destination: archivePath, headers: headers)
+            } catch let error as HTTPClient.StatusError
+                where [401, 403, 404].contains(error.statusCode) && headers["Authorization"] == nil
+                && HTTPAuthorization.withholdsSourceControlToken(from: remoteURL)
+            {
+                let host = remoteURL.host ?? remoteURL.absoluteString
+                let origin = remoteURL.port.map { $0 == 443 ? host : "\(host):\($0)" } ?? host
+                throw ToolError.message(
+                    "\(targetName): \(error). SWIFTPM_SOURCE_CONTROL_TOKEN was not sent to \(host): "
+                        + "unlike native SwiftPM, SwifterPM sends it only over HTTPS to github.com, "
+                        + "api.github.com and the hosts in \(HTTPAuthorization.sourceControlTokenHostsVariable). "
+                        + "If this artifact needs a credential, add a netrc or keychain entry for \(host), "
+                        + (remoteURL.scheme?.lowercased() == "https"
+                            ? "or set \(HTTPAuthorization.sourceControlTokenHostsVariable)=\(origin) to send the token there."
+                            : "or set \(HTTPAuthorization.sourceControlTokenHostsVariable)=* to send it to every host, as SwiftPM does.")
+                )
+            }
 
             let actualChecksum = try Hashing.sha256Hex(fileAt: archivePath)
             guard actualChecksum.caseInsensitiveCompare(checksum) == .orderedSame else {
@@ -1363,7 +1377,7 @@ enum WorkspaceRestorer {
                 do {
                     try await SystemProcess.run(
                         "/usr/bin/git",
-                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--depth=1", "origin", revision],
+                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--depth=1", "--", "origin", revision],
                         environment: SystemProcess.nonInteractiveGitEnvironment
                     )
                 } catch {
@@ -1374,7 +1388,7 @@ enum WorkspaceRestorer {
                     }
                     try await SystemProcess.run(
                         "/usr/bin/git",
-                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "origin", revision],
+                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--", "origin", revision],
                         environment: SystemProcess.nonInteractiveGitEnvironment
                     )
                 }

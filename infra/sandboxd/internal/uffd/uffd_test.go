@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -137,6 +138,8 @@ type memSource struct {
 	zero  map[int]bool
 	fail  atomic.Bool
 	calls atomic.Int64
+	mu    sync.Mutex
+	order []int
 }
 
 func newSource() *memSource {
@@ -161,6 +164,9 @@ func (m *memSource) Size() int64      { return testSize }
 func (m *memSource) ChunkSize() int64 { return testChunk }
 func (m *memSource) Chunk(ctx context.Context, i int) ([]byte, error) {
 	m.calls.Add(1)
+	m.mu.Lock()
+	m.order = append(m.order, i)
+	m.mu.Unlock()
 	if m.fail.Load() {
 		return nil, errors.New("store unavailable")
 	}
@@ -291,6 +297,31 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	// not carried over.
 	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2]" {
 		t.Fatalf("working set %s, expected [8 2]", got)
+	}
+}
+
+func TestFillAfterPrefetchFetchesTheWorkingSetFirst(t *testing.T) {
+	src := newSource()
+	loaded := make(chan Stats, 1)
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, Prefetch: []int{7, 1, 3}, PrefetchWorkers: 1,
+		FillAfterPrefetch: true, OnLoaded: func(s Stats) { loaded <- s }})
+	select {
+	case stats := <-loaded:
+		if stats.Prefetched != 3 || stats.Filled != 6 {
+			t.Fatalf("stats %+v, expected three prefetched chunks and six filled", stats)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("fill never finished")
+	}
+	src.mu.Lock()
+	first := fmt.Sprint(src.order[:3])
+	src.mu.Unlock()
+	// Without the hold the fill starts at chunk 0 alongside the prefetch.
+	if first != "[7 1 3]" {
+		t.Fatalf("fetched %s first, expected the working set [7 1 3] before any fill", first)
+	}
+	if got := r.touch(t, "all"); got != digest(src.data) {
+		t.Fatalf("guest memory differs from the image")
 	}
 }
 

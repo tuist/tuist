@@ -87,8 +87,8 @@ unblocks.
    script through `exec`, which limits a command to about 128 KiB (one bash
    argument) and caps output at 1 MiB per stream, so a large listing spills
    to a temporary file.
-2. **Programmatic port access, and ports on Linux** (all six). Built, on
-   staging first: Linux sandboxes forward and expose ports through a port
+2. **Programmatic port access, and ports on Linux** (all six). Built:
+   Linux sandboxes forward and expose ports through a port
    relay on their node (macOS-only: reverse forwards and resumable
    sessions), and each exposure returns `access_token` and `access_url`. A
    program sends the token as the `X-Tuist-Port-Token` header or opens
@@ -107,7 +107,9 @@ unblocks.
    Mac restarts. Snapshots hold disks, not memory, so a sandbox created from
    one starts its processes afresh, and there is no in-place restore of an
    existing sandbox: create a new one from the snapshot and delete the old.
-   An account holds at most 20. Not yet in the CLI or MCP. Unblocks snapshot
+   An account holds at most 20. The CLI (`tuist sandbox snapshots`, `create
+   --snapshot`) and MCP (`*_sandbox_snapshot(s)`, `create_sandbox` with
+   `snapshot_id`) cover the same calls. Unblocks snapshot
    capabilities, `from`/template options (ComputeSDK's `snapshotId`), AI SDK
    harness templates, Mastra checkpoints, and Harbor task images built once
    instead of per trial. The ComputeSDK adapter implements snapshot create,

@@ -1710,6 +1710,69 @@ defmodule TuistWeb.AuthControllerTest do
       assert identity.user_id == provisioned.id
     end
 
+    test "does not link an account the organization's SCIM created once its owner claimed it", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: admin)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "claimed@authctl-elsewhere.example"})
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+
+      # The address's owner signs in with Google and runs an organization of their own.
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{provider: :google, id_in_provider: "owner-google"})
+
+      AccountsFixtures.organization_fixture(creator: provisioned)
+      stub_sso_userinfo("claimed-identity", provisioned.email)
+
+      assert_raise UnauthorizedError, fn -> sso_callback(conn, organization) end
+
+      assert {:error, :not_found} =
+               Accounts.get_oauth2_identity(:oauth2, "claimed-identity", "https://login.authctl-vendor.example")
+    end
+
+    test "stops signing in through an identity linked before the address's owner claimed the account", %{
+      conn: conn
+    } do
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "prelinked@authctl-elsewhere.example"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{
+          provider: :oauth2,
+          id_in_provider: "prelinked-identity",
+          provider_organization_id: organization.sso_organization_id
+        })
+
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{provider: :google, id_in_provider: "prelinked-google"})
+
+      stub_sso_userinfo("prelinked-identity", provisioned.email)
+
+      assert_raise UnauthorizedError, fn -> sso_callback(conn, organization) end
+    end
+
+    test "keeps signing in a deprovisioned account its SCIM created and nobody claimed", %{conn: conn} do
+      it_lead = AccountsFixtures.user_fixture(email: "it-lead@authctl-customer.example")
+      organization = custom_provider_organization(creator: it_lead)
+      {:ok, provisioned} = Tuist.SCIM.provision_user(organization, %{user_name: "unclaimed@authctl-elsewhere.example"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(provisioned, %{
+          provider: :oauth2,
+          id_in_provider: "unclaimed-identity",
+          provider_organization_id: organization.sso_organization_id
+        })
+
+      {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
+      stub_sso_userinfo("unclaimed-identity", provisioned.email)
+
+      conn = sso_callback(conn, organization)
+
+      assert get_session(conn, :user_token)
+    end
+
     test "does not link an account another organization's SCIM provisioning created", %{conn: conn} do
       owner = AccountsFixtures.user_fixture(email: "owner@authctl-customer.example")
       organization = custom_provider_organization(creator: owner)

@@ -51,6 +51,8 @@ Tuist supports two enrollment policies:
 
 Google configurations default to automatic enrollment. New Okta and custom-provider configurations default to invitation-only enrollment.
 
+Removing a member unlinks the organization's provider identity from their Tuist account and keeps the account. With automatic enrollment, signing in through the provider again enrolls them again, so also remove them in your identity provider to end their access.
+
 The **Enforce single sign-on** setting is independent of enrollment. Access to the organization's protected browser pages requires a session authenticated through its current provider and issuer (or verified Google Workspace). A historical linked identity or authentication through a different organization's provider is insufficient. Ordinary sign-in to Tuist and access to other accounts remain available; enforcement does not grant organization membership. Anonymous public dashboards and time-limited operator support grants retain their separate access rules. App preview pages apply enforcement to organization members only, so preview links shared outside the organization keep working for previews visitors could already open.
 
 Enforcement applies wherever a member's session reaches the organization:

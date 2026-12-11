@@ -11,7 +11,7 @@
 msgid ""
 msgstr ""
 
-#: lib/tuist_web/live/docs_live.ex:187
+#: lib/tuist_web/live/docs_live.ex:202
 #: lib/tuist_web/marketing/controllers/marketing_controller.ex:1124
 #, elixir-autogen, elixir-format
 msgid "Page not found"

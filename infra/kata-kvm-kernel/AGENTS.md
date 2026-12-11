@@ -28,7 +28,10 @@ never expose `/dev/kvm` without this kernel.
 (`controllers/linux/linux_cloudinit.go`), and `kataKVMKernelRelease` in
 `controllers/linux/kata_kvm.go` pins the release hosts install
 (`TestKataKVMKernelMatchesKataVersion`). A Kata bump therefore means: bump
-`release.env`, merge, then bump both provider constants.
+`release.env` (including `KATA_SHA256`, the kata-go-static archive's digest,
+which the verify job and hosts check before unpacking it), merge, then bump
+`kataVersion`, `kataKVMKernelRelease` and `kataStaticSHA256`
+(`TestKataStaticSHA256MatchesKataKVMKernelRelease`).
 
 The runner-pool end-to-end fixture lives in
 [`android-smoke/`](android-smoke/AGENTS.md). Dispatch the staging Linux smoke

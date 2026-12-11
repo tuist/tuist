@@ -603,6 +603,20 @@ defmodule Atlas.MCP do
   defp audit_approval_arguments(%ToolApproval{server_name: "slack", tool_name: "post-message", arguments: arguments}),
     do: Map.delete(arguments, "text")
 
+  # Atlas's own mail likewise keeps where it went, not what it said.
+  defp audit_approval_arguments(%ToolApproval{server_name: "atlas", arguments: arguments}) do
+    arguments
+    |> Map.drop(["body", "body_markdown", "recipient_emails"])
+    |> Map.update("attachments", nil, fn files -> Enum.map(files, &Map.delete(&1, "text_preview")) end)
+    |> then(fn audited ->
+      case arguments["recipient_emails"] do
+        emails when is_list(emails) -> Map.put(audited, "recipient_count", length(emails))
+        _ -> audited
+      end
+    end)
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
   defp audit_approval_arguments(%ToolApproval{arguments: arguments}), do: arguments
 
   # Map key order is not part of a call's meaning, so the digest is taken over

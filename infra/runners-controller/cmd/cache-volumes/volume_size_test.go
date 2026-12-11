@@ -112,7 +112,7 @@ func TestAcquireIgnoresAMalformedRequestedSize(t *testing.T) {
 
 func TestAcquireMountsAVolumeInTheGuestOnlyWhenTheClientAsks(t *testing.T) {
 	for _, mount := range []string{"", "host", cachevolumes.MountGuest} {
-		a, _ := sizedAgent(t, http.StatusOK)
+		a, bodies := sizedAgent(t, http.StatusOK)
 		body, _ := json.Marshal(request{PodName: "runner", PodUID: "uid", Key: "gradle", Mount: mount})
 		req := httptest.NewRequest("POST", "/acquire", bytes.NewReader(body))
 		req.RemoteAddr = "10.0.0.5:1234"
@@ -131,6 +131,11 @@ func TestAcquireMountsAVolumeInTheGuestOnlyWhenTheClientAsks(t *testing.T) {
 		}
 		if slots[0].Mount != want {
 			t.Fatalf("client asked %q, journaled %q", mount, slots[0].Mount)
+		}
+		// A host-mounted use must be on its own lineage, never one a guest wrote.
+		forwarded, _ := (*bodies)[0]["mount"].(string)
+		if forwarded != map[string]string{"": "host", cachevolumes.MountGuest: cachevolumes.MountGuest}[want] {
+			t.Fatalf("client asked %q, authorized with mount %q", mount, forwarded)
 		}
 	}
 }

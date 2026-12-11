@@ -376,6 +376,26 @@ extension CargoCoverage {
         var repositoryRoot = ""
     }
 
+    /// The coverage of a run coverage-based selection left nothing to run: it reported tests (`tests`), executed
+    /// none of them in an instrumented build (`ran`, from `instrumentedRuns(modules:)`), and skipped some, so no
+    /// profile was written. An empty partial result says it measured nothing on purpose, and the server folds its
+    /// commit with every skipped test carried, as Gradle's empty block does. A run that executed tests and wrote no
+    /// profiles gets none: its missing coverage isn't the selection's.
+    static func unexecuted(selectionSkipped: Bool, tests: Int, ran: Int, paths: [String]) -> Result? {
+        guard selectionSkipped, tests > 0, ran == 0 else { return nil }
+        return Result(files: [], partial: true, evidence: nil, paths: paths)
+    }
+
+    /// How many of the report's tests ran in an instrumented build. Doctests aren't: only rustc gets the flag, so a
+    /// doctest that ran wrote no profile, and selection doesn't filter doctests, which run whatever it skips.
+    static func instrumentedRuns(modules: [[String: Any]]) -> Int {
+        modules.reduce(0) { count, module in
+            guard let name = module["name"] as? String, !name.contains("::doctest/") else { return count }
+            let cases = module["test_cases"] as? [[String: Any]] ?? []
+            return count + cases.filter { $0["status"] as? String != "skipped" }.count
+        }
+    }
+
     /// Each file's blob as the checkout has it: the index's, or the working tree's for a file it changed.
     static func blobIDs(
         paths: [String], root: String, process: CargoProcess, environment: [String: String]
@@ -437,7 +457,8 @@ extension CargoCoverage {
     /// Reads the run's coverage. `binaries` are the test binaries the run reported, by path, to their module;
     /// `tests` the tests it reported, as `(module, suite, name)`, which plain `cargo test` reports as overlapping
     /// each other in their binary's process. `executables` are the packages' executables the tests can run, which
-    /// nextest lists; without them they are looked for beside the test binaries.
+    /// nextest lists; without them they are looked for beside the test binaries. `executed` is whether the run's
+    /// report says a test ran, or that it has no report.
     func collect(
         binaries: [String: String],
         executables listed: [String]? = nil,
@@ -448,7 +469,8 @@ extension CargoCoverage {
         paths: [String] = [],
         workingDirectory: String,
         remaps: [(from: String, to: String)] = [],
-        partial: Bool
+        partial: Bool,
+        executed: Bool = true
     ) async -> Result? {
         let processes = Self.processes(in: directory, binaries: binaries)
         let work = directory.appendingPathComponent("work")
@@ -463,7 +485,10 @@ extension CargoCoverage {
             .filter(Self.isExecutableFile)
         let objects = testBinaries + (processes.contains { Self.spawned($0.profiles) } ? executables : [])
         guard !objects.isEmpty, !runProfiles.isEmpty else {
-            if !binaries.isEmpty {
+            // Missing instrumentation explains missing profiles only when a test ran. A run whose tests were all
+            // filtered out or ignored, as when coverage-based selection selects nothing that runs, has none either;
+            // its commit's coverage is carried. Recorded processes say whether one ran; without them, the report.
+            if !binaries.isEmpty, attributes ? !processes.isEmpty : executed {
                 AlertController.current.warning(.alert(
                     "The tests wrote no coverage profiles. A configuration file's target-specific rustflags replace Tuist's '-C instrument-coverage'; add it to them."
                 ))

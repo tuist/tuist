@@ -165,6 +165,13 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	if input.RequestedVolumeBytes > 0 {
 		fields["requested_volume_bytes"] = int64(input.RequestedVolumeBytes)
 	}
+	// The guest picks the mode, so each mode gets its own lineage: a guest
+	// writes its image at the block level, and the host kernel must never mount
+	// a master a guest wrote.
+	fields["mount"] = "host"
+	if input.Mount == cachevolumes.MountGuest {
+		fields["mount"] = cachevolumes.MountGuest
+	}
 	body, _ := json.Marshal(fields)
 	authorizing := time.Now()
 	identity, err := a.authorize(ctx, input.PodUID, start, body)

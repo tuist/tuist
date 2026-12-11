@@ -279,8 +279,12 @@ defmodule TuistWeb.GitHubAppManifestController do
            ],
            connect_options: SSRFGuard.connect_options(hostname)
          ) do
-      {:ok, %Req.Response{status: status, body: %{"id" => _} = body}} when status in 200..299 ->
-        {:ok, body}
+      {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+        if complete_app_credentials?(body) do
+          {:ok, body}
+        else
+          {:error, {:exchange_failed, Map.merge(base_ctx, %{stage: :incomplete, body: redact_secrets(body)})}}
+        end
 
       {:ok, %Req.Response{status: status, body: body}} ->
         {:error, {:exchange_failed, Map.merge(base_ctx, %{stage: :http, status: status, body: redact_secrets(body)})}}
@@ -348,6 +352,21 @@ defmodule TuistWeb.GitHubAppManifestController do
             "dashboard",
             "Tuist could not reach %{url}. Confirm the GitHub Enterprise API URL is reachable from Tuist, or self-host Tuist if it's internal-only.",
             url: api_url
+          )
+  end
+
+  defp handle_exchange_failure(%{stage: :incomplete, client_url: client_url, account_id: account_id, body: body}) do
+    Logger.error("GitHub App manifest exchange returned incomplete App credentials",
+      stage: :incomplete,
+      client_url: client_url,
+      account_id: account_id,
+      body: body
+    )
+
+    raise BadRequestError,
+          dgettext(
+            "dashboard",
+            "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
           )
   end
 
@@ -421,6 +440,17 @@ defmodule TuistWeb.GitHubAppManifestController do
         VCS.create_github_app_installation(attrs)
     end
   end
+
+  # Accept only a complete App: a row missing any of these would not count as
+  # having its own credentials, and must never be stored as if it did.
+  defp complete_app_credentials?(%{"id" => id} = body) when is_integer(id) do
+    Enum.all?(~w(slug client_id pem webhook_secret), fn key ->
+      value = Map.get(body, key)
+      is_binary(value) and value != ""
+    end)
+  end
+
+  defp complete_app_credentials?(_), do: false
 
   defp redact_secrets(body) when is_map(body) do
     body

@@ -53,7 +53,7 @@ defmodule Atlas.MCP.Tools.ManageLabelSession do
   def allowed_context?(%{assigns: assigns} = conn) do
     Tool.audit_interface(conn) in ~w(api mcp) and
       !Map.has_key?(assigns[:mcp_claims] || %{}, "slack_agent") and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "assets:read")
+      Tool.has_scope?(conn, "assets:read")
   end
 
   def allowed_context?(_), do: false

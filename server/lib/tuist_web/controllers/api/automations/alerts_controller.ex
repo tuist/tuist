@@ -300,7 +300,12 @@ defmodule TuistWeb.API.Automations.AlertsController do
       ) do
     with {:ok, alert} <- Automations.get_alert(alert_id),
          true <- alert.project_id == project.id do
-      attrs = RequestParams.normalize(body_params)
+      attrs =
+        body_params
+        |> RequestParams.normalize()
+        |> Map.take(
+          ~w(name enabled trigger_config cadence trigger_actions recovery_enabled recovery_config recovery_actions)
+        )
 
       case Automations.update_alert(alert, attrs, actor: conn.assigns[:current_user], source: "integration") do
         {:ok, updated} ->

@@ -105,6 +105,13 @@ defmodule Tuist.Sandboxes.Capacity do
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
+  # How far a running Orb the node has measured may still grow against the
+  # disk budget, instead of its whole ceiling. On 2026-12-11 Orbs held 8-22
+  # GiB of their 38 GiB ceilings, and 13 nodes refused about 620 Orb creates
+  # an hour on their budget with six Orbs each. Free space is still checked
+  # against a new sandbox's whole ceiling above the disk guard's line
+  # (`filesystem_room?/2`), so a host near its /data peak takes none.
+  @running_orb_disk_growth_bytes 12 * @gib
   @charged_states [:creating, :resuming, :running]
   @placed_states [:creating, :resuming, :running, :paused]
   @advisory_lock_namespace 7_302
@@ -699,7 +706,9 @@ defmodule Tuist.Sandboxes.Capacity do
   @doc """
   Disk reserved on the node: the ceilings of the sandboxes placed there
   (creating, running or resuming) and of the errored ones whose jail it
-  still reports, and for each paused one the bytes the node reports its
+  still reports, except that a running Orb the node has measured holds
+  its use plus a fixed growth allowance, never above its ceiling, and
+  for each paused one the bytes the node reports its
   jail holding, plus the largest growth one of them could make back to its
   ceiling, so the node can always resume one paused sandbox. A paused
   guest writes nothing, so its use only changes once it resumes, which
@@ -719,6 +728,7 @@ defmodule Tuist.Sandboxes.Capacity do
 
     paused_use = node |> paused_disk_use() |> Map.delete(resuming)
     error_use = errored_disk_use(node)
+    running_use = running_disk_use(node)
     reserved_error = dynamic([s], s.purpose == :remote_execution or s.id in ^reported_ids)
     reserved = dynamic([s], s.state in ^@placed_states or (s.state == :error and ^reserved_error))
     # A cached jail is reclaimable, not reserved (`cached_disk_bytes/1`),
@@ -738,11 +748,12 @@ defmodule Tuist.Sandboxes.Capacity do
           memory_mb: s.memory_mb,
           memory_limit_mb: s.memory_limit_mb,
           metered_memory_bytes: s.metered_memory_bytes,
-          template: s.template
+          template: s.template,
+          amp_orb_id: s.amp_orb_id
         }
       )
       |> Repo.all()
-      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use, error_use))
+      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use, error_use, running_use))
       |> Enum.unzip()
 
     growth = if resuming, do: 0, else: Enum.max(growths, fn -> 0 end)
@@ -756,6 +767,13 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # The bytes the node measured each running sandbox's jail holding.
+  defp running_disk_use(node) do
+    for %{id: id, state: "running", disk_bytes: bytes} <- Map.get(node, :sandboxes, []), is_integer(bytes), into: %{} do
+      {id, bytes}
+    end
+  end
+
   # The bytes the node measured each errored sandbox's jail holding.
   defp errored_disk_use(node) do
     for %{id: id, state: "error", disk_bytes: bytes} <- Map.get(node, :sandboxes, []), is_integer(bytes), into: %{} do
@@ -764,7 +782,8 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   # What a sandbox holds against the budget and how far it can still grow.
-  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use, _error_use) when is_map_key(paused_use, id) do
+  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use, _error_use, _running_use)
+       when is_map_key(paused_use, id) do
     used = min(paused_use[id], ceiling)
     {used, ceiling - used}
   end
@@ -774,10 +793,16 @@ defmodule Tuist.Sandboxes.Capacity do
   # cannot grow. On 2026-12-02, while every Linux node refused restores on
   # its disk budget, ten Orbs whose Firecracker died on 12-01 reserved up
   # to a 38 GiB ceiling each on six nodes.
-  defp held_disk_bytes(%{state: :error, id: id}, ceiling, _paused_use, error_use) when is_map_key(error_use, id),
-    do: {min(error_use[id], ceiling), 0}
+  defp held_disk_bytes(%{state: :error, id: id}, ceiling, _paused_use, error_use, _running_use)
+       when is_map_key(error_use, id), do: {min(error_use[id], ceiling), 0}
 
-  defp held_disk_bytes(_sandbox, ceiling, _paused_use, _error_use), do: {ceiling, 0}
+  # A running Orb grows while it runs, so it keeps its allowance instead of
+  # sharing the one growth kept for paused sandboxes.
+  defp held_disk_bytes(%{state: :running, id: id, amp_orb_id: orb_id}, ceiling, _paused_use, _error_use, running_use)
+       when is_binary(orb_id) and is_map_key(running_use, id),
+       do: {min(running_use[id] + @running_orb_disk_growth_bytes, ceiling), 0}
+
+  defp held_disk_bytes(_sandbox, ceiling, _paused_use, _error_use, _running_use), do: {ceiling, 0}
 
   @doc """
   The disk the jails of the node's cached sandboxes (`Archives.cached?/1`)
@@ -963,7 +988,12 @@ defmodule Tuist.Sandboxes.Capacity do
   defp released_disk_bytes(sandbox, node),
     do:
       sandbox
-      |> held_disk_bytes(disk_ceiling_bytes(sandbox, node), paused_disk_use(node), errored_disk_use(node))
+      |> held_disk_bytes(
+        disk_ceiling_bytes(sandbox, node),
+        paused_disk_use(node),
+        errored_disk_use(node),
+        running_disk_use(node)
+      )
       |> elem(0)
 
   @doc """

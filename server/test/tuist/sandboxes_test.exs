@@ -7,6 +7,7 @@ defmodule Tuist.SandboxesTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Images.Image
   alias Tuist.Repo
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes
@@ -329,7 +330,7 @@ defmodule Tuist.SandboxesTest do
       template = "img-" <> sha256
       key = "images/#{account.id}/artifact.tar.gz"
 
-      Repo.insert!(%Tuist.Images.Image{
+      Repo.insert!(%Image{
         account_id: account.id,
         name: "ubuntu",
         source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
@@ -367,6 +368,43 @@ defmodule Tuist.SandboxesTest do
       # Another account cannot boot the same bytes, though a node holds them.
       reject(&Capacity.place/1)
       assert {:error, :image_not_runnable} = Sandboxes.create_sandbox(account_fixture(), %{template: template})
+    end
+
+    test "sends a template install again once a node that dropped it reconnects" do
+      account = account_fixture()
+      sha256 = String.duplicate("d4", 32)
+      template = "img-" <> sha256
+
+      Repo.insert!(%Image{
+        account_id: account.id,
+        name: "ubuntu",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
+        state: "converted",
+        artifact: %{"sha256" => sha256, "key" => "images/#{account.id}/artifact.tar.gz"}
+      })
+
+      old_socket = spawn(fn -> :ok end)
+      new_socket = spawn(fn -> :ok end)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://storage.example/artifact" end)
+      expect(Capacity, :place, fn %{template: ^template} -> {:ok, "node-a"} end)
+      expect(Nodes, :lookup, fn "node-a" -> {:ok, old_socket, %{name: "node-a", templates: [], account_images: true}} end)
+
+      expect(Nodes, :await_reconnect, fn "node-a", ^old_socket, _wait_ms ->
+        {:ok, new_socket, %{name: "node-a"}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", %{name: ^template}, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", %{name: ^template}, _opts ->
+        {:ok, %{"installed" => false}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{template: ^template}, _opts ->
+        {:ok, %{"boot_ms" => 90, "template_tag" => binary_part(sha256, 0, 12)}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, template: ^template}} =
+               Sandboxes.create_sandbox(account, %{template: template})
     end
 
     test "boots a Linux sandbox at the burst ceiling and sends its request" do
@@ -579,6 +617,48 @@ defmodule Tuist.SandboxesTest do
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, "worker running"} end)
 
       assert {:error, "worker running"} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+
+    test "pause/1 records a pause the node finished after its connection dropped" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+      old_socket = spawn(fn -> :ok end)
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, old_socket, %{name: "node-a"}} end)
+
+      expect(Nodes, :await_reconnect, fn "node-a", ^old_socket, _wait_ms ->
+        {:ok, spawn(fn -> :ok end), %{name: "node-a"}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :paused, paused_at: %DateTime{}} = Repo.reload!(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
+    test "pause/1 records a pause the node made for a replica that stopped before it answered" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
+    test "pause/1 leaves the sandbox running when its node does not come back" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      expect(Nodes, :await_reconnect, fn "node-a", _gone, _wait_ms -> {:error, :not_connected} end)
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.pause(sandbox)
       assert %Sandbox{state: :running} = Repo.reload!(sandbox)
     end
 
@@ -1344,6 +1424,42 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(untouched)
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
+    end
+
+    test "never moves a sandbox that lives on another node to the reporting node" do
+      running =
+        sandbox_fixture(state: :running, node_name: "node-b", residency_work_id: "work_1", residency_epoch: 1)
+
+      paused = [state: :paused, node_name: "node-b"] |> sandbox_fixture() |> backdate(60)
+      resuming = sandbox_fixture(state: :resuming, node_name: "node-b")
+      errored = sandbox_fixture(state: :error, node_name: "node-b")
+      test_pid = self()
+
+      # Whatever node-a says of them (no state, a state sandboxd never
+      # sends, a late restore still `creating`, a running copy of a row
+      # now paused elsewhere), node-a gets none of these sandboxes' commands
+      # and credentials; only its own stale copies are deleted.
+      expect(Nodes, :call, 4, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        send(test_pid, {:deleted, id})
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{
+                 "sandboxes" => [
+                   %{"id" => running.id, "finished_work_id" => "work_1"},
+                   %{"id" => paused.id, "state" => "running"},
+                   %{"id" => resuming.id, "state" => "stopped"},
+                   %{"id" => errored.id, "state" => "creating"}
+                 ]
+               })
+
+      for %Sandbox{id: id} <- [running, paused, resuming, errored], do: assert_receive({:deleted, ^id})
+
+      assert %Sandbox{state: :running, node_name: "node-b", residency_work_id: "work_1"} = Repo.reload!(running)
+      assert %Sandbox{state: :paused, node_name: "node-b"} = Repo.reload!(paused)
+      assert %Sandbox{state: :resuming, node_name: "node-b"} = Repo.reload!(resuming)
+      assert %Sandbox{state: :error, node_name: "node-b"} = Repo.reload!(errored)
     end
 
     test "deletes a host's copy of a failed macOS create the server released" do

@@ -144,10 +144,20 @@ defmodule Tuist.GitHub.AppTest do
       end)
 
       # When
-      result = App.get_installation_token(installation_id, api_url: ghes_api_url)
+      result = App.get_installation_token(installation_id, api_url: ghes_api_url, credentials: @creds)
 
       # Then
       assert {:ok, %{token: ^token}} = result
+    end
+
+    test "never signs a request to another host with Tuist's github.com App" do
+      reject(&Req.post/1)
+
+      assert {:error, "GitHub App is not configured"} =
+               App.get_installation_token("12345", api_url: "https://github.example.com/api/v3")
+
+      assert {:error, "GitHub App is not configured"} = App.get_jwt(api_url: "https://github.example.com/api/v3")
+      assert {:ok, _jwt} = App.get_jwt(api_url: "https://api.github.com")
     end
 
     test "uses a persisted API override for installation tokens and their cache key" do
@@ -228,7 +238,7 @@ defmodule Tuist.GitHub.AppTest do
 
       stub(SSRFGuard, :pin, fn _url -> {:error, :private_ip_resolved} end)
 
-      result = App.get_installation_token(installation_id, api_url: ghes_api_url)
+      result = App.get_installation_token(installation_id, api_url: ghes_api_url, credentials: @creds)
 
       assert {:error, message} = result
       assert message =~ "SSRF"

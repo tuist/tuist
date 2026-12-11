@@ -269,11 +269,50 @@ fn env_bool(name: &str, default: bool) -> bool {
 /// CLI's `Environment.stateDirectory`: the plugin resolves this itself inside
 /// compiler frontends (an Xcode ⌘B build carries no CLI environment), so it must
 /// agree with the launchd proxy from `HOME` alone.
-pub fn default_proxy_socket() -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => format!("{home}/.local/state/tuist/cas-proxy.sock"),
-        _ => "/tmp/tuist-cas-proxy.sock".to_string(),
+///
+/// With `HOME` unset or empty it falls back to the user's passwd entry, which is
+/// where the CLI's `NSHomeDirectory()` looks first, and with neither there is no
+/// well-known socket.
+/// It must never fall back to a shared directory such as `/tmp`: another user
+/// could bind that name first and answer this user's cache lookups.
+pub fn default_proxy_socket() -> Option<String> {
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|home| !home.is_empty())
+        .or_else(passwd_home)?;
+    Some(format!("{home}/.local/state/tuist/cas-proxy.sock"))
+}
+
+/// The proxy socket a client or the proxy itself uses: `TUIST_CAS_PROXY_SOCKET`
+/// when set, else `default_proxy_socket`.
+pub fn proxy_socket() -> Option<String> {
+    std::env::var("TUIST_CAS_PROXY_SOCKET")
+        .ok()
+        .filter(|socket| !socket.is_empty())
+        .or_else(default_proxy_socket)
+}
+
+fn passwd_home() -> Option<String> {
+    let mut buffer = vec![0 as c_char; 16 * 1024];
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
     }
+    let home = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) }
+        .to_str()
+        .ok()?
+        .to_string();
+    (!home.is_empty()).then_some(home)
 }
 
 /// The value of a plugin option the build system passed to `set_option`
@@ -711,11 +750,9 @@ pub unsafe extern "C" fn llcas_cas_create(
     // an unset socket falls back to the well-known path rather than disabling
     // remote caching, because the Xcode ⌘B case carries no CLI environment and
     // would otherwise silently build local-only. If nothing is listening there
-    // the connect fails per op and we degrade to the local CAS.
-    let socket_path = std::env::var("TUIST_CAS_PROXY_SOCKET")
-        .ok()
-        .filter(|socket| !socket.is_empty())
-        .unwrap_or_else(default_proxy_socket);
+    // the connect fails per op and we degrade to the local CAS. With no home
+    // directory there is no well-known path, and the empty one never connects.
+    let socket_path = proxy_socket().unwrap_or_default();
     let proxy = ProxyClient { socket_path };
     // Logged once per CAS create: a build that degrades to local-only (proxy
     // unreachable) is otherwise indistinguishable from a cold cache, since both
@@ -1836,6 +1873,64 @@ pub unsafe extern "C" fn llcas_actioncache_put_for_digest_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Another local user could bind a socket in a shared directory such as
+    // `/tmp` before the proxy does, and answer every build's cache lookups.
+    // Run in a child so the test never edits this process's environment.
+    #[test]
+    fn without_home_the_proxy_socket_stays_in_the_users_own_home() {
+        const CHILD: &str = "TUIST_CAS_TEST_PRINT_PROXY_SOCKET";
+        if std::env::var_os(CHILD).is_some() {
+            println!("socket={:?}", default_proxy_socket());
+            return;
+        }
+        let expected =
+            passwd_home().map(|home| format!("{home}/.local/state/tuist/cas-proxy.sock"));
+        // Every macOS user has a directory-services record, so a lookup that finds
+        // none is broken and would leave an Xcode build without HOME local-only.
+        #[cfg(target_os = "macos")]
+        assert!(expected.is_some(), "no passwd home for this user");
+        for home in [None, Some("")] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "tests::without_home_the_proxy_socket_stays_in_the_users_own_home",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env_remove("TUIST_CAS_PROXY_SOCKET");
+            match home {
+                Some(home) => command.env("HOME", home),
+                None => command.env_remove("HOME"),
+            };
+            let output = command.output().expect("run child");
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("socket={expected:?}")),
+                "HOME={home:?}: expected {expected:?}, child printed:\n{stdout}"
+            );
+            assert!(!stdout.contains("\"/tmp/"), "HOME={home:?}: {stdout}");
+        }
+        // A set HOME still decides, so the CLI, launchd and Xcode agree on it.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::without_home_the_proxy_socket_stays_in_the_users_own_home",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", "/Users/someone")
+            .output()
+            .expect("run child");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("socket=Some(\"/Users/someone/.local/state/tuist/cas-proxy.sock\")"),
+            "{output:?}"
+        );
+    }
 
     // tests/unbacked_local_hit.rs covers the behaviour end to end against Apple's
     // plugin. What it cannot reach is the other branch: a real storage error must

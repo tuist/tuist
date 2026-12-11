@@ -80,6 +80,11 @@ type Header struct {
 type MemoryHeader struct {
 	Size   int64  `json:"size"`
 	Compat string `json:"compat"`
+	// WorkingSet lists memory chunks in the order the guest first touched
+	// them on its last served resume, which a warm restore fetches ahead of
+	// the rest. It is a hint: older writers leave it out and readers skip
+	// what it names outside the image.
+	WorkingSet []int `json:"working_set,omitempty"`
 }
 
 // Source is one file to archive under Name.

@@ -2,7 +2,6 @@ defmodule Tuist.Runners.JobReports do
   @moduledoc "Common job-scoped log, outcome and billing handling for runner-reported providers."
 
   alias Tuist.Repo
-  alias Tuist.Runners.Claims
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.ArchiveLogsWorker
@@ -11,6 +10,13 @@ defmodule Tuist.Runners.JobReports do
   require Logger
 
   @archive_delay_seconds 300
+
+  # The lanes whose job reports its own finish from inside the VM. Bitrise
+  # and GitHub learn the window from the CI provider instead.
+  @reported_providers ~w(api gitlab buildkite)
+
+  @doc "Providers whose finish report comes from inside the job's own VM."
+  def reported_providers, do: @reported_providers
 
   @doc "Whether a job has not completed yet."
   def running?(workflow_job_id) when is_integer(workflow_job_id) do
@@ -73,6 +79,13 @@ defmodule Tuist.Runners.JobReports do
   for the same reason as the GitHub lane: the Pod boots a VM before the
   job can start and holds the host through cache work afterwards, and
   that overhead is ours.
+
+  The report is still the job's word, not proof that it stopped: the
+  token is inside the VM, so the job can send it in its first second
+  and keep running. The account's concurrency slot is therefore left
+  to the Pod's stop (`Tuist.Runners.Claims.release_by_pod_name/1`), and
+  the recorded end is only provisional until then
+  (`RunnerSessions.close_by_pod_name/2`).
   """
   def record_job_finished(runner_name, account_id, report) when is_binary(runner_name) and is_integer(account_id) do
     %{workflow_job_id: workflow_job_id, conclusion: conclusion} = report
@@ -88,8 +101,6 @@ defmodule Tuist.Runners.JobReports do
 
       _outcome ->
         Jobs.with_workflow_job_ordering_lock(workflow_job_id, fn ->
-          Claims.complete_by_runner_name(runner_name, account_id, workflow_job_id)
-
           case Jobs.complete(workflow_job_id, conclusion) do
             {:ok, _job} -> enqueue_archive(workflow_job_id, account_id)
             {:error, :not_found} -> :ok

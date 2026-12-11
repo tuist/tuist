@@ -50,10 +50,6 @@ For any other clients that support the Model Context Protocol protocol, you can 
 - Are there any unused source files or resources in the project?
 - Which targets share common dependencies, and what are they?
 
-You can watch the video in action here:
-
-<iframe title="Transform your LLM into an Xcode project copilot" width="560" height="315" src="https://videos.tuist.dev/videos/embed/hnwUYxkbaeLn3WjZSc533s" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
-
 ## Closing thoughts
 
 Languages as an interface to technology are not only here to stay but are poised to redefine how we interact with the digital world—and we’re only beginning to unlock their vast potential. At Tuist, we’re excited to empower you to bridge this emerging landscape with your projects and development environment. Our commitment is to keep you in full control, ensuring you decide precisely what data you share and with whom.

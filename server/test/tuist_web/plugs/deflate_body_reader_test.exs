@@ -7,12 +7,12 @@ defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
   alias Plug.Parsers.RequestTooLargeError
   alias TuistWeb.Plugs.DeflateBodyReader
 
-  defp parse(body, headers, length \\ 1_000_000, path \\ "/") do
+  defp parse(body, headers, length \\ 1_000_000, path \\ "/", reader_opts \\ []) do
     opts =
       Plug.Parsers.init(
         parsers: [:json],
         json_decoder: Phoenix.json_library(),
-        body_reader: {DeflateBodyReader, :read_body, []},
+        body_reader: {DeflateBodyReader, :read_body, [reader_opts]},
         length: length
       )
 
@@ -99,6 +99,19 @@ defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
 
       assert byte_size(parsed.body_params["padding"]) == 8_000_001
     end
+  end
+
+  test "a credential-free report inflates past the anonymous limit only where self-hosted publishing is on" do
+    path = "/api/projects/organization/project/gradle/builds"
+    body = deflate(JSON.encode!(%{"padding" => String.duplicate("a", 2_000_000)}))
+    headers = [{"content-encoding", "deflate"} | @json]
+    parse = fn -> parse(body, headers, 50_000_000, path, anonymous_inflated_length: 1_000_000) end
+
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> false end)
+    assert_raise RequestTooLargeError, parse
+
+    stub(Tuist.Environment, :network_trusted_report_publishing_enabled?, fn -> true end)
+    assert byte_size(parse.().body_params["padding"]) == 2_000_000
   end
 
   test "rejects a body that is not valid DEFLATE" do

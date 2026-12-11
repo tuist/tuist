@@ -70,6 +70,9 @@ jobs:
         run: |
           SHORT_SHA="${SHA:0:7}"
           COMMIT_URL="${REPO_URL}/commit/${SHA}"
+          # Squash merges make a contributor's PR title the commit message; escape it
+          # so Slack shows it as text instead of parsing mentions or labelled links.
+          COMMIT_MESSAGE=$(jq -rn --arg m "$COMMIT_MESSAGE" '$m | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')
           TEXT=$(printf ':white_check_mark: New deploy for <%s|tuist%s>: %s\n\nhttps://tuist.dev' "$COMMIT_URL" "$SHORT_SHA" "$COMMIT_MESSAGE")
           jq -n --arg text "$TEXT" '{text: $text}' > "$RUNNER_TEMP/slack-payload.json"
       - uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1

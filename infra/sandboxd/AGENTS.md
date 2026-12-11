@@ -268,7 +268,18 @@ memory image until they cold boot.
   each first-touched page by ranged GET (checked against the index's
   SHA-256) ahead of an eight-stream fill of the rest, whose streams also
   take the chunks a vCPU waits on first (a restored guest touches most of
-  its memory before its agent answers), answers
+  its memory before its agent answers). The fill waits until eight
+  streams have fetched the archive's `working_set` (the header's memory
+  entry: the 2 MiB chunks holding the 64 KiB chunks the sandbox's last
+  served resume faulted on, `mem.ws`, in touch order, at most 2,048; a
+  cold boot deletes `mem.ws`, since it names another image's chunks).
+  A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
+  chunks: what it faulted on before answering, then the listed chunks
+  the prefetch served, at most 1 GiB. An archive carries the newer of the
+  two files. Local resumes never read `mem.archive.ws`; a cold boot
+  deletes it too.
+  It is a hint, so the restore then fills the rest in address order. It
+  answers
   `memory_pending`, and emits `memory_loaded` once every chunk is
   installed (or a pause wrote the memory locally). A chunk that cannot be
   fetched kills the VM. Elsewhere it cold boots the disks (lazy disks arrive through their mounts
@@ -452,6 +463,16 @@ Responses (streamed for `exec`):
 `exec` runs as root with `/workspace` as the default cwd. `set_time` steps the
 guest wall clock (`clock_settime`); it runs before `ping` on every resume,
 because the guest clock is stale by exactly the pause length until then.
+After `configure`, every restore and boot also execs a switch of the guest's
+clocksource to `kvm-clock` (`internal/sandbox/clock.go`), which never fails the
+call. The guest picks the raw TSC, and a restore can leave vCPUs at different
+TSC offsets that every later pause and restore keeps: Firecracker writes each
+vCPU's `IA32_TSC` in turn with guest memory writes in between, and KVM aligns
+a vCPU with the previous one only within a second, so a warm archive restore
+whose memory faults stall for longer splits vCPU 0 off. One Orb's vCPU 0 ran
+5.6 s ahead and `CLOCK_MONOTONIC` stepped back up to 27 ms across vCPUs
+(production, 2026-12-11). kvm-clock derives each vCPU's time from its own TSC,
+so the offset cancels.
 `configure` with `format_workspace: true` flushes `/dev/vdb`'s cached sectors
 (`BLKFLSBUF`), formats it and mounts it at `/workspace`; without the flag it
 mounts the disk only if nothing is mounted there yet. The flush matters
@@ -722,7 +743,8 @@ gateway then connects to `PORT_RELAY_ADDR` (advertised as
 `port_relay_endpoint` in `hello`) and sends `tuist-port-ticket <ticket>\n`
 within 10 s, then the connection's bytes: the same relay protocol as a macOS
 host. The daemon starts sbx-agent's `connect` op (protocol 3) and splices
-the two, half-closes included, for at most an hour. A refused ticket, or
+the two for at most an hour; the guest's end of stream ends the
+connection, and a caller's half-close reaches the guest. A refused ticket, or
 nothing listening on the port, closes the connection without an answer. The
 port relay's network policy has to admit the server's and the port
 gateway's Pods.

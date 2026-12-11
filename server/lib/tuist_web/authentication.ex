@@ -560,6 +560,18 @@ defmodule TuistWeb.Authentication do
     on_mount(:require_sso_authentication, params, session, Phoenix.Component.assign(socket, :sso_members_only?, true))
   end
 
+  # See require_authenticated_user_for_previews/2. A live navigation inside the
+  # preview live_session runs only the on_mount hooks, not that plug, so a
+  # signed-out socket opened on a public preview must be checked here too.
+  def on_mount(:require_authenticated_user_for_previews, %{"id" => preview_id} = params, _session, socket) do
+    if authenticated?(socket.assigns) or preview_open_to_anonymous_visitors?(params) do
+      {:cont, socket}
+    else
+      path = ~p"/#{params["account_handle"]}/#{params["project_handle"]}/previews/#{preview_id}"
+      {:halt, LiveView.redirect(socket, to: login_path(~p"/users/log_in", path))}
+    end
+  end
+
   defp assign_browser_session_path(socket, params) do
     # The client supplies navigation state, never identity or authorization.
     # Match it to this view/action and its actual route scope before using it.
@@ -1023,22 +1035,23 @@ defmodule TuistWeb.Authentication do
     end
   end
 
-  def require_authenticated_user_for_previews(%{path_params: %{"id" => preview_id}} = conn, opts) do
-    case Tuist.AppBuilds.preview_by_id(preview_id, preload: :project) do
-      {:error, _} ->
-        require_authenticated_user(conn, opts)
+  def require_authenticated_user_for_previews(%{path_params: %{"id" => _} = path_params} = conn, opts) do
+    if preview_open_to_anonymous_visitors?(path_params), do: conn, else: require_authenticated_user(conn, opts)
+  end
 
-      {:ok, preview} ->
-        if (preview.visibility || preview.project.default_previews_visibility) == :public or
-             Authorization.authorize(
-               :preview_read,
-               nil,
-               preview.project
-             ) == :ok do
-          conn
-        else
-          require_authenticated_user(conn, opts)
-        end
+  # Only a preview of the project the URL names counts, so a public preview
+  # can't vouch for a URL under another project.
+  defp preview_open_to_anonymous_visitors?(%{
+         "account_handle" => account_handle,
+         "project_handle" => project_handle,
+         "id" => preview_id
+       }) do
+    with %Project{} = project <- Projects.get_project_by_account_and_project_handles(account_handle, project_handle),
+         {:ok, preview} <- Tuist.AppBuilds.preview_by_id(preview_id, project_id: project.id) do
+      (preview.visibility || project.default_previews_visibility) == :public or
+        Authorization.authorize(:preview_read, nil, project) == :ok
+    else
+      _ -> false
     end
   end
 

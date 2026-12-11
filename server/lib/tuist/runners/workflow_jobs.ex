@@ -48,12 +48,15 @@ defmodule Tuist.Runners.WorkflowJobs do
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobTransitionEvent
+
+  require Logger
 
   @terminal_statuses ~w(completed cancelled)
   @live_statuses ~w(queued claimed running)
@@ -88,6 +91,22 @@ defmodule Tuist.Runners.WorkflowJobs do
     )
     |> Repo.all()
     |> Map.new()
+  end
+
+  @doc """
+  The jobs among `workflow_job_ids` whose lane reports its own finish
+  from inside the VM (`Tuist.Runners.JobReports.reported_providers/0`).
+  Their completion is the job's word rather than proof the VM stopped.
+  """
+  def reported_lane_ids([]), do: MapSet.new()
+
+  def reported_lane_ids(workflow_job_ids) when is_list(workflow_job_ids) do
+    from(j in WorkflowJob,
+      where: j.workflow_job_id in ^workflow_job_ids and j.provider in ^JobReports.reported_providers(),
+      select: j.workflow_job_id
+    )
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   @doc """
@@ -454,10 +473,10 @@ defmodule Tuist.Runners.WorkflowJobs do
   `release_pod_missing/2` both funnel here inside their claim-delete
   transactions).
   """
-  def requeue(workflow_job_id) when is_integer(workflow_job_id) do
+  def requeue(workflow_job_id, reason \\ "unspecified") when is_integer(workflow_job_id) do
     workflow_job_id
     |> transition(["claimed", "running"], "queued", requeue_fields())
-    |> finish_requeue()
+    |> finish_requeue(reason)
   end
 
   @doc """
@@ -474,10 +493,11 @@ defmodule Tuist.Runners.WorkflowJobs do
   (newer handle) or completed (terminal status) misses the guard and
   is left alone. Returns `:ok` when applied, `:noop` otherwise.
   """
-  def requeue_by_handle(workflow_job_id, %DateTime{} = claimed_at) when is_integer(workflow_job_id) do
+  def requeue_by_handle(workflow_job_id, %DateTime{} = claimed_at, reason \\ "unspecified")
+      when is_integer(workflow_job_id) do
     workflow_job_id
     |> transition(["claimed", "running"], "queued", requeue_fields(), claimed_at: claimed_at)
-    |> finish_requeue()
+    |> finish_requeue(reason)
   end
 
   defp requeue_fields do
@@ -493,13 +513,22 @@ defmodule Tuist.Runners.WorkflowJobs do
     ]
   end
 
-  defp finish_requeue({:applied, row}) do
-    :telemetry.execute(Telemetry.event_name_job_requeued(), %{count: 1}, %{fleet: row.fleet_name})
+  # `reason` names the path that handed the job back, so the requeue counter
+  # and this log line say where requeues come from (2026-12-11: about 230 in
+  # 45 minutes, only 30 of them logged anywhere).
+  defp finish_requeue({:applied, row}, reason) do
+    Logger.info("runners: re-queued job",
+      workflow_job_id: row.workflow_job_id,
+      fleet: row.fleet_name,
+      reason: reason
+    )
+
+    :telemetry.execute(Telemetry.event_name_job_requeued(), %{count: 1}, %{fleet: row.fleet_name, reason: reason})
     Tuist.PubSub.broadcast(%{status: "queued"}, Jobs.topic(row.account_id), :runner_jobs_status_changed)
     :ok
   end
 
-  defp finish_requeue(:noop), do: :noop
+  defp finish_requeue(:noop, _reason), do: :noop
 
   @doc """
   The terminal status a conclusion maps to: `"cancelled"` for a

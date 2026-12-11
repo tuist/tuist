@@ -78,7 +78,8 @@ struct LoungesView: View {
     /// Lounges and DMs from one `lounges` answer, owned by `AppWorkspace` so switching
     /// tabs shows them as they were instead of a spinner.
     let inbox: LoungeInbox
-    /// The Mac's open conversation: the list is the middle column of a split view, as in Mail.
+    /// The open conversation: the list is the middle column of a split view, as in Mail.
+    /// Collapsed on iPhone, picking a row pushes the conversation.
     var selection: Binding<String?> = .constant(nil)
     @State private var creating = false
 
@@ -92,11 +93,14 @@ struct LoungesView: View {
 
     var body: some View {
         list
+        // As Threads: the system's plain list on iOS, the theme's surface on the Mac.
         #if os(macOS)
         .listStyle(.inset)
-        #endif
         .scrollContentBackground(.hidden)
         .background(Noora.backgroundPrimary)
+        #else
+        .listStyle(.plain)
+        #endif
         .overlay { if error == nil { emptyState } }
         .navigationTitle(title)
         .toolbar {
@@ -176,24 +180,22 @@ struct LoungesView: View {
         }
     }
 
+    /// Conversations, as in Messages: no row fills, only the system's selection and unread badges.
     private var list: some View {
-        #if os(macOS)
-            // Conversations, as in Messages: no row fills or rules, only the system's selection.
-            List(selection: selection) {
-                errorSection
-                ForEach(rows) { lounge in
-                    LoungeRow(lounge: lounge).tag(lounge.id).listRowSeparator(.hidden)
-                }
+        List(selection: selection) {
+            errorSection
+            ForEach(rows) { lounge in
+                #if os(macOS)
+                    LoungeRow(lounge: lounge)
+                        .badge(lounge.unread)
+                        .tag(lounge.id)
+                        .listRowSeparator(.hidden)
+                #else
+                    NavigationLink(value: lounge.id) { LoungeRow(lounge: lounge) }
+                        .badge(lounge.unread)
+                #endif
             }
-        #else
-            List {
-                errorSection
-                ForEach(rows) { lounge in
-                    NavigationLink(value: WorkspaceRoute.lounge(lounge.id)) { LoungeRow(lounge: lounge) }
-                        .listRowBackground(Noora.backgroundTertiary)
-                }
-            }
-        #endif
+        }
     }
 
     @ViewBuilder private var errorSection: some View {
@@ -239,6 +241,7 @@ final class LoungeInbox {
 
 private struct LoungeRow: View {
     let lounge: AppLounge
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -253,19 +256,13 @@ private struct LoungeRow: View {
                 Text(verbatim: lounge.kind == "lounge" ? String(lounge.title.dropFirst()) : lounge.title)
                     .font(Font.body.weight(lounge.unread > 0 ? .semibold : .medium))
                     .foregroundStyle(Noora.labelPrimary)
-                    .lineLimit(1)
+                    // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 if let preview {
                     Text(verbatim: preview).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 8)
-            if lounge.unread > 0 {
-                Text(verbatim: lounge.unread > 99 ? "99+" : "\(lounge.unread)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Noora.backgroundPrimary)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Noora.primary, in: Capsule())
-            }
         }
         // The Mac's rows breathe like Messages'; the iPhone's stay compact.
         #if os(macOS)
@@ -550,16 +547,18 @@ private struct FollowKey: Equatable {
 private struct LoungeMessageRow: View {
     let message: LoungeMessage
     let continued: Bool
+    /// The author's initial grows with Dynamic Type.
+    @ScaledMetric(relativeTo: .subheadline) private var avatarSize = 32.0
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if continued {
-                Color.clear.frame(width: 32, height: 1)
+                Color.clear.frame(width: avatarSize, height: 1)
             } else {
                 Text(verbatim: String((message.author?.handle ?? "?").prefix(1)).uppercased())
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(message.mine ? Noora.backgroundPrimary : Noora.labelPrimary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: avatarSize, height: avatarSize)
                     .background(message.mine ? Noora.primary : Noora.neutralHover, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(alignment: .bottomTrailing) {
                         OnlineDot(online: online).offset(x: 2, y: 2)

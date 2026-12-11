@@ -157,8 +157,8 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   def changeset(alert \\ %__MODULE__{}, attrs) do
     alert
+    |> cast_project(attrs)
     |> cast(attrs, [
-      :project_id,
       :name,
       :enabled,
       :monitor_type,
@@ -179,6 +179,12 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> validate_config()
     |> foreign_key_constraint(:project_id)
   end
+
+  # An alert stays in the project it was created in. Callers authorize the
+  # alert's current project, so letting attrs move it would hand its actions
+  # to a project the caller was never authorized for.
+  defp cast_project(%__MODULE__{__meta__: %{state: :built}} = alert, attrs), do: cast(alert, attrs, [:project_id])
+  defp cast_project(alert, _attrs), do: change(alert)
 
   defp validate_cadence(changeset) do
     validate_change(changeset, :cadence, fn :cadence, cadence ->

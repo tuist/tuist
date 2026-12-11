@@ -129,7 +129,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.106.0"
+      assert server.version == "1.109.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."
@@ -352,7 +352,7 @@ defmodule Tuist.MCP.ServerTest do
                title: "Invite Organization Member",
                readOnlyHint: false,
                openWorldHint: true,
-               destructiveHint: false
+               destructiveHint: true
              }
 
       assert CancelOrganizationInvitation.annotations() == %{

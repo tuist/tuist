@@ -295,6 +295,12 @@ externalSecrets:
       remoteRef: "atlas-x-oauth/username"
     ATLAS_X_CLIENT_SECRET:
       remoteRef: "atlas-x-oauth/credential"
+    # OAuth client of the "Tuist Atlas" LinkedIn app (Community Management API),
+    # used to read the Tuist Page's posts and their statistics.
+    ATLAS_LINKEDIN_CLIENT_ID:
+      remoteRef: "atlas-linkedin-oauth/username"
+    ATLAS_LINKEDIN_CLIENT_SECRET:
+      remoteRef: "atlas-linkedin-oauth/credential"
     MERCURY_API_TOKEN:
       remoteRef: "atlas-mercury/credential"
     ATLAS_GTM_INGEST_TOKEN:

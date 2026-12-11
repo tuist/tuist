@@ -10,7 +10,9 @@ description: |
   The version below is a dependency pin: mise must stay at or above 2026.5.15,
   the first release where --locked installs download from the lockfile's direct
   CDN URLs instead of api.github.com, which gets rate-limited under CI
-  concurrency. Renovate bumps it here.
+  concurrency. Renovate bumps it here, and the bump also needs the per-target
+  SHA-256 lines next to it, because mise runs next to the job's secrets and
+  nothing else checks the binary.
 
   mise-action downloads mise from GitHub releases with a single curl and no
   retry, and GitHub release downloads return 504s for a minute or more at a
@@ -71,34 +73,66 @@ runs:
           prefix="$prefix-${glibc// /}"
         fi
         echo "cache_key_prefix=$prefix" >> "$GITHUB_OUTPUT"
-        # The directory mise-action installs into and checks for an existing mise.
-        bin="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/bin/mise"
-        if [ -x "$bin" ]; then
-          exit 0
-        fi
         case "$RUNNER_OS" in
           Linux) os=linux ;;
           macOS) os=macos ;;
-          *) exit 0 ;;
+          Windows) os=windows ;;
         esac
         case "$RUNNER_ARCH" in
           X64) arch=x64 ;;
           ARM64) arch=arm64 ;;
-          *) exit 0 ;;
         esac
-        target="$os-$arch"
-        if [ "$os" = linux ] && ldd --version 2>&1 | grep -q musl; then
+        target="${os:-}-${arch:-}"
+        # musl's `ldd --version` exits 1, which pipefail would turn into a miss.
+        if [ "${os:-}" = linux ] && { ldd --version 2>&1 || true; } | grep -q musl; then
           target="$target-musl"
+        fi
+        # SHA-256 of the mise binary for each target, the `./mise-v<version>-<target>`
+        # lines of the release's SHASUMS256.txt, whose minisign signature checks
+        # against minisign.pub in jdx/mise. A version bump must update every line,
+        # or the download below fails before the new binary runs.
+        case "$target" in
+          linux-x64) sha256=a86aa65c8ca48a548c3f9904853489383bb8cdebfd8f2cf8ddd18b675e03bbf4 ;;
+          linux-arm64) sha256=eac0c3c8694621f5d9a75ea790d1d3630b841d88852d67754e6b723fb40a7f5a ;;
+          linux-x64-musl) sha256=874c282af4b8756bf26f4f2069b9cc70b9e282f17fc990abab227ff6f1dcaba5 ;;
+          linux-arm64-musl) sha256=3c86218ab1727bb8ddd7792c51e196e8e18f03bb275a7bb5bfccd75a4e32953b ;;
+          macos-x64) sha256=eb9f13534a540a31cab125bb910e36aa46f1a0dd0f638e5fa7b63db89815500b ;;
+          macos-arm64) sha256=e0d1650ad52947bd9ce3b5499a57d843a4609b270735cbd98fc5e1f9159ea136 ;;
+          windows-x64) sha256=087c79b52e0f54bbb63869ec83e6eb967df265d0a38f9445a8ddbd4a374e03a2 ;;
+          *)
+            echo "::error::No pinned mise checksum for $RUNNER_OS $RUNNER_ARCH"
+            exit 1
+            ;;
+        esac
+        # mise-action verifies its own Windows download with this hash, and
+        # checks a binary restored from its cache too, though only after
+        # running it once for its version.
+        echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+        if [ "$os" = windows ]; then
+          exit 0
+        fi
+        sha256_of() {
+          if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+        }
+        # The directory mise-action installs into and checks for an existing mise.
+        bin="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/bin/mise"
+        if [ -x "$bin" ] && [ "$(sha256_of "$bin")" = "$sha256" ]; then
+          exit 0
         fi
         archive="mise-v$version-$target.tar.gz"
         tmp="$(mktemp -d)"
         for url in "https://mise.jdx.dev/v$version/$archive" "https://github.com/jdx/mise/releases/download/v$version/$archive"; do
           if curl -fsSL --connect-timeout 10 --max-time 300 --retry 5 --retry-delay 10 --retry-all-errors -o "$tmp/$archive" "$url" \
             && tar -xzf "$tmp/$archive" -C "$tmp"; then
-            mkdir -p "$(dirname "$bin")"
-            mv "$tmp/mise/bin/mise" "$bin"
-            rm -rf "$tmp"
-            exit 0
+            if [ "$(sha256_of "$tmp/mise/bin/mise")" = "$sha256" ]; then
+              mkdir -p "$(dirname "$bin")"
+              mv "$tmp/mise/bin/mise" "$bin"
+              rm -rf "$tmp"
+              exit 0
+            fi
+            echo "::error::mise from $url does not match its pinned SHA-256 $sha256"
+            rm -rf "$tmp/mise"
+            continue
           fi
           echo "::warning::Downloading mise from $url failed"
         done
@@ -109,6 +143,7 @@ runs:
       uses: jdx/mise-action@1648a7812b9aeae629881980618f079932869151 # v4.0.1
       with:
         version: ${{ steps.download.outputs.version }}
+        sha256: ${{ steps.download.outputs.sha256 }}
         install: ${{ inputs.install }}
         install_args: ${{ inputs.install_args }}
         cache: ${{ inputs.cache }}
@@ -126,6 +161,7 @@ runs:
       uses: jdx/mise-action@1648a7812b9aeae629881980618f079932869151 # v4.0.1
       with:
         version: ${{ steps.download.outputs.version }}
+        sha256: ${{ steps.download.outputs.sha256 }}
         install: ${{ inputs.install }}
         install_args: ${{ inputs.install_args }}
         cache: ${{ inputs.cache }}

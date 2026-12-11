@@ -354,8 +354,6 @@ jobs:
           bash infra/helm/pomerium/test-access-tiers.sh
       - name: Test sandbox HTTPS rollout gates and isolation
         run: python3 infra/helm/tuist/test-sandbox-ports.py
-      - name: Test macOS sandboxes boot the runner images and defaults
-        run: python3 infra/helm/tuist/test-macos-sandbox-images.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.
@@ -421,12 +419,12 @@ jobs:
             kubeconform -strict -summary xcresult-processor.yaml
           done
       # The runner-nodes chart renders the tuist chart's DaemonSets on the Linux
-      # runner boxes, which the tuist release must then leave out: one owner
+      # runner boxes and the Macs, which the tuist release must then leave out: one owner
       # each, and none in the release a deploy waits on.
       - name: kubeconform the runner-nodes chart
         run: |
           set -euo pipefail
-          want="tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          want="tuist-macos-sandboxd-rack tuist-macos-sandboxd-runners tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
           for env in staging canary production; do
             values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
             helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \

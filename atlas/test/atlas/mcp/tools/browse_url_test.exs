@@ -6,8 +6,20 @@ defmodule Atlas.MCP.Tools.BrowseUrlTest do
 
   alias Atlas.Browser
   alias Atlas.MCP.Tools.BrowseUrl
+  alias Atlas.Moodboard.Resolver
 
   setup :verify_on_exit!
+
+  setup do
+    stub(Resolver, :resolve, fn
+      "example.com" -> {:ok, [{93, 184, 215, 14}]}
+      "internal.example.test" -> {:ok, [{93, 184, 215, 14}, {127, 0, 0, 1}]}
+      "unresolvable.example" -> {:error, :dns_unavailable}
+      "kubernetes.default.svc" -> {:ok, [{10, 96, 0, 1}]}
+    end)
+
+    :ok
+  end
 
   describe "execute/2" do
     test "returns the rendered payload from Atlas.Browser" do
@@ -40,6 +52,36 @@ defmodule Atlas.MCP.Tools.BrowseUrlTest do
 
       assert {:error, message} = execute_tool(BrowseUrl, nil, %{"url" => "http://10.0.0.1/admin"})
       assert message =~ "local or private"
+    end
+
+    test "rejects a public-looking name that resolves to an internal address" do
+      reject(&Browser.render/1)
+
+      assert {:error, message} = execute_tool(BrowseUrl, nil, %{"url" => "http://internal.example.test/"})
+      assert message =~ "local or private"
+    end
+
+    test "rejects a host that does not resolve" do
+      reject(&Browser.render/1)
+
+      assert {:error, "Could not resolve the host of https://unresolvable.example/."} =
+               execute_tool(BrowseUrl, nil, %{"url" => "https://unresolvable.example/"})
+    end
+
+    test "rejects unique local IPv6 literals" do
+      reject(&Browser.render/1)
+
+      assert {:error, message} = execute_tool(BrowseUrl, nil, %{"url" => "http://[fd00:10:96::1]/"})
+      assert message =~ "local or private"
+    end
+
+    test "does not return a page that redirected to an internal host" do
+      expect(Browser, :render, fn "https://example.com" ->
+        {:ok, %{title: nil, url: "http://kubernetes.default.svc/api", content: "internal", truncated: false}}
+      end)
+
+      assert {:error, message} = execute_tool(BrowseUrl, nil, %{"url" => "https://example.com"})
+      assert message =~ "kubernetes.default.svc"
     end
 
     test "rejects URLs without a hostname" do

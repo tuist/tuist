@@ -391,7 +391,7 @@ defmodule Tuist.RunnersTest do
       stub_dispatch_path(account, candidate_with_label(account, "tuist-default"), self(), record_running_raises: true)
       test_pid = self()
 
-      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+      stub(Claims, :release, fn workflow_job_id, _claimed_at, _reason ->
         send(test_pid, {:released, workflow_job_id})
         :ok
       end)
@@ -407,7 +407,7 @@ defmodule Tuist.RunnersTest do
 
       stub(Claims, :record_dispatch, fn "pod-1", _account_id, 90_001 -> {:error, :pod_dispatch_not_recorded} end)
 
-      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+      stub(Claims, :release, fn workflow_job_id, _claimed_at, _reason ->
         send(test_pid, {:released, workflow_job_id})
         :ok
       end)
@@ -595,7 +595,7 @@ defmodule Tuist.RunnersTest do
         mint_error
       end)
 
-      expect(Claims, :release, fn workflow_job_id, ^first_claimed_at ->
+      expect(Claims, :release, fn workflow_job_id, ^first_claimed_at, _reason ->
         assert workflow_job_id == failed_candidate.workflow_job_id
         :ok
       end)
@@ -1662,7 +1662,7 @@ defmodule Tuist.RunnersTest do
       stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> {:error, :not_found} end)
       reject(&GitHubClient.generate_jit_config/3)
 
-      expect(Claims, :release, fn 90_001, ^claimed_at ->
+      expect(Claims, :release, fn 90_001, ^claimed_at, _reason ->
         send(test_pid, :released)
         :ok
       end)
@@ -2897,7 +2897,7 @@ defmodule Tuist.RunnersTest do
       stub_api_dispatch(account, candidate)
       stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
       stub(Jobs, :record_running, fn _job_id, _runner_name -> raise "ClickHouse unavailable" end)
-      stub(Claims, :release, fn _job_id, _claimed_at -> :ok end)
+      stub(Claims, :release, fn _job_id, _claimed_at, _reason -> :ok end)
       reject(&APIJobs.purge_payload/1)
 
       assert {:error, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")

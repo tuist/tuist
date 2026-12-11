@@ -120,9 +120,17 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch body["operation"] {
 	case "create":
-		// Only tuist/app is connected to one of the account's projects.
-		if body["repository"] == "tuist/app" {
-			answers["create"] = map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "marek", Platform: "macos", State: "running", Repository: "tuist/app"}}
+		// A project of tuist connects tuist/app, which has a Mac prebuild,
+		// and tuist/bare, which has none.
+		switch {
+		case body["repository"] == "" || body["account"] == "tuist" && body["repository"] == "tuist/app":
+		case (body["repository"] == "tuist/app" || body["repository"] == "tuist/bare") && body["account"] == "":
+			prepared := map[string]string{"tuist/app": "tuist/app"}[body["repository"]]
+			answers["create"] = map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "tuist", Platform: "macos", State: "running", Repository: prepared}}
+		default:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "repository_not_connected", "message": "No project of the account is connected to this github.com repository."})
+			return
 		}
 	case "resolve":
 		if body["target"] != "abcd" {
@@ -408,8 +416,9 @@ func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
 	}
 }
 
-// A repository asks for a Mac prepared from it, and the member hears where
-// its checkout is, or that a repository no project connects brings none.
+// A repository asks for a Mac prepared from it in the account that connects
+// it, not the member's personal one, and the member hears where its checkout
+// is. One no project connects makes no Mac.
 func TestNewWithARepositoryCreatesAPreparedMac(t *testing.T) {
 	member := newSigner(t)
 	calls := make(chan map[string]string, 16)
@@ -417,15 +426,21 @@ func TestNewWithARepositoryCreatesAPreparedMac(t *testing.T) {
 	conn := dial(t, addr, "", member)
 
 	out, code := run(t, conn, "new --repository tuist/app", "")
-	if code != 0 || !strings.Contains(out, "tuist/app is in ~/work/app") {
+	if code != 0 || !strings.Contains(out, "Created abcd1234-0000-0000-0000-000000000000 in tuist.") || !strings.Contains(out, "tuist/app is in ~/work/app") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	for len(calls) > 0 {
-		if call := <-calls; call["operation"] == "create" && (call["platform"] != "macos" || call["repository"] != "tuist/app") {
+		if call := <-calls; call["operation"] == "create" && (call["platform"] != "macos" || call["repository"] != "tuist/app" || call["account"] != "") {
 			t.Fatalf("create: %v", call)
 		}
 	}
-	if out, code := run(t, conn, "new --repository=tuist/other", ""); code != 0 || !strings.Contains(out, "tuist/other is not connected to a Tuist project of marek") {
+	if out, code := run(t, conn, "new --repository tuist/bare", ""); code != 0 || !strings.Contains(out, "tuist/bare has no [sandbox.macos] prebuild") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository=tuist/other", ""); code != 1 || !strings.Contains(out, "No Tuist project you can reach is connected to tuist/other.") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository tuist/app --account marek", ""); code != 1 || !strings.Contains(out, "No Tuist project of marek is connected to tuist/app.") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 }

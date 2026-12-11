@@ -141,13 +141,17 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
+	prefetched := make(chan struct{})
+	var prefetching sync.WaitGroup
 	if len(opts.Prefetch) > 0 {
 		ra, _ := src.(Readaheader)
 		if ra != nil {
 			ra.Readahead(opts.Prefetch[:min(prefetchWindow, len(opts.Prefetch))])
 		}
 		for range opts.PrefetchWorkers {
+			prefetching.Add(1)
 			wg.Go(func() {
+				defer prefetching.Done()
 				for ctx.Err() == nil {
 					select {
 					case i := <-s.faultQ:
@@ -179,11 +183,22 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			})
 		}
 	}
+	go func() {
+		prefetching.Wait()
+		close(prefetched)
+	}()
 	for range opts.FillWorkers {
 		wg.Go(func() {
 			if opts.FillAfter != nil {
 				select {
 				case <-opts.FillAfter:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if opts.FillAfterPrefetch {
+				select {
+				case <-prefetched:
 				case <-ctx.Done():
 					return
 				}
@@ -225,6 +240,25 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 		return cause
 	}
 	return err
+}
+
+// Touched reports, by chunk, whether the guest faulted on it before it was
+// installed. Chunks a prefetch or the fill installed first are not
+// touched, since the guest never faulted on them.
+func (s *Server) Touched(i int) bool {
+	return i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() != 0
+}
+
+// TouchedCount is how many chunks the guest faulted on before they were
+// installed.
+func (s *Server) TouchedCount() int {
+	n := 0
+	for i := range s.faultedAt {
+		if s.faultedAt[i].Load() != 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // WorkingSet answers the Prefetch for the guest's next resume, called once

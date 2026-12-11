@@ -45,6 +45,100 @@ impl Palette {
             .position(|(name, _, _)| *name == token)
             .map(|index| self.colors[index])
     }
+
+    fn set(&mut self, token: &str, value: u32) {
+        let index = TOKENS
+            .iter()
+            .position(|(name, _, _)| *name == token)
+            .expect("a Noora token");
+        self.colors[index] = value;
+    }
+
+    /// This palette for Increase Contrast: text and borders move toward
+    /// black in light and white in dark, like the system's own colors do.
+    /// Surfaces and the accent keep their color.
+    pub fn increased_contrast(&self) -> Self {
+        let target = if self.dark { 0xffffff } else { 0x000000 };
+        let mut palette = *self;
+        for (token, amount) in [
+            ("surface-label-primary", 0.5),
+            ("surface-label-secondary", 0.45),
+            ("surface-label-tertiary", 0.45),
+            ("surface-label-disabled", 0.3),
+            ("surface-label-destructive", 0.3),
+            ("surface-border-primary", 0.45),
+            ("button-secondary-label", 0.5),
+            ("button-neutral-label", 0.5),
+        ] {
+            let value = palette.color(token).expect("a Noora token");
+            palette.set(token, omarchy::mix(value, target, amount));
+        }
+        palette
+    }
+
+    /// The other appearance of a theme that has only this one, so the theme
+    /// can follow the system: Noora's palette for that appearance, with this
+    /// palette's accent where it stays legible (3:1) on Noora's background.
+    pub fn companion(&self) -> Self {
+        let mut other = Self::noora(!self.dark);
+        let background = other
+            .color("surface-background-primary")
+            .expect("a Noora token");
+        let accent = self
+            .color("button-primary-background")
+            .expect("a Noora token");
+        if omarchy::contrast_ratio(accent, background) >= 3.0 {
+            other.set("button-primary-background", accent);
+            other.set(
+                "button-primary-label",
+                self.color("button-primary-label").expect("a Noora token"),
+            );
+        }
+        other
+    }
+}
+
+/// A theme's palettes for light and dark. A theme with one appearance gets
+/// its companion for the other, so every theme follows the system.
+fn appearances(light: Palette, dark: Palette) -> (Palette, Palette) {
+    match (light == dark, light.dark) {
+        (false, _) => (light, dark),
+        (true, true) => (dark.companion(), dark),
+        (true, false) => (light, light.companion()),
+    }
+}
+
+/// The edges' token map for a palette: `{"<token>":"#rrggbb",…}`.
+fn tokens(palette: Palette) -> serde_json::Map<String, serde_json::Value> {
+    TOKENS
+        .iter()
+        .zip(palette.colors)
+        .map(|((name, _, _), value)| (name.to_string(), format!("#{value:06x}").into()))
+        .collect()
+}
+
+/// A theme's JSON for the native edges. `appearance` is the one an Omarchy or
+/// custom theme was made for; `light` and `dark` hold both appearances, so an
+/// edge can follow the system, and `contrast` holds them for Increase Contrast.
+fn theme_json(
+    id: &str,
+    name: &str,
+    appearance: Option<bool>,
+    palettes: (Palette, Palette),
+) -> serde_json::Value {
+    let (light, dark) = appearances(palettes.0, palettes.1);
+    serde_json::json!({
+        "id": id,
+        "name": name,
+        "appearance": appearance.map(|dark| if dark { "dark" } else { "light" }),
+        "light": tokens(light),
+        "dark": tokens(dark),
+        "contrast": {
+            "light": tokens(light.increased_contrast()),
+            "dark": tokens(dark.increased_contrast()),
+        },
+        "card": {"light": card_theme(light), "dark": card_theme(dark)},
+    })
 }
 
 /// A theme people pick in Profile. Noora follows the system appearance; an
@@ -144,29 +238,20 @@ fn card_theme(palette: Palette) -> serde_json::Value {
 }
 
 /// `{"default":"noora","themes":[{"id","name","appearance":null|"light"|"dark",
-/// "light":{"<token>":"#rrggbb",…},"dark":{…},"card":{"light":{…},"dark":{…}}},…]}`,
-/// for the native edges; `card` is `card_theme` for each appearance.
+/// "light":{"<token>":"#rrggbb",…},"dark":{…},"contrast":{"light":{…},"dark":{…}},
+/// "card":{"light":{…},"dark":{…}}},…]}`, for the native edges; see `theme_json`.
 pub fn json() -> &'static CStr {
     static JSON: OnceLock<CString> = OnceLock::new();
     JSON.get_or_init(|| {
-        let tokens = |palette: Palette| {
-            TOKENS
-                .iter()
-                .zip(palette.colors)
-                .map(|((name, _, _), value)| (name.to_string(), format!("#{value:06x}").into()))
-                .collect::<serde_json::Map<_, _>>()
-        };
         let themes: Vec<_> = themes()
             .iter()
             .map(|theme| {
-                serde_json::json!({
-                    "id": theme.id,
-                    "name": theme.name,
-                    "appearance": theme.appearance().map(|dark| if dark { "dark" } else { "light" }),
-                    "light": tokens(theme.light),
-                    "dark": tokens(theme.dark),
-                    "card": {"light": card_theme(theme.light), "dark": card_theme(theme.dark)},
-                })
+                theme_json(
+                    theme.id,
+                    theme.name,
+                    theme.appearance(),
+                    (theme.light, theme.dark),
+                )
             })
             .collect();
         let value = serde_json::json!({"default": DEFAULT, "themes": themes});
@@ -235,8 +320,9 @@ pub fn tool() -> serde_json::Value {
                 "base": {"type": "string", "enum": ids,
                     "description": "The theme to start from: noora is Tuist's own, the others are Omarchy's. Default noora."},
                 "appearance": {"type": "string", "enum": ["light", "dark"],
-                    "description": "Whether the theme is light or dark; system controls follow it. Required with noora, \
-                        which has both. The other bases have one appearance, which is used when this is left out; \
+                    "description": "Whether the theme is light or dark. The app follows the system appearance and shows \
+                        these colors in this one; in the other it keeps Tuist's colors with the accent where legible. \
+                        Required with noora, which has both. The other bases have one appearance, which is used when this is left out; \
                         asking for the other is refused."},
                 "colors": {"type": "object", "properties": colors, "additionalProperties": false},
             },
@@ -296,19 +382,7 @@ pub fn custom(args: &serde_json::Value) -> Result<serde_json::Value, String> {
                 .ok_or_else(|| format!("`{token}` must be a hex color such as #1a1b26."))?;
         }
     }
-    let tokens: serde_json::Map<_, _> = TOKENS
-        .iter()
-        .zip(palette.colors)
-        .map(|((name, _, _), value)| (name.to_string(), format!("#{value:06x}").into()))
-        .collect();
-    Ok(serde_json::json!({
-        "id": CUSTOM,
-        "name": "Custom",
-        "appearance": if dark { "dark" } else { "light" },
-        "light": tokens,
-        "dark": tokens,
-        "card": {"light": card_theme(palette), "dark": card_theme(palette)},
-    }))
+    Ok(theme_json(CUSTOM, "Custom", Some(dark), (palette, palette)))
 }
 
 /// The immutable process-lifetime theme catalog JSON; never free it.

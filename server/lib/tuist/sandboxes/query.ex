@@ -565,9 +565,13 @@ defmodule Tuist.Sandboxes.Query do
       ClaudeCodeSnapshots.request_mac_build(source)
       held = kept(created)
 
+      # Each start is a round trip into the guest (1.5 to 2 s on a freshly
+      # claimed Mac, 2026-12-11), so they run side by side rather than one
+      # after the other.
       if source do
-        start_repository_setup(account, held, source, created_by)
+        setup = Task.async(fn -> start_repository_setup(account, held, source, created_by) end)
         boot_device_in_background(held, created_by)
+        Task.await(setup, :infinity)
       end
 
       {:ok, sandbox(held)}

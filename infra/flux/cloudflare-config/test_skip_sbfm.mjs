@@ -44,6 +44,9 @@ function evaluate(source, request) {
   if (source === 'http.response.headers["x-tuist-public"][0] eq "1"') return request.publicHeader === '1';
 
   let match;
+  if ((match = source.match(/^any\(http\.request\.headers\.names\[\*\] == "([^"]+)"\)$/))) {
+    return (request.headerNames ?? []).includes(match[1]);
+  }
   if ((match = source.match(/^(http\.[\w.]+) matches r"([^"]+)"$/))) {
     // Cloudflare's Rust regex takes a leading inline (?i); JavaScript needs the flag.
     const [, name, pattern] = match;
@@ -359,8 +362,8 @@ test('all expressions fit Cloudflare limits', () => {
 
 const sandboxRule = expression('skip-managed-waf-sandbox-commands.yaml');
 
-function sandboxExempt(path, method = 'POST') {
-  return evaluate(sandboxRule, { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev' });
+function sandboxExempt(path, method = 'POST', headerNames = []) {
+  return evaluate(sandboxRule, { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev', headerNames });
 }
 
 test('sandbox command endpoints alone skip the managed WAF', () => {
@@ -376,6 +379,14 @@ test('sandbox command endpoints alone skip the managed WAF', () => {
     '/api/accounts//sandboxes/x/exec', '/api/accounts/a/b/sandboxes/x/exec', '/api/projects/a/b/sandboxes/x/exec',
     '/trademe/sandboxes/x/exec', '/api/auth/oidc/token', '/mcp', '/webhooks/github']) {
     assert.equal(sandboxExempt(path), false, path);
+  }
+  // MCP tool calls carry the same scripts; only credentialed POSTs to exactly /mcp skip.
+  assert.equal(sandboxExempt('/mcp', 'POST', ['content-type', 'authorization']), true);
+  assert.equal(sandboxExempt('/mcp', 'POST', ['content-type']), false);
+  assert.equal(sandboxExempt('/mcp', 'POST', ['x-authorization']), false);
+  for (const method of ['GET', 'DELETE']) assert.equal(sandboxExempt('/mcp', method, ['authorization']), false, method);
+  for (const path of ['/mcp/', '/mcp/extra', '/api/mcp', '/api/webmcp/accounts/tuist', '/api/auth/oidc/token']) {
+    assert.equal(sandboxExempt(path, 'POST', ['authorization']), false, path);
   }
   // The request behind Ray ID a6399f1adb3b80f2.
   assert.equal(sandboxExempt('/api/accounts/trade-me/sandboxes/b73de404-0ddd-4a44-b29f-7f72cb74815c/commands'), true);

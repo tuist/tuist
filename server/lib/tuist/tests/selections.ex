@@ -133,17 +133,19 @@ defmodule Tuist.Tests.Selections do
   whether hashing skipped anything in the period: an Xcode project's runs
   skip modules by hash before coverage decides, other build systems' don't.
   The end is carried to the close of its second, as the date picker's
-  periods are in whole seconds.
+  periods are in whole seconds. Options: `:is_ci` (`true` or `false`) counts
+  only the runs that test runs on CI, or off it, reported.
   """
-  def analytics(project_id, {start_datetime, end_datetime}) do
+  def analytics(project_id, {start_datetime, end_datetime}, opts \\ []) do
     until = DateTime.add(end_datetime, 1, :second)
     bucket = bucket(start_datetime, end_datetime)
     format = bucket_format(bucket)
     span = DateTime.diff(end_datetime, start_datetime, :second)
     previous_start = DateTime.add(start_datetime, -span, :second)
+    is_ci = Keyword.get(opts, :is_ci)
 
-    runs = period_runs(project_id, start_datetime, until)
-    previous_runs = period_runs(project_id, previous_start, start_datetime)
+    runs = period_runs(project_id, start_datetime, until, is_ci)
+    previous_runs = period_runs(project_id, previous_start, start_datetime, is_ci)
 
     by_bucket = Enum.group_by(runs, &Calendar.strftime(&1.inserted_at, format))
 
@@ -173,8 +175,8 @@ defmodule Tuist.Tests.Selections do
   # `%{id, inserted_at, outcome, selection}`, `selection` what their test
   # runs' selections recorded (`RunSelections.by_impact_run/2`), nil until
   # it's recorded.
-  defp period_runs(project_id, start_datetime, until) do
-    reported = reported_test_runs(project_id, start_datetime, until)
+  defp period_runs(project_id, start_datetime, until, is_ci) do
+    reported = reported_test_runs(project_id, start_datetime, until, is_ci)
 
     runs =
       Repo.all(
@@ -270,13 +272,14 @@ defmodule Tuist.Tests.Selections do
   A page of the project's impact runs selected in `period` (`{start, end}`)
   that a test run reported, newest first, each with the id of the latest test
   run that reported it (`test_run_id`). Options: `:search` (a commit SHA
-  prefix, or part of a branch, scheme or test plan name), `:page` and
-  `:page_size`. Returns
+  prefix, or part of a branch, scheme or test plan name), `:is_ci` (`true`
+  or `false`: only the runs test runs on CI, or off it, reported), `:page`
+  and `:page_size`. Returns
   `{rows, %{current_page, total_pages, total_count}}`.
   """
   def list_runs(project_id, {start_datetime, end_datetime}, opts \\ []) do
     until = DateTime.add(end_datetime, 1, :second)
-    reported = reported_test_runs(project_id, start_datetime, until)
+    reported = reported_test_runs(project_id, start_datetime, until, Keyword.get(opts, :is_ci))
     page = max(Keyword.get(opts, :page, 1), 1)
     page_size = Keyword.get(opts, :page_size, 20)
 
@@ -306,8 +309,9 @@ defmodule Tuist.Tests.Selections do
   # test runs written from `start` on, as one is written after its impact
   # run, with a day's margin past `until` for runs that finished after the
   # period ended: an impact run whose client gave up waiting is still
-  # written, but no test run points to it.
-  defp reported_test_runs(project_id, start_datetime, until) do
+  # written, but no test run points to it. With `is_ci` true or false, only
+  # the test runs on CI, or off it.
+  defp reported_test_runs(project_id, start_datetime, until, is_ci) do
     from(t in Test,
       where: t.project_id == ^project_id and not is_nil(t.test_impact_run_id),
       where: t.inserted_at >= ^start_datetime and t.inserted_at < ^DateTime.add(until, 1, :day),
@@ -315,9 +319,13 @@ defmodule Tuist.Tests.Selections do
       select:
         {fragment("toString(assumeNotNull(?))", t.test_impact_run_id), fragment("toString(argMax(?, ?))", t.id, t.ran_at)}
     )
+    |> filter_ci(is_ci)
     |> ClickHouseRepo.all()
     |> Map.new()
   end
+
+  defp filter_ci(query, is_ci) when is_boolean(is_ci), do: where(query, [t], t.is_ci == ^is_ci)
+  defp filter_ci(query, nil), do: query
 
   defp filter_run_search(query, search) when search in [nil, ""], do: query
 

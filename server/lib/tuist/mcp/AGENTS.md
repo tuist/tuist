@@ -118,6 +118,17 @@
   user behind the credential, stay out of WebMCP, and never take provider API
   keys: adding or editing a provider stays in the dashboard and the REST API.
 
+- Uploaded text: `use Tuist.MCP.Tool` appends `Tool.untrusted_output_note/0` to
+  the description of every read-only tool (`untrusted_output` defaults to
+  `read_only_hint`), and the server instructions say it once. Set
+  `untrusted_output: true` on a write tool that returns text other code produced
+  (command output, device UI), as `run_runner_job_command` and the sandbox
+  command and device tools do, and false only on tools that return Tuist's own
+  text (the Gradle and Bazel integration guides). Never set it false on a read
+  that returns test, build, log or job text (TUIST-X9-05). Account-changing
+  tools such as `invite_organization_member` and `add_organization_member`
+  advertise `destructiveHint: true` so clients confirm them.
+
 - Organization invitation tools reuse `Accounts.invite_user_to_organization/3`
   and the `:invitation` policies, matching the dashboard and REST API. They
   never return invitation tokens or links; `email_sent` tells the agent when

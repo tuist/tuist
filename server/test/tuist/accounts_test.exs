@@ -3935,7 +3935,7 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_organization_members(organization, :user) == []
     end
 
-    test "deletes a user when a user belongs to the SSO organization" do
+    test "removes a member of the SSO organization without deleting their account" do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       domain = unique_sso_domain()
@@ -3954,6 +3954,47 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert Accounts.get_organization_members(organization, :user) == []
+      assert Accounts.get_user_by_id(user.id)
+    end
+
+    test "unlinks the organization's own provider from a removed member's account" do
+      # Given
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      provider_organization_id = unique_sso_domain("okta")
+
+      user =
+        Accounts.find_or_create_user_from_oauth2(
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "user"))
+        )
+
+      {:ok, organization} =
+        Accounts.update_organization(
+          AccountsFixtures.organization_fixture(
+            sso_login_domain: "tuist.dev",
+            sso_login_domain_verification_token: "verification-token",
+            sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+            sso_automatic_enrollment: true
+          ),
+          %{
+            sso_provider: :okta,
+            sso_organization_id: provider_organization_id,
+            oauth2_client_id: "client-id",
+            oauth2_encrypted_client_secret: "client-secret",
+            oauth2_authorize_url: "https://#{provider_organization_id}/oauth2/v1/authorize",
+            oauth2_token_url: "https://#{provider_organization_id}/oauth2/v1/token",
+            oauth2_user_info_url: "https://#{provider_organization_id}/oauth2/v1/userinfo"
+          }
+        )
+
+      assert Accounts.belongs_to_organization?(user, organization)
+
+      # When
+      :ok = Accounts.remove_user_from_organization(user, organization)
+
+      # Then
+      assert Accounts.get_user_by_id(user.id)
+      refute Accounts.belongs_to_organization?(user, organization)
+      assert Accounts.find_oauth2_identity(%{user: user, provider: :okta}) == nil
     end
 
     test "returns :ok if a user does not belong to the organization" do
@@ -6763,8 +6804,71 @@ defmodule Tuist.AccountsTest do
 
       assert metadata == %{
                "claim_attempt_id" => result.registration.claim_attempt_id,
-               "otp_attempt_count" => 1
+               "otp_attempt_count" => 1,
+               "email" => email
              }
+    end
+
+    test "caps failed OTP guesses per email across resends and new registrations" do
+      email = AccountsFixtures.unique_user_email()
+      claim_view_url = &"https://tuist.dev/agent/auth/claim/view?token=#{&1}"
+
+      register = fn ->
+        {:ok, result} =
+          Accounts.create_agent_registration(%{
+            email: email,
+            requested_credential_type: :api_key,
+            claim_view_url: claim_view_url,
+            registration_ip: "127.0.0.1"
+          })
+
+        result
+      end
+
+      wrong_guess = fn otp -> otp |> String.to_integer() |> Kernel.+(1) |> rem(1_000_000) |> Integer.to_string() end
+
+      current_otp = fn delivery ->
+        {:ok, %{otp: otp}} =
+          delivery.html_body |> extract_claim_view_token() |> Accounts.get_agent_registration_claim_view()
+
+        otp
+      end
+
+      first = register.()
+      otp = current_otp.(first.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      {:ok, resent} =
+        Accounts.resend_agent_registration_claim(%{
+          claim_token: first.claim_token,
+          email: "  #{email}  ",
+          claim_view_url: claim_view_url
+        })
+
+      otp = current_otp.(resent.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      second = register.()
+      otp = current_otp.(second.email_delivery)
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :rate_limited} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: otp})
+
+      assert %AgentRegistration{status: :pending} = Repo.get!(AgentRegistration, second.registration.id)
     end
 
     test "creates an anonymous API key and later claims it for a real user" do

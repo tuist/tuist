@@ -13,6 +13,7 @@ defmodule Tuist.Release do
   alias Tuist.ClickHouseCapabilities
   alias Tuist.Environment
   alias Tuist.IngestRepo
+  alias Tuist.Ops.Database
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.Workers.BackfillWorkflowJobsWorker
@@ -110,6 +111,7 @@ defmodule Tuist.Release do
           grant_processor_role(repo)
           grant_swift_registry_sync_role(repo)
           grant_grafana_role(repo)
+          grant_atlas_read_role(repo)
           reconcile_ops_clickhouse(repo)
           reconcile_grafana_clickhouse(repo)
         end)
@@ -1004,6 +1006,94 @@ defmodule Tuist.Release do
         # silently become readable by a credential a third party holds.
         "ALTER DEFAULT PRIVILEGES IN SCHEMA #{quoted_schema} REVOKE ALL ON TABLES FROM #{role}"
       ]
+  end
+
+  # The Atlas SQL runner logs in as TUIST_ATLAS_DB_READONLY_ROLE and runs
+  # whatever SELECT Atlas sends, so the role may read every column except the
+  # credentials the table preview redacts (`Tuist.Ops.Database.secret_column?/2`):
+  # OAuth access and refresh tokens, device codes, password and token digests,
+  # client secrets. Re-derived on every migrate, so a table or column added
+  # since is covered by the same rule. Skipped while the role does not exist.
+  defp grant_atlas_read_role(repo) when repo == Repo do
+    case Environment.atlas_db_readonly_role() do
+      role when is_binary(role) ->
+        Environment.validate_postgres_identifier!(role, "TUIST_ATLAS_DB_READONLY_ROLE")
+
+        if role_exists?(repo, role) do
+          database = repo.config() |> Keyword.fetch!(:database) |> Environment.quote_postgres_identifier()
+          schema = Environment.database_schema()
+
+          {:ok, :ok} =
+            repo.transaction(fn ->
+              repo
+              |> atlas_read_role_grant_statements(Environment.quote_postgres_identifier(role), database, schema)
+              |> Enum.each(&SQL.query!(repo, &1, []))
+
+              :ok
+            end)
+        else
+          Logger.info(
+            "Skipping Atlas read role grants: role #{inspect(role)} does not exist yet " <>
+              "(CloudNativePG creates it after this migration hook)."
+          )
+        end
+
+      _ ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp grant_atlas_read_role(_repo), do: :ok
+
+  @doc false
+  def atlas_read_role_grant_statements(repo, role, database, schema) do
+    quoted_schema = Environment.quote_postgres_identifier(schema)
+
+    %{rows: rows} =
+      SQL.query!(
+        repo,
+        """
+        SELECT c.table_name, c.column_name, c.data_type
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        -- Tables only: a view reads with its owner's rights, so granting one
+        -- could expose a credential under a harmless column name.
+        WHERE c.table_schema = $1 AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name, c.ordinal_position
+        """,
+        [schema]
+      )
+
+    table_grants =
+      rows
+      |> Enum.group_by(fn [table, _, _] -> table end, fn [_, name, type] -> %{"name" => name, "type" => type} end)
+      |> Enum.flat_map(fn {table, columns} ->
+        readable = Enum.reject(columns, &Database.secret_column?(table, &1))
+        quoted_table = "#{quoted_schema}.#{Environment.quote_postgres_identifier(table)}"
+
+        cond do
+          readable == [] ->
+            []
+
+          length(readable) == length(columns) ->
+            ["GRANT SELECT ON #{quoted_table} TO #{role}"]
+
+          true ->
+            names = Enum.map_join(readable, ", ", &Environment.quote_postgres_identifier(&1["name"]))
+            ["GRANT SELECT (#{names}) ON #{quoted_table} TO #{role}"]
+        end
+      end)
+
+    [
+      # Also drops column privileges, so a column that became a credential
+      # since the last migrate loses its grant.
+      "REVOKE ALL ON ALL TABLES IN SCHEMA #{quoted_schema} FROM #{role}",
+      "GRANT CONNECT ON DATABASE #{database} TO #{role}",
+      "GRANT USAGE ON SCHEMA #{quoted_schema} TO #{role}"
+    ] ++ table_grants
   end
 
   @doc false

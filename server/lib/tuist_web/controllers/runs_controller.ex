@@ -27,7 +27,7 @@ defmodule TuistWeb.RunsController do
 
     with {:ok, command_event} <- CommandEvents.get_command_event_by_id(command_event_id),
          {:ok, project} <- CommandEvents.get_project_for_command_event(command_event, preload: :account),
-         :ok <- Authorization.authorize(:run_read, user, project) do
+         :ok <- Authorization.authorize(:run_read_session, user, project) do
       conn
       |> redirect(external: CommandEvents.generate_session_url(command_event))
       |> halt()

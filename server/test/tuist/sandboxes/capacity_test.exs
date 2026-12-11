@@ -462,6 +462,35 @@ defmodule Tuist.Sandboxes.CapacityTest do
                2 * @gib + 5 * @gib + (ceiling - 2 * @gib) + 2 * ceiling
     end
 
+    test "reserves a measured running Orb's use plus its growth allowance, never above its ceiling",
+         %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      node = node_name()
+      sized = [template: template, node_name: node, state: :running, memory_mb: 4096, workspace_gb: 10]
+      orb = sandbox_fixture([amp_orb_id: "amp-#{UUIDv7.generate()}"] ++ sized)
+      grown_orb = sandbox_fixture([amp_orb_id: "amp-#{UUIDv7.generate()}"] ++ sized)
+      unmeasured_orb = sandbox_fixture([amp_orb_id: "amp-#{UUIDv7.generate()}"] ++ sized)
+      plain = sandbox_fixture(sized)
+
+      connect(node, template, %{
+        templates: templates,
+        disk: %{available_bytes: 500 * @gib, budget_bytes: 200 * @gib},
+        sandboxes: [
+          %{id: orb.id, state: "running", disk_bytes: 3 * @gib},
+          %{id: grown_orb.id, state: "running", disk_bytes: 20 * @gib},
+          %{id: unmeasured_orb.id, state: "running"},
+          %{id: plain.id, state: "running", disk_bytes: 3 * @gib}
+        ]
+      })
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+
+      # 3 GiB used plus 12 GiB of growth; the other Orbs and the plain
+      # sandbox at their ceilings.
+      assert Capacity.reserved_disk_bytes(Map.put(info, :name, node)) == 15 * @gib + 3 * ceiling
+    end
+
     test "resumes a measured paused sandbox only while the budget takes its ceiling back", %{template: template} do
       templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
       node = node_name()

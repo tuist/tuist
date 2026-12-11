@@ -30,17 +30,22 @@ struct CoverageCompleteCommandService: CoverageCompleteCommandServicing {
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let configLoader: ConfigLoading
     private let gitController: GitControlling
+    /// The command line the user ran, which the takeaways repeat: `tuist cargo coverage-complete` is an alias that
+    /// also passes `TUIST_PROJECT` on, so a Cargo setup is told to run it again rather than the command it rewrites to.
+    private let commandName: String
 
     init(
         completeCommitCoverageService: CompleteCommitCoverageServicing = CompleteCommitCoverageService(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         configLoader: ConfigLoading = ConfigLoader(),
-        gitController: GitControlling = GitController()
+        gitController: GitControlling = GitController(),
+        commandName: String = "tuist coverage complete"
     ) {
         self.completeCommitCoverageService = completeCommitCoverageService
         self.serverEnvironmentService = serverEnvironmentService
         self.configLoader = configLoader
         self.gitController = gitController
+        self.commandName = commandName
     }
 
     func run(path: String?, fullHandle: String?, commit: String?, json: Bool) async throws {
@@ -82,7 +87,7 @@ struct CoverageCompleteCommandService: CoverageCompleteCommandServicing {
                     .alert(
                         "No run of commit \(sha.prefix(7))\(resolved) has reported coverage yet. That's expected while its runs are still being processed: the signal is kept, and the commit's coverage is marked complete once one is.",
                         takeaways: [
-                            "If your test runs reported another commit, signal that one with \(.command("tuist coverage complete --commit <sha>"))",
+                            "If your test runs reported another commit, signal that one with \(.command("\(commandName) --commit <sha>"))",
                             // The commit's own page is a 404 until one of its runs is processed.
                             "See the commits your runs reported coverage for at \(commits.absoluteString)",
                         ]

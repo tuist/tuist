@@ -391,6 +391,13 @@ defmodule Tuist.Accounts do
           oauth.provider_organization_id == org.sso_organization_id and
           oauth.provider == org.sso_provider,
       where: not exists(stored_role_for_organization),
+      where:
+        not exists(
+          from(d in "organization_scim_deprovisions",
+            where: d.organization_id == ^organization_id and d.user_id == parent_as(:sso_user).id,
+            select: 1
+          )
+        ),
       distinct: u.id,
       select: u
     )
@@ -1532,12 +1539,12 @@ defmodule Tuist.Accounts do
 
     if organization &&
          (not is_nil(get_user_role_in_organization(user, organization)) ||
-            sso_automatic_enrollment_allowed?(organization, user.email)) do
+            sso_automatically_enrolls?(organization, user)) do
       # The organization's configured enrollment role, `user` unless it was
       # changed. It only applies to members with no role row yet:
       # `add_user_to_organization/3` is a no-op once a role exists, so a role an
       # admin set by hand survives the member's next login.
-      add_user_to_organization(user, organization, role: sso_enrollment_role(organization))
+      add_user_to_organization(user, organization, role: sso_enrollment_role(organization), automatic: true)
     end
   end
 
@@ -1561,6 +1568,14 @@ defmodule Tuist.Accounts do
         on: ur.role_id == r.id,
         where: oi.provider == ^provider and oi.provider_organization_id == ^provider_organization_id,
         where: is_nil(r.id) or r.resource_type != "Organization" or r.resource_id != ^organization.id,
+        # Someone the organization's SCIM deprovisioned waits for an explicit grant.
+        where:
+          u.id not in subquery(
+            from(d in "organization_scim_deprovisions",
+              where: d.organization_id == ^organization.id,
+              select: d.user_id
+            )
+          ),
         distinct: u.id,
         preload: [:oauth2_identities]
       )
@@ -1583,7 +1598,7 @@ defmodule Tuist.Accounts do
     role = sso_enrollment_role(organization)
 
     Enum.each(users, fn user ->
-      add_user_to_organization(user, organization, role: role)
+      add_user_to_organization(user, organization, role: role, automatic: true)
     end)
 
     length(users)
@@ -1688,6 +1703,10 @@ defmodule Tuist.Accounts do
 
   def add_user_to_organization(%User{id: user_id}, %Organization{id: organization_id}, opts \\ []) do
     role = Keyword.get(opts, :role, :user)
+    # Automatic enrollment never admits someone the organization's SCIM
+    # deprovisioned. Checked under the lock, so a deprovisioning that commits
+    # first wins over a sign-in already past its own check.
+    automatic? = Keyword.get(opts, :automatic, false)
 
     query =
       from(u in UserRole,
@@ -1704,18 +1723,25 @@ defmodule Tuist.Accounts do
         # invitations and SSO, before checking whether the grant exists.
         Repo.query!("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [user_id, organization_id])
 
-        if Repo.exists?(query) do
-          false
-        else
-          role =
-            Repo.insert!(%Role{
-              name: Atom.to_string(role),
-              resource_type: "Organization",
-              resource_id: organization_id
-            })
+        cond do
+          Repo.exists?(query) ->
+            false
 
-          Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
-          true
+          automatic? and Repo.exists?(scim_deprovision_query(organization_id, user_id)) ->
+            false
+
+          true ->
+            role =
+              Repo.insert!(%Role{
+                name: Atom.to_string(role),
+                resource_type: "Organization",
+                resource_id: organization_id
+              })
+
+            Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
+            # An explicit grant supersedes an earlier SCIM deprovisioning.
+            Repo.delete_all(scim_deprovision_query(organization_id, user_id))
+            true
         end
       end)
 
@@ -1759,9 +1785,20 @@ defmodule Tuist.Accounts do
         |> Repo.transaction()
     end
 
-    # If user belongs to SSO organization, delete the user entirely after removing their role
+    # An SSO identity keeps an account a member through automatic enrollment,
+    # so removing the member unlinks the organization's identity, until the
+    # member signs in through it again. The account itself stays: a Google
+    # organization enrols every account with an identity in its Workspace
+    # domain, including accounts that existed before it claimed the domain, so
+    # nothing shows the organization owns them.
     if belongs_to_sso_organization?(user, organization) do
-      delete_user(user)
+      Repo.delete_all(
+        from(i in Oauth2Identity,
+          where:
+            i.user_id == ^user_id and i.provider == ^organization.sso_provider and
+              i.provider_organization_id == ^organization.sso_organization_id
+        )
+      )
     end
 
     :ok
@@ -2259,6 +2296,22 @@ defmodule Tuist.Accounts do
   def tuist_operator?(_), do: false
 
   @doc """
+  Whether a `tuist_operator?/1` user's browser `session` may open the internal
+  `/ops` panel. On Tuist-hosted it must itself have been signed in through the
+  operator domain's Google Workspace (the hosted-domain claim of that sign-in):
+  the account having a Workspace identity proves only that some earlier session
+  did, so a password, passkey or other provider session does not qualify.
+  """
+  def operator_session?(session) do
+    Environment.dev?() or not Environment.tuist_hosted?() or google_workspace_session?(session)
+  end
+
+  defp google_workspace_session?(%UserToken{auth_provider: "google", auth_provider_organization_id: domain})
+       when is_binary(domain), do: domain == Environment.operator_email_domain()
+
+  defp google_workspace_session?(_session), do: false
+
+  @doc """
   Whether `email` belongs to the operator email domain. Holding such an address
   is one of the conditions of `tuist_operator?/1`, so code that lets a third
   party set a user's email must not assign one.
@@ -2367,7 +2420,7 @@ defmodule Tuist.Accounts do
     organization.sso_automatic_enrollment and sso_default_role(organization) == name and
       not holds_any_stored_organization_role?(user, organization) and
       belongs_to_sso_organization?(user, organization) and
-      sso_automatic_enrollment_allowed?(organization, user.email)
+      sso_automatically_enrolls?(organization, user)
   end
 
   defp holds_any_stored_organization_role?(%User{organization_roles: roles}, %Organization{id: organization_id})
@@ -3541,6 +3594,35 @@ defmodule Tuist.Accounts do
 
   def sso_automatic_enrollment_allowed?(%Organization{} = organization, email) do
     SSOLoginDomainTrust.trusted_for_email?(organization, email)
+  end
+
+  @doc """
+  Whether automatic enrollment admits `user` to `organization`: it allows
+  their email, and the organization's SCIM provisioning hasn't deprovisioned
+  them since an explicit grant last added them.
+  """
+  def sso_automatically_enrolls?(%Organization{} = organization, %User{} = user) do
+    sso_automatic_enrollment_allowed?(organization, user.email) and
+      not Repo.exists?(scim_deprovision_query(organization.id, user.id))
+  end
+
+  @doc """
+  Records that `organization`'s SCIM provisioning deprovisioned `user`, so
+  automatic enrollment skips them until an explicit grant adds them back.
+  """
+  def record_scim_deprovision(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.insert_all("organization_scim_deprovisions", [%{organization_id: organization_id, user_id: user_id}],
+      on_conflict: :nothing
+    )
+
+    :ok
+  end
+
+  defp scim_deprovision_query(organization_id, user_id) do
+    from(d in "organization_scim_deprovisions",
+      where: d.organization_id == ^organization_id and d.user_id == ^user_id,
+      select: 1
+    )
   end
 
   defp sso_enrollment_predicate(%Organization{sso_automatic_enrollment: false}), do: fn _email -> false end

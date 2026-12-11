@@ -271,6 +271,8 @@ Selection doesn't treat any branch specially: the default branch selects like an
 
 There's one path whatever the outcome: the client gets the baseline if there is one, prunes by hash, records the impact run (with the baseline when it has one, and the reason coverage evidence isn't applied when there is one) and runs what hashing left minus what the run skips. A run with a reason skips nothing, so every test of the modules hashing left runs and a coverage run never runs more than a default one. The client sends the impact run's ID, whatever its outcome, with every test upload of the invocation and with the shard plan. A fallback stores no decision, so an Xcode plan for one is built as without a run, and its shards restore the run from the test products' run metadata. A Mix plan keeps it, since Mix shards learn the run only from the plan.
 
+A `selected` outcome can leave nothing to run on any build system, for example on a commit that changed only documentation. The run still reports, with the impact run, `coverage_enabled` and, when it collects coverage, an empty `partial` `coverage` block. The block folds its commit even when no other run measured it: the figure is what the impact run skipped, carried from its evidence ([Carried coverage](code-coverage.md#carried-coverage)), so the commit gets a complete figure and stays in its branch's trend.
+
 ## Runs API
 
 Both endpoints are in `TuistWeb.API.SelectiveTestingCoverageController`, under `/api/projects/{account}/{project}/tests/selective-testing/coverage`.
@@ -613,7 +615,7 @@ def project do
 end
 ```
 
-- **Every run selects, with or without coverage** (`--cover`, `coverage: [enabled: true]` or `TUIST_TEST_COVERAGE=1`). Only a run with coverage scoped to tests (`coverage: [scope: :test]`, `TUIST_TEST_COVERAGE_SCOPE=test`) records evidence, which is the default under the strategy; the run scope (`scope: :run`, `TUIST_TEST_COVERAGE_SCOPE=run`) reports coverage at full concurrency ([Recording and selecting](#recording-and-selecting)). A run without coverage, such as a local `mix test` through the `tuist.test` alias, still publishes the commit's history and files before selecting.
+- **Every run selects, with or without coverage** (`--cover`, `coverage: [enabled: true]` or `TUIST_TEST_COVERAGE=1`), **except a narrowed one**: a run whose own arguments pick its tests (test files or lines, `--only`, `--failed`, `--stale`, `--name-pattern`; `Coverage.narrowed?/1`) runs exactly those and creates no impact run, since selection could skip the test asked for. `--exclude` doesn't narrow. Only a run with coverage scoped to tests (`coverage: [scope: :test]`, `TUIST_TEST_COVERAGE_SCOPE=test`) records evidence, which is the default under the strategy; the run scope (`scope: :run`, `TUIST_TEST_COVERAGE_SCOPE=run`) reports coverage at full concurrency ([Recording and selecting](#recording-and-selecting)). A run without coverage, such as a local `mix test` through the `tuist.test` alias, still publishes the commit's history and files before selecting.
 - **Turning it off** is `--no-selective-testing`, on `mix tuist.test` and `mix tuist.test.build`, or `TUIST_TEST_SELECTIVE_TESTING=0`: nothing is skipped and no impact run is created. The run still records evidence, so default-branch runs that pass it are baselines.
 - **Not from an umbrella's root**, where each application runs a suite of its own: run inside the application, as for sharding.
 
@@ -779,6 +781,7 @@ Under plain `cargo test` the skip list goes into the runner's plan file (`TUIST_
 - **The run's coverage is partial** when the skip list holds anything, so the fold writes an overlay rather than a checkpoint.
 - **Shards.** `tuist cargo test --no-run --shard-*` and `tuist cargo test-build` decide once and plans only the binaries with something selected (all of them when nothing is), with `test_impact_run_id`; each shard applies the run's whole list from the shard read to its binaries and reports the run.
 - `test_impact_run_id` goes on every test upload of the invocation, a run with a reason included.
+- **A selection that leaves nothing to run** (only `#[ignore]` tests selected, or none) starts no instrumented test process: the crate's doctests still run, since selection doesn't filter them, but rustdoc isn't instrumented, so no profile is written and no warning about missing instrumentation is shown. The run sends an empty `partial` `coverage` block, so the server folds its commit with every skipped test carried (see [The outcome on the client](#the-outcome-on-the-client)).
 
 **Output**, on standard error: `Tuist: coverage-based test selection: N of R tests selected, S skipped`, then the binaries with nothing selected. A fallback is a warning when the command completes, as `tuist test` reports it: `Coverage-based test selection not applied:` with the reason and matched path, and up to five of the checkout's uncommitted files (`and N more`) when they aren't only the matched path.
 

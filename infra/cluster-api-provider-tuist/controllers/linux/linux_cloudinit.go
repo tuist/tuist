@@ -1130,6 +1130,13 @@ func dataKubeletMount(sudo string) string {
 // (CVE-2026-53381, fixed in 6.18.37), which wedged runner teardown on staging.
 const kataVersion = "4.4.0"
 
+// kataStaticSHA256 is the SHA-256 of kataVersion's kata-go-static amd64
+// archive, checked before it is unpacked into / as root, so a replaced release
+// asset cannot write files outside /opt/kata. It must equal KATA_SHA256 in
+// infra/kata-kvm-kernel/release.env, which the kernel workflow checks against
+// the real download (TestKataStaticSHA256MatchesKataKVMKernelRelease).
+const kataStaticSHA256 = "240723fd052e538acf2c95a0126abda77d41078702a65783ebc2967f4829a0d6"
+
 // kataVersionStampPath records which kata release the box has unpacked, so the
 // install block above is a no-op on a box that already carries it.
 const kataVersionStampPath = "/opt/kata/.tuist-kata-version"
@@ -1184,6 +1191,7 @@ apt_retry %[2]sapt-get install -y zstd
 # just testing for the shim) keeps a kataVersion bump reinstalling.
 if [ "$(cat %[4]s 2>/dev/null)" != "%[3]s" ]; then
   curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-go-static-%[3]s-amd64.tar.zst"
+  echo "%[7]s  /tmp/kata.tar.zst" | sha256sum -c -
   %[1]star --zstd -xf /tmp/kata.tar.zst -C /
   rm -f /tmp/kata.tar.zst
   printf '%%s' "%[3]s" | %[1]stee %[4]s > /dev/null
@@ -1204,7 +1212,7 @@ ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # cgroups at the root; sandbox_cgroup_only does (kataSandboxCgroupSetup).
 SystemdCgroup = true
 TUIST_KATA_EOF
-`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs))
+`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs), kataStaticSHA256)
 }
 
 // kataNodeLabels are appended to the kubelet's --node-labels when the fleet runs

@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - run: bash .github/scripts/tuist-ex-stable-release.test.sh
@@ -61,7 +61,7 @@ jobs:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
@@ -85,7 +85,7 @@ jobs:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
@@ -106,7 +106,7 @@ jobs:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
@@ -127,7 +127,7 @@ jobs:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
@@ -148,7 +148,7 @@ jobs:
       run:
         working-directory: tuist_ex
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false

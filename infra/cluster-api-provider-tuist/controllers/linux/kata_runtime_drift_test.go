@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	encpem "encoding/pem"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -304,5 +305,20 @@ func TestKataInstallIsGuardedByAVersionStamp(t *testing.T) {
 	}
 	if stamp, download := strings.Index(setup, kataVersionStampPath), strings.Index(setup, "curl -fsSL -o /tmp/kata.tar.zst"); stamp > download {
 		t.Fatalf("expected the stamp check before the download (stamp=%d download=%d)", stamp, download)
+	}
+}
+
+// The release archive is unpacked into / as root, so a replaced upstream asset
+// must be refused before tar runs, not after (TUIST-X12-04).
+func TestKataInstallVerifiesTheArchiveDigestBeforeUnpacking(t *testing.T) {
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(kataStaticSHA256) {
+		t.Fatalf("kataStaticSHA256 is not a SHA-256 hex digest: %q", kataStaticSHA256)
+	}
+	setup := kataSetup("sudo ", "sudo -E ", true, false, false)
+	download := strings.Index(setup, "curl -fsSL -o /tmp/kata.tar.zst")
+	check := strings.Index(setup, `echo "`+kataStaticSHA256+`  /tmp/kata.tar.zst" | sha256sum -c -`)
+	unpack := strings.Index(setup, "tar --zstd -xf /tmp/kata.tar.zst -C /")
+	if download < 0 || check < 0 || unpack < 0 || !(download < check && check < unpack) {
+		t.Fatalf("expected download, digest check, unpack in that order (download=%d check=%d unpack=%d), got:\n%s", download, check, unpack, setup)
 	}
 }

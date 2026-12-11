@@ -630,8 +630,14 @@ func ask(t *term.Terminal, prompt string) (string, error) {
 	return t.ReadLine()
 }
 
+// create makes a sandbox in account, or for a repository without one, in
+// whichever of the member's accounts has a project connected to it.
 func (g *gateway) create(ctx context.Context, key, account, platform, name, repository string, out io.Writer) (sandbox, error) {
-	fmt.Fprintf(out, "Creating a %s sandbox in %s...\n", platform, account)
+	if account == "" {
+		fmt.Fprintf(out, "Creating a %s sandbox for %s...\n", platform, repository)
+	} else {
+		fmt.Fprintf(out, "Creating a %s sandbox in %s...\n", platform, account)
+	}
 	var created struct {
 		Sandbox sandbox `json:"sandbox"`
 	}
@@ -643,19 +649,31 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 		values["repository"] = repository
 	}
 	if err := g.control(ctx, "create", key, values, &created); err != nil {
-		fmt.Fprintf(out, "Could not create it: %v\n", err)
+		var refusal *controlError
+		switch {
+		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected" && account == "":
+			fmt.Fprintf(out, "No Tuist project you can reach is connected to %s. Connect one under Project settings > Integrations.\n", repository)
+		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected":
+			fmt.Fprintf(out, "No Tuist project of %s is connected to %s. Connect one under Project settings > Integrations, or leave out --account to use the account that has one.\n", account, repository)
+		default:
+			fmt.Fprintf(out, "Could not create it: %v\n", err)
+		}
 		return sandbox{}, err
 	}
-	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
-	// The server makes a bare Mac when the repository is connected to none
-	// of the account's projects, as its API does; say so instead of leaving
-	// the member to look for a checkout.
+	if account == "" {
+		fmt.Fprintf(out, "Created %s in %s. Next time: ssh %s@%s\n", created.Sandbox.ID, created.Sandbox.Account, target(created.Sandbox), hostName)
+	} else {
+		fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
+	}
+	// A connected repository with nothing that prepares its Macs still gets
+	// a bare Mac, as the API makes; say so instead of leaving the member to
+	// look for a checkout.
 	switch {
 	case repository != "" && created.Sandbox.Repository != "":
 		_, base, _ := strings.Cut(created.Sandbox.Repository, "/")
 		fmt.Fprintf(out, "%s is in ~/work/%s; on a first Mac for it, the clone and prebuild finish before your first command runs.\n", created.Sandbox.Repository, base)
 	case repository != "":
-		fmt.Fprintf(out, "%s is not connected to a Tuist project of %s, so this Mac has no checkout. Connect it under Project settings > Integrations.\n", repository, account)
+		fmt.Fprintf(out, "%s has no [sandbox.macos] prebuild in its tuist.toml, so this Mac has no checkout.\n", repository)
 	}
 	fmt.Fprintf(out, "Or ssh %s.%s, once ~/.ssh/config has the rule `%s` prints (OpenSSH 10+).\n", target(created.Sandbox), hostName, sshConfigCommand())
 	return created.Sandbox, nil
@@ -795,7 +813,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		fmt.Fprintf(out, "\nConnect with: ssh <name or id>@%s\n", hostName)
 		return 0
 	case "new":
-		account, platform, name, repository := conn.Permissions.Extensions["handle"], "linux", "", ""
+		account, platform, name, repository := "", "linux", "", ""
 		for i := 1; i < len(rest); i++ {
 			switch {
 			case rest[i] == "--macos":
@@ -817,6 +835,11 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			case strings.HasPrefix(rest[i], "--account="):
 				account = strings.TrimPrefix(rest[i], "--account=")
 			}
+		}
+		// Without --account, a repository picks the account that connects
+		// it, and anything else goes to the member's personal account.
+		if account == "" && repository == "" {
+			account = conn.Permissions.Extensions["handle"]
 		}
 		created, err := g.create(ctx, key, account, platform, name, repository, out)
 		if err != nil {

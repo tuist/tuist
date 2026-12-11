@@ -63,7 +63,7 @@ struct HomeView: View {
         let reason = current?["reason"] as? String
         if reason == "sign_in_required" {
             ContentUnavailableView {
-                Label("Welcome back", systemImage: "person.crop.circle")
+                Label("Welcome Back", systemImage: "person.crop.circle")
             } description: {
                 Text("Sign in again to load Home.")
             } actions: {
@@ -93,12 +93,12 @@ struct HomeView: View {
             #else
             if let lead { leadStory(lead) }
             #endif
-            if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
-            if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
+            if !asks.isEmpty { stories(asks, title: "Also Needs You", quiet: false) }
+            if !updates.isEmpty { stories(updates, title: "Worth Knowing", quiet: true) }
             if lead == nil, asks.isEmpty, updates.isEmpty {
                 #if os(iOS)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No highlights for now").font(.title2.weight(.semibold))
+                    Text("No Highlights for Now").font(.title2.weight(.semibold))
                     Text("Your threads may still need attention.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -108,7 +108,7 @@ struct HomeView: View {
                     RoundedRectangle(cornerRadius: 24).fill(Noora.primary.opacity(0.08))
                 }
                 #else
-                ContentUnavailableView("No highlights for now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
+                ContentUnavailableView("No Highlights for Now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #endif
             }
@@ -155,7 +155,7 @@ struct HomeView: View {
                 }.buttonStyle(.borderedProminent)
             }
         default:
-            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Your briefing couldn’t be prepared. Luft will try again shortly."))
+            ContentUnavailableView("Briefing Unavailable", systemImage: "doc.text", description: Text("Your briefing couldn’t be prepared. Luft will try again shortly."))
         }
     }
 
@@ -173,7 +173,7 @@ struct HomeView: View {
     }
 
     private var reconnect: some View {
-        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
+        ContentUnavailableView("Let’s Reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
     }
 
     /// Only the first fetch or an expired briefing needs a placeholder. Refreshes never replace content.
@@ -197,9 +197,7 @@ struct HomeView: View {
                 Spacer()
                 Image(systemName: "wind").font(.title2).foregroundStyle(Noora.primary).accessibilityHidden(true)
             }
-            Text("Your briefing")
-                .font(.largeTitle)
-                .accessibilityAddTraits(.isHeader)
+            // The toolbar already titles the page Home; a second large title would repeat it.
             Text("The threads worth picking up.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
@@ -207,9 +205,9 @@ struct HomeView: View {
 
     private func leadStory(_ row: [String: Any]) -> some View {
         let (label, symbol): (LocalizedStringKey, String) = switch row["lead_kind"] as? String {
-        case "decision": ("Review decision", "checkmark.circle")
+        case "decision": ("Review Decision", "checkmark.circle")
         case "blocker": ("Unblock", "link")
-        default: ("Start here", "wind")
+        default: ("Start Here", "wind")
         }
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -224,7 +222,7 @@ struct HomeView: View {
                 .font(.body).fixedSize(horizontal: false, vertical: true)
             Text(reason(row["reason"] as? String)).font(.caption).foregroundStyle(.secondary)
             Button { open(row) } label: {
-                Label("Open thread", systemImage: "arrow.right")
+                Label("Open Thread", systemImage: "arrow.right")
                     .frame(minHeight: 28)
             }
             .buttonStyle(.borderedProminent)
@@ -238,9 +236,9 @@ struct HomeView: View {
     #if os(iOS)
     private func featuredStory(_ row: [String: Any]) -> some View {
         let (label, symbol, tint): (LocalizedStringKey, String, Color) = switch row["lead_kind"] as? String {
-        case "decision": ("Review decision", "checkmark.circle", .blue)
-        case "blocker": ("Unblock", "link", .orange)
-        default: ("Start here", "wind", Noora.primary)
+        case "decision": ("Review Decision", "checkmark.circle", Noora.primary)
+        case "blocker": ("Unblock", "link", Noora.labelDestructive)
+        default: ("Start Here", "wind", Noora.primary)
         }
         return Button { open(row) } label: {
             VStack(alignment: .leading, spacing: 12) {
@@ -260,7 +258,7 @@ struct HomeView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Divider().padding(.top, 4)
                 HStack {
-                    Text("Open thread").font(.subheadline.weight(.semibold))
+                    Text("Open Thread").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 12)
                     Image(systemName: "arrow.right")
                         .font(.subheadline.weight(.semibold))
@@ -325,7 +323,7 @@ struct HomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Open thread")
+        .accessibilityHint("Opens the thread")
     }
 
     private func open(_ row: [String: Any]) {

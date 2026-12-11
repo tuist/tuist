@@ -135,7 +135,30 @@ rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
 Deploy and release workflows and the composite actions under `actions/` use
 third-party actions by full commit SHA with the exact version in a trailing
 comment (`@<sha> # v4.4.0`). Renovate pins new references in those files and
-bumps SHA and comment together. `tuist/*` actions stay on major tags.
+bumps SHA and comment together. `tuist/*` actions stay on major tags. Reusable
+workflows they call, such as `sandbox-image.yml`, follow the same rule:
+`scripts/action-pins-check.py` (`action-pins.yml`) takes the file patterns from
+`renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
+a tag reference. Pin new references in called workflows by hand.
+
+`sandbox-image.yml` and `sandboxd-image.yml` attest every image they push
+(GitHub build provenance) in a separate `attest` job, so the OIDC token that
+signs is never in the build job. Both deploy workflows run "Verify sandbox image
+provenance" before they touch a cluster: each image the deploy rolls out must
+be signed by the publishing workflow. Every caller up to the cascade must grant
+`id-token: write` and `attestations: write`, or GitHub refuses the run. A tag
+published before attestations existed can be allowed through the
+`SANDBOX_UNATTESTED_IMAGE_TAGS` repository variable. Production accepts only
+images signed by a run on main (`--source-ref`). The deploy workflows grant
+`attestations: read` for the check. The step's `ENFORCE` decides whether a
+missing attestation fails the deploy (after waiting up to five minutes for a
+late signature) or only warns at once. It is true for the environments listed,
+space-separated, in the `SANDBOX_PROVENANCE_ENFORCE` repository variable: roll
+out canary, then production, and clear the variable to revert without a
+deploy. A failed `attest` job does not fail its publisher (`continue-on-error`);
+an enforcing deploy then stops on the unsigned image. Re-run the failed attest
+job, not the whole workflow: a full re-run reuses the pushed tag and signs
+nothing, which leaves allowlisting or deleting the tag.
 
 ## Server production deployment
 

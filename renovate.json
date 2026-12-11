@@ -87,7 +87,7 @@
   ],
   "packageRules": [
     {
-      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
+      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Reusable workflows these files call (sandbox-image.yml, sandboxd-image.yml, …) run with the caller's credentials: .github/scripts/action-pins-check.py reads these patterns, follows the calls, and fails CI on a tag reference in any of them. pulse-metric-split.yml and notify-failure.yml are listed by name because they install the 1Password CLI and then run it with a service-account token (the deployer kubeconfig and the cache vault). Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["!tuist/**"],
@@ -98,6 +98,8 @@
         ".github/workflows/*promote*.yml",
         ".github/workflows/*-rc.yml",
         ".github/workflows/*apply*.yml",
+        ".github/workflows/pulse-metric-split.yml",
+        ".github/workflows/notify-failure.yml",
         ".github/actions/**"
       ],
       "pinDigests": true
@@ -184,13 +186,19 @@
       "commitMessagePrefix": "fix(linux-runner-image):"
     },
     {
-      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow.",
+      "description": "Builder images in the Linux runner image (golang stages, the dockerfile frontend) only affect the compiled Go helpers, so their digest refreshes do not cut an image release on their own; the next feat/fix release picks them up.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
+      "matchPackageNames": ["golang", "docker/dockerfile"],
+      "commitMessagePrefix": "chore(linux-runner-image):"
+    },
+    {
+      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow. Not automerged: each bump also needs the SHA-256 ARGs next to the version updated from the release's published checksums, or the image build fails the checksum before anything is installed.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
       "matchPackageNames": ["actions/runner", "kubernetes/kubernetes", "helm/helm", "cli/cli"],
       "commitMessagePrefix": "fix(linux-runner-image):",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
       "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change.",
@@ -225,12 +233,11 @@
       "automerge": true
     },
     {
-      "description": "mise CLI version shared across all workflows (MISE_VERSION). One PR bumps every literal; CI on that PR exercises all workflows before it can automerge.",
+      "description": "mise CLI version in .github/actions/mise. Not automerged: each bump also needs the per-target SHA-256 lines next to the version updated from the release's minisign-signed SHASUMS256.txt, or every job fails the checksum before the new binary runs.",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["jdx/mise"],
       "commitMessagePrefix": "chore(infra):",
-      "commitMessageTopic": "mise",
-      "automerge": true
+      "commitMessageTopic": "mise"
     },
     {
       "description": "Server Dockerfile base images. Not automerged: a base image bump changes what ships in the server release.",

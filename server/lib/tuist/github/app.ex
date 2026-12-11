@@ -5,8 +5,9 @@ defmodule Tuist.GitHub.App do
 
   Accepts an optional `installation` so per-installation App credentials
   (registered on a GHES instance via the manifest flow) take precedence
-  over the globally-configured env vars. If no installation-scoped
-  credentials exist, the env-var-configured github.com App is used.
+  over the globally-configured env vars. The env-var-configured App is
+  Tuist's github.com App: it is used only for requests to github.com's API,
+  never for another host, which must pass its own credentials.
   """
 
   alias Tuist.GitHub.Retry
@@ -22,7 +23,7 @@ defmodule Tuist.GitHub.App do
   itself rather than on a specific installation.
   """
   def get_jwt(opts \\ []) do
-    case Keyword.get(opts, :credentials, VCS.github_app_credentials()) do
+    case Keyword.get_lazy(opts, :credentials, fn -> global_credentials(Keyword.get(opts, :api_url)) end) do
       nil -> {:error, "GitHub App is not configured"}
       creds -> {:ok, generate_app_jwt(creds, opts)}
     end
@@ -70,8 +71,14 @@ defmodule Tuist.GitHub.App do
 
   def get_installation_token(installation_id, opts) when is_binary(installation_id) do
     api_url = Keyword.get(opts, :api_url, VCS.api_url(:github, nil))
-    creds = Keyword.get(opts, :credentials, VCS.github_app_credentials())
+    creds = Keyword.get_lazy(opts, :credentials, fn -> global_credentials(api_url) end)
     fetch_installation_token(installation_id, api_url, creds, opts, nil)
+  end
+
+  # Tuist's own App exists only on github.com, so its key must never sign a
+  # request bound for another host.
+  defp global_credentials(api_url) do
+    if api_url in [nil, VCS.api_url(:github, nil)], do: VCS.github_app_credentials()
   end
 
   defp fetch_installation_token(_installation_id, _api_url, nil, _opts, _row_id) do

@@ -396,6 +396,74 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert {:error, :unavailable} = CacheVolumes.allocate(params)
   end
 
+  test "a Linux volume the host mounts never shares a lineage with one a guest wrote", %{account: account, job: job} do
+    Repo.insert!(%Buildkite.Installation{
+      account_id: account.id,
+      organization_slug: "org",
+      stack_key: "linux-#{account.id}",
+      agent_token: "test"
+    })
+
+    Repo.insert!(%Buildkite.Job{
+      account_id: account.id,
+      job_uuid: Ecto.UUID.generate(),
+      workflow_job_id: job.workflow_job_id,
+      build_uuid: Ecto.UUID.generate(),
+      build_number: 42,
+      organization_slug: "org",
+      pipeline_slug: "pipeline",
+      queue_key: "queue",
+      cache_volume_identity: %{
+        "provider" => "buildkite",
+        "provider_instance" => "org-id",
+        "scope_id" => "pipeline-id",
+        "trusted" => true
+      }
+    })
+
+    Repo.insert!(
+      struct(
+        WorkflowJob,
+        Map.merge(job, %{provider: "buildkite", status: "running", fleet_name: "linux", enqueued_at: DateTime.utc_now()})
+      )
+    )
+
+    Repo.insert!(%RunnerSession{
+      account_id: account.id,
+      workflow_job_id: job.workflow_job_id,
+      executed_workflow_job_id: job.workflow_job_id,
+      fleet_name: "linux",
+      pod_name: "linux-pod",
+      node_name: "node",
+      platform: :linux,
+      vcpus: 2,
+      memory_gb: 8,
+      billing_multiplier: 10_000,
+      started_at: DateTime.utc_now()
+    })
+
+    params = %{
+      "pod_name" => "linux-pod",
+      "pod_uid" => "linux-uid",
+      "node_name" => "node",
+      "key" => "gradle",
+      "architecture" => "amd64",
+      "uid" => 1001
+    }
+
+    # Existing rows (`sparse`) are the lineage guest-mounted uses publish into.
+    assert {:ok, guest} = CacheVolumes.allocate(params)
+    assert Repo.get!(Volume, Repo.get!(Usage, guest.id).volume_id).format == "sparse"
+
+    assert {:ok, host} = CacheVolumes.allocate(Map.put(params, "mount", "host"))
+    refute host.scope == guest.scope
+    assert Repo.get!(Volume, Repo.get!(Usage, host.id).volume_id).format == "host"
+    assert host.format == nil
+
+    # Only the agent names the mode; a guest cannot pick the host lineage by format.
+    assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "format", "host"))
+  end
+
   test "the executed binding admits a job whose own row has not reached running yet", %{account: account, job: job} do
     Repo.insert!(%Buildkite.Installation{
       account_id: account.id,

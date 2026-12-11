@@ -197,8 +197,9 @@ defmodule Tuist.Runners.PromExPlugin do
           counter(
             @metric_prefix ++ [:job, :requeued, :count],
             event_name: Telemetry.event_name_job_requeued(),
-            description: "Workflow jobs returned to the queued state via release or recovery.",
-            tags: [:fleet]
+            description:
+              "Workflow jobs returned to the queued state via release or recovery, by the path that released them.",
+            tags: [:fleet, :reason]
           )
         ]
       ),

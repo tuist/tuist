@@ -353,6 +353,14 @@ spec:
           operator: Exists
         - key: tuist.dev/floor-for
           operator: Exists
+        # The cache-volumes agent taints a host low on /data. The server stops
+        # placing sandboxes there and archives its paused ones, which needs the
+        # daemon. Without this, a Pod replaced while the host was held (a
+        # deploy, 2026-12-11 on xnmp9) left its sandboxes unreachable until
+        # the disk freed up, which nothing could do without the daemon.
+        - key: tuist.dev/disk-guard
+          operator: Exists
+          effect: NoSchedule
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}

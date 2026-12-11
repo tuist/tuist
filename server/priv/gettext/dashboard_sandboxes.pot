@@ -11,7 +11,7 @@
 msgid ""
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:133
+#: lib/tuist_web/live/sandbox_instances_live.ex:132
 #: lib/tuist_web/live/sandboxes_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Active"
@@ -22,7 +22,7 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:171
+#: lib/tuist_web/live/sandbox_instances_live.ex:170
 #: lib/tuist_web/live/sandbox_live.html.heex:129
 #: lib/tuist_web/live/sandboxes_live.ex:876
 #: lib/tuist_web/live/sandboxes_live.html.heex:286
@@ -59,19 +59,19 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.ex:319
 #: lib/tuist_web/live/prebuilds_live.ex:382
-#: lib/tuist_web/live/sandbox_instances_live.ex:139
+#: lib/tuist_web/live/sandbox_instances_live.ex:138
 #: lib/tuist_web/live/sandboxes_live.ex:910
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:134
+#: lib/tuist_web/live/sandbox_instances_live.ex:133
 #: lib/tuist_web/live/sandboxes_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Idle"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:172
+#: lib/tuist_web/live/sandbox_instances_live.ex:171
 #: lib/tuist_web/live/sandbox_live.html.heex:135
 #: lib/tuist_web/live/sandboxes_live.ex:865
 #, elixir-autogen, elixir-format
@@ -89,7 +89,7 @@ msgstr ""
 msgid "Pause"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:137
+#: lib/tuist_web/live/sandbox_instances_live.ex:136
 #: lib/tuist_web/live/sandbox_live.html.heex:141
 #: lib/tuist_web/live/sandboxes_live.ex:908
 #, elixir-autogen, elixir-format
@@ -106,7 +106,7 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:136
+#: lib/tuist_web/live/sandbox_instances_live.ex:135
 #: lib/tuist_web/live/sandboxes_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Resuming"
@@ -145,7 +145,7 @@ msgstr ""
 msgid "Something went wrong. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:135
+#: lib/tuist_web/live/sandbox_instances_live.ex:134
 #: lib/tuist_web/live/sandboxes_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Starting"
@@ -153,7 +153,7 @@ msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.ex:221
 #: lib/tuist_web/live/prebuilds_live.html.heex:247
-#: lib/tuist_web/live/sandbox_instances_live.ex:128
+#: lib/tuist_web/live/sandbox_instances_live.ex:127
 #: lib/tuist_web/live/sandboxes_live.ex:847
 #, elixir-autogen, elixir-format
 msgid "Status"
@@ -194,14 +194,14 @@ msgstr ""
 msgid "This sandbox was deleted."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:147
+#: lib/tuist_web/live/sandbox_instances_live.ex:146
 #: lib/tuist_web/live/sandbox_live.html.heex:117
 #: lib/tuist_web/live/sandboxes_live.ex:854
 #, elixir-autogen, elixir-format
 msgid "vCPUs"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:138
+#: lib/tuist_web/live/sandbox_instances_live.ex:137
 #: lib/tuist_web/live/sandbox_live.html.heex:147
 #: lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
@@ -388,14 +388,9 @@ msgid "p99 Time to start"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:300
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:83
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:77
 #, elixir-autogen, elixir-format
 msgid "Next"
-msgstr ""
-
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:76
-#, elixir-autogen, elixir-format
-msgid "Page %{page} of %{total}"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.html.heex:292
@@ -482,7 +477,7 @@ msgstr ""
 msgid "Created by"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:173
+#: lib/tuist_web/live/sandbox_instances_live.ex:172
 #: lib/tuist_web/live/sandboxes_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Instance"

@@ -171,6 +171,10 @@ type KuraInstanceReconciler struct {
 	OTLPTracesEndpoint string
 	Environment        string
 	PrivateReplication bool
+	// ManagedCredentials gives each pod a tenant-bound control-plane
+	// credential and no reference to kura-shared-secrets (managed_credential.go).
+	// Off until every server replica, rollback targets included, verifies them.
+	ManagedCredentials bool
 	// EgressTreeNodePools are the node pools infra/egress-tree-agent shapes.
 	// Pods scheduled there drop the Cilium egress-bandwidth annotation; see
 	// configurePodEgressBandwidth.
@@ -3623,6 +3627,12 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 	if err != nil {
 		return err
 	}
+	useInstanceSecret := false
+	if r.ManagedCredentials {
+		if useInstanceSecret, err = r.reconcileManagedCredentials(ctx, instance); err != nil {
+			return err
+		}
+	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
@@ -3651,6 +3661,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
 		applyOverrides(&sts.Spec.Template, overrides)
+		applyManagedCredentials(&sts.Spec.Template, instance, useInstanceSecret)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations

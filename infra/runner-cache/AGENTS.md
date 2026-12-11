@@ -450,7 +450,10 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `ErrUnchanged` from the report's usage and `changed`, and records paths from
   the `.tuist-paths` the guest copied beside the image. `Measure` is unknown
   until the report exists. Empty images use `dockerFormatArgs`. Older clients
-  omit `mount` and keep the host-mounted path.
+  omit `mount` and keep the host-mounted path. The guest picks the mode, so the
+  agent sends it to the server as `mount` (`guest` or `host`), which keeps a
+  `host` lineage per volume beside the guest-mounted `sparse` one: the host
+  kernel must never mount a master a guest wrote at the block level.
 
 - Replacement-image tests must keep the original inode allocated (rename it
   aside before creating the replacement). Unlinking and immediately recreating

@@ -22,7 +22,8 @@
 #     the baseline's tests in the requested modules (a changed resource no
 #     evidence includes selects nothing); a changed tracked file and a
 #     few others fall back; some runs are sharded, packed by duration, with a
-#     shard plan that points to the impact run;
+#     shard plan that points to the impact run; about a third of those test
+#     runs become local runs, so the page's environment filter has both;
 #   - impact runs are PostgreSQL rows (`Tuist.TestImpactAnalysis.RunRecord`),
 #     and a selected run stores its decision on its row as coverage-based
 #     test selection does (`Tuist.TestImpactAnalysis.Decision.encode_stored/2`):
@@ -706,6 +707,21 @@ IngestRepo.query!(
     "project_id" => project.id,
     "test_run_ids" => Enum.map(seeded, & &1.test_run_id),
     "run_ids" => Enum.map(seeded, & &1.run.id)
+  }
+)
+
+# Make about a third of those test runs local, as a developer's machine runs
+# selection too, so the Test Selection page's environment filter has both.
+IngestRepo.query!(
+  """
+  ALTER TABLE test_runs
+  UPDATE is_ci = false, ci_provider = NULL, ci_run_id = '', ci_project_handle = ''
+  WHERE project_id = {project_id:Int64} AND has({test_run_ids:Array(String)}, toString(id))
+  SETTINGS mutations_sync = 2
+  """,
+  %{
+    "project_id" => project.id,
+    "test_run_ids" => for(%{test_run_id: id} <- seeded, TestSelectionSeed.h({id, :local}, 3) == 0, do: id)
   }
 )
 

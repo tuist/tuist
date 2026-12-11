@@ -89,6 +89,10 @@ defmodule Tuist.Sandboxes do
   # How long a node whose connection dropped gets to reconnect. A
   # tart-kubelet restart reconnects its host in about 7 s (2026-11).
   @reconnect_wait_ms 20_000
+  # sandboxd upgrading in place hands over only once its pauses are done, as
+  # long as the pause's own 120 s call (2026-12-11: back 23 s after the drop).
+  @pause_reconnect_wait_ms 120_000
+  @pause_resends 2
   # A rolling deploy can close a node's socket once per replacement replica.
   @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
@@ -1091,7 +1095,7 @@ defmodule Tuist.Sandboxes do
         Logger.warning("sandboxes: restoring an archived sandbox failed",
           sandbox_id: sandbox.id,
           reason: inspect(reason),
-          refusals: restore_refusals(sandbox, reason)
+          refusals: placement_refusals(sandbox, reason)
         )
 
         count_refusal(sandbox, :restore, reason)
@@ -1111,7 +1115,11 @@ defmodule Tuist.Sandboxes do
       # A refusal for room started nothing, so it records no `failed` event,
       # as `create_sandbox/3` records no `created` one (see its docs).
       {:error, :no_capacity} ->
-        Logger.info("sandboxes: no node had room for the sandbox", sandbox_id: sandbox.id)
+        Logger.info("sandboxes: no node had room for the sandbox",
+          sandbox_id: sandbox.id,
+          refusals: placement_refusals(sandbox, :no_capacity)
+        )
+
         count_refusal(sandbox, :create, :no_capacity)
 
         sandbox
@@ -1736,11 +1744,11 @@ defmodule Tuist.Sandboxes do
   # installer DaemonSet) is installed before the create, outside its
   # deadline: pulling the `ci` image took 140 s on staging.
   defp install_template(node_name, %Sandbox{template: template} = sandbox) do
-    with {:ok, _pid, node} <- Nodes.lookup(node_name),
+    with {:ok, sent_on, node} <- Nodes.lookup(node_name),
          %{} = install <- install_args(node, sandbox) do
       started = System.monotonic_time(:millisecond)
 
-      case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+      case install_template_call(node_name, install, sent_on) do
         {:ok, data} ->
           verb = if data["installed"], do: "installed", else: "already present"
 
@@ -1766,6 +1774,34 @@ defmodule Tuist.Sandboxes do
     else
       {:error, :image_not_runnable} = error -> error
       _holds_it_or_disconnected -> :ok
+    end
+  end
+
+  # A server rollout closes the node's socket, but the node finishes the
+  # install (it runs detached from the connection) and shares one in-flight
+  # install among callers. So the same install goes once more after the node
+  # reconnects: it joins the running one or answers already present. On
+  # 2026-12-11 a production Claude Code session failed this way during a 40 s
+  # account image install.
+  defp install_template_call(node_name, install, sent_on) do
+    case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+      {:error, reason} = error when reason in [:not_connected, :node_disconnected] ->
+        case Nodes.await_reconnect(node_name, sent_on, @reconnect_wait_ms) do
+          {:ok, _pid, _info} ->
+            Logger.info("sandboxes: node dropped the template install, sending it again",
+              node: node_name,
+              tag: install.tag,
+              reason: inspect(reason)
+            )
+
+            Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout)
+
+          _ ->
+            error
+        end
+
+      result ->
+        result
     end
   end
 
@@ -1905,15 +1941,15 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # Why each Linux node refused an archive's restore for room, for its log,
-  # in the disk snapshot refusal's format.
-  defp restore_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
+  # Why each Linux node refused a create or an archive's restore for room,
+  # for its log, in the disk snapshot refusal's format.
+  defp placement_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
     sandbox
     |> Capacity.refusal_reasons(Enum.map(Capacity.ready_nodes(sandbox.template), & &1.name))
     |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
   end
 
-  defp restore_refusals(_sandbox, _reason), do: nil
+  defp placement_refusals(_sandbox, _reason), do: nil
 
   # A create or archive restore every node or host refused for room, for the
   # "Linux sandboxes refused for room fleet-wide" alert. On 2026-12-02 every Linux node refused
@@ -2425,59 +2461,118 @@ defmodule Tuist.Sandboxes do
   defp do_pause(sandbox, opts \\ [])
 
   defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
-    case node_call(sandbox, "pause", pause_args(sandbox, opts), []) do
-      {:ok, data} ->
-        Logger.info("sandboxes: sandbox paused",
-          sandbox_id: sandbox.id,
-          node: node_name,
-          snapshot_ms: data["snapshot_ms"],
-          mem_bytes: data["mem_bytes"],
-          disks_synced: data["disks_synced"]
-        )
-
-        # Commit the pause and residency release together. The caller can die
-        # after this write; no follow-up request is needed to make it idle.
-        query =
-          from(s in Sandbox,
-            where:
-              s.id == ^sandbox.id and s.state in [:running, :paused] and s.residency_epoch == ^sandbox.residency_epoch,
-            select: s
-          )
-
-        case Repo.update_all(query,
-               set: [
-                 state: :paused,
-                 paused_at: now(),
-                 running_since: nil,
-                 residency_work_id: nil,
-                 guest_cpu_ms: nil,
-                 metered_cpu_ms: nil,
-                 metered_at: nil,
-                 resident: data["resident"] == true,
-                 updated_at: now()
-               ],
-               inc: [residency_epoch: 1]
-             ) do
-          {1, [paused]} ->
-            Events.record_transition(sandbox, paused)
-            if usage = pause_usage(sandbox, data), do: UsageEvent.Buffer.insert(usage)
-            if Capacity.shared_node?(node_name), do: Capacity.enqueue_reclaim(node_name)
-            {:ok, paused}
-
-          {0, []} ->
-            # The socket may already have recorded this pause from a report.
-            with_fresh(sandbox.id, fn
-              %Sandbox{state: :paused, residency_work_id: nil} = paused -> {:ok, paused}
-              _ -> {:error, :not_running}
-            end)
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+    case pause_call(sandbox, pause_args(sandbox, opts), @pause_resends) do
+      {:ok, data} -> record_pause(sandbox, data)
+      :paused_on_node -> record_node_pause(sandbox)
+      {:error, reason} -> {:error, reason}
     end
   end
 
   defp do_pause(%Sandbox{state: :running}, _opts), do: {:error, :no_node}
+
+  defp record_pause(%Sandbox{node_name: node_name} = sandbox, data) do
+    Logger.info("sandboxes: sandbox paused",
+      sandbox_id: sandbox.id,
+      node: node_name,
+      snapshot_ms: data["snapshot_ms"],
+      mem_bytes: data["mem_bytes"],
+      disks_synced: data["disks_synced"]
+    )
+
+    # Commit the pause and residency release together. The caller can die
+    # after this write; no follow-up request is needed to make it idle.
+    query =
+      from(s in Sandbox,
+        where: s.id == ^sandbox.id and s.state in [:running, :paused] and s.residency_epoch == ^sandbox.residency_epoch,
+        select: s
+      )
+
+    case Repo.update_all(query,
+           set: [
+             state: :paused,
+             paused_at: now(),
+             running_since: nil,
+             residency_work_id: nil,
+             guest_cpu_ms: nil,
+             metered_cpu_ms: nil,
+             metered_at: nil,
+             resident: data["resident"] == true,
+             updated_at: now()
+           ],
+           inc: [residency_epoch: 1]
+         ) do
+      {1, [paused]} ->
+        Events.record_transition(sandbox, paused)
+        if usage = pause_usage(sandbox, data), do: UsageEvent.Buffer.insert(usage)
+        if Capacity.shared_node?(node_name), do: Capacity.enqueue_reclaim(node_name)
+        {:ok, paused}
+
+      {0, []} ->
+        # The socket may already have recorded this pause from a report.
+        with_fresh(sandbox.id, fn
+          %Sandbox{state: :paused, residency_work_id: nil} = paused -> {:ok, paused}
+          _ -> {:error, :not_running}
+        end)
+    end
+  end
+
+  # As in `settle_running/1`, the usage since the last report is not billed:
+  # the node's answer that carried it was lost with the connection.
+  defp record_node_pause(sandbox) do
+    case adopt_node_pause(sandbox) do
+      {:ok, paused} -> {:ok, paused}
+      :error -> {:error, :not_running}
+    end
+  end
+
+  # A deploy drops every Linux node's socket twice, once as the server pods
+  # roll and once as sandboxd upgrades in place, and the node finishes a
+  # pause whose socket dropped. Answering `node_disconnected` left the row
+  # running on a paused VM, so the API's next resume answered `invalid_state`
+  # (2026-12-11: 4 API pauses in the 18:23 and 18:33 deploys). The pause goes
+  # again once the node is back on another connection: sandboxd runs one
+  # pause per sandbox at a time, so it answers once the first is done, and
+  # names the sandbox paused, which the caller then records.
+  #
+  # A replica that a deploy stops (it closes connections 30 s in) gives up
+  # before the node is back, and its caller sees the request fail. The node's
+  # next report records the pause (`keep_in_flight_state/3`), and until then a
+  # pause sent again, such as the client's retry, finds the node holding the
+  # sandbox paused and records that too instead of failing.
+  defp pause_call(%Sandbox{platform: :linux} = sandbox, args, resends) do
+    sent_on =
+      case Nodes.lookup(sandbox.node_name) do
+        {:ok, pid, _info} -> pid
+        _ -> nil
+      end
+
+    case node_call(sandbox, "pause", args, []) do
+      {:error, :node_disconnected} = error when resends > 0 -> resend_pause(sandbox, args, sent_on, resends, error)
+      result -> paused_on_node(result)
+    end
+  end
+
+  defp pause_call(sandbox, args, _resends), do: node_call(sandbox, "pause", args, [])
+
+  defp resend_pause(sandbox, args, sent_on, resends, error) do
+    case Nodes.await_reconnect(sandbox.node_name, sent_on, @pause_reconnect_wait_ms) do
+      {:ok, _pid, _info} ->
+        Logger.info("sandboxes: pause lost its node connection, sending it again",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name
+        )
+
+        pause_call(sandbox, args, resends - 1)
+
+      _ ->
+        error
+    end
+  end
+
+  defp paused_on_node({:error, "sandbox is not running: " <> _ = reason} = result),
+    do: if(interrupted_by_pause?(reason), do: :paused_on_node, else: result)
+
+  defp paused_on_node(result), do: result
 
   defp pause_args(%Sandbox{id: id}, opts) do
     args = %{sandbox_id: id, sync_disks: true}
@@ -3607,7 +3702,9 @@ defmodule Tuist.Sandboxes do
          (sandbox.node_name == node_name and sandbox.node_uid == generation) do
       reconcile_reported(sandbox, node_name, reported)
 
-      if is_binary(sandbox.residency_work_id) and reported["finished_work_id"] == sandbox.residency_work_id do
+      # Only the node the row is placed on ran its worker.
+      if is_binary(sandbox.residency_work_id) and sandbox.node_name == node_name and
+           reported["finished_work_id"] == sandbox.residency_work_id do
         # sandboxd reports it for a worker whose worker_exited never went
         # out, as one a shutdown or handover stopped after its connection
         # closed; the work id keeps a newer residency.
@@ -3697,6 +3794,24 @@ defmodule Tuist.Sandboxes do
     end
 
     :ok
+  end
+
+  # Placement records the node on the row before any create, restore or
+  # resume, so no other node's report moves the row, whatever state it
+  # names (none, `creating`, or a running copy of a row now paused or
+  # errored elsewhere). Adopting one routed the sandbox's commands and
+  # credentials to the reporting node and had the node running the VM
+  # delete it. The reporter's copy is stale; only it goes.
+  defp reconcile_reported(%Sandbox{node_name: assigned, id: id}, node_name, reported)
+       when not is_nil(assigned) and assigned != node_name do
+    Logger.warning("sandboxes: deleting a node's copy of a sandbox placed on another node",
+      sandbox_id: id,
+      node: node_name,
+      assigned_node: assigned,
+      reported_state: inspect(reported["state"])
+    )
+
+    delete_orphan(node_name, id)
   end
 
   defp reconcile_reported(%Sandbox{} = sandbox, node_name, reported) do

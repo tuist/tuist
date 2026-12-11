@@ -13,6 +13,9 @@ pod's service-account bearer. Read `infra/AGENTS.md` before cluster operations.
   always adds `tuist-staging-write` and is outside the elevation flow.
 - Fail closed with `502` if policy is unreachable or non-200. Never forward as
   the pod's service account without an impersonation decision.
+- Set the bearer and `Impersonate-*` in the proxy's `Rewrite`, never a
+  `Director`: headers named in a client's `Connection` are removed after a
+  Director runs, which would drop them.
 - Preserve cluster CA verification and periodic service-account token reloads;
   projected tokens rotate. Environment defaults are defined in `main.go`.
 

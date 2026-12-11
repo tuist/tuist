@@ -1,5 +1,24 @@
 <div id="test-selections">
   <div data-part="filters">
+    <.dropdown
+      id="test-selections-analytics-environment-dropdown"
+      label={@analytics_environment_label}
+      secondary_text={dgettext("dashboard_tests", "Environment:")}
+    >
+      <.menu_item
+        :for={
+          {value, label} <- [
+            {"any", dgettext("dashboard_tests", "Any")},
+            {"local", dgettext("dashboard_tests", "Local")},
+            {"ci", dgettext("dashboard_tests", "CI")}
+          ]
+        }
+        value={value}
+        label={label}
+        patch={"?#{@uri.query |> Query.put("analytics-environment", value) |> Query.drop("page")}"}
+        selected={@analytics_environment == value}
+      />
+    </.dropdown>
     <.date_picker
       id="test-selections-analytics-date-range-picker"
       name="analytics-date-range"

@@ -345,7 +345,7 @@ defmodule Tuist.Runners.Buildkite do
       state: status
     )
 
-    WorkflowJobs.requeue(workflow_job_id)
+    WorkflowJobs.requeue(workflow_job_id, "buildkite_stranded")
   end
 
   defp mark_reserved([]), do: :ok

@@ -295,6 +295,13 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
     |> maybe_merge(:port_relay_endpoint, frame["port_relay_endpoint"], &port_relay_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
+    |> then(fn info ->
+      # When the warm VMs were last reported: creates placed since then may
+      # have claimed some the report still lists (`MacosCapacity.place/3`).
+      if Map.has_key?(frame, "templates") or Map.has_key?(frame, "disk_snapshots"),
+        do: Map.put(info, :warm_reported_at, DateTime.utc_now()),
+        else: info
+    end)
   end
 
   # The templates the node installs on demand, with the exact args

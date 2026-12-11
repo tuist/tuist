@@ -71,7 +71,8 @@ public protocol SandboxesServicing: Sendable {
         lifetimeSeconds: Int?,
         repository: String?,
         name: String?,
-        labels: [String: String]
+        labels: [String: String],
+        snapshotID: String?
     ) async throws -> ServerSandbox
     /// Starts the sandbox's lifetime again from now, for `lifetimeSeconds` when given, else for its current lifetime.
     func extendSandbox(
@@ -409,7 +410,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         lifetimeSeconds: Int?,
         repository: String?,
         name: String?,
-        labels: [String: String]
+        labels: [String: String],
+        snapshotID: String?
     ) async throws -> ServerSandbox {
         typealias Body = Operations.createSandbox.Input.Body.jsonPayload
         let shapeVCPUs = try vcpus.map { try Body.vcpusPayload(rawValue: $0) ?? { throw SandboxesServiceError.invalidShape }() }
@@ -428,6 +430,7 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
                     os_version: osVersion,
                     platform: platform,
                     repository: repository,
+                    snapshot_id: snapshotID,
                     template: template,
                     vcpus: shapeVCPUs,
                     workspace_gb: workspaceGB,

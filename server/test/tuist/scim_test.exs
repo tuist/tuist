@@ -240,11 +240,69 @@ defmodule Tuist.SCIMTest do
       )
     end
 
-    test "provision_user/2 refuses to attach a user another organization provisioned", %{organization: org} do
-      other = organization_fixture()
+    test "provision_user/2 refuses an existing user the organization has no proof of, so its SSO can't lock them out",
+         %{organization: org} do
+      victim = user_fixture(email: "victim-#{System.unique_integer([:positive])}@elsewhere.test")
 
-      {:ok, outsider} =
-        SCIM.provision_user(other, %{user_name: "outsider-#{System.unique_integer([:positive])}@corp.test"})
+      # The victim's domain saved by another organization, but not verified.
+      unverified =
+        organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: "unverified-#{System.unique_integer([:positive])}.okta.test",
+          sso_login_domain: "elsewhere.test",
+          oauth2_client_id: "client",
+          oauth2_client_secret: "secret"
+        )
+
+      for organization <- [org, unverified] do
+        assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: victim.email})
+        assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: victim.email, role: :admin})
+        refute Accounts.belongs_to_organization?(victim, organization)
+      end
+
+      {:ok, _} = unverified |> Ecto.Changeset.change(sso_enforced: true) |> Tuist.Repo.update()
+      assert Accounts.sso_requirement(victim, nil) == :ok
+      refute_enqueued(worker: AttachmentNotifierWorker)
+    end
+
+    test "provision_user/2 re-attaches an account its own SCIM created only until the owner claims it" do
+      org = organization_fixture()
+
+      {:ok, user} =
+        SCIM.provision_user(org, %{user_name: "returning-#{System.unique_integer([:positive])}@elsewhere.test"})
+
+      {:ok, _} = SCIM.deactivate_user(org, user.id)
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert Accounts.belongs_to_organization?(user, org)
+
+      {:ok, _} = SCIM.deactivate_user(org, user.id)
+
+      {:ok, _} =
+        user |> Accounts.User.password_changeset(%{password: "StrongP@ssword!2034"}) |> Tuist.Repo.update()
+
+      assert {:error, :email_taken} = SCIM.provision_user(org, %{user_name: user.email})
+      refute Accounts.belongs_to_organization?(user, org)
+    end
+
+    test "provision_user/2 attaches an existing user who signed in through the organization's SSO" do
+      domain = "workspace-#{System.unique_integer([:positive])}.test"
+      org = organization_fixture(sso_provider: :google, sso_organization_id: domain)
+      member = user_fixture(email: "contractor-#{System.unique_integer([:positive])}@personal.test")
+      oauth2_identity_fixture(user: member, provider: :google, provider_organization_id: domain)
+
+      assert {:ok, user} = SCIM.provision_user(org, %{user_name: member.email})
+      assert user.id == member.id
+      assert Accounts.belongs_to_organization?(member, org)
+      assert_enqueued(worker: AttachmentNotifierWorker, args: %{user_id: member.id, organization_id: org.id})
+    end
+
+    test "provision_user/2 refuses to attach a user another organization provisioned, even in its own verified domain" do
+      domain = "corp-#{System.unique_integer([:positive])}.test"
+      other = organization_fixture()
+      {:ok, outsider} = SCIM.provision_user(other, %{user_name: "outsider@#{domain}"})
+
+      # Verifies the domain only after the other organization created the account.
+      org = organization_fixture(sso_login_domain: domain, sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z])
 
       assert {:error, :email_taken} = SCIM.provision_user(org, %{user_name: outsider.email})
       refute Accounts.belongs_to_organization?(outsider, org)
@@ -470,29 +528,164 @@ defmodule Tuist.SCIMTest do
       refute Accounts.belongs_to_organization?(user, org)
     end
 
-    test "deactivate_user/2 preserves SSO-linked users while removing their explicit role" do
+    test "deprovisioning an SSO-linked user ends their membership and unlinks the organization's identity" do
+      # Automatic enrollment counts anyone with the organization's SSO identity
+      # as a member, so deprovisioning only revokes access once it is unlinked.
       org =
         organization_fixture(
           sso_provider: :google,
-          sso_organization_id: "sso-deactivate-#{System.unique_integer([:positive])}.com"
+          sso_organization_id: "sso-deactivate-#{System.unique_integer([:positive])}.com",
+          sso_automatic_enrollment: true
         )
 
       {:ok, user} = SCIM.provision_user(org, %{user_name: "sso-deactivate@sso-corp.test"})
 
-      {:ok, _oauth_identity} =
-        Accounts.link_oauth_identity_to_user(user, %{
-          provider: :google,
-          id_in_provider: "google-#{System.unique_integer([:positive])}",
-          provider_organization_id: org.sso_organization_id
-        })
+      link_identity = fn ->
+        oauth2_identity_fixture(user: user, provider: :google, provider_organization_id: org.sso_organization_id)
+      end
 
-      assert Accounts.belongs_to_sso_organization?(user, org)
-
+      link_identity.()
       assert {:ok, deactivated} = SCIM.deactivate_user(org, user.id)
       assert deactivated.active == false
       assert Accounts.get_user_by_id(user.id).active == true
-      assert Accounts.get_user_by_id(user.id)
       assert Accounts.get_user_role_in_organization(user, org) == nil
+      refute Accounts.belongs_to_sso_organization?(user, org)
+      refute Accounts.belongs_to_organization?(user, org)
+
+      # The identity provider can reactivate the account it still manages.
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email, active: true})
+      assert Accounts.belongs_to_organization?(user, org)
+
+      link_identity.()
+
+      assert {:ok, %{active: false}} =
+               SCIM.patch_user(org, user.id, [%{"op" => "replace", "path" => "active", "value" => false}])
+
+      refute Accounts.belongs_to_sso_organization?(user, org)
+      refute Accounts.belongs_to_organization?(user, org)
+
+      {:ok, _} = SCIM.provision_user(org, %{user_name: user.email, active: true})
+      link_identity.()
+      assert {:ok, %{active: false}} = SCIM.provision_user(org, %{user_name: user.email, active: false})
+      refute Accounts.belongs_to_sso_organization?(user, org)
+      refute Accounts.belongs_to_organization?(user, org)
+    end
+
+    test "deprovisioning in the same request as a rename into the trusted domain still ends the membership" do
+      domain = "rename-#{System.unique_integer([:positive])}.test"
+
+      org =
+        organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: "rename-#{System.unique_integer([:positive])}.okta.test",
+          oauth2_client_id: "client",
+          oauth2_client_secret: "secret",
+          sso_login_domain: domain,
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+          sso_automatic_enrollment: true
+        )
+
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "contractor@#{domain}"})
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: org.sso_organization_id)
+
+      {:ok, user} =
+        SCIM.patch_user(org, user.id, [%{"op" => "replace", "path" => "userName", "value" => "old@elsewhere.test"}])
+
+      ops = [
+        %{"op" => "replace", "path" => "userName", "value" => "new@#{domain}"},
+        %{"op" => "replace", "path" => "active", "value" => false}
+      ]
+
+      assert {:ok, %{active: false, email: "new@" <> _}} = SCIM.patch_user(org, user.id, ops)
+      refute Accounts.belongs_to_sso_organization?(user, org)
+      refute Accounts.belongs_to_organization?(Accounts.get_user_by_id(user.id), org)
+    end
+
+    test "automatic enrollment turned on after deprovisioning doesn't re-admit the user until an explicit grant" do
+      domain = "sso-later-#{System.unique_integer([:positive])}.test"
+      org = organization_fixture(sso_provider: :google, sso_organization_id: domain)
+
+      sign_in = fn ->
+        Accounts.find_or_create_user_from_oauth2(%{
+          provider: :google,
+          uid: "later-uid",
+          info: %{email: "later@#{domain}"},
+          extra: %{raw_info: %{user: %{"hd" => domain}}}
+        })
+      end
+
+      user = sign_in.()
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert {:ok, _} = SCIM.deactivate_user(org, user.id)
+
+      {:ok, org} = org |> Ecto.Changeset.change(sso_automatic_enrollment: true) |> Tuist.Repo.update()
+
+      assert Accounts.belongs_to_sso_organization?(user, org)
+      refute Accounts.sso_automatically_enrolls?(org, user)
+      refute Accounts.belongs_to_organization?(user, org)
+      refute user.id in Enum.map(Accounts.get_organization_members(org, :user), & &1.id)
+      assert Accounts.assign_existing_sso_users_to_organization(org, :google, domain) == 0
+      sign_in.()
+      assert Accounts.get_user_role_in_organization(user, org) == nil
+      refute Accounts.belongs_to_organization?(user, org)
+
+      # The identity provider adding them back clears the marker.
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert Accounts.belongs_to_organization?(user, org)
+      assert Accounts.sso_automatically_enrolls?(org, user)
+    end
+
+    test "signing in through SSO again doesn't re-enroll a user SCIM deprovisioned" do
+      domain = "sso-relink-#{System.unique_integer([:positive])}.test"
+      org = organization_fixture(sso_provider: :google, sso_organization_id: domain, sso_automatic_enrollment: true)
+
+      sign_in = fn ->
+        Accounts.find_or_create_user_from_oauth2(%{
+          provider: :google,
+          uid: "relink-uid",
+          info: %{email: "relink@#{domain}"},
+          extra: %{raw_info: %{user: %{"hd" => domain}}}
+        })
+      end
+
+      user = sign_in.()
+      assert Accounts.belongs_to_organization?(user, org)
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert {:ok, _} = SCIM.deactivate_user(org, user.id)
+      refute Accounts.belongs_to_sso_organization?(user, org)
+      # Proves the mailbox, which lets a Google sign-in link to the account again.
+      oauth2_identity_fixture(user: user, provider: :github)
+
+      # Relinks the identity, which used to enroll them again.
+      assert sign_in.().id == user.id
+      assert Accounts.belongs_to_sso_organization?(user, org)
+      assert Accounts.get_user_role_in_organization(user, org) == nil
+      refute Accounts.belongs_to_organization?(user, org)
+
+      # An explicit grant still adds them and clears the marker.
+      :ok = Accounts.add_user_to_organization(user, org, role: :viewer)
+      assert Accounts.sso_automatically_enrolls?(org, user)
+    end
+
+    test "deprovisioning keeps the SSO identity that lets the identity provider re-attach a pre-existing user" do
+      # Without automatic enrollment the identity grants no membership; it is
+      # the proof that lets SCIM attach a user who existed before it.
+      org =
+        organization_fixture(
+          sso_provider: :google,
+          sso_organization_id: "sso-keep-#{System.unique_integer([:positive])}.com"
+        )
+
+      user = user_fixture(email: "keep-#{System.unique_integer([:positive])}@personal.test")
+      oauth2_identity_fixture(user: user, provider: :google, provider_organization_id: org.sso_organization_id)
+
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert {:ok, _} = SCIM.deactivate_user(org, user.id)
+      refute Accounts.belongs_to_organization?(user, org)
+      assert Accounts.belongs_to_sso_organization?(user, org)
+
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email, active: true})
+      assert Accounts.belongs_to_organization?(user, org)
     end
 
     test "get_user/2 returns not_found for a non-member", %{organization: org} do

@@ -122,10 +122,15 @@ defmodule Atlas.MCP.ToolApprovalTest do
 
   test "callers that act as a fixed operator cannot reach a gated tool" do
     user = insert_user!()
-    conn = %{assigns: %{current_user: user, audit_interface: "slack"}}
 
-    assert {:error, message} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
-    assert message =~ "only callable over Atlas MCP"
+    # A worker reaches the approval gate, which refuses every interface but MCP.
+    # The Slack agent never reaches an upstream at all.
+    for {interface, expected} <- [{"worker", "only callable over Atlas MCP"}, {"slack", "not available"}] do
+      conn = %{assigns: %{current_user: user, audit_interface: interface}}
+      assert {:error, message} = Proxy.call_hoisted_tool(conn, "ovh-servers__reinstall-dedicated-server", @reinstall)
+      assert message =~ expected
+    end
+
     assert MCP.list_pending_tool_approvals(user) == []
     refute_received {:tools_call, _}
   end

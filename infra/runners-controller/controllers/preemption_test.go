@@ -166,6 +166,56 @@ func TestPlanPreemption_SplitsDemandAcrossVictims(t *testing.T) {
 	}
 }
 
+func TestPlanPreemption_DoesNotTradeRunnersBack(t *testing.T) {
+	pools := []*preemptionPool{
+		{name: "linux-2vcpu-8gb", cost: 1, allocated: 1, replicas: 8, preemptible: plannerPods("a", 7)},
+		// 4×16 just took runners from 2×8 and is starved again; 8×32 is not.
+		{name: "linux-4vcpu-16gb", cost: 2, queued: 3, rejected: 3, allocated: 4, replicas: 4,
+			gaveTo: map[string]bool{"linux-2vcpu-8gb": true}},
+		{name: "linux-8vcpu-32gb", cost: 4, queued: 1, rejected: 1, allocated: 2, replicas: 2},
+	}
+
+	chosen, _ := planPreemption("linux-2vcpu-8gb", pools)
+	if len(chosen) != 4 {
+		t.Fatalf("2×8 gives up %d runners, want 4 (8×32's demand only; none back to 4×16)", len(chosen))
+	}
+
+	pools[2].queued, pools[2].rejected = 0, 0
+	if chosen, _ := planPreemption("linux-2vcpu-8gb", pools); len(chosen) != 0 {
+		t.Fatalf("2×8 gives up %d runners to the pool it just took runners from, want 0", len(chosen))
+	}
+}
+
+func TestClassifyForPreemption_LinuxWaitsLongerBeforeStarving(t *testing.T) {
+	linux := linuxFleetPool("linux-4vcpu-16gb", 2, 16384, 0, 10)
+	darwin := darwinRackPool("macos-27-0", 2)
+	pods := func(pool string) []corev1.Pod {
+		return []corev1.Pod{
+			*rejectedPod("refused-30s", pool, 30*time.Second, insufficientCPU),
+			*rejectedPod("refused-90s", pool, 90*time.Second, insufficientCPU),
+		}
+	}
+
+	if got := classifyForPreemption(fleetMember{pool: linux, cost: 1, queued: 2}, 2, pods(linux.Name), preemptionNow).rejected; got != 1 {
+		t.Errorf("linux rejected = %d, want 1 (only the Pod refused past a minute)", got)
+	}
+	if got := classifyForPreemption(fleetMember{pool: darwin, cost: 1, queued: 2}, 2, pods(darwin.Name), preemptionNow).rejected; got != 2 {
+		t.Errorf("darwin rejected = %d, want 2", got)
+	}
+}
+
+func TestRecordPreemptions_KeepsRecentStampsAndDropsOld(t *testing.T) {
+	pool := linuxFleetPool("linux-2vcpu-8gb", 2, 8192, 0, 10)
+	recordPreemptions(pool, []string{"old"}, preemptionNow.Add(-preemptionTradeBack))
+	recordPreemptions(pool, []string{"kept"}, preemptionNow.Add(-time.Minute))
+	recordPreemptions(pool, []string{"new"}, preemptionNow)
+
+	got := recentPreemptions(pool, preemptionNow)
+	if len(got) != 2 || !got["kept"] || !got["new"] {
+		t.Fatalf("recent = %v, want kept and new", got)
+	}
+}
+
 func darwinRackPool(name string, replicas int32) *tuistv1.RunnerPool {
 	pool := macosFleetPool(name, rackFleet, replicas, 0, 18)
 	pool.Spec.PodCPUMilli = 6000

@@ -9,6 +9,9 @@ defmodule TuistWeb.Plugs.WebhookPlug do
 
   import Plug.Conn
 
+  # Counted by Tuist.Kura.PromExPlugin.
+  @signature_verified_event [:tuist, :webhooks, :signature_verified]
+
   defmodule CacheBodyReader do
     @moduledoc false
 
@@ -120,12 +123,18 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   end
 
   defp dispatch_after_signature_check(conn, secret, signature, signature_prefix, module) do
-    if valid_signature?(conn, secret, signature, signature_prefix) do
-      handle_verified_webhook(conn, module)
-    else
-      conn
-      |> send_resp(403, "Invalid signature")
-      |> halt()
+    case matching_secret(conn, secret, signature, signature_prefix) do
+      nil ->
+        conn
+        |> send_resp(403, "Invalid signature")
+        |> halt()
+
+      {label, _secret} ->
+        :telemetry.execute(@signature_verified_event, %{count: 1}, %{webhook: conn.request_path, key: label})
+        handle_verified_webhook(conn, module)
+
+      _secret ->
+        handle_verified_webhook(conn, module)
     end
   end
 
@@ -140,15 +149,20 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   end
 
   # A list accepts a signature made with any of its secrets, so a sender's key
-  # can be rotated, or several senders keep keys of their own.
+  # can be rotated, or several senders keep keys of their own. An entry may be
+  # `{label, secret}`: the label of the one that verified is counted.
   defp checked_secret(secret, conn) when is_binary(secret), do: {:ok, secret, conn}
   defp checked_secret([], _conn), do: {:error, "no secret"}
 
   defp checked_secret(secrets, conn) when is_list(secrets) do
-    if Enum.all?(secrets, &is_binary/1), do: {:ok, secrets, conn}, else: {:error, "unexpected secret"}
+    if Enum.all?(secrets, &secret_entry?/1), do: {:ok, secrets, conn}, else: {:error, "unexpected secret"}
   end
 
   defp checked_secret(other, _conn), do: {:error, "unexpected secret: #{inspect(other)}"}
+
+  defp secret_entry?(secret) when is_binary(secret), do: true
+  defp secret_entry?({label, secret}) when is_binary(label) and is_binary(secret), do: true
+  defp secret_entry?(_entry), do: false
 
   defp handle_verified_webhook(conn, module) do
     result_conn = module.handle(conn, conn.body_params)
@@ -176,9 +190,15 @@ defmodule TuistWeb.Plugs.WebhookPlug do
     Plug.Crypto.secure_compare(signature_in_header, expected_signature_with_prefix)
   end
 
-  defp valid_signature?(conn, secrets, signature, signature_prefix) do
+  defp matching_secret(conn, secrets, signature, signature_prefix) do
     payload = conn.assigns.raw_body |> List.wrap() |> IO.iodata_to_binary()
-    secrets |> List.wrap() |> Enum.any?(&verify_signature(payload, &1, signature, signature_prefix))
+
+    secrets
+    |> List.wrap()
+    |> Enum.find(fn
+      {_label, secret} -> verify_signature(payload, secret, signature, signature_prefix)
+      secret -> verify_signature(payload, secret, signature, signature_prefix)
+    end)
   end
 
   defp parse_request_body(conn, parser_opts) do

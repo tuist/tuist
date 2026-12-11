@@ -1202,7 +1202,7 @@ defmodule Tuist.Runners do
         |> handle_serve_claim(context)
 
       {:error, :completed} ->
-        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at)
+        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at, "claim_raced_completion")
         retry_claim_and_serve(context, :workflow_job)
     end
   end
@@ -1748,8 +1748,13 @@ defmodule Tuist.Runners do
   # fully returns the job to the queue or leaves the claim intact
   # for the stale-claims worker — never a half-released state.
   defp release_safely(candidate, claim, reason) do
-    case Claims.release(candidate.workflow_job_id, claim.claimed_at) do
+    case Claims.release(candidate.workflow_job_id, claim.claimed_at, "dispatch_failed") do
       :ok ->
+        Logger.info("runners: dispatch failed after the claim; job handed back",
+          workflow_job_id: candidate.workflow_job_id,
+          original_reason: inspect(reason)
+        )
+
         :ok
 
       {:error, :stale_claim} ->

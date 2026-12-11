@@ -61,6 +61,10 @@
   repository's `[sandbox.macos]` pins);
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.
+- `snapshots` goes through `SandboxSnapshotsService` and mirrors the MCP
+  `*_sandbox_snapshot(s)` tools. `create --snapshot` sends no `platform` and
+  refuses the flags a snapshot fixes (`platform`, `xcode`, `os`, `repository`,
+  `template`, `workspace-gb`), as the server does.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after

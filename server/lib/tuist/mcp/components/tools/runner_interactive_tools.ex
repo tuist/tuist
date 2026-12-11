@@ -90,6 +90,7 @@ defmodule Tuist.MCP.Components.Tools.RunRunnerJobCommand do
     name: "run_runner_job_command",
     title: "Run Command in Runner Job",
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: true,
     schema: %{
       "type" => "object",

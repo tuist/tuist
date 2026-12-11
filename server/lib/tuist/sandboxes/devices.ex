@@ -40,6 +40,7 @@ defmodule Tuist.Sandboxes.Devices do
   @background_boot_defer_seconds 120
   @background_boot_wait_seconds 60
   @create_wait_seconds 60
+  @axe_warm_seconds 30
 
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
   # device set, so agent sessions sharing a Mac neither list nor drive each
@@ -164,6 +165,17 @@ defmodule Tuist.Sandboxes.Devices do
                    waiter=$!
                    for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
                    kill "$waiter" 2>/dev/null
+                   # AXe's first read of a new device sets up its automation
+                   # session: on a Mac a minute after boot it took 26 s, or
+                   # timed out after 15 s, and the next read answered in under
+                   # a second (iOS 27.2, production, 2026-12-11). So create
+                   # pays it instead of the caller's first describe-ui.
+                   if [ -x /opt/axe/axe ]; then
+                     env ${set_dir:+AXE_DEVICE_SET_PATH="$set_dir"} /opt/axe/axe describe-ui --udid "$udid" >/dev/null 2>&1 &
+                     warmer=$!
+                     for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
+                     kill "$warmer" 2>/dev/null
+                   fi
                    printf '%s\\n' "$udid"
                    sim list devices available -j
                    """
@@ -318,8 +330,8 @@ defmodule Tuist.Sandboxes.Devices do
   # `diskimagesiod` reading the runtime's image) from about 20 to 50 seconds
   # after the create, exactly when the session syncs: a 10 KB sync took 19-31 s
   # there against 1.3-2 s outside it (tuist/habits-ios, 2026-12-05). Command
-  # directories present when it starts, such as the setup command and those a
-  # snapshot carries, don't count.
+  # directories present when it starts, such as those a snapshot carries, and
+  # the repository's setup command, which starts alongside it, don't count.
   @defer_background_boot_script """
   mkdir -p "$HOME/.tuist" || exit 1
   rm -f "$background_boot.now"
@@ -333,7 +345,7 @@ defmodule Tuist.Sandboxes.Devices do
     ended=0; running=0
     for c in "$commands"/*/; do
       id="$(basename "$c")"
-      [ "$id" != "${TUIST_COMMAND_ID:-}" ] || continue
+      [ "$id" != "${TUIST_COMMAND_ID:-}" ] && [ "$id" != "${TUIST_SETUP_COMMAND_ID:-}" ] || continue
       printf '%s\n' "$before" | grep -qxF "$id" && continue
       if [ -e "$c/exit_code" ]; then ended=1; else running=1; fi
     done
@@ -383,7 +395,7 @@ defmodule Tuist.Sandboxes.Devices do
   def create(%Sandbox{} = sandbox, device, session \\ nil) do
     env = with_session(%{"TUIST_DEVICE" => device}, session)
 
-    with {:ok, stdout} <- run(sandbox, @create_script, env, @create_wait_seconds + 30, device),
+    with {:ok, stdout} <- run(sandbox, @create_script, env, @create_wait_seconds + @axe_warm_seconds + 30, device),
          [udid, json] <- String.split(stdout, "\n", parts: 2),
          {:ok, devices} <- devices(json),
          %{} = found <- Enum.find(devices, &(&1.id == udid)) do
@@ -448,6 +460,10 @@ defmodule Tuist.Sandboxes.Devices do
         "-c",
         "{\n#{ClaudeCodeSnapshots.link_metal_toolchain_script()}} > /dev/null 2>&1 &\n" <> @background_boot_script
       ],
+      # The repository's setup command (`RepositoryBoot`, the sandbox's ID)
+      # starts alongside this one, so it may not exist yet when the deferral
+      # notes the commands to ignore.
+      env: %{"TUIST_SETUP_COMMAND_ID" => sandbox.id},
       timeout_ms: to_timeout(minute: 5),
       started_by: {:repository_mac, created_by},
       await_setup: false

@@ -31,7 +31,7 @@ struct OutgoingMessageStatus: View {
 
     var body: some View {
         if failed {
-            Button("Retry sending message", action: retry)
+            Button("Retry Sending", action: retry)
         } else {
             Text("Sending…").font(.caption).foregroundStyle(Noora.labelSecondary)
         }

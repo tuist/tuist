@@ -12,17 +12,12 @@ defmodule Tuist.Sandboxes.Xcode do
   do; Tuist does not read a repository's `.xcode-version`. A version the
   hosts do not serve is refused with the served list.
 
-  Sandboxes serve the images runners run, with the same defaults: the chart
-  renders both lists from the runner catalog (`tuist.macosSandboxDefault` and
-  the helpers after it), and the default Xcode is the catalog's.
-
   An Xcode can run on more than one macOS release: `os_version` (`macos-27`,
   the values runner profiles take) picks the release next to the Xcode
-  (`template_for/3`). The `macos` template runs the runner catalog's default
-  release (`default_os_version/0`), each Xcode's own `macos-xcode-*` image
-  `macos-26`, and a bundle's image the release its bundle names. Without an
-  `os_version` a create runs on the default release when that serves its
-  Xcode, as a runner profile without one does, and else on the Xcode's own.
+  (`template_for/3`). The `macos` template and each Xcode's own
+  `macos-xcode-*` image run `macos-26`; a bundle's image runs the release its
+  bundle names. Without an `os_version` a create keeps the template it had
+  before the choice existed.
 
   An Xcode that a served bundle holds has no image of its own: a create of its
   template boots the bundle's (`macos-<bundle>-xcode-<xcode-dashes>`,
@@ -32,44 +27,12 @@ defmodule Tuist.Sandboxes.Xcode do
   """
   import Ecto.Changeset
 
-  alias Tuist.Runners.Catalog
   alias Tuist.Sandboxes.MacosCapacity
 
   @default_template "macos"
-  # The release each Xcode's own image runs: only a bundle's image runs
-  # another one (`tuist.macosSandboxImageKey` in the chart).
+  # The release the `macos` template and each Xcode's own image run: only a
+  # bundle's image runs another one (`tuist.macosSandboxImageKey` in the chart).
   @unbundled_os_version "macos-26"
-
-  @doc """
-  The macOS release the `macos` template runs: the runner catalog's default
-  (`Catalog.default_macos_os_version/0`), as the chart picks the image the
-  template boots from it, else `macos-26`.
-  """
-  def default_os_version do
-    case Catalog.default_macos_os_version() do
-      %{os_version: os_version} -> os_version
-      nil -> @unbundled_os_version
-    end
-  end
-
-  @doc """
-  The bundle whose image the `macos` template boots, as the chart's
-  `tuist.macosSandboxDefault` picks it: the default release's bundle holding
-  the default Xcode. `nil` when the default Xcode boots its own image.
-  """
-  def default_bundle do
-    with [default | _] <- Tuist.Environment.macos_sandbox_xcode_versions(),
-         os_version = default_os_version(),
-         %{name: name} <-
-           Enum.find(
-             Tuist.Environment.macos_sandbox_bundles(),
-             &(bundle_os_version(&1) == os_version and default in &1.xcode_versions)
-           ) do
-      name
-    else
-      _ -> nil
-    end
-  end
 
   @doc """
   The served Xcodes, the default first, then the Xcodes the served bundles
@@ -137,22 +100,21 @@ defmodule Tuist.Sandboxes.Xcode do
 
   @doc """
   The macOS releases the served Xcodes run on, as
-  `[%{os_version:, xcode_versions:}]`, the default release first. Empty when
-  this server serves only the `macos` template.
+  `[%{os_version:, xcode_versions:}]`, the release of the default Xcode
+  first. Empty when this server serves only the `macos` template.
   """
   def os_versions do
     case Tuist.Environment.macos_sandbox_xcode_versions() do
       [] ->
         []
 
-      [default | own] ->
+      own ->
         releases =
-          [{default_os_version(), [default]}, {@unbundled_os_version, own}] ++
+          [{@unbundled_os_version, own}] ++
             Enum.map(Tuist.Environment.macos_sandbox_bundles(), &{bundle_os_version(&1), &1.xcode_versions})
 
-        for os_version <- releases |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
-            xcodes = for({^os_version, xcodes} <- releases, xcode <- xcodes, do: xcode),
-            xcodes != [] do
+        for os_version <- releases |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
+          xcodes = for {^os_version, xcodes} <- releases, xcode <- xcodes, do: xcode
           %{os_version: os_version, xcode_versions: Enum.uniq(xcodes)}
         end
     end
@@ -164,24 +126,14 @@ defmodule Tuist.Sandboxes.Xcode do
   `{:error, {:unserved_macos_version, xcode_version, os_version}}` when no
   image holds the template's Xcode on that release.
 
-  Without an `os_version` it runs on the default release
-  (`default_os_version/0`) when that serves the template's Xcode, and
-  otherwise is `bundle_template_for/2`, the Xcode's Tahoe template. With one,
-  the default `macos` stays on the default release, where its warm VMs are;
-  any other pair boots the template of a bundle of that release holding the
-  Xcode, a ready one first, else the Xcode's own image on the release it runs.
-  A bundle no host has ready yet is still the answer when nothing else serves
-  the pair: placement then waits for a host to prepare it.
+  Without an `os_version` it is `bundle_template_for/2`. With one, the default
+  `macos` stays on its own release, where its warm VMs are; any other pair
+  boots the template of a bundle of that release holding the Xcode, a ready
+  one first, else the Xcode's own image on the release it runs. A bundle no
+  host has ready yet is still the answer when nothing else serves the pair:
+  placement then waits for a host to prepare it.
   """
-  def template_for(account, template, nil) do
-    os_version = default_os_version()
-    version = requested_version(template)
-
-    if os_version != @unbundled_os_version and
-         Enum.any?(os_versions(), &(&1.os_version == os_version and version in &1.xcode_versions)),
-       do: template_for(account, template, os_version),
-       else: {:ok, bundle_template_for(account, template)}
-  end
+  def template_for(account, template, nil), do: {:ok, bundle_template_for(account, template)}
 
   def template_for(_account, template, os_version) when is_binary(template) and is_binary(os_version) do
     # Already the template of a bundle of that release, as a repository's
@@ -198,9 +150,9 @@ defmodule Tuist.Sandboxes.Xcode do
     bundled = bundle_templates(version, os_version)
 
     cond do
-      template == @default_template and os_version == default_os_version() -> {:ok, template}
+      own? and template == @default_template -> {:ok, template}
       ready = Enum.find(bundled, &MacosCapacity.template_ready?/1) -> {:ok, ready}
-      own? -> {:ok, template(version)}
+      own? -> {:ok, template}
       bundled != [] -> {:ok, hd(bundled)}
       true -> {:error, {:unserved_macos_version, version, os_version}}
     end

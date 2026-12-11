@@ -1909,6 +1909,18 @@ defmodule Tuist.Environment do
     Enum.reject([cache_api_key(secrets) | kura_keys], &(&1 in [nil, ""]))
   end
 
+  @doc """
+  Whether the Kura analytics webhooks refuse the fleet keys of
+  `cache_webhook_secrets/1` and accept only a signature with the tenant key of
+  the account a body names (`Tuist.Kura.AnalyticsSigning`).
+  """
+  def kura_analytics_tenant_keys_only?(secrets \\ secrets()) do
+    case get([:kura_analytics, :tenant_keys_only], secrets) do
+      value when is_binary(value) -> (value |> String.trim() |> String.downcase()) in ["1", "true", "yes", "on"]
+      value -> value == true
+    end
+  end
+
   def delegate_process_build? do
     truthy?(System.get_env("TUIST_DELEGATE_PROCESS_BUILD", "0"))
   end
@@ -2614,6 +2626,21 @@ defmodule Tuist.Environment do
       kura_control_plane_client_secret(secrets) != nil
   end
 
+  @doc """
+  Whether the Kura endpoints still accept the deployment-wide control-plane
+  credential from a caller. Every managed pod held it, and it speaks for every
+  account, so it is turned off (`TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED=false`)
+  once the kura-controller hands each pod its tenant-bound credential
+  (`Tuist.Kura.ManagedCredentials`). On until then, so pods still on the
+  deployment credential keep working.
+  """
+  def kura_fleet_credential_accepted? do
+    case System.get_env("TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED") do
+      value when value in [nil, ""] -> true
+      value -> truthy?(value)
+    end
+  end
+
   def kura_introspection_client_id(secrets \\ secrets()), do: kura_control_plane_client_id(secrets)
 
   def kura_introspection_client_secret(secrets \\ secrets()), do: kura_control_plane_client_secret(secrets)
@@ -3071,9 +3098,9 @@ defmodule Tuist.Environment do
   def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
 
   @doc """
-  The Xcode bundles macOS sandboxes serve, as `[%{name:, os_version:, xcode_versions:}]`,
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, xcode_versions:}]`,
   from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
-  chart: every runner bundle but a flagged one). Each of a bundle's Xcodes is a rack template
+  chart). Each of a bundle's Xcodes is a rack template
   (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
   """
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
@@ -3149,7 +3176,7 @@ defmodule Tuist.Environment do
   @doc """
   The Xcodes macOS sandboxes serve, the default first, from
   `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
-  renders from the runner catalog: its default Xcode, then its Tahoe images. Empty
+  renders from `sandboxes.macos.xcodeVersion` and `xcodeVersions`. Empty
   when unset: sandboxes then boot only the `macos` template's Xcode.
   `Tuist.Sandboxes.Xcode` validates `xcode_version` against it.
   """
@@ -3231,16 +3258,23 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  Least-privilege database role the internal Atlas query runner drops to via
-  `SET LOCAL ROLE` before executing operator-supplied SQL. Set to `tuist_ops_ro`
-  by the chart in managed environments (requires `GRANT tuist_ops_ro TO
-  tuist_web` — see `infra/cnpg/tuist-ops-ro-grants.sql`). Unset in dev/test, where
-  queries run as the default role.
+  Database role the internal Atlas query runner logs in as, with
+  `atlas_db_readonly_password/0`, to run operator-supplied SQL. `Tuist.Release`
+  grants it SELECT on every column except credentials. Set to `tuist_ops_ro` by
+  the chart in managed CNPG environments. Unset in dev/test, where queries run
+  on the application pool.
   """
   def atlas_db_readonly_role do
     case System.get_env("TUIST_ATLAS_DB_READONLY_ROLE") do
       role when role in [nil, ""] -> nil
       role -> role
+    end
+  end
+
+  def atlas_db_readonly_password do
+    case System.get_env("TUIST_ATLAS_DB_READONLY_PASSWORD") do
+      password when password in [nil, ""] -> nil
+      password -> password
     end
   end
 

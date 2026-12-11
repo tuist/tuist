@@ -112,6 +112,37 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert name == warm.name
   end
 
+  # Hosts report their warm VMs periodically, so right after a create claimed
+  # one the host still lists it. Without counting that claim, the second
+  # create went to the same host, waited for a CI slot and booted cold.
+  test "placement does not count a warm VM a create claimed since the host's last report", %{node: node} do
+    reported_at = DateTime.add(DateTime.utc_now(), -60)
+    warm_template = %{name: "macos", ready: true, tag: "image@sha256:abc", warm: ["8x8192"]}
+    # Each host has room for both Macs, so only the warm VM decides.
+    node = %{
+      node
+      | capacity: %{memory_bytes: 48 * 1024 * 1024 * 1024, cpus: 16},
+        admission: %{node.admission | "cpu_milli" => 16_000, "memory_bytes" => 48 * 1024 * 1024 * 1024}
+    }
+
+    warm = node |> Map.put(:templates, [warm_template]) |> Map.put(:warm_reported_at, reported_at)
+    cold = node |> Map.put(:name, "cold-#{System.unique_integer([:positive])}") |> Map.put(:warm_reported_at, reported_at)
+    nodes = [warm, cold]
+
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+
+    # One the host reported before its last report holds no listed warm VM.
+    earlier = sandbox(node_name: warm.name, state: :paused)
+    earlier_at = reported_at |> DateTime.add(-120) |> DateTime.truncate(:second)
+    Repo.update_all(from(s in Sandbox, where: s.id == ^earlier.id), set: [inserted_at: earlier_at])
+
+    assert {:ok, first} = MacosCapacity.place(sandbox())
+    assert first == warm.name
+    assert {:ok, second} = MacosCapacity.place(sandbox())
+    assert second == cold.name
+  end
+
   # A host's template warm VM cannot serve a create from a disk snapshot,
   # and a snapshot's warm VM cannot serve a plain create.
   test "placement prefers a host with a warm VM of the disk snapshot a create clones", %{node: node} do

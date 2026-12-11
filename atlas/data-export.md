@@ -2,6 +2,10 @@
 
 Atlas's personal LLM connections are separate from Tuist Server customer data and from Atlas's operator-configured inference providers.
 
+## Unverified inbox mail
+
+Inbox mail whose `From` address has no DKIM signature aligned with its domain stays in `inbox_emails` (raw message, envelope, status `ignored`) with `outcome.sender_check` naming why (`no_single_from`, `no_aligned_signature`, `unknown_sender`). It creates no timeline event, document or contact. Staff with `accounts:read` see the sender, subject and recipients, parsed from the stored message at read time, at `/commercial/sales/unverified-mail`. Staff with `accounts:write` can accept one, which stores `sender_accepted_at` and `sender_accepted_by_id` (nilified when the user is deleted) and reprocesses it as verified mail. The `inbox_email.sender_accepted` audit event keeps the actor, the email ID and the reason, never addresses or content. Include both columns when exporting inbox emails; retention and deletion follow the existing `inbox_emails` rows.
+
 ## Completion relay diagnostics
 
 Existing `audit_activities` rows for `inference.relayed` additionally retain a SHA-256 correlation ID derived from Plug's request ID (returned as `x-atlas-inference-id`), the ordinary versus `streaming_required` fallback path, choice count, an allowlisted finish-reason category, and text/refusal/error presence flags. Fallback records also indicate whether a terminal choice frame and `[DONE]` event were observed. These fields explain malformed responses without storing prompts, generated text, upstream headers, credentials, or arbitrary provider values. Existing upstream status, profile/token relationships and usage accounting are unchanged. Export the metadata with the related inference audit activities under the existing audit retention/export policy; no new table, object-storage data, user field or retention policy is introduced.
@@ -155,6 +159,13 @@ recorded during a call made with one, such as `mcp.tool_called`, store it as
 it. `finance_transfer_request.created` events store each transfer's beneficiary
 name, IBAN, amount and reference, the same values `mcp.tool_called` already
 keeps as arguments. Both follow existing audit retention and export by actor.
+
+Audit events recorded during a Slack agent call also store the Atlas user ID of
+the person who wrote the Slack message as `slack_requester_user_id` metadata
+(absent when that person has no Atlas user), since the agent's MCP user is a
+shared operator. For a person's export, also select `audit_activities` whose
+metadata holds their user ID under that key. The `tuist-data` role grant made by
+migration is recorded as a `user.role_granted` event targeting each grantee.
 
 ## OVH invoices
 

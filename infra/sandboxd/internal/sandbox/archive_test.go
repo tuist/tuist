@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -520,6 +521,12 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	mem.Close()
 	want, _ := os.ReadFile(memPath)
+	// The chunks the guest touched on its last resume, which the archive
+	// carries so the restore fetches them first; the restored memory must
+	// not depend on it.
+	if err := saveWorkingSet(vm.RootDir(h.jailBase, "src"), workingSetFile, []int{528, 2047, 80, 1024}); err != nil {
+		t.Fatal(err)
+	}
 
 	archiveArgs := archiveArgs(server, "src")
 	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
@@ -576,6 +583,17 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	if !bytes.Equal(inst.Memory(), want) {
 		t.Fatal("the restored guest memory differs from the archived image")
+	}
+	// The restore leaves its own list for the next archive: what it
+	// faulted on plus what the prefetch served, so the stored chunks the
+	// archive named ([16 63 2]) stay listed; local resumes' list is not
+	// touched.
+	dstRoot := vm.RootDir(other.jailBase, "dst")
+	if got := loadWorkingSet(dstRoot, archiveWorkingSetFile, 64); !slices.Contains(got, 16) || !slices.Contains(got, 63) || !slices.Contains(got, 2) || slices.Contains(got, 32) {
+		t.Fatalf("the restore's working set %v does not keep the stored chunks its archive named", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dstRoot, workingSetFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a restore from archive wrote the local resumes' working set (%v)", err)
 	}
 	// Loaded, the memory is released: the VM no longer depends on this
 	// daemon, so an in-place upgrade keeps it running.
@@ -1221,5 +1239,47 @@ func TestToolsDriveAsPmem(t *testing.T) {
 			}
 			checkBoot(h.launcher.Last(), "clone's cold boot")
 		})
+	}
+}
+
+func TestArchiveCarriesTheWorkingSetAsStoredMemoryChunks(t *testing.T) {
+	root := t.TempDir()
+	// 64 KiB resume chunks: 528 and 530 share 2 MiB chunk 16, 1024 is chunk
+	// 32 (zeros in the image below), and 9999 lies past a 128 MiB image.
+	if err := saveWorkingSet(root, workingSetFile, []int{528, 2047, 530, 80, 1024, 9999}); err != nil {
+		t.Fatal(err)
+	}
+	set := archiveWorkingSet(root, 128<<20)
+	if got := fmt.Sprint(set); got != "[16 63 2 32]" {
+		t.Fatalf("archived working set %s, expected [16 63 2 32] in touch order", got)
+	}
+	index := archive.MemoryIndex{ChunkSize: archive.MemoryChunkSize, Size: 128 << 20, Chunks: make([]archive.MemoryChunk, 64)}
+	for _, i := range []int{2, 16, 63} {
+		index.Chunks[i].Length = 100
+	}
+	// A header from another writer may name chunks past the image.
+	if got := fmt.Sprint(storedWorkingSet(index, append(set, 64, -1))); got != "[16 63 2]" {
+		t.Fatalf("restore prefetch %s, expected only the stored chunks [16 63 2]", got)
+	}
+	// After a restore from archive the jail holds its archive-chunk list;
+	// the newer of the two files wins.
+	if err := saveWorkingSet(root, archiveWorkingSetFile, []int{40, 7, 64, 41}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(root, workingSetFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[40 7 41]" {
+		t.Fatalf("with the restore's list newer, archived working set %s, expected [40 7 41]", got)
+	}
+	if err := os.Chtimes(filepath.Join(root, archiveWorkingSetFile), old.Add(-time.Minute), old.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[16 63 2 32]" {
+		t.Fatalf("with a local resume's list newer, archived working set %s, expected [16 63 2 32]", got)
+	}
+	if set := archiveWorkingSet(t.TempDir(), 128<<20); set != nil {
+		t.Fatalf("a jail without a working set archived %v", set)
 	}
 }

@@ -45,7 +45,7 @@ defmodule Atlas.MCP.Tools.GetTimeOffCalendar do
     with :ok <- Tool.authorize_authenticated(conn),
          {:ok, first} <- Date.from_iso8601(args["starts_on"] || ""),
          {:ok, last} <- Date.from_iso8601(args["ends_on"] || ""),
-         {:ok, data} <- TimeOff.calendar(first, last, Tool.current_user(conn)) do
+         {:ok, data} <- TimeOff.calendar(first, last, calendar_actor(conn)) do
       {:ok,
        %{
          locations: Enum.map(data.locations, &Serializer.location/1),
@@ -61,4 +61,7 @@ defmodule Atlas.MCP.Tools.GetTimeOffCalendar do
       error -> Serializer.error(error)
     end
   end
+
+  # In Slack the actor is the shared operator; show only what anyone may see.
+  defp calendar_actor(conn), do: if(!Tool.shared_slack_session?(conn), do: Tool.current_user(conn))
 end

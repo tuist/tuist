@@ -9,6 +9,7 @@ defmodule TuistWeb.RunDetailLive do
   import TuistWeb.Runs.SelectiveTestingTab
 
   alias Noora.Filter
+  alias Tuist.Authorization
   alias Tuist.CommandEvents
   alias Tuist.Projects
   alias Tuist.Xcode
@@ -18,6 +19,9 @@ defmodule TuistWeb.RunDetailLive do
   @table_page_size 20
 
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_run: run}} = socket) do
+    can_download_session? =
+      Authorization.authorize(:run_read_session, socket.assigns[:current_user], project) == :ok
+
     user =
       run
       |> CommandEvents.get_user_for_command_event(preload: :account)
@@ -56,7 +60,7 @@ defmodule TuistWeb.RunDetailLive do
        {:ok, %{has_result_bundle: CommandEvents.has_result_bundle?(run)}}
      end)
      |> assign_async(:has_session, fn ->
-       {:ok, %{has_session: CommandEvents.has_session?(run)}}
+       {:ok, %{has_session: can_download_session? and CommandEvents.has_session?(run)}}
      end)}
   end
 

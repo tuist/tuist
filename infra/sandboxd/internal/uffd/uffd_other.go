@@ -17,6 +17,8 @@ func Listen(path string) (*Server, error) {
 func (s *Server) Close() error      { return nil }
 func (s *Server) Stats() Stats      { return Stats{} }
 func (s *Server) WorkingSet() []int { return nil }
+func (s *Server) Touched(int) bool  { return false }
+func (s *Server) TouchedCount() int { return 0 }
 func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	return errors.New("userfaultfd needs linux")
 }

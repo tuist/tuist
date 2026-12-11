@@ -98,7 +98,9 @@ defmodule Mix.Tasks.Tuist.Test do
   branch's, at full concurrency and records none: a test it passes keeps
   being selected until a run that records evidence passes it, and a test
   added since the last such run always runs. `TUIST_TEST_SELECTIVE_TESTING=0`
-  turns selection off, as `--no-selective-testing` does.
+  turns selection off, as `--no-selective-testing` does. A run whose own
+  arguments pick its tests (test files or lines, `--only`, `--failed`,
+  `--stale`, `--name-pattern`) runs exactly those, without selection.
 
   In a repository that holds other projects, `coverage: [paths: ["**",
   "../shared/**"]]` limits coverage and selection to those globs, relative
@@ -510,9 +512,12 @@ defmodule Mix.Tasks.Tuist.Test do
 
   defp warn_unrecorded(_options, _outcome), do: :ok
 
+  # A run whose own arguments already pick its tests (files, lines, `--only`,
+  # `--failed`, ...) runs exactly those: selection could skip the test asked for.
   @doc false
   def selects?(options, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
     TestSelection.configured?(config) and options[:no_selective_testing] != true and
+      options[:coverage_narrowed] != true and
       not TestSelection.disabled_by_environment?(environment) and options[:prepare_only] != true and
       not Mix.Project.umbrella?()
   end

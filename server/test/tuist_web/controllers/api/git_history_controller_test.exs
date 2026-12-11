@@ -343,6 +343,27 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
              |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
     end
 
+    test "inflate a body past 1MB only for a request whose credential authenticates", %{user: user, project: project} do
+      # Whitespace keeps the JSON valid while the body inflates past 1MB.
+      body = deflate(JSON.encode!(%{repository_url: @remote, shas: [@a]}) <> String.duplicate(" ", 1_000_000))
+      url = git_history_url(user, project, "/missing")
+      {:ok, token, _} = Tuist.Guardian.encode_and_sign(user, %{}, token_type: "access_token")
+
+      deflated_conn = fn authorization ->
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> put_req_header("content-encoding", "deflate")
+        |> put_req_header("authorization", authorization)
+      end
+
+      assert "Bearer #{token}"
+             |> deflated_conn.()
+             |> post(url, body)
+             |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
+
+      assert_error_sent(413, fn -> "Bearer not-a-credential" |> deflated_conn.() |> post(url, body) end)
+    end
+
     test "take at most the project's window of commits, in one request", %{conn: conn, user: user, project: project} do
       {:ok, project} = Projects.update_project(project, %{git_history_window_commits: 1})
       shas = [@a, @b]

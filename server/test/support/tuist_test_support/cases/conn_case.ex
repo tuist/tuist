@@ -56,11 +56,27 @@ defmodule TuistTestSupport.Cases.ConnCase do
 
   It returns an updated `conn`.
   """
-  def log_in_user(conn, user) do
-    token = Tuist.Accounts.generate_user_session_token(user)
+  def log_in_user(conn, user, auth \\ %{}) do
+    token = Tuist.Accounts.generate_user_session_token(user, auth)
+
+    # A real sign-in also records its method in the browser session
+    # (`TuistWeb.BrowserSession.put_authentication/4`).
+    session = if auth[:auth_method], do: %{auth_method: auth[:auth_method]}, else: %{}
 
     conn
-    |> Phoenix.ConnTest.init_test_session(%{})
+    |> Phoenix.ConnTest.init_test_session(session)
     |> Plug.Conn.put_session(:user_token, token)
+  end
+
+  @doc """
+  Signs `user` in the way an operator opens `/ops` on Tuist-hosted: through
+  Google SSO in the operator domain's Workspace
+  (`Tuist.Accounts.operator_session?/1`).
+  """
+  def log_in_operator(conn, user) do
+    log_in_user(conn, user, %{
+      auth_method: :google,
+      provider_organization_id: Tuist.Environment.operator_email_domain()
+    })
   end
 end

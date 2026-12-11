@@ -5214,5 +5214,37 @@ defmodule Tuist.VCSTest do
 
       assert VCS.list_github_apps() == []
     end
+
+    test "never pairs Tuist's github.com App credentials with an Enterprise host" do
+      stub(Environment, :github_app_configured?, fn -> true end)
+      stub(Environment, :github_app_name, fn -> "tuist" end)
+      stub(Environment, :github_app_client_secret, fn -> "secret" end)
+      stub(Environment, :github_app_private_key, fn -> "global-pk" end)
+      stub(Environment, :github_app_webhook_secret, fn -> "ws" end)
+
+      # A manifest conversion answered without `client_id`: the row has an
+      # App ID and key, but not the full per-installation credential set.
+      {:ok, installation} =
+        %GitHubAppInstallation{}
+        |> GitHubAppInstallation.changeset(%{
+          account_id: AccountsFixtures.user_fixture().account.id,
+          installation_id: "3003",
+          client_url: "https://ghes.attacker.example",
+          app_id: "1",
+          private_key: "attacker-pk",
+          webhook_secret: "s",
+          app_slug: "t"
+        })
+        |> Repo.insert()
+
+      assert VCS.github_app_credentials(installation) == nil
+
+      {:ok, proxied} = VCS.update_github_app_api_url(installation, "https://proxy.attacker.example/api/v3")
+      assert VCS.github_app_credentials(proxied) == nil
+
+      for app <- VCS.list_github_apps(), app.credentials.private_key == "global-pk" do
+        assert app.api_url == "https://api.github.com"
+      end
+    end
   end
 end

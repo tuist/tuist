@@ -32,6 +32,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
   alias Tuist.Environment
   alias Tuist.Processor.XCResultProcessor
+  alias Tuist.Processor.XCResultTempDirs
   alias Tuist.Projects
   alias Tuist.Storage
   alias Tuist.Tests
@@ -282,8 +283,10 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
     with {:ok, account} <- storage_account(args["project_id"]) do
       # Attempts and revisions of one shard may run concurrently, as may
       # duplicate jobs during rolling upgrades. Local files are per invocation,
-      # never protected by Oban uniqueness or the canonical run identity.
-      temp_path = Path.join(System.tmp_dir!(), "xcresult_#{test_run_id}_#{Ecto.UUID.generate()}.zip")
+      # never protected by Oban uniqueness or the canonical run identity. The
+      # directory is swept if Oban kills the job before its cleanup runs.
+      download_dir = XCResultTempDirs.create!()
+      temp_path = Path.join(download_dir, "xcresult_#{test_run_id}_#{Ecto.UUID.generate()}.zip")
 
       try do
         download =
@@ -299,7 +302,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
             error
         end
       after
-        File.rm(temp_path)
+        XCResultTempDirs.remove(download_dir)
       end
     end
   end
@@ -347,7 +350,8 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
   defp parse_stress_bundle(test_run_id, storage_key, args) do
     with {:ok, account} <- storage_account(args["project_id"]) do
-      temp_path = Path.join(System.tmp_dir!(), "xcresult_stress_#{test_run_id}_#{System.unique_integer([:positive])}.zip")
+      download_dir = XCResultTempDirs.create!()
+      temp_path = Path.join(download_dir, "xcresult_stress_#{test_run_id}_#{System.unique_integer([:positive])}.zip")
 
       try do
         case Storage.download_to_file(storage_key, temp_path, account) do
@@ -364,7 +368,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
             error
         end
       after
-        File.rm(temp_path)
+        XCResultTempDirs.remove(download_dir)
       end
     end
   end

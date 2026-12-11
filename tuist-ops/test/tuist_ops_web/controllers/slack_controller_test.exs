@@ -159,7 +159,7 @@ defmodule TuistOpsWeb.SlackControllerTest do
 
     test "/elevate-github <login> [duration] <intent> → GitHub admin Request" do
       stub(OrgMembership, :membership, fn "esnunes" ->
-        {:ok, %{state: "active", role: "member"}}
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
       end)
 
       conn =
@@ -183,7 +183,9 @@ defmodule TuistOpsWeb.SlackControllerTest do
     end
 
     test "/elevate-github without a duration uses the default TTL" do
-      stub(OrgMembership, :membership, fn _ -> {:ok, %{state: "active", role: "member"}} end)
+      stub(OrgMembership, :membership, fn _ ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
 
       TuistOpsWeb.SlackController.slash(
         build_conn(),
@@ -372,7 +374,9 @@ defmodule TuistOpsWeb.SlackControllerTest do
       request =
         insert_pending_request!(%{target_group: "github:org-admin", github_login: "esnunes"})
 
-      stub(OrgMembership, :membership, fn _ -> {:ok, %{state: "active", role: "member"}} end)
+      stub(OrgMembership, :membership, fn _ ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
 
       stub(OrgMembership, :set_role, fn _, _ ->
         {:error, {:github_status, 403, %{"message" => "Resource not accessible by integration"}}}

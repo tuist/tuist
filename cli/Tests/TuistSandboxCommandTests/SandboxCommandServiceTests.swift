@@ -23,6 +23,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     private let sandboxesService = MockSandboxesServicing()
     private let prebuildsService = MockPrebuildsServicing()
     private let simulatorsService = MockSimulatorsServicing()
+    private let snapshotsService = MockSandboxSnapshotsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -39,7 +40,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 serverEnvironmentService: serverEnvironmentService,
                 sandboxesService: sandboxesService,
                 simulatorsService: simulatorsService,
-                prebuildsService: prebuildsService
+                prebuildsService: prebuildsService,
+                snapshotsService: snapshotsService
             )
         }
         return SandboxCommandService(
@@ -422,7 +424,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             lifetimeSeconds: .value(1800),
             repository: .value(nil),
             name: .value("thread-42"),
-            labels: .value(["team": "ios", "thread": "42"])
+            labels: .value(["team": "ios", "thread": "42"]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse([
@@ -467,8 +470,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any, name: .any, labels: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+            repository: .any, name: .any, labels: .any, snapshotID: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -591,7 +594,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             lifetimeSeconds: .value(nil),
             repository: .value(nil),
             name: .value(nil),
-            labels: .value([:])
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--platform", "macos", "--vcpus", "8", "--memory-gb", "24"])
@@ -628,7 +632,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             lifetimeSeconds: .value(nil),
             repository: .value(nil),
             name: .value(nil),
-            labels: .value([:])
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "26.1.1"])
@@ -665,7 +670,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             lifetimeSeconds: .value(nil),
             repository: .value(nil),
             name: .value(nil),
-            labels: .value([:])
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "27.2", "--os", "macos-27"])
@@ -704,7 +710,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             lifetimeSeconds: .value(nil),
             repository: .value("acme/app"),
             name: .value(nil),
-            labels: .value([:])
+            labels: .value([:]),
+            snapshotID: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--repository", "acme/app"])
@@ -780,6 +787,53 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(throws: (any Error).self) {
             try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--os", "macos-26"])
         }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func snapshotsASandboxForTheHoursGivenAndCreatesASandboxFromIt() async throws {
+        let snapshotID = "6d1f0a2e-3c4b-4d5e-8f90-a1b2c3d4e5f6"
+        let snapshot = """
+        {"id":"\(snapshotID)","name":"seeded","sandbox_id":"\(Self.id)","platform":"darwin","template":"xcode-27.2",
+         "workspace_gb":30,"status":"ready","size_bytes":2048,"created_at":"2026-12-01T10:00:00Z",
+         "expires_at":"2026-12-01T13:00:00Z"}
+        """
+        given(snapshotsService).createSnapshot(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            sandboxID: .value(Self.id),
+            name: .value("seeded"),
+            expiresInSeconds: .value(3 * 3600)
+        ).willReturn(try Self.decode(snapshot))
+        // The snapshot fixes the platform, so a create from it sends none, not the Linux default.
+        given(sandboxesService).createSandbox(
+            accountHandle: .any, serverURL: .any, platform: .value(nil), template: .value(nil), xcodeVersion: .value(nil),
+            osVersion: .value(nil), vcpus: .any, memoryMB: .any, workspaceGB: .value(nil), guaranteedVCPUs: .any,
+            lifetimeSeconds: .any, repository: .value(nil), name: .any, labels: .any, snapshotID: .value(snapshotID)
+        ).willReturn(try Self.decode(Self.sandbox(status: "starting")))
+
+        let snapshotCommand = try SandboxSnapshotsCreateCommand.parse([Self.id, "--name", "seeded", "--expires-in-hours", "3"])
+        try await subject().createSnapshot(
+            options: Self.values(),
+            sandboxID: snapshotCommand.sandbox.sandboxID,
+            name: snapshotCommand.name,
+            expiresInSeconds: snapshotCommand.expiresInHours.map { $0 * 3600 }
+        )
+        let create = try SandboxCreateCommand.parse(["--snapshot", snapshotID])
+        try await subject().create(
+            options: Self.values(),
+            platform: create.serverPlatform,
+            template: create.template,
+            vcpus: create.vcpus,
+            memoryGB: create.memoryGB,
+            workspaceGB: create.workspaceGb,
+            snapshotID: create.snapshot
+        )
+
+        #expect(ui().contains("Platform: macOS"))
+        #expect(ui().contains("tuist sandbox create --snapshot \(snapshotID)"))
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--snapshot", snapshotID, "--platform", "linux"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--snapshot", snapshotID, "--workspace-gb", "10"]) }
+        #expect(throws: (any Error).self) { try SandboxSnapshotsCreateCommand.parse([Self.id, "--expires-in-hours", "721"]) }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

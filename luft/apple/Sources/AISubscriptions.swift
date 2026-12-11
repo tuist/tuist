@@ -44,20 +44,28 @@ struct AISubscriptionsSection: View {
     @State private var subscriptions: [AISubscription]?
     @State private var unavailable = false
     @State private var busy: String?
+    @State private var disconnecting: AISubscription?
 
     var body: some View {
-        Group {
-            #if os(macOS)
-                VStack(alignment: .leading, spacing: 12) {
-                    rows
-                    explanation.font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            #else
-                Section { rows } header: { Text("AI Subscriptions") } footer: { explanation }
-            #endif
+        Section {
+            rows
+        } header: {
+            Text("AI Subscriptions")
+        } footer: {
+            explanation
         }
         .task { await client.live("ai_subscriptions", profileID: profileID) { await reload() } }
+        .confirmationDialog(
+            "Disconnect \(disconnecting?.name ?? "")?",
+            isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }),
+            titleVisibility: .visible,
+            presenting: disconnecting
+        ) { subscription in
+            Button("Disconnect", role: .destructive) { Task { await disconnect(subscription) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Threads stop running on this subscription until you connect it again.")
+        }
     }
 
     @ViewBuilder private var rows: some View {
@@ -78,23 +86,16 @@ struct AISubscriptionsSection: View {
     }
 
     private func row(_ subscription: AISubscription) -> some View {
-        #if os(macOS)
-            HStack {
-                subscriptionLabel(subscription)
-                Spacer()
-                subscriptionAction(subscription)
-            }
-        #else
-            LabeledContent { subscriptionAction(subscription) } label: { subscriptionLabel(subscription) }
-        #endif
+        LabeledContent { subscriptionAction(subscription) } label: { subscriptionLabel(subscription) }
     }
 
-    private func subscriptionLabel(_ subscription: AISubscription) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: subscription.name)
-            Text(subscription.connected ? "Connected" : "Not connected")
-                .font(.footnote)
-                .foregroundStyle(subscription.connected ? .green : .secondary)
+    /// The status stays in secondary text; only the symbol carries color.
+    @ViewBuilder private func subscriptionLabel(_ subscription: AISubscription) -> some View {
+        Text(verbatim: subscription.name)
+        if subscription.connected {
+            Text("\(Image(systemName: "checkmark.circle.fill").renderingMode(.original)) Connected")
+        } else {
+            Text("Not Connected")
         }
     }
 
@@ -102,9 +103,10 @@ struct AISubscriptionsSection: View {
         if busy == subscription.provider {
             ProgressView()
         } else if subscription.connected {
-            Button("Disconnect", role: .destructive) { Task { await disconnect(subscription) } }
+            Button("Disconnect…") { disconnecting = subscription }
         } else if subscription.loginAvailable {
-            Button("Connect") { Task { await connect(subscription) } }
+            // Both open a sheet to finish connecting.
+            Button("Connect…") { Task { await connect(subscription) } }
         } else {
             Text("Unavailable").foregroundStyle(.secondary)
         }
@@ -175,40 +177,53 @@ private struct ClaudeTokenSheet: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    SecureField("Subscription token", text: $token)
-                        .textContentType(.password)
-                        .autocorrectionDisabled()
-                } footer: {
-                    Text(
-                        "Run `claude setup-token` in a terminal, sign in, and paste the token it prints. It is not an Anthropic API key."
-                    )
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+        #if os(macOS)
+            // A macOS sheet titles itself in its content and keeps its buttons
+            // at the bottom; a navigation stack would add an empty toolbar band.
+            form
+                .formStyle(.grouped)
+                .frame(width: 460)
+                .fixedSize(horizontal: false, vertical: true)
+        #else
+            NavigationStack {
+                form
+                    .navigationTitle("Connect Claude")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        #endif
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                // A pasted CLI token, not a login: no password AutoFill.
+                SecureField("Subscription Token", text: $token)
+                    .autocorrectionDisabled()
+            } header: {
+                #if os(macOS)
+                    Text("Connect Claude").font(.headline).foregroundStyle(.primary)
+                #endif
+            } footer: {
+                Text(
+                    "Run `claude setup-token` in a terminal, sign in, and paste the token it prints. It is not an Anthropic API key."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error {
+                Section { Text(verbatim: error).foregroundStyle(Noora.labelDestructive) }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                if saving {
+                    ProgressView()
+                } else {
+                    Button("Connect") { Task { await save() } }
+                        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .navigationTitle("Connect Claude")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if saving {
-                            ProgressView()
-                        } else {
-                            Button("Connect") { Task { await save() } }
-                                .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                }
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 220)
-        #endif
     }
 
     private func save() async {
@@ -237,63 +252,83 @@ private struct ChatGPTLoginSheet: View {
     @State private var copied = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(verbatim: login.userCode)
-                        .font(.system(.title, design: .monospaced).weight(.semibold))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity)
-                    Button {
-                        copy(login.userCode)
-                        copied = true
-                    } label: {
-                        if copied {
-                            Label("Copied", systemImage: "checkmark")
-                        } else {
-                            Label("Copy Code", systemImage: "doc.on.doc")
-                        }
+        Group {
+            #if os(macOS)
+                // A macOS sheet titles itself in its content and keeps its buttons at the bottom.
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Connect ChatGPT")
+                        .font(.headline)
+                        .padding([.horizontal, .top], 20)
+                    form.formStyle(.grouped)
+                    HStack {
+                        Spacer()
+                        Button("Cancel", action: cancel)
+                            .keyboardShortcut(.cancelAction)
                     }
-                    .sensoryFeedback(.success, trigger: copied) { _, copied in copied }
-                    // Back to Copy Code a moment later, so copying again shows again.
-                    .task(id: copied) {
-                        guard copied else { return }
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
-                    }
-                    Button("Open OpenAI") { openURL(login.verificationURL) }
-                } footer: {
-                    Text(
-                        "Open OpenAI, sign in with your ChatGPT account and enter this code. Luft connects as soon as you approve it."
-                    )
+                    .padding([.horizontal, .bottom], 20)
                 }
-                Section {
-                    if let error {
-                        Text(error).foregroundStyle(.red)
+                .frame(width: 460)
+                .fixedSize(horizontal: false, vertical: true)
+            #else
+                NavigationStack {
+                    form
+                        .navigationTitle("Connect ChatGPT")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                        }
+                }
+            #endif
+        }
+        .task { await poll() }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                Text(verbatim: login.userCode)
+                    .font(.system(.title, design: .monospaced).weight(.semibold))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity)
+                Button {
+                    copy(login.userCode)
+                    copied = true
+                } label: {
+                    if copied {
+                        Label("Copied", systemImage: "checkmark")
                     } else {
-                        LabeledContent("Waiting for approval") { ProgressView() }
+                        Label("Copy Code", systemImage: "doc.on.doc")
                     }
+                }
+                .sensoryFeedback(.success, trigger: copied) { _, copied in copied }
+                // Back to Copy Code a moment later, so copying again shows again.
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+                Button("Open OpenAI") { openURL(login.verificationURL) }
+            } footer: {
+                Text(
+                    "Open OpenAI, sign in with your ChatGPT account and enter this code. Luft connects as soon as you approve it."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
+                if let error {
+                    Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
+                } else {
+                    LabeledContent("Waiting for Approval") { ProgressView().controlSize(.small) }
                 }
             }
-            .navigationTitle("Connect ChatGPT")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") {
-                            Task {
-                                _ = try? await client.call("cancel_chatgpt_login", ["login_id": login.id], profileID: profileID)
-                            }
-                            dismiss()
-                        }
-                    }
-                }
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 300)
-        #endif
-        .task { await poll() }
+    }
+
+    private func cancel() {
+        Task {
+            _ = try? await client.call("cancel_chatgpt_login", ["login_id": login.id], profileID: profileID)
+        }
+        dismiss()
     }
 
     private func poll() async {

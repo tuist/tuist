@@ -52,6 +52,20 @@ environment.
                   {{- end }}
                   key: uri
             {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
+            {{- if .Values.server.managedSecrets }}
+            # The internal Atlas SQL runner logs in as this role on a connection
+            # of its own; Tuist.Release grants it every column but credentials.
+            # Optional so a missing Secret disables the runner (503) rather than
+            # keeping the server from starting.
+            - name: TUIST_ATLAS_DB_READONLY_ROLE
+              value: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
+            - name: TUIST_ATLAS_DB_READONLY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-tuist-ops-ro") }}
+                  key: password
+                  optional: true
+            {{- end }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -276,15 +290,13 @@ environment.
               value: {{ .Values.ampOrbProvider.nodeSelector | toJson | quote }}
             {{- end }}
             {{- if .Values.sandboxes.macos.enabled }}
-            # The Xcodes macOS sandboxes serve with an image of their own,
-            # the runner catalog's default first, which `xcode_version` is
-            # validated against with the bundles' (Tuist.Sandboxes.Xcode).
+            # The Xcodes macOS sandboxes serve, the default first, which
+            # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
             {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
-            # The runner bundles macOS sandboxes serve. A create for one of
-            # their Xcodes boots the bundle holding it on the release asked
-            # for (Tuist.Sandboxes.Xcode).
+            # The Xcode bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}

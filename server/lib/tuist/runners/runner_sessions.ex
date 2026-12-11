@@ -50,6 +50,7 @@ defmodule Tuist.Runners.RunnerSessions do
 
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
@@ -68,6 +69,18 @@ defmodule Tuist.Runners.RunnerSessions do
   runner held its slot from records that may be missing their close.
   """
   def max_session_lifetime_seconds, do: @max_session_lifetime_seconds
+
+  # How long a job-reported lane's Pod may outlive its finish report
+  # without the difference being billed: the rest of the log upload, the
+  # executor's exit and handing the caches back. The job can send the
+  # report whenever it likes, so the Pod's stop bounds the window instead.
+  @reported_teardown_seconds 60
+
+  @doc """
+  The teardown a job-reported lane's Pod gets after its job's billed end
+  (see `close_by_pod_name/2`).
+  """
+  def reported_teardown_seconds, do: @reported_teardown_seconds
 
   @doc """
   Open a billing session once dispatch has committed and the runner
@@ -173,11 +186,14 @@ defmodule Tuist.Runners.RunnerSessions do
                 %DateTime{} = existing -> earlier(existing, ended_at)
               end
 
+            attrs =
+              Map.merge(
+                %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
+                reported_job_window(session, effective_end)
+              )
+
             session
-            |> Ecto.Changeset.cast(
-              %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
-              [:ended_at, :updated_at]
-            )
+            |> Ecto.Changeset.cast(attrs, [:ended_at, :updated_at, :job_started_at, :job_ended_at])
             |> Repo.update()
             |> case do
               {:ok, updated} ->
@@ -681,6 +697,75 @@ defmodule Tuist.Runners.RunnerSessions do
     Repo.one(where(query, [s], is_nil(s.ended_at))) ||
       Repo.one(where(query, [s], not is_nil(s.ended_at)))
   end
+
+  # A job-reported lane's finish report comes from inside the VM, so its
+  # arrival is the job's choice: a job can report in its first second and
+  # keep the VM busy. The Pod's stop is the end the job cannot choose, so
+  # once the Pod outlives the report by more than the teardown allowance,
+  # the billed end moves to the stop less that allowance. Lanes whose
+  # window comes from the CI provider (GitHub, Bitrise) keep theirs.
+  #
+  # Not sending the report at all must not do better than sending it
+  # early, so a reported-lane session that stops with no window gets one
+  # from the job's server-stamped start to the same bound. A stop that
+  # lands earlier than the recorded end (an earlier duplicate report)
+  # pulls the end back to it, so the window never outlasts the Pod.
+  defp reported_job_window(%RunnerSession{} = session, %DateTime{} = stopped_at) do
+    case reported_lane_start(session) do
+      nil -> %{}
+      %DateTime{} = job_started_at -> bounded_job_window(session, job_started_at, stopped_at)
+    end
+  end
+
+  defp bounded_job_window(%RunnerSession{job_ended_at: nil, job_started_at: nil} = session, job_started_at, stopped_at) do
+    stop_bound = reported_stop_bound(session, stopped_at)
+    %{job_started_at: job_started_at, job_ended_at: later(job_started_at, stop_bound)}
+  end
+
+  defp bounded_job_window(%RunnerSession{job_ended_at: %DateTime{} = job_ended_at} = session, _start, stopped_at) do
+    stop_bound = reported_stop_bound(session, stopped_at)
+
+    cond do
+      DateTime.after?(stop_bound, job_ended_at) -> %{job_ended_at: stop_bound}
+      DateTime.after?(job_ended_at, stopped_at) -> %{job_ended_at: later(session.job_started_at, stopped_at)}
+      true -> %{}
+    end
+  end
+
+  defp bounded_job_window(_session, _start, _stopped_at), do: %{}
+
+  # The job's server-stamped start when the session ran a reported-lane
+  # job, nil otherwise (including a job that never started). The row holds
+  # the job's latest attempt, so it must name this session's Pod: a job
+  # requeued onto another Pod carries that Pod's start, not this one's.
+  defp reported_lane_start(%RunnerSession{} = session) do
+    case session.executed_workflow_job_id || session.workflow_job_id do
+      workflow_job_id when is_integer(workflow_job_id) ->
+        Repo.one(
+          from(j in WorkflowJob,
+            where:
+              j.workflow_job_id == ^workflow_job_id and j.provider in ^JobReports.reported_providers() and
+                j.pod_name == ^session.pod_name,
+            select: j.started_at
+          )
+        )
+
+      _ ->
+        nil
+    end
+  end
+
+  # The stop less the teardown allowance, but never past the six-hour
+  # bound every other close path clamps a session to.
+  defp reported_stop_bound(%RunnerSession{started_at: started_at}, stopped_at) do
+    earlier(
+      DateTime.add(stopped_at, -@reported_teardown_seconds, :second),
+      DateTime.add(started_at, @max_session_lifetime_seconds, :second)
+    )
+  end
+
+  defp later(nil, %DateTime{} = b), do: b
+  defp later(%DateTime{} = a, %DateTime{} = b), do: if(DateTime.after?(a, b), do: a, else: b)
 
   defp earlier(%DateTime{} = a, %DateTime{} = b) do
     if DateTime.before?(a, b), do: a, else: b

@@ -441,6 +441,30 @@ defmodule Tuist.Runners.Workers.OrphanedStampedPodsWorkerTest do
       assert :ok = OrphanedStampedPodsWorker.perform(%Oban.Job{})
     end
 
+    test "a live claim does not protect a pod whose self-reported job finished long ago" do
+      # API, GitLab and Buildkite jobs keep their claim until the Pod
+      # stops, since their finish report comes from inside the VM. A job
+      # that reports and keeps running must still be stopped, or it holds
+      # its slot forever.
+      expect(K8sClient, :list_pods, fn @namespace, _selector ->
+        {:ok, [linux_pod("runner-reported-finished", aged(), runner_executing())]}
+      end)
+
+      expect(Claims, :live_pod_names, fn -> MapSet.new(["runner-reported-finished"]) end)
+      expect(RunnerSessions, :live_pod_names, fn -> MapSet.new(["runner-reported-finished"]) end)
+
+      expect(RunnerSessions, :list_open_for_pod_reconciliation, fn _threshold ->
+        [open_session("runner-reported-finished", 200, 200)]
+      end)
+
+      expect(WorkflowJobs, :terminal_completions, fn _ids -> %{200 => ago(1200)} end)
+      expect(WorkflowJobs, :reported_lane_ids, fn [200] -> MapSet.new([200]) end)
+
+      expect(K8sClient, :delete_runner, fn @namespace, "runner-reported-finished" -> :ok end)
+
+      assert :ok = OrphanedStampedPodsWorker.perform(%Oban.Job{})
+    end
+
     test "reaps wedged Linux + macOS orphans in a mixed batch while protecting the live Linux runner" do
       expect(K8sClient, :list_pods, fn @namespace, _selector ->
         {:ok,

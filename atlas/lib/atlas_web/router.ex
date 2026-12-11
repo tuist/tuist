@@ -530,6 +530,12 @@ defmodule AtlasWeb.Router do
       live "/outbound/postal", PostalLive, :index
     end
 
+    live_session :scoped_accounts,
+      on_mount: [{AtlasWeb.LayoutLive, {:scope, "accounts:read"}}],
+      layout: {AtlasWeb.Layouts, :dashboard} do
+      live "/commercial/sales/unverified-mail", UnverifiedInboxMailLive, :index
+    end
+
     live_session :scoped_licenses,
       on_mount: [{AtlasWeb.LayoutLive, {:scope, "licenses:read"}}],
       layout: {AtlasWeb.Layouts, :dashboard} do

@@ -532,6 +532,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
         let repositoryRoot = (try? await context.reporting.process.capture(
             "git", arguments: ["rev-parse", "--show-toplevel"], environment: context.environment, directory: context.directory
         ))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let instrumentedRan = CargoCoverage.instrumentedRuns(modules: modules)
         let narrowed = CargoCoverage.narrowed(context.arguments)
         var report = CargoCoverage.Report(
             enabled: true,
@@ -544,6 +545,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             return report
         }
         let workspaceRoot = metadata?["workspace_root"] as? String ?? context.directory.pathString
+        let paths = CargoCoveragePaths.resolve(
+            context.reporting.coveragePaths, metadata: metadata, workspace: workspaceRoot, repository: repositoryRoot
+        )
         report.result = await coverage.collect(
             binaries: binaries,
             executables: executables,
@@ -551,12 +555,13 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             packages: Self.coveragePackages(metadata),
             workspaceRoot: workspaceRoot,
             repositoryRoot: repositoryRoot,
-            paths: CargoCoveragePaths.resolve(
-                context.reporting.coveragePaths, metadata: metadata, workspace: workspaceRoot, repository: repositoryRoot
-            ),
+            paths: paths,
             workingDirectory: context.directory.pathString,
             remaps: remaps,
-            partial: CargoCoverage.partial(context.arguments, failed: failed) || selectionSkipped
+            partial: CargoCoverage.partial(context.arguments, failed: failed) || selectionSkipped,
+            executed: tests.isEmpty || instrumentedRan > 0
+        ) ?? CargoCoverage.unexecuted(
+            selectionSkipped: selectionSkipped, tests: tests.count, ran: instrumentedRan, paths: paths
         )
         return report
     }

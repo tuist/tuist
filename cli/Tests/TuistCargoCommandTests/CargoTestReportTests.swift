@@ -112,6 +112,24 @@ struct CargoTestReportTests {
         #expect(report.modules[1]["duration"] as? Int == 500)
     }
 
+    /// A selection that kept only an `#[ignore]` test still runs the crate's doctests, which write no profile, so the
+    /// run executed nothing instrumented and its commit gets the empty partial coverage block.
+    @Test func doctestsAndIgnoredTestsAreNotInstrumentedRuns() throws {
+        let output = summary("test tests::slow ... ignored", passed: 0, ignored: 1)
+            + summary("test src/lib.rs - store (line 2) ... ok", passed: 1)
+        let report = try #require(read(output, """
+             Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+           Doc-tests store
+        """))
+        #expect(CargoCoverage.instrumentedRuns(modules: report.modules) == 0)
+
+        let ran = try #require(read(
+            summary("test tests::unit ... ok", passed: 1),
+            "Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)"
+        ))
+        #expect(CargoCoverage.instrumentedRuns(modules: ran.modules) == 1)
+    }
+
     @Test func normalizesCompileOnlyDoctestNames() throws {
         let report = try #require(read(
             summary("test src/lib.rs - store (line 2) - compile ... ok", passed: 1),

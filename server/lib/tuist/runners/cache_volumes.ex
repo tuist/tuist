@@ -111,7 +111,7 @@ defmodule Tuist.Runners.CacheVolumes do
          true <- is_integer(user_id) and user_id >= 0 and user_id <= 2_147_483_647,
          true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
          {:ok, job, platform} <- executing_job(pod, node),
-         {:ok, format} <- volume_format(params["format"], platform),
+         {:ok, format} <- custom_volume_format(params, platform),
          {:ok, identity} <- Identity.resolve(job) do
       allocate_for_job(job, identity, %{
         format: format,
@@ -140,6 +140,14 @@ defmodule Tuist.Runners.CacheVolumes do
   defp volume_format(nil, _platform), do: {:ok, "sparse"}
   defp volume_format("asif", platform) when platform in [:macos, "macos"], do: {:ok, "asif"}
   defp volume_format(_format, _platform), do: {:error, :unavailable}
+
+  # A Linux custom volume's guest chooses whether its VM loop-mounts the image
+  # (writing it at the block level) or the host kernel mounts it. A use the host
+  # mounts gets a `host` lineage of its own, so the host kernel never mounts an
+  # image a guest wrote. Existing `sparse` rows stay the guest-mounted lineage,
+  # since guest-mounted uses already published into them.
+  defp custom_volume_format(%{"mount" => "host"}, platform) when platform in [:linux, "linux"], do: {:ok, "host"}
+  defp custom_volume_format(params, platform), do: volume_format(params["format"], platform)
 
   def valid_key?(key), do: is_binary(key) and Regex.match?(~r/^[a-zA-Z0-9][a-zA-Z0-9_.\/-]{0,199}$/, key)
 

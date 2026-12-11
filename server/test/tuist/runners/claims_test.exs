@@ -949,7 +949,7 @@ defmodule Tuist.Runners.ClaimsTest do
       {:ok, _} = Claims.attempt(7005, account.id, "fleet-a", "pod-1", @linux_resources)
       :ok = mark_running!(7005, "runner-crash")
 
-      Mimic.stub(WorkflowJobs, :requeue_by_handle, fn _id, _handle ->
+      Mimic.stub(WorkflowJobs, :requeue_by_handle, fn _id, _handle, _reason ->
         raise "lifecycle write failed"
       end)
 

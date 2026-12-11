@@ -77,7 +77,8 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert payload["script"] =~ "./'sandbox/macos-boot'\n"
     # The prepare script's mise tools, tuist among them, reach the commands after it.
     assert payload["script"] =~ ~s|eval "$(mise activate bash --shims)"\nfi\n./'sandbox/macos-boot'|
-    assert payload["script"] =~ "tuist generate --no-open"
+    assert payload["script"] =~ "tuist_project_dir='.'\n"
+    assert payload["script"] =~ ~s|(cd "$tuist_project_dir" && tuist install && tuist generate --no-open)|
 
     assert payload["script"] =~
              "tuist xcodebuild build -scheme 'App' -configuration 'Debug' -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$tuist_derived_data\"\n"
@@ -88,6 +89,18 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
     assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
              Profile.prefix() <> "b-new"
+  end
+
+  test "generates a Tuist project in the directory of the workspace it builds", %{project: project} do
+    stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+
+    assert {:ok, job, :created} =
+             RemoteBuilds.create(project, attrs(%{workspace: "apps/ios/App.xcworkspace"}))
+
+    script = payload(job)["script"]
+    assert script =~ "tuist_project_dir='apps/ios'\n"
+    # The build itself runs from the repository root, where the path is relative to.
+    assert script =~ "tuist xcodebuild build -workspace 'apps/ios/App.xcworkspace' -scheme 'App'"
   end
 
   test "quotes user values so they cannot run commands", %{project: project} do

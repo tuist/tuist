@@ -718,6 +718,7 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		}
 	}
 	m.observePhase("guest_configure", started)
+	m.useKVMClock(ctx, agent, meta.ID)
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
@@ -804,12 +805,18 @@ const (
 	// last served resume touched (uffd.Server.WorkingSet), in the order
 	// it touched them, as little-endian uint32 indexes.
 	workingSetFile = "/mem.ws"
+	// archiveWorkingSetFile holds, in the same format, the 2 MiB archive
+	// chunks a restore from archive touched before it answered, for the
+	// next archive to carry. It stays apart from workingSetFile: a local
+	// resume prefetching this coarser set read about ten times the chunks
+	// it faulted on and resumed no faster than with no list (2026-12-11).
+	archiveWorkingSetFile = "/mem.archive.ws"
 )
 
-// loadWorkingSet answers the chunks of the jail's last working set that lie
-// within an image of chunks chunks, or nil when there is none.
-func loadWorkingSet(root string, chunks int) []int {
-	data, err := readNoFollow(filepath.Join(root, workingSetFile))
+// loadWorkingSet answers the chunks of the jail's working set file name
+// that lie within an image of chunks chunks, or nil when there is none.
+func loadWorkingSet(root, name string, chunks int) []int {
+	data, err := readNoFollow(filepath.Join(root, name))
 	if err != nil {
 		return nil
 	}
@@ -822,14 +829,14 @@ func loadWorkingSet(root string, chunks int) []int {
 	return set
 }
 
-// saveWorkingSet replaces the jail's working set; like Metadata.Save, it
-// never writes through a planted symlink.
-func saveWorkingSet(root string, set []int) error {
+// saveWorkingSet replaces the jail's working set file name; like
+// Metadata.Save, it never writes through a planted symlink.
+func saveWorkingSet(root, name string, set []int) error {
 	data := make([]byte, 0, 4*len(set))
 	for _, i := range set {
 		data = binary.LittleEndian.AppendUint32(data, uint32(i))
 	}
-	path := filepath.Join(root, workingSetFile)
+	path := filepath.Join(root, name)
 	tmp := path + ".tmp"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -907,7 +914,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	// in a few large requests from the start, instead of one small read per
 	// fault: a resume waited 0.27 s at the median on about 2,200 faults,
 	// three quarters of it reading the image (2026-12-10).
-	prefetch := loadWorkingSet(sb.root, int((source.Size()+resumeChunkSize-1)/resumeChunkSize))
+	prefetch := loadWorkingSet(sb.root, workingSetFile, int((source.Size()+resumeChunkSize-1)/resumeChunkSize))
 	go func() {
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
@@ -955,7 +962,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
 		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
 		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
-	if err := saveWorkingSet(sb.root, workingSet); err != nil {
+	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}
 	// The memory server lives as long as this Firecracker process.
@@ -1615,8 +1622,9 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 	m.growRootfs(ctx, sb, inst, agent, log)
 	if coldBoot {
 		// The old memory image can never be valid again; the next pause
-		// writes a fresh pair.
-		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath} {
+		// writes a fresh pair. Neither can the chunks its resumes touched,
+		// which an archive would otherwise send a restore to fetch first.
+		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath, workingSetFile, archiveWorkingSetFile} {
 			_ = os.Remove(filepath.Join(sb.root, stale))
 		}
 	}

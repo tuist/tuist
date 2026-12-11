@@ -78,7 +78,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   rows placed there (creating, running, resuming) and of errored rows
   whose jail the node still reports, checked under the node's lock. An
   errored row the node reports with `disk_bytes` holds that measured use
-  (its VM is gone, so it cannot grow) instead of its ceiling. A
+  (its VM is gone, so it cannot grow) instead of its ceiling. A running
+  Orb the node reports running with `disk_bytes` holds that use plus 12 GiB
+  of growth, never above its ceiling (Marek's decision, 2026-12-11: Orbs
+  held 8-22 GiB of 38 GiB ceilings while 13 nodes refused about 620 creates
+  an hour on their budget); `filesystem_room?/2` still checks a new
+  sandbox's whole ceiling, so a host near its /data peak takes none. A
   paused row the node reports paused with `disk_bytes` (its jail's
   exclusive bytes, measured after the pause) reserves that use instead,
   and the node keeps the largest growth one of its paused rows could make
@@ -187,7 +192,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   into each other's idle cores, and nodes left whole take runners. Remote
   execution VMs still go to the node with the most free memory.
 - macOS placement (`MacosCapacity.place/3`) spreads instead: after warm VMs,
-  the host with the most granted slots free wins, ties at random. Don't
+  the host with the most granted slots free wins, ties at random. A host's
+  warm VMs come from its last report (`warm_reported_at`), so creates placed
+  there since, or still creating, count as claims of them. Don't
   rely on `Nodes.connected_nodes/0`'s order: it is by name, so it fills one
   site's hosts (ber1) before another's (larch).
 - Bursting and metering: a Linux agent sandbox boots with
@@ -319,19 +326,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
   snapshot and the default `macos` keep their template. An Xcode does not
   imply a macOS: bundles of several releases can hold the same Xcode
-  (`bundle.os_version`; an Xcode's own image runs `macos-26`, `macos` the
-  default release, `Xcode.default_os_version/0`).
+  (`bundle.os_version`; an Xcode's own image and `macos` run `macos-26`).
   `Query.run(:create)`, `create_sandbox` and prebuilds take `os_version`
   (`macos-27`, the runner profiles' values; virtual on `Sandbox` like
   `xcode_version`), and `Xcode.template_for/3` picks the template of the pair:
   a ready bundle of that release first, then the Xcode's own image, then a
   bundle no host has ready yet; `macos` stays on its release. A pair no image
   holds is `{:unserved_macos_version, xcode, os}` (400 `invalid_request`,
-  with `Xcode.os_versions/0` in the message). Without `os_version` a create
-  runs on the runner catalog's default release (`Xcode.default_os_version/0`)
-  when that serves its Xcode, else as before on Tahoe. Sandboxes serve every
-  runner image with the runners' defaults; the chart renders both lists from
-  `runnersFleet`. See
+  with `Xcode.os_versions/0` in the message). Without `os_version` nothing
+  changes. Sandboxes serve a release only once `sandboxes.macos.bundles`
+  names one of its bundles. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -1083,7 +1087,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   warm restore whose lazy disks still load, which can outlast the job's
   retries, so its `memory_loaded` event schedules the idle pause again.
   A node also refuses while an exec runs, so the job snoozes 15 s on that
-  refusal instead of spending its retries. The server waits for an exec
+  refusal instead of spending its retries. A node with no connected daemon
+  (`:not_connected`, a daemon Pod being replaced) snoozes it a minute at a
+  time for up to 30 minutes from the job's insertion, then fails it. The server waits for an exec
   20 s past its `timeout_ms`, longer than the node keeps it (sandboxd's
   10 s deadline slack plus up to 5 s to kill the guest process; 5 s on
   macOS): when the server gave up first, an Orb's timed-out
@@ -1143,6 +1149,12 @@ socket, the poller and the caller share a replica:
   offsets while the node reconnects (up to 20 s) instead of ending the
   stream with `node_disconnected`: host agent rollouts drop every Mac's
   connection for about 2 s.
+- A Linux pause whose socket drops (`node_disconnected`: a deploy rolls the
+  server, then upgrades sandboxd in place, which hands over only after its
+  pauses finish) waits up to 120 s for another connection and sends the
+  pause again. sandboxd answers once the first pause is done, naming the
+  sandbox paused, and the server records that pause instead of leaving the
+  row `running` on a paused VM.
 - Commands travel over `Tuist.PubSub`: the socket subscribes to
   `"sandbox_node:<name>"` on `hello`, `Nodes.call/4` broadcasts
   `{:sandbox_command, ref, op, args, from}` there and the socket answers

@@ -90,8 +90,10 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
   a `judge()` per line against its control: the routed accounts' jobs on
   the line's own runners over the week before staging, since a rollout
-  routes too few jobs to compare against the line's share alone. A line
-  without 10 candidate and 30 control jobs passes on its soak, and its
+  routes too few jobs to compare against the line's share alone. A
+  candidate's few jobs are tested exactly (binomial, 1%) against the
+  control's rate, with a floor of three failures. A line without 3
+  candidate and 30 control jobs passes on its soak, and its
   `line_promoted` event records `gate: soak_only`. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns

@@ -46,7 +46,8 @@ public struct CargoCommand: AsyncParsableCommand {
 
     /// `tuist cargo coverage-complete` predates `tuist coverage complete` on Linux and stays as its alias: the command
     /// line that runs `tuist coverage complete` instead, or `nil` for any other command. Cargo setups name their project
-    /// with `TUIST_PROJECT`, which the alias passes on as `--full-handle` unless the caller passed one.
+    /// with `TUIST_PROJECT`, which the alias passes on as `--full-handle` unless the caller passed one. `--cargo-alias`
+    /// makes the command's output name the alias.
     public static func coverageCompleteArguments(in arguments: [String], environment: [String: String]) -> [String]? {
         guard let cargoArguments = delegatedArguments(in: arguments), cargoArguments.first == "coverage-complete" else {
             return nil
@@ -54,7 +55,7 @@ public struct CargoCommand: AsyncParsableCommand {
         let options = Array(cargoArguments.dropFirst())
         let namesProject = options.contains { $0 == "--full-handle" || $0.hasPrefix("--full-handle=") }
         let project = namesProject ? nil : environment["TUIST_PROJECT"].flatMap { $0.isEmpty ? nil : $0 }
-        return Array(arguments.dropLast(cargoArguments.count + 1)) + ["coverage", "complete"]
+        return Array(arguments.dropLast(cargoArguments.count + 1)) + ["coverage", "complete", "--cargo-alias"]
             + (project.map { ["--full-handle", $0] } ?? []) + options
     }
 
