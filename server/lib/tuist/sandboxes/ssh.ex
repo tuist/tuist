@@ -10,7 +10,8 @@ defmodule Tuist.Sandboxes.SSH do
   current SSO and two-factor policy met by the sign-in that added the key.
 
   The SSH user picks the target: none opens the lobby, an account handle
-  the newest running or paused sandbox there, and an id prefix that sandbox.
+  the newest running or paused sandbox there, a sandbox's name that sandbox,
+  and an id prefix that sandbox.
   """
   alias Tuist.Accounts
   alias Tuist.Accounts.UserSSHKey
@@ -74,12 +75,30 @@ defmodule Tuist.Sandboxes.SSH do
   def resolve(_key, target) when target in [nil, "", "tuist"], do: :lobby
 
   def resolve(%UserSSHKey{} = key, target) when is_binary(target) do
-    target = String.downcase(target)
     accounts = accounts(key)
 
-    case Enum.find(accounts, &(String.downcase(&1.name) == target)) do
-      nil -> by_prefix(key, accounts, target)
+    case Enum.find(accounts, &(String.downcase(&1.name) == String.downcase(target))) do
+      nil -> by_name(key, accounts, target) || by_prefix(key, accounts, String.downcase(target))
       account -> newest(key, account)
+    end
+  end
+
+  # Names are unique per account, so a name two accounts use is ambiguous.
+  defp by_name(key, accounts, name) do
+    if Sandbox.name_valid?(name) do
+      matches =
+        Enum.flat_map(accounts, fn account ->
+          account
+          |> Sandboxes.list_sandboxes(name: name, limit: 1)
+          |> Enum.filter(&(&1.state in @reachable_states and Ports.authorize(key.user, &1) == :ok))
+          |> Enum.map(&%{&1 | account: account})
+        end)
+
+      case matches do
+        [sandbox] -> {:ok, sandbox}
+        [] -> nil
+        _ -> {:error, :ambiguous}
+      end
     end
   end
 
@@ -105,15 +124,18 @@ defmodule Tuist.Sandboxes.SSH do
   end
 
   @doc "Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes` would."
-  def create(%UserSSHKey{} = key, account_name, platform) when platform in ["linux", "macos"] do
+  def create(key, account_name, platform, name \\ nil)
+
+  def create(%UserSSHKey{} = key, account_name, platform, name) when platform in ["linux", "macos"] do
     with %{} = account <- Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found},
          params = %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
+         params = if(name, do: Map.put(params, "name", name), else: params),
          {:ok, %{id: id}} <- Query.run(:create, account, params, key.user) do
       {:ok, %{Repo.get!(Sandbox, id) | account: account}}
     end
   end
 
-  def create(_key, _account_name, _platform), do: {:error, :invalid_platform}
+  def create(_key, _account_name, _platform, _name), do: {:error, :invalid_platform}
 
   @doc """
   Opens a terminal in the sandbox `id`, resuming it: a relay to the guest's
@@ -217,6 +239,7 @@ defmodule Tuist.Sandboxes.SSH do
   def serialize(%Sandbox{} = sandbox) do
     %{
       id: sandbox.id,
+      name: sandbox.name,
       account: sandbox.account.name,
       platform: if(sandbox.platform == :darwin, do: "macos", else: "linux"),
       state: to_string(sandbox.state),

@@ -48,6 +48,16 @@ defmodule Tuist.Sandboxes.Sandbox do
   # How long a sandbox created through the account API may run after each
   # create or resume (`lifetime_seconds`): two hours unless its creator asks
   # for between five minutes and a day, and extendable within the same range.
+  # Names and labels the creator chooses (`create_changeset/2`), to find a
+  # sandbox again without storing its id. The forms are permissive enough
+  # for a LangGraph thread id or a ComputeSDK name, and leave out spaces and
+  # `/` so a name works as an SSH user (`ssh <name>@tuist.run`).
+  @name_format ~r/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
+  @max_name_length 128
+  @label_key_format ~r/\A[A-Za-z0-9]([A-Za-z0-9._\/-]*[A-Za-z0-9])?\z/
+  @max_label_key_length 63
+  @max_label_value_length 255
+  @max_labels 32
   @default_lifetime_seconds 7200
   @min_lifetime_seconds 300
   @max_lifetime_seconds 86_400
@@ -150,6 +160,12 @@ defmodule Tuist.Sandboxes.Sandbox do
     # sandboxes have neither and never expire.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
+    # Chosen by the creator, unique among the account's sandboxes that are
+    # not deleted (`sandboxes_account_id_name_index`).
+    field :name, :string
+    # String keys to string values, chosen by the creator and filtered on
+    # with containment. NULL on rows created before labels.
+    field :labels, :map
 
     belongs_to :account, Account
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
@@ -171,6 +187,10 @@ defmodule Tuist.Sandboxes.Sandbox do
   def shapes(_platform), do: @shapes
   def max_workspace_gb, do: @max_workspace_gb
   def burst_vcpus, do: @burst_vcpus
+  def max_name_length, do: @max_name_length
+  def max_labels, do: @max_labels
+  def max_label_key_length, do: @max_label_key_length
+  def max_label_value_length, do: @max_label_value_length
   def guaranteed_cpu_choices, do: @guaranteed_cpu_choices
 
   @doc """
@@ -260,12 +280,16 @@ defmodule Tuist.Sandboxes.Sandbox do
       :workspace_gb,
       :guaranteed_cpu_milli,
       :lifetime_seconds,
+      :name,
+      :labels,
       :guest_grant,
       :created_by_user_id,
       :created_by_account_token_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()
+    |> validate_name()
+    |> validate_labels()
     |> validate_guaranteed_cpu()
     |> validate_format(:template, ~r/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
     |> Tuist.Sandboxes.Xcode.validate()
@@ -275,6 +299,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> unique_constraint(:name, name: :sandboxes_account_id_name_index, message: "is taken")
     |> foreign_key_constraint(:created_by_account_token_id)
   end
 
@@ -306,6 +331,37 @@ defmodule Tuist.Sandboxes.Sandbox do
       _ ->
         changeset
     end
+  end
+
+  def name_valid?(name), do: is_binary(name) and String.length(name) in 1..@max_name_length and name =~ @name_format
+
+  defp validate_name(changeset) do
+    changeset
+    |> validate_length(:name, min: 1, max: @max_name_length)
+    |> validate_format(:name, @name_format,
+      message: "must start with a letter or digit and hold only letters, digits, `.`, `_` and `-`"
+    )
+  end
+
+  @doc "Whether `labels` is a map of label keys to label values, at most `max_labels/0` of them."
+  def labels_valid?(labels) when is_map(labels) do
+    map_size(labels) <= @max_labels and Enum.all?(labels, fn {key, value} -> label_key?(key) and label_value?(value) end)
+  end
+
+  def labels_valid?(_labels), do: false
+
+  defp label_key?(key), do: is_binary(key) and String.length(key) <= @max_label_key_length and key =~ @label_key_format
+  defp label_value?(value), do: is_binary(value) and String.length(value) <= @max_label_value_length
+
+  defp validate_labels(changeset) do
+    validate_change(changeset, :labels, fn :labels, labels ->
+      if labels_valid?(labels),
+        do: [],
+        else: [
+          labels:
+            "must hold at most #{@max_labels} keys of letters, digits, `.`, `_`, `/` and `-` (at most #{@max_label_key_length} characters, starting and ending with a letter or digit) to strings of at most #{@max_label_value_length} characters"
+        ]
+    end)
   end
 
   # Only a Linux agent sandbox bursts, so only its guarantee is picked; a

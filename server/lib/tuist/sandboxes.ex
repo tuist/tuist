@@ -426,7 +426,9 @@ defmodule Tuist.Sandboxes do
   The account's sandboxes, newest first unless `sort_by:` (`:created`,
   `:last_active` or `:name`) and `sort_order:` say otherwise.
 
-  `search:` keeps those whose id or Amp Orb id contains the text,
+  `search:` keeps those whose id, name or Amp Orb id contains the text,
+  `name:` the one with that exact name, `labels:` those whose labels hold
+  every given key and value,
   `status: {:== | :!=, status}` filters by the status the dashboard shows
   (`:active`, `:idle`, `:starting`, `:resuming`, `:paused`, `:archived` or
   `:failed`), `vcpus: {:== | :!=, vcpus}` by size, and `limit:` with
@@ -594,6 +596,8 @@ defmodule Tuist.Sandboxes do
     )
     |> where(^not_thread())
     |> where_search(Keyword.get(opts, :search))
+    |> where_name(Keyword.get(opts, :name))
+    |> where_labels(Keyword.get(opts, :labels))
     |> where_status(Keyword.get(opts, :status))
     |> where_vcpus(Keyword.get(opts, :vcpus))
   end
@@ -606,10 +610,16 @@ defmodule Tuist.Sandboxes do
     where(
       query,
       [s],
-      ilike(type(s.id, :string), ^pattern) or ilike(s.amp_orb_id, ^pattern) or
+      ilike(type(s.id, :string), ^pattern) or ilike(s.name, ^pattern) or ilike(s.amp_orb_id, ^pattern) or
         ilike(s.anthropic_session_id, ^pattern)
     )
   end
+
+  defp where_name(query, nil), do: query
+  defp where_name(query, name), do: where(query, [s], s.name == ^name)
+
+  defp where_labels(query, labels) when labels in [nil, %{}], do: query
+  defp where_labels(query, labels), do: where(query, [s], fragment("? @> ?", s.labels, type(^labels, :map)))
 
   defp where_status(query, nil), do: query
   defp where_status(query, {:==, status}), do: where(query, ^status_condition(status))
@@ -628,7 +638,10 @@ defmodule Tuist.Sandboxes do
   defp where_vcpus(query, {:!=, vcpus}), do: where(query, [s], s.vcpus != ^vcpus)
 
   defp sort_field(:last_active), do: dynamic([s], coalesce(s.last_active_at, s.inserted_at))
-  defp sort_field(:name), do: dynamic([s], coalesce(s.amp_orb_id, coalesce(s.anthropic_session_id, type(s.id, :string))))
+
+  defp sort_field(:name),
+    do: dynamic([s], coalesce(s.name, coalesce(s.amp_orb_id, coalesce(s.anthropic_session_id, type(s.id, :string)))))
+
   defp sort_field(:created), do: dynamic([s], s.inserted_at)
 
   @doc """

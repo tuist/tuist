@@ -31,6 +31,8 @@ public protocol SandboxesServicing: Sendable {
         accountHandle: String,
         serverURL: URL,
         search: String?,
+        name: String?,
+        labels: [String: String],
         status: String?,
         vcpus: Int?,
         sortBy: String?,
@@ -67,7 +69,9 @@ public protocol SandboxesServicing: Sendable {
         workspaceGB: Int?,
         guaranteedVCPUs: Double?,
         lifetimeSeconds: Int?,
-        repository: String?
+        repository: String?,
+        name: String?,
+        labels: [String: String]
     ) async throws -> ServerSandbox
     /// Starts the sandbox's lifetime again from now, for `lifetimeSeconds` when given, else for its current lifetime.
     func extendSandbox(
@@ -213,6 +217,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         accountHandle: String,
         serverURL: URL,
         search: String?,
+        name: String?,
+        labels: [String: String],
         status: String?,
         vcpus: Int?,
         sortBy: String?,
@@ -224,6 +230,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
             try await Client.authenticated(serverURL: serverURL).listSandboxes(.init(
                 path: .init(account_handle: accountHandle),
                 query: .init(
+                    labels: labels.isEmpty ? nil : .init(additionalProperties: labels),
+                    name: name,
                     page: page,
                     page_size: pageSize,
                     search: search,
@@ -399,7 +407,9 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         workspaceGB: Int?,
         guaranteedVCPUs: Double?,
         lifetimeSeconds: Int?,
-        repository: String?
+        repository: String?,
+        name: String?,
+        labels: [String: String]
     ) async throws -> ServerSandbox {
         typealias Body = Operations.createSandbox.Input.Body.jsonPayload
         let shapeVCPUs = try vcpus.map { try Body.vcpusPayload(rawValue: $0) ?? { throw SandboxesServiceError.invalidShape }() }
@@ -411,8 +421,10 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
                 path: .init(account_handle: accountHandle),
                 body: .json(.init(
                     guaranteed_vcpus: guaranteedVCPUs,
+                    labels: labels.isEmpty ? nil : .init(additionalProperties: labels),
                     lifetime_seconds: lifetimeSeconds,
                     memory_mb: shapeMemory,
+                    name: name,
                     os_version: osVersion,
                     platform: platform,
                     repository: repository,

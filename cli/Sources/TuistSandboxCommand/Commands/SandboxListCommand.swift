@@ -26,8 +26,14 @@ public struct SandboxListCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "Text the sandbox ID, Amp Orb ID or Anthropic session ID contains.")
+    @Option(name: .long, help: "Text the sandbox ID, name, Amp Orb ID or Anthropic session ID contains.")
     var search: String?
+
+    @Option(name: .long, help: "Only the sandbox with this exact name.")
+    var name: String?
+
+    @Option(name: .customLong("label"), help: "Only sandboxes with this label, as key=value. Repeat it to require several.")
+    var labels: [String] = []
 
     @Option(name: .long, help: "Only sandboxes with this status.")
     var status: SandboxStatus?
@@ -56,12 +62,15 @@ public struct SandboxListCommand: AsyncParsableCommand, NooraReadyCommand {
         if let search, !(1 ... 200).contains(search.count) {
             throw ValidationError("Search must be 1–200 characters.")
         }
+        _ = try SandboxLabels.parse(labels)
     }
 
     public func run() async throws {
         try await SandboxCommandService().list(
             options: options.values,
             search: search,
+            name: name,
+            labels: try SandboxLabels.parse(labels),
             status: status?.rawValue,
             vcpus: vcpus,
             sortBy: sortBy?.rawValue,

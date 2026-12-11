@@ -102,10 +102,18 @@ unblocks.
    create whose answer is lost cannot be retried safely. When Harbor's start
    timeout cancels a create in flight, the adapter waits a minute for its
    answer; past that, the sandbox it made is never deleted.
-6. **`name` and `labels` on create** (OpenCore, Deep Agents: one sandbox per
-   LangGraph thread needs the app to store the mapping). Returned by show and list,
-   filterable, names unique per account. Today keyed lookups run a command in
-   every running sandbox and cannot find a paused one.
+6. **Shipped: `name` and `labels` on create** (ComputeSDK, OpenCore, Deep
+   Agents). Create takes `name` (1–128 characters: letters, digits, `.`, `_`,
+   `-`, starting with a letter or digit) and `labels` (up to 32 string keys of
+   letters, digits, `.`, `_`, `/`, `-` to strings of up to 255 characters);
+   show and list return both (`labels` is `{}` without any), and list filters
+   by `name=` (exact) and `labels[key]=value` (every pair must match; an
+   object in MCP). A name is unique among the account's sandboxes until that
+   sandbox is deleted: a second create answers 409 `name_taken`, whose
+   message names the holder's id. Both are fixed for life. `ssh <name>@tuist.run`
+   attaches to a named sandbox. Adapters still to switch: ComputeSDK passes
+   `name` and `metadata`; OpenCore and the Deep Agents backends can drop
+   their keyed lookups through `exec`, which could not find a paused sandbox.
 7. **An `exec` that takes the script in the body or on stdin** (two). Output
    past 1 MiB is dropped, which `stdout_truncated` and `stderr_truncated` now
    report.

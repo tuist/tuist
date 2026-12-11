@@ -12,18 +12,18 @@ msgid ""
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:133
-#: lib/tuist_web/live/sandboxes_live.ex:902
+#: lib/tuist_web/live/sandboxes_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Active"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:165
+#: lib/tuist_web/live/sandbox_live.html.heex:171
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:171
-#: lib/tuist_web/live/sandbox_live.html.heex:121
+#: lib/tuist_web/live/sandbox_live.html.heex:127
 #: lib/tuist_web/live/sandboxes_live.ex:876
 #: lib/tuist_web/live/sandboxes_live.html.heex:286
 #, elixir-autogen, elixir-format
@@ -35,13 +35,13 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:150
-#: lib/tuist_web/live/sandbox_live.html.heex:173
+#: lib/tuist_web/live/sandbox_live.html.heex:156
+#: lib/tuist_web/live/sandbox_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Delete sandbox"
 msgstr ""
 
-#: lib/tuist_web/live/sandboxes_live.ex:910
+#: lib/tuist_web/live/sandboxes_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Deleting"
 msgstr ""
@@ -51,7 +51,7 @@ msgstr ""
 msgid "Deleting…"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:117
+#: lib/tuist_web/live/sandbox_live.html.heex:123
 #: lib/tuist_web/live/sandboxes_live.ex:860
 #, elixir-autogen, elixir-format
 msgid "Disk"
@@ -60,25 +60,25 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.ex:319
 #: lib/tuist_web/live/prebuilds_live.ex:382
 #: lib/tuist_web/live/sandbox_instances_live.ex:139
-#: lib/tuist_web/live/sandboxes_live.ex:909
+#: lib/tuist_web/live/sandboxes_live.ex:910
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:134
-#: lib/tuist_web/live/sandboxes_live.ex:904
+#: lib/tuist_web/live/sandboxes_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Idle"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:172
-#: lib/tuist_web/live/sandbox_live.html.heex:127
+#: lib/tuist_web/live/sandbox_live.html.heex:133
 #: lib/tuist_web/live/sandboxes_live.ex:865
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:113
+#: lib/tuist_web/live/sandbox_live.html.heex:119
 #: lib/tuist_web/live/sandboxes_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Memory"
@@ -90,8 +90,8 @@ msgid "Pause"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:137
-#: lib/tuist_web/live/sandbox_live.html.heex:133
-#: lib/tuist_web/live/sandboxes_live.ex:907
+#: lib/tuist_web/live/sandbox_live.html.heex:139
+#: lib/tuist_web/live/sandboxes_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Paused"
 msgstr ""
@@ -107,7 +107,7 @@ msgid "Resume"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:136
-#: lib/tuist_web/live/sandboxes_live.ex:906
+#: lib/tuist_web/live/sandboxes_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Resuming"
 msgstr ""
@@ -146,7 +146,7 @@ msgid "Something went wrong. Please retry."
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:135
-#: lib/tuist_web/live/sandboxes_live.ex:905
+#: lib/tuist_web/live/sandboxes_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Starting"
 msgstr ""
@@ -179,7 +179,7 @@ msgstr ""
 msgid "The sandbox is busy with an agent task and was not paused."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:152
+#: lib/tuist_web/live/sandbox_live.html.heex:158
 #, elixir-autogen, elixir-format
 msgid "The sandbox stops and its disk is discarded. Work that was not pushed is lost."
 msgstr ""
@@ -195,15 +195,15 @@ msgid "This sandbox was deleted."
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:147
-#: lib/tuist_web/live/sandbox_live.html.heex:109
+#: lib/tuist_web/live/sandbox_live.html.heex:115
 #: lib/tuist_web/live/sandboxes_live.ex:854
 #, elixir-autogen, elixir-format
 msgid "vCPUs"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_instances_live.ex:138
-#: lib/tuist_web/live/sandbox_live.html.heex:139
-#: lib/tuist_web/live/sandboxes_live.ex:908
+#: lib/tuist_web/live/sandbox_live.html.heex:145
+#: lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Archived"
 msgstr ""
@@ -476,7 +476,7 @@ msgstr ""
 msgid "Start your first sandbox from your terminal by running:"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.html.heex:105
+#: lib/tuist_web/live/sandbox_live.html.heex:111
 #: lib/tuist_web/live/sandboxes_live.ex:851
 #, elixir-autogen, elixir-format
 msgid "Created by"
@@ -725,4 +725,9 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:33
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_live.html.heex:105
+#, elixir-autogen, elixir-format
+msgid "Labels"
 msgstr ""

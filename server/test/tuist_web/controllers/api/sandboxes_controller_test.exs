@@ -977,6 +977,79 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert Repo.get(Sandbox, id) == nil
     end
 
+    test "creates a sandbox with a name and labels, finds it by them and keeps the name unique", %{
+      conn: conn,
+      account: account
+    } do
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+      labels = %{"thread" => "f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11", "team/app" => "ios"}
+
+      assert %{"id" => id, "name" => "agent-thread.1", "labels" => ^labels} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1", labels: labels})
+               |> json_response(:created)
+
+      # A sandbox of another name and labels, and one of another account with the same name.
+      sandbox_fixture(account: account, name: "other", labels: %{"thread" => "other"})
+      sandbox_fixture(name: "agent-thread.1")
+
+      assert %{"name" => "agent-thread.1", "labels" => ^labels} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+
+      for query <- [
+            "name=agent-thread.1",
+            "labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11",
+            "labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11&labels[team/app]=ios",
+            "search=thread.1"
+          ] do
+        assert %{"sandboxes" => [%{"id" => ^id}], "pagination_metadata" => %{"total_count" => 1}} =
+                 conn |> get("/api/accounts/#{account.name}/sandboxes?#{query}") |> json_response(:ok)
+      end
+
+      # Every label must match, and a name matches exactly.
+      for query <- ["labels[thread]=f1c4f2a0-5b1e-4a43-9a7e-2f1c0e6a0b11&labels[team/app]=android", "name=agent-thread"] do
+        assert %{"sandboxes" => []} =
+                 conn |> get("/api/accounts/#{account.name}/sandboxes?#{query}") |> json_response(:ok)
+      end
+
+      assert %{"code" => "name_taken", "message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1"})
+               |> json_response(:conflict)
+
+      assert message =~ id
+
+      for body <- [%{name: "-leading"}, %{name: "has space"}, %{labels: %{"-key" => "v"}}, %{labels: %{"k" => 1}}] do
+        assert %{"message" => _} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", body) |> json_response(:bad_request)
+      end
+
+      # A deleted sandbox gives its name back.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^id), set: [state: :deleted])
+
+      assert %{"name" => "agent-thread.1"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{name: "agent-thread.1"})
+               |> json_response(:created)
+    end
+
+    test "two sandboxes of an account cannot hold one name even when their creates race", %{account: account} do
+      sandbox_fixture(account: account, name: "taken")
+
+      assert {:error, %Ecto.Changeset{errors: [name: {"is taken", _}]}} =
+               %Sandbox{}
+               |> Sandbox.create_changeset(%{
+                 account_id: account.id,
+                 template: "default",
+                 vcpus: 2,
+                 memory_mb: 4096,
+                 workspace_gb: 10,
+                 name: "taken"
+               })
+               |> Repo.insert()
+    end
+
     test "lists one filtered page with each sandbox's dashboard status", %{conn: conn, account: account} do
       now = DateTime.utc_now()
       idle = sandbox_fixture(account: account, state: :running, inserted_at: DateTime.add(now, -3, :minute))

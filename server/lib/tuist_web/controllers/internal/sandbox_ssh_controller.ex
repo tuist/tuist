@@ -74,7 +74,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp run(conn, "create", key, params) do
-    case SSH.create(key, params["account"], params["platform"]) do
+    case SSH.create(key, params["account"], params["platform"], params["name"]) do
       {:ok, sandbox} -> json(conn, %{sandbox: SSH.serialize(sandbox)})
       {:error, reason} -> sandbox_error(conn, reason)
     end

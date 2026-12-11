@@ -65,6 +65,22 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var repository: String?
 
+    @Option(
+        name: .long,
+        help: """
+        A name to find the sandbox by, such as with `tuist sandbox list --name` or `ssh <name>@tuist.run`: letters, \
+        digits, ., _ and -, starting with a letter or digit, at most 128 characters. No other sandbox of the account \
+        may hold it until that one is deleted.
+        """
+    )
+    var name: String?
+
+    @Option(
+        name: .customLong("label"),
+        help: "A label to filter sandboxes by, as key=value, such as --label thread=42. Repeat it for several (up to 32)."
+    )
+    var labels: [String] = []
+
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
 
@@ -163,6 +179,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             throw ValidationError("Workspace size must be 1–100 GB.")
         }
         try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+        _ = try SandboxLabels.parse(labels)
         _ = try waitTimeoutSeconds
         if let guaranteedVCPUs {
             if platform != .linux {
@@ -187,6 +204,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             guaranteedVCPUs: guaranteedVCPUs,
             lifetimeMinutes: lifetimeMinutes,
             repository: repository,
+            name: name,
+            labels: try SandboxLabels.parse(labels),
             waitTimeout: try waitTimeoutSeconds
         )
     }

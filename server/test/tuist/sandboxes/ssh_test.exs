@@ -67,6 +67,22 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert :lobby = SSH.resolve(key, "marek")
   end
 
+  test "a sandbox's name picks it, before an id prefix", %{user: user, key: key} do
+    named =
+      SandboxesFixtures.sandbox_fixture(account: user.account, name: "aaaa", id: "cccc1111-0000-4000-8000-000000000000")
+
+    prefixed = SandboxesFixtures.sandbox_fixture(account: user.account, id: "aaaa1111-0000-4000-8000-000000000000")
+    SandboxesFixtures.sandbox_fixture(account: user.account, name: "gone", state: :deleted)
+
+    assert {:ok, %{id: id, name: "aaaa"}} = SSH.resolve(key, "aaaa")
+    assert id == named.id
+    assert %{name: "aaaa"} = SSH.serialize(%{named | account: user.account})
+    # Names are case-sensitive, so this is the id prefix; a deleted sandbox's name is free.
+    assert {:ok, %{id: prefixed_id}} = SSH.resolve(key, "AAAA")
+    assert prefixed_id == prefixed.id
+    assert :lobby = SSH.resolve(key, "gone")
+  end
+
   test "organizations follow membership, integration sandboxes and the key's sign-in", %{user: user, key: key} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
 

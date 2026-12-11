@@ -724,7 +724,10 @@ defmodule TuistWeb.API.SandboxesController do
       |> Map.merge(@node_error_responses)
       |> Map.merge(%{
         created: {"Sandbox", "application/json", @sandbox_schema},
-        bad_request: {"Invalid params", "application/json", Error}
+        bad_request: {"Invalid params", "application/json", Error},
+        conflict:
+          {"Another sandbox of the account has the name (`name_taken`), or the operation conflicts with the sandbox's state",
+           "application/json", Error}
       })
   )
 

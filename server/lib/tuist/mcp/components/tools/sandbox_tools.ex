@@ -295,7 +295,7 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxes do
   @impl EMCP.Tool
   def description,
     do:
-      "List an account's sandboxes, newest first by default, with their status, shape and timestamps. Filter by status, vCPUs or text in the sandbox, Amp Orb or Anthropic session ID. Requires an account member."
+      "List an account's sandboxes, newest first by default, with their status, shape and timestamps. Filter by status, vCPUs, exact `name`, `labels` (every pair must match) or text in the sandbox ID, name, Amp Orb or Anthropic session ID. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list, conn, args)
 end

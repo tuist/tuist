@@ -5,8 +5,8 @@
 // reach, the relay ticket) is Phoenix's, asked on each call.
 //
 // The SSH user picks the target: none opens the lobby (ls, new, ssh <id>),
-// an account handle attaches to its newest running or paused sandbox, and an
-// id prefix to that sandbox. Linux sandboxes run a terminal over sandboxd's
+// an account handle attaches to its newest running or paused sandbox, a
+// sandbox's name or an id prefix to that sandbox. Linux sandboxes run a terminal over sandboxd's
 // direct endpoint (GET /v1/pty); macOS sandboxes reach the guest's own sshd
 // through the port relay, with a key this gateway makes for the session.
 package main
@@ -82,6 +82,7 @@ func (e *controlError) Error() string {
 
 type sandbox struct {
 	ID        string `json:"id"`
+	Name      string `json:"name,omitempty"`
 	Account   string `json:"account"`
 	Platform  string `json:"platform"`
 	State     string `json:"state"`
@@ -493,7 +494,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		if platform == "" {
 			return 1
 		}
-		created, err := g.create(ctx, key, resolved.Account, platform, out)
+		created, err := g.create(ctx, key, resolved.Account, platform, "", out)
 		if err != nil {
 			return 1
 		}
@@ -622,16 +623,20 @@ func ask(t *term.Terminal, prompt string) (string, error) {
 	return t.ReadLine()
 }
 
-func (g *gateway) create(ctx context.Context, key, account, platform string, out io.Writer) (sandbox, error) {
+func (g *gateway) create(ctx context.Context, key, account, platform, name string, out io.Writer) (sandbox, error) {
 	fmt.Fprintf(out, "Creating a %s sandbox in %s...\n", platform, account)
 	var created struct {
 		Sandbox sandbox `json:"sandbox"`
 	}
-	if err := g.control(ctx, "create", key, map[string]string{"account": account, "platform": platform}, &created); err != nil {
+	values := map[string]string{"account": account, "platform": platform}
+	if name != "" {
+		values["name"] = name
+	}
+	if err := g.control(ctx, "create", key, values, &created); err != nil {
 		fmt.Fprintf(out, "Could not create it: %v\n", err)
 		return sandbox{}, err
 	}
-	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, short(created.Sandbox.ID), hostName)
+	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
 	return created.Sandbox, nil
 }
 
@@ -671,7 +676,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 		if args[0] == "ssh" {
 			// Hand the channel to the sandbox; the lobby ends with it.
 			if len(args) != 2 {
-				fmt.Fprintf(out, "usage: ssh <sandbox id or prefix>\n")
+				fmt.Fprintf(out, "usage: ssh <sandbox name, id or prefix>\n")
 				continue
 			}
 			var resolved struct {
@@ -688,6 +693,14 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 		}
 		code = g.lobbyCommand(ctx, conn, key, args, channel, req, out)
 	}
+}
+
+// target is what members type to reach the sandbox: its name, else its id prefix.
+func target(s sandbox) string {
+	if s.Name != "" {
+		return s.Name
+	}
+	return short(s.ID)
 }
 
 // short is the id prefix members type.
@@ -738,18 +751,23 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			fmt.Fprintf(out, "No sandboxes yet. Create one with: new\n")
 			return 0
 		}
-		fmt.Fprintf(out, "%-10s %-20s %-7s %-9s\n", "ID", "ACCOUNT", "OS", "STATE")
+		fmt.Fprintf(out, "%-10s %-24s %-20s %-7s %-9s\n", "ID", "NAME", "ACCOUNT", "OS", "STATE")
 		for _, s := range listed.Sandboxes {
-			fmt.Fprintf(out, "%-10s %-20s %-7s %-9s\n", short(s.ID), s.Account, s.Platform, s.State)
+			fmt.Fprintf(out, "%-10s %-24s %-20s %-7s %-9s\n", short(s.ID), cmp.Or(s.Name, "-"), s.Account, s.Platform, s.State)
 		}
-		fmt.Fprintf(out, "\nConnect with: ssh <id>@%s\n", hostName)
+		fmt.Fprintf(out, "\nConnect with: ssh <name or id>@%s\n", hostName)
 		return 0
 	case "new":
-		account, platform := conn.Permissions.Extensions["handle"], "linux"
+		account, platform, name := conn.Permissions.Extensions["handle"], "linux", ""
 		for i := 1; i < len(rest); i++ {
 			switch {
 			case rest[i] == "--macos":
 				platform = "macos"
+			case rest[i] == "--name" && i+1 < len(rest):
+				name = rest[i+1]
+				i++
+			case strings.HasPrefix(rest[i], "--name="):
+				name = strings.TrimPrefix(rest[i], "--name=")
 			case rest[i] == "--account" && i+1 < len(rest):
 				account = rest[i+1]
 				i++
@@ -757,7 +775,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 				account = strings.TrimPrefix(rest[i], "--account=")
 			}
 		}
-		created, err := g.create(ctx, key, account, platform, out)
+		created, err := g.create(ctx, key, account, platform, name, out)
 		if err != nil {
 			return 1
 		}
@@ -785,14 +803,15 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 	case "help":
 		fmt.Fprintf(out, "Commands:\n"+
 			"  ls [--json]                          your sandboxes in every account\n"+
-			"  new [--account <handle>] [--macos]   create a sandbox\n"+
-			"  ssh <id>                             open a shell in one (interactive only)\n"+
+			"  new [--account <handle>] [--macos] [--name <name>]\n"+
+			"                                       create a sandbox\n"+
+			"  ssh <name or id>                     open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
 			"  ssh-key add [<public key>]           add a key (or pipe it in)\n"+
 			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
-			"  ssh <id prefix>@%[1]s          that sandbox, resumed if paused\n"+
+			"  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
 			"  ssh <account>@%[1]s            the account's newest sandbox\n", hostName)
 		return 0
 	}
