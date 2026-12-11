@@ -799,8 +799,8 @@ const (
 	// the guest's faults first like the fill.
 	resumePrefetchWorkers = 4
 	// workingSetFile holds, beside the jail's memory file, the chunks its
-	// last served resume touched (uffd.Server.WorkingSet) as little-endian
-	// uint32 indexes.
+	// last served resume touched (uffd.Server.WorkingSet), in the order
+	// it touched them, as little-endian uint32 indexes.
 	workingSetFile = "/mem.ws"
 )
 

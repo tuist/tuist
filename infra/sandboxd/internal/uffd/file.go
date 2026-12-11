@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -41,10 +42,12 @@ func (f *File) Size() int64      { return f.size }
 func (f *File) ChunkSize() int64 { return f.chunkSize }
 func (f *File) Close() error     { return f.f.Close() }
 
-// Readahead asks the kernel to read chunks, in order, into the page cache
+// Readahead asks the kernel to read chunks into the page cache
 // with runs of adjacent chunks merged into one request, so the disk sees a
 // few large reads instead of one small read per fault.
 func (f *File) Readahead(chunks []int) {
+	// The working set is in touch order; the disk wants offset order.
+	chunks = slices.Sorted(slices.Values(chunks))
 	for n := 0; n < len(chunks); {
 		end := n + 1
 		for end < len(chunks) && chunks[end] == chunks[end-1]+1 {

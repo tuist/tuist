@@ -4,12 +4,14 @@ package uffd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -225,44 +227,41 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	return err
 }
 
-// WorkingSet answers, in order, the chunks the guest faulted on so far and
-// those Options.Prefetch installed (which the guest may have touched
-// without a fault): the Prefetch for its next resume. Once that passes
-// maxWorkingSetBytes it starts over from this run's faults, so chunks the
-// guest stopped touching do not stay in it forever.
+// WorkingSet answers the Prefetch for the guest's next resume, called once
+// its restore answered: first the chunks it faulted on so far, in the order
+// it first touched them, then the Options.Prefetch chunks the prefetch had
+// installed by now without a fault, in their earlier order. Those may have
+// spared the guest a fault, and leaving them out would drop from the next
+// set exactly the chunks this one served in time. A chunk the prefetch only
+// reaches after the restore answered is not carried, so chunks the guest
+// stopped touching leave the set instead of piling up.
 func (s *Server) WorkingSet() []int {
 	if s.faultedAt == nil {
 		return nil
 	}
-	in := make([]bool, len(s.faultedAt))
-	n := 0
-	for i := range s.faultedAt {
-		if s.faultedAt[i].Load() != 0 {
-			in[i] = true
-			n++
-		}
-	}
 	limit := int(maxWorkingSetBytes / s.src.ChunkSize())
-	carried := 0
-	for _, i := range s.opts.Prefetch {
-		if i >= 0 && i < len(in) && !in[i] {
-			carried++
+	type touch struct {
+		chunk int
+		at    int64
+	}
+	var faulted []touch
+	for i := range s.faultedAt {
+		if at := s.faultedAt[i].Load(); at != 0 {
+			faulted = append(faulted, touch{i, at})
 		}
 	}
-	if n+carried <= limit {
-		for _, i := range s.opts.Prefetch {
-			if i >= 0 && i < len(in) {
-				in[i] = true
-			}
-		}
+	slices.SortFunc(faulted, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
+	set := make([]int, 0, min(len(faulted), limit))
+	for _, t := range faulted {
+		set = append(set, t.chunk)
 	}
-	set := make([]int, 0, min(n+carried, limit))
-	for i, ok := range in {
-		if ok && len(set) < limit {
+	reached := min(int(s.prefetchNext.Load()), len(s.opts.Prefetch))
+	for _, i := range s.opts.Prefetch[:reached] {
+		if i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() == 0 && s.state[i].Load() == chunkInstalled {
 			set = append(set, i)
 		}
 	}
-	return set
+	return set[:min(len(set), limit)]
 }
 
 // Stats is a snapshot of what Serve installed so far.
