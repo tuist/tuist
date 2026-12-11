@@ -1177,6 +1177,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        verification_uri_complete:
+          description: The same page with the code filled in. The person still confirms it matches the one shown to them.
+          type: string
+          x-struct:
+          x-validate:
       required:
         - device_code
         - user_code
@@ -53879,7 +53884,7 @@ paths:
     post:
       callbacks: {}
       description: |
-        Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
+        Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
       operationId: createDeviceCode
       parameters: []
       responses:
@@ -53910,6 +53915,11 @@ paths:
                     x-validate:
                   verification_uri:
                     description: The page where the person enters the code.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  verification_uri_complete:
+                    description: The same page with the code filled in. The person still confirms it matches the one shown to them.
                     type: string
                     x-struct:
                     x-validate:

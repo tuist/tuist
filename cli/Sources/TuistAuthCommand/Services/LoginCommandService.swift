@@ -27,7 +27,7 @@ public enum LoginCommandServiceEvent: CustomStringConvertible {
     public var description: String {
         switch self {
         case let .userCode(userCode):
-            "Your sign-in code is \(userCode). Enter it in the browser to approve this device."
+            "Your Tuist sign-in code:\n\n    \(userCode)\n\nCheck or enter this code in your browser to approve this device."
         case let .openingBrowser(url):
             "Opening \(url.absoluteString) to start the authentication flow"
         case .waitForAuthentication:

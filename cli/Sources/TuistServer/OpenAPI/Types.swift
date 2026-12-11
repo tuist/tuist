@@ -983,7 +983,7 @@ public protocol APIProtocol: Sendable {
     func testDurationMetrics(_ input: Operations.testDurationMetrics.Input) async throws -> Operations.testDurationMetrics.Output
     /// Start a device sign-in.
     ///
-    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
+    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     ///
     ///
     /// - Remark: HTTP `POST /api/auth/device_codes`.
@@ -4374,7 +4374,7 @@ extension APIProtocol {
     }
     /// Start a device sign-in.
     ///
-    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
+    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     ///
     ///
     /// - Remark: HTTP `POST /api/auth/device_codes`.
@@ -8657,6 +8657,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceAuthorization/verification_uri`.
             public var verification_uri: Swift.String
+            /// The same page with the code filled in. The person still confirms it matches the one shown to them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceAuthorization/verification_uri_complete`.
+            public var verification_uri_complete: Swift.String?
             /// Creates a new `DeviceAuthorization`.
             ///
             /// - Parameters:
@@ -8665,18 +8669,21 @@ public enum Components {
             ///   - interval: Seconds to wait between polls.
             ///   - user_code: The short code the person enters in the browser.
             ///   - verification_uri: The page where the person enters the code.
+            ///   - verification_uri_complete: The same page with the code filled in. The person still confirms it matches the one shown to them.
             public init(
                 device_code: Swift.String,
                 expires_in: Swift.Int,
                 interval: Swift.Int,
                 user_code: Swift.String,
-                verification_uri: Swift.String
+                verification_uri: Swift.String,
+                verification_uri_complete: Swift.String? = nil
             ) {
                 self.device_code = device_code
                 self.expires_in = expires_in
                 self.interval = interval
                 self.user_code = user_code
                 self.verification_uri = verification_uri
+                self.verification_uri_complete = verification_uri_complete
             }
             public enum CodingKeys: String, CodingKey {
                 case device_code
@@ -8684,6 +8691,7 @@ public enum Components {
                 case interval
                 case user_code
                 case verification_uri
+                case verification_uri_complete
             }
         }
         /// - Remark: Generated from `#/components/schemas/NotificationRule`.
@@ -129088,7 +129096,7 @@ public enum Operations {
     }
     /// Start a device sign-in.
     ///
-    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
+    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     ///
     ///
     /// - Remark: HTTP `POST /api/auth/device_codes`.
@@ -129142,6 +129150,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/auth/device_codes/POST/responses/200/content/json/verification_uri`.
                         public var verification_uri: Swift.String
+                        /// The same page with the code filled in. The person still confirms it matches the one shown to them.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/auth/device_codes/POST/responses/200/content/json/verification_uri_complete`.
+                        public var verification_uri_complete: Swift.String?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
@@ -129150,18 +129162,21 @@ public enum Operations {
                         ///   - interval: Seconds to wait between polls.
                         ///   - user_code: The short code the person enters in the browser.
                         ///   - verification_uri: The page where the person enters the code.
+                        ///   - verification_uri_complete: The same page with the code filled in. The person still confirms it matches the one shown to them.
                         public init(
                             device_code: Swift.String,
                             expires_in: Swift.Int,
                             interval: Swift.Int,
                             user_code: Swift.String,
-                            verification_uri: Swift.String
+                            verification_uri: Swift.String,
+                            verification_uri_complete: Swift.String? = nil
                         ) {
                             self.device_code = device_code
                             self.expires_in = expires_in
                             self.interval = interval
                             self.user_code = user_code
                             self.verification_uri = verification_uri
+                            self.verification_uri_complete = verification_uri_complete
                         }
                         public enum CodingKeys: String, CodingKey {
                             case device_code
@@ -129169,6 +129184,7 @@ public enum Operations {
                             case interval
                             case user_code
                             case verification_uri
+                            case verification_uri_complete
                         }
                     }
                     /// - Remark: Generated from `#/paths/api/auth/device_codes/POST/responses/200/content/application\/json`.
