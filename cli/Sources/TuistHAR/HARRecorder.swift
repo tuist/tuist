@@ -415,29 +415,33 @@ public actor HARRecorder { // swiftlint:disable:this type_body_length
     private func buildPostData(from data: Data?, headers: [HAR.Header]) -> HAR.PostData? {
         guard let data, !data.isEmpty else { return nil }
 
-        let mimeType = headers.first { $0.name.lowercased() == "content-type" }?.value ?? "application/octet-stream"
+        let contentType = headers.first { $0.name.lowercased() == "content-type" }?.value
+        let mimeType = contentType ?? "application/octet-stream"
+        let recorded = CredentialRedactor.redact(data, contentType: contentType ?? "")
 
-        if let text = String(data: data, encoding: .utf8) {
+        if let text = String(data: recorded, encoding: .utf8) {
             return HAR.PostData(mimeType: mimeType, text: text)
         } else {
-            return HAR.PostData(mimeType: mimeType, text: data.base64EncodedString())
+            return HAR.PostData(mimeType: mimeType, text: recorded.base64EncodedString())
         }
     }
 
     private func buildContent(from data: Data?, headers: [HAR.Header]) -> HAR.Content {
-        let mimeType = headers.first { $0.name.lowercased() == "content-type" }?.value ?? "application/octet-stream"
+        let contentType = headers.first { $0.name.lowercased() == "content-type" }?.value
+        let mimeType = contentType ?? "application/octet-stream"
 
         guard let data, !data.isEmpty else {
             return HAR.Content(size: 0, mimeType: mimeType)
         }
+        let recorded = CredentialRedactor.redact(data, contentType: contentType ?? "")
 
-        if let text = String(data: data, encoding: .utf8) {
+        if let text = String(data: recorded, encoding: .utf8) {
             return HAR.Content(size: data.count, mimeType: mimeType, text: text)
         } else {
             return HAR.Content(
                 size: data.count,
                 mimeType: mimeType,
-                text: data.base64EncodedString(),
+                text: recorded.base64EncodedString(),
                 encoding: "base64"
             )
         }

@@ -102,6 +102,19 @@ struct VerboseLoggingMiddlewareTests {
         #expect(gotResponse.status == response.status)
     }
 
+    @Test func redacts_credentials_in_logged_bodies() {
+        let refresh = Data(#"{"access_token":"access-secret","refresh_token":"refresh-secret","expires_in":3600}"#.utf8)
+
+        let logged = VerboseLoggingMiddleware.redacted(.complete(refresh), contentType: "application/json; charset=utf-8")
+            .description
+
+        #expect(!logged.contains("access-secret"))
+        #expect(!logged.contains("refresh-secret"))
+        #expect(logged.contains("3600"))
+        let plain = Data("access_token=not-json".utf8)
+        #expect(VerboseLoggingMiddleware.redacted(.complete(plain), contentType: "text/plain") == .complete(plain))
+    }
+
     @Test func process_logs_complete_body_when_within_size_limit() async throws {
         let subject = VerboseLoggingMiddleware(maxBodyBytesToLog: 5)
         let body = HTTPBody(Data("hello".utf8))
