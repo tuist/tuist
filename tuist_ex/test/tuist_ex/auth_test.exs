@@ -762,6 +762,32 @@ defmodule TuistEx.AuthTest do
              Auth.token(url: "https://tuist.example", environment: context.environment)
   end
 
+  test "a refresh keeps the origin the CLI recorded for the session", context do
+    path = Path.join(context.directory, "config/tuist/credentials/tuist.example.json")
+    File.mkdir_p!(Path.dirname(path))
+
+    File.write!(
+      path,
+      JSON.encode!(%{
+        "accessToken" => jwt(0),
+        "refreshToken" => "refresh",
+        "origin" => "https://tuist.example:443"
+      })
+    )
+
+    expect(HTTP, :request, fn :post, "https://tuist.example/api/auth/refresh_token", _ ->
+      {:ok, 200, %{"access_token" => "access", "refresh_token" => "next-refresh"}}
+    end)
+
+    assert {:ok, "access"} = Auth.token(url: "https://tuist.example", environment: context.environment)
+
+    assert credentials(context.directory) == %{
+             "accessToken" => "access",
+             "refreshToken" => "next-refresh",
+             "origin" => "https://tuist.example:443"
+           }
+  end
+
   defp circleci(context) do
     fn
       "CIRCLECI" -> "true"

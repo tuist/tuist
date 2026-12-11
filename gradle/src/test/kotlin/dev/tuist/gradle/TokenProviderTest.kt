@@ -250,7 +250,7 @@ class TokenProviderTest {
         val expiredToken = expiredJwt()
         val newToken = validJwt()
         val store = createCredentialStore()
-        writeCredentials(store, expiredToken, "refresh-token")
+        store.write(serverURL, Credentials(expiredToken, "refresh-token", origin = "https://tuist.dev:443"))
 
         val mockRefreshService = object : RefreshAuthTokenService() {
             override fun refreshTokens(serverURL: URI, refreshToken: String, timeoutMs: Long?): AuthenticationTokens {
@@ -264,6 +264,7 @@ class TokenProviderTest {
         val stored = store.read(serverURL)
         assertEquals(newToken, stored?.accessToken)
         assertEquals("new-refresh", stored?.refreshToken)
+        assertEquals("https://tuist.dev:443", stored?.origin)
     }
 
     @ParameterizedTest

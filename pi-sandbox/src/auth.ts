@@ -13,6 +13,8 @@ export interface TuistCredentials {
   refreshToken?: string;
   oauthClientID?: string;
   rejected?: boolean;
+  /** The origin the CLI stored the session for, which it refuses to other origins of the host. */
+  origin?: string;
 }
 
 const DEFAULT_OAUTH_CLIENT_ID = 'b3298a92-3deb-4f5e-a526-b7ad324979b5';
@@ -99,6 +101,7 @@ async function refresh(serverURL: string, path: string, credentials: TuistCreden
     accessToken: body.access_token as string,
     refreshToken: body.refresh_token as string,
     ...(credentials.oauthClientID ? { oauthClientID: credentials.oauthClientID } : {}),
+    ...(credentials.origin ? { origin: credentials.origin } : {}),
   });
   return body.access_token as string;
 }

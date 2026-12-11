@@ -28,7 +28,7 @@ afterEach(async () => {
 
 test('reads and refreshes the session where the CLI stores it, under its lock', async () => {
   const file = join(home, 'config', 'tuist', 'credentials', 'tuist.example.json');
-  await store(file, { accessToken: jwt(-60), refreshToken: jwt(3600), oauthClientID: 'client' });
+  await store(file, { accessToken: jwt(-60), refreshToken: jwt(3600), oauthClientID: 'client', origin: 'https://tuist.example:443' });
   const fresh = jwt(600);
   let lockHeld = false;
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
@@ -44,7 +44,7 @@ test('reads and refreshes the session where the CLI stores it, under its lock', 
   expect(lockHeld).toBe(true);
   expect(lockPath(server)).toBe(join(home, 'state', 'tuist', 'auth-locks', 'token_https___tuist.example.lock'));
   expect(JSON.parse(await readFile(file, 'utf8')))
-    .toEqual({ accessToken: fresh, refreshToken: 'next-refresh', oauthClientID: 'client' });
+    .toEqual({ accessToken: fresh, refreshToken: 'next-refresh', oauthClientID: 'client', origin: 'https://tuist.example:443' });
   expect((await stat(file)).mode & 0o777).toBe(0o600);
   await expect(stat(lockPath(server))).rejects.toThrow();
 });

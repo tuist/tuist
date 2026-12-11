@@ -543,11 +543,17 @@ defmodule TuistEx.Auth do
     end
   end
 
-  defp refresh(server_url, path, %{"refreshToken" => refresh}) when is_binary(refresh) do
+  defp refresh(server_url, path, %{"refreshToken" => refresh} = current) when is_binary(refresh) do
     case HTTP.request(:post, server_url <> "/api/auth/refresh_token", %{refresh_token: refresh}) do
       {:ok, 200, %{"access_token" => access, "refresh_token" => new_refresh}}
       when is_binary(access) and access != "" and is_binary(new_refresh) and new_refresh != "" ->
-        save(path, %{"accessToken" => access, "refreshToken" => new_refresh})
+        # The CLI records the origin it stored the session for and refuses it to other origins of the host.
+        save(
+          path,
+          current
+          |> Map.take(["origin"])
+          |> Map.merge(%{"accessToken" => access, "refreshToken" => new_refresh})
+        )
         {:ok, access}
 
       {:ok, 401, _} ->
