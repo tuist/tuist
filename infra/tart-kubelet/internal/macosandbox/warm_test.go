@@ -280,11 +280,12 @@ func TestClaimReusesTheWorkspaceVolumeOnlyAtItsSize(t *testing.T) {
 	}
 }
 
-// A claim selects the Xcode the sandbox asked for in the guest, passing the
-// version as an argument rather than splicing it into the script, and a
-// sandbox that named none runs no guest command.
-func TestClaimSelectsTheSandboxXcode(t *testing.T) {
-	for _, xcode := range []string{"27.3-beta", ""} {
+// A claim names the guest after the sandbox and selects the Xcode it asked
+// for, passing both as arguments rather than splicing them into the scripts,
+// and a sandbox that named neither runs no guest command.
+func TestClaimNamesTheGuestAndSelectsItsXcode(t *testing.T) {
+	for _, tc := range []struct{ hostname, xcode string }{{"sbx-1234abcd", "27.3-beta"}, {"", ""}} {
+		hostname, xcode := tc.hostname, tc.xcode
 		t.Run("xcode="+xcode, func(t *testing.T) {
 			dir := t.TempDir()
 			binary := filepath.Join(dir, "tart")
@@ -293,7 +294,7 @@ func TestClaimSelectsTheSandboxXcode(t *testing.T) {
 			}
 			runtime := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: dir}}
 			r := &Record{VM: "sbw-xcode", WorkspaceVolumeGB: 30}
-			r.SandboxID, r.WorkspaceGB, r.XcodeVersion = uuid.NewString(), 30, xcode
+			r.SandboxID, r.WorkspaceGB, r.XcodeVersion, r.Hostname = uuid.NewString(), 30, xcode, hostname
 			vm := runtime.directory(r)
 			if err := os.MkdirAll(vm, 0700); err != nil {
 				t.Fatal(err)
@@ -316,13 +317,19 @@ func TestClaimSelectsTheSandboxXcode(t *testing.T) {
 			log, _ := os.ReadFile(filepath.Join(dir, "exec.log"))
 			if xcode == "" {
 				if len(log) != 0 {
-					t.Fatalf("a sandbox without an Xcode ran a guest command: %s", log)
+					t.Fatalf("a sandbox without a hostname or an Xcode ran a guest command: %s", log)
 				}
 				return
 			}
 			args := strings.Split(strings.TrimSuffix(string(log), "\n"), "\n")
-			if len(args) != 7 || args[2] != "/bin/sh" || !strings.Contains(args[4], "/opt/tuist/select-xcode.sh select \"$1\"") || args[6] != xcode {
-				t.Fatalf("the claim did not select Xcode %s: %q", xcode, args)
+			if len(args) != 14 {
+				t.Fatalf("the claim did not run two guest commands: %q", args)
+			}
+			if name := args[:7]; name[2] != "/bin/sh" || !strings.Contains(name[4], `scutil --set "$name" "$1"`) || name[6] != hostname {
+				t.Fatalf("the claim did not name the guest %s: %q", hostname, name)
+			}
+			if sel := args[7:]; sel[2] != "/bin/sh" || !strings.Contains(sel[4], "/opt/tuist/select-xcode.sh select \"$1\"") || sel[6] != xcode {
+				t.Fatalf("the claim did not select Xcode %s: %q", xcode, sel)
 			}
 		})
 	}

@@ -395,11 +395,32 @@ func (t *TartRuntime) Claim(ctx context.Context, r *Record) error {
 		}
 	}
 	workspace := time.Since(start)
+	t.nameGuest(ctx, r)
+	name := time.Since(start) - workspace
 	t.selectXcode(ctx, r)
-	xcode := time.Since(start) - workspace
+	xcode := time.Since(start) - workspace - name
 	_, err := t.control(ctx, r, "status")
-	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - xcode).Milliseconds())
+	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "name_ms", name.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - name - xcode).Milliseconds())
 	return err
+}
+
+// nameGuest gives the guest the sandbox's hostname (`sbx-<id>`), as
+// sandboxd's configure does on Linux, so a shell prompt says which sandbox
+// it is in instead of the image's "Managed's Virtual Machine". The names
+// live on the VM's disk, so pauses, snapshots and archives keep them. A
+// sandbox works under any name, so a failure is logged rather than failing
+// the create.
+func (t *TartRuntime) nameGuest(ctx context.Context, r *Record) {
+	if r.Hostname == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c",
+		`set -e; for name in HostName LocalHostName ComputerName; do /usr/bin/sudo -n /usr/sbin/scutil --set "$name" "$1"; done`, "sh", r.Hostname)
+	if err != nil {
+		slog.Warn("macOS sandbox hostname not set", "sandbox_id", r.SandboxID, "hostname", r.Hostname, "error", err, "output", strings.TrimSpace(string(out)))
+	}
 }
 
 // selectXcode points the guest's `xcode-select` and `/Applications/Xcode.app`
