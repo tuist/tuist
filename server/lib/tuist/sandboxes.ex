@@ -2533,6 +2533,12 @@ defmodule Tuist.Sandboxes do
   # again once the node is back on another connection: sandboxd runs one
   # pause per sandbox at a time, so it answers once the first is done, and
   # names the sandbox paused, which the caller then records.
+  #
+  # A replica that a deploy stops (it closes connections 30 s in) gives up
+  # before the node is back, and its caller sees the request fail. The node's
+  # next report records the pause (`keep_in_flight_state/3`), and until then a
+  # pause sent again, such as the client's retry, finds the node holding the
+  # sandbox paused and records that too instead of failing.
   defp pause_call(%Sandbox{platform: :linux} = sandbox, args, resends) do
     sent_on =
       case Nodes.lookup(sandbox.node_name) do
@@ -2542,7 +2548,7 @@ defmodule Tuist.Sandboxes do
 
     case node_call(sandbox, "pause", args, []) do
       {:error, :node_disconnected} = error when resends > 0 -> resend_pause(sandbox, args, sent_on, resends, error)
-      result -> result
+      result -> paused_on_node(result)
     end
   end
 
@@ -2556,7 +2562,7 @@ defmodule Tuist.Sandboxes do
           node: sandbox.node_name
         )
 
-        sandbox |> pause_call(args, resends - 1) |> paused_on_node()
+        pause_call(sandbox, args, resends - 1)
 
       _ ->
         error

@@ -641,6 +641,18 @@ defmodule Tuist.SandboxesTest do
       assert events(sandbox) == ["paused"]
     end
 
+    test "pause/1 records a pause the node made for a replica that stopped before it answered" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
     test "pause/1 leaves the sandbox running when its node does not come back" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       expect(Nodes, :await_reconnect, fn "node-a", _gone, _wait_ms -> {:error, :not_connected} end)
