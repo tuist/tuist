@@ -80,8 +80,10 @@ defmodule Tuist.Builds do
   end
 
   # ID-only MCP references must identify one project, including historical rows.
+  # Deduplicated here rather than with DISTINCT, which makes ClickHouse skip the
+  # `proj_by_id` projection and scan the whole table.
   defp unique_build_project(uuid) do
-    case ClickHouseRepo.all(from(b in Build, where: b.id == ^uuid, select: b.project_id, distinct: true, limit: 2)) do
+    case from(b in Build, where: b.id == ^uuid, select: b.project_id) |> ClickHouseRepo.all() |> Enum.uniq() do
       [project_id] -> project_id
       _ -> nil
     end
