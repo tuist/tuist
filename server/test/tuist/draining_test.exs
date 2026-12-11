@@ -1,9 +1,9 @@
-defmodule TuistWeb.DrainingTest do
+defmodule Tuist.DrainingTest do
   use ExUnit.Case, async: false
   use Mimic
 
   alias Tuist.Application.EndpointDrainer
-  alias TuistWeb.Draining
+  alias Tuist.Draining
 
   setup do
     on_exit(fn -> :persistent_term.erase(Draining) end)

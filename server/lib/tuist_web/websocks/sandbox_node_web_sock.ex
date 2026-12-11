@@ -12,9 +12,9 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   @behaviour WebSock
 
+  alias Tuist.Draining
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Nodes
-  alias TuistWeb.Draining
 
   require Logger
 
@@ -22,7 +22,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
   # exec (10 minutes) plus the slack `Tuist.Sandboxes` waits beyond it.
   @superseded_drain_ms to_timeout(minute: 11)
   # How often a socket whose node takes `reconnect` checks whether this
-  # server is draining (`TuistWeb.Draining` polls its file every 500 ms).
+  # server is draining (`Tuist.Draining` polls its file every 500 ms).
   @drain_check_ms 1_000
   # Draining starts at the pod's 15 s preStop, and Bandit closes sockets
   # up to 15 s after SIGTERM, so the node must have moved by then; past

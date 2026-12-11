@@ -1181,7 +1181,7 @@ socket, the poller and the caller share a replica:
   it, so that old socket closes only once they are answered (at most 11
   minutes). A reconnect with the same `control_uid` followed a drop and
   fails its pending commands at once.
-- A draining replica (`TuistWeb.Draining`) moves its Linux nodes before it
+- A draining replica (`Tuist.Draining`) moves its Linux nodes before it
   stops, so a deploy no longer cancels their archives and pauses: a socket
   whose node's `hello` set `handover` checks every second and, once
   draining, pushes `reconnect`, and the connect endpoint answers 503. When

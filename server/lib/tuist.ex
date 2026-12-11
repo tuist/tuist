@@ -318,6 +318,7 @@ defmodule Tuist do
       # but we should aim to make them domain-agnostic. To know if they are Tuist-agnostic
       # a good rule of thumb is to ask if they can work as a standalone library.
       Analytics,
+      Draining,
       Environment,
       FeatureFlags,
       Pulse,

@@ -19,7 +19,7 @@ defmodule TuistWeb.SandboxNodesControllerTest do
   end
 
   test "refuses nodes while the server drains, so they connect to another replica", %{conn: conn} do
-    stub(TuistWeb.Draining, :draining?, fn -> true end)
+    stub(Tuist.Draining, :draining?, fn -> true end)
     reject(&K8sClient.create_sandbox_node_token_review/1)
 
     conn = connect_node(conn, [{"authorization", "Bearer token"}, {"x-tuist-node-name", "node-a"}])

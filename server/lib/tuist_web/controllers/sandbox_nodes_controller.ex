@@ -16,10 +16,10 @@ defmodule TuistWeb.SandboxNodesController do
 
   import Plug.Conn
 
+  alias Tuist.Draining
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Sandboxes.Nodes
-  alias TuistWeb.Draining
   alias TuistWeb.SandboxNodeWebSock
 
   require Logger

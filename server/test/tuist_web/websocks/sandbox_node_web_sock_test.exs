@@ -315,7 +315,7 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
           {:push, {:text, command}, state} = SandboxNodeWebSock.handle_info(command, state)
           send(test_pid, {:command_id, JSON.decode!(command)["id"]})
 
-          stub(TuistWeb.Draining, :draining?, fn -> true end)
+          stub(Tuist.Draining, :draining?, fn -> true end)
           {:push, {:text, reconnect}, state} = SandboxNodeWebSock.handle_info(:drain_check, state)
           send(test_pid, {:reconnect, JSON.decode!(reconnect)})
 
@@ -362,7 +362,7 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
     node_name: node_name,
     state: state
   } do
-    stub(TuistWeb.Draining, :draining?, fn -> true end)
+    stub(Tuist.Draining, :draining?, fn -> true end)
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name)), state)
     refute state.handover?
 

@@ -78,7 +78,7 @@ defmodule Tuist.Application do
 
   @impl true
   def prep_stop(state) do
-    TuistWeb.Draining.start()
+    Tuist.Draining.start()
     EndpointDrainer.drain(TuistWeb.Endpoint)
     state
   end
@@ -422,7 +422,7 @@ defmodule Tuist.Application do
         dev_content_children() ++
         redis_children() ++
         [
-          TuistWeb.Draining,
+          Tuist.Draining,
           TuistWeb.TrustedProxies,
           TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
