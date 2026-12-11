@@ -101,30 +101,32 @@ defmodule Tuist.Runners.APIJobs do
           payload: JSON.encode!(payload)
         })
 
-      fn ->
-        case Repo.insert(changeset) do
-          {:ok, job} ->
-            # Server-created jobs (`RemoteBuilds`) store what they add to the
-            # job before any runner can claim it.
-            if attrs[:on_insert], do: attrs[:on_insert].(job)
-            :ok = enqueue(job, account, target)
-
-            {:ok, _} =
-              %{workflow_job_id: job.workflow_job_id}
-              |> ExpireAPIJobWorker.new(schedule_in: @queue_ttl_seconds)
-              |> Oban.insert()
-
-            job
-
-          {:error, changeset} ->
-            Repo.rollback(changeset)
-        end
-      end
+      fn -> insert_and_enqueue(changeset, attrs, account, target) end
       |> Repo.transaction()
       |> case do
         {:ok, job} -> {:ok, job, :created}
         {:error, changeset} -> idempotent_retry(account, attrs, changeset)
       end
+    end
+  end
+
+  defp insert_and_enqueue(changeset, attrs, account, target) do
+    case Repo.insert(changeset) do
+      {:ok, job} ->
+        # Server-created jobs (`RemoteBuilds`) store what they add to the
+        # job before any runner can claim it.
+        if attrs[:on_insert], do: attrs[:on_insert].(job)
+        :ok = enqueue(job, account, target)
+
+        {:ok, _} =
+          %{workflow_job_id: job.workflow_job_id}
+          |> ExpireAPIJobWorker.new(schedule_in: @queue_ttl_seconds)
+          |> Oban.insert()
+
+        job
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
 

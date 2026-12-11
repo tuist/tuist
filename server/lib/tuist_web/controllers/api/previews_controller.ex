@@ -201,20 +201,7 @@ defmodule TuistWeb.API.PreviewsController do
     }
 
     remote_build = RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))
-
-    {:ok, preview, preview_status} =
-      case remote_build do
-        nil -> AppBuilds.find_or_create_preview(preview_attrs)
-        remote_build -> remote_build_preview(remote_build, preview_attrs)
-      end
-
-    # `preview.created` fires here — at the moment the preview row is
-    # actually inserted — instead of on `multipart_complete`, so uploads
-    # tied to a reused preview don't redeliver the event for an
-    # already-known resource. A remote build's Preview fires none.
-    if preview_status == :created do
-      Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
-    end
+    {preview, preview_status} = upload_preview(remote_build, preview_attrs)
 
     binary_id = Map.get(body_params, :binary_id)
     build_version = Map.get(body_params, :build_version)
@@ -242,18 +229,36 @@ defmodule TuistWeb.API.PreviewsController do
           if preview_status == :remote_build,
             do: RemoteBuilds.adopt_existing_preview(remote_build, preview, binary_id, build_version)
 
-          conn
-          |> put_status(:conflict)
-          |> json(%{
-            status: "error",
-            code: "duplicate_app_build",
-            message:
-              "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
-          })
+          duplicate_app_build(conn, binary_id, build_version)
         else
           raise "Unexpected error creating app build: #{inspect(errors)}"
         end
     end
+  end
+
+  # `preview.created` fires here — at the moment the preview row is actually
+  # inserted — instead of on `multipart_complete`, so uploads tied to a reused
+  # preview don't redeliver the event for an already-known resource. A remote
+  # build's Preview fires none.
+  defp upload_preview(nil, attrs) do
+    {:ok, preview, status} = AppBuilds.find_or_create_preview(attrs)
+    if status == :created, do: Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
+    {preview, status}
+  end
+
+  defp upload_preview(remote_build, attrs) do
+    {:ok, preview, status} = remote_build_preview(remote_build, attrs)
+    {preview, status}
+  end
+
+  defp duplicate_app_build(conn, binary_id, build_version) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      status: "error",
+      code: "duplicate_app_build",
+      message: "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
+    })
   end
 
   operation(:multipart_generate_url,
