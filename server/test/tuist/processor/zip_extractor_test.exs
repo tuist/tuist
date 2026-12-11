@@ -82,6 +82,32 @@ defmodule Tuist.Processor.ZipExtractorTest do
     refute File.exists?(Path.join(tmp_dir, "escaped"))
   end
 
+  test "rejects entry names that could break out of shell quoting", %{tmp_dir: tmp_dir} do
+    for name <- [
+          "x'$(id>pwned)'.xcresult/Info.plist",
+          "x`id`.xcresult/Info.plist",
+          "x\".xcresult/Info.plist",
+          "x\\.xcresult/Info.plist",
+          "x\n.xcresult/Info.plist",
+          "$HOME.xcresult/Info.plist",
+          "x\x7F.xcresult/Info.plist"
+        ] do
+      destination = Path.join(tmp_dir, "out-#{System.unique_integer([:positive])}")
+      archive = zip(tmp_dir, [{~c"Test.xcresult/Info.plist", "plist"}, {String.to_charlist(name), "plist"}])
+
+      assert {:error, {:unsafe_entry_name, ^name}} = ZipExtractor.extract(archive, destination, @limits)
+    end
+  end
+
+  test "keeps spaces, parentheses, ampersands and non-ASCII that bundle names use", %{tmp_dir: tmp_dir} do
+    name = "Bob’s Tests (iOS) & more-App_1 ü.xcresult/Data/data.0~a-b_c=="
+    archive = zip(tmp_dir, [{String.to_charlist(name), "object"}])
+    destination = Path.join(tmp_dir, "out")
+
+    assert :ok = ZipExtractor.extract(archive, destination, @limits)
+    assert File.read!(Path.join(destination, name)) == "object"
+  end
+
   test "passes through the reasons :zip gives for a malformed archive", %{tmp_dir: tmp_dir} do
     archive = zip(tmp_dir, [{~c"log", "content"}])
     content = File.read!(archive)

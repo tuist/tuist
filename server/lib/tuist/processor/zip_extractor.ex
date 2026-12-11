@@ -94,10 +94,21 @@ defmodule Tuist.Processor.ZipExtractor do
     end
   end
 
+  # Characters that end or escape single or double quoting or substitute
+  # commands. Extracted paths reach native tools, so names holding them are
+  # refused as defense in depth. Finished xcresult bundles store everything a
+  # test names (tests, attachments, messages) under content hashes, and build
+  # archives use fixed names, so only a bundle directory a user named this way
+  # is turned away. Spaces, parentheses, `&` and non-ASCII stay allowed.
+  @unsafe_name_characters ~r/['"`$\\\x00-\x1F\x7F]/
+
+  @doc "Whether `name` holds no character that could escape shell quoting."
+  def shell_safe_name?(name), do: not Regex.match?(@unsafe_name_characters, name)
+
   defp extract_entry(fd, {:zip_file, name, info, _comment, offset, comp_size}, destination) do
     name = List.to_string(name)
 
-    case Path.safe_relative(name) do
+    case safe_relative(name) do
       {:ok, relative} ->
         path = Path.join(destination, relative)
 
@@ -112,6 +123,10 @@ defmodule Tuist.Processor.ZipExtractor do
       :error ->
         {:error, {:unsafe_entry_name, name}}
     end
+  end
+
+  defp safe_relative(name) do
+    if shell_safe_name?(name), do: Path.safe_relative(name), else: :error
   end
 
   defp extract_file(fd, name, path, offset, comp_size, declared_size) do

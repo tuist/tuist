@@ -1027,6 +1027,38 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert {:error, :bundle_invalid} = XCResultProcessor.process_local(to_string(fixture_zip))
     end
 
+    # A bundle named to break out of shell quoting never reaches the parser,
+    # and the error is one the worker does not retry.
+    @tag :tmp_dir
+    test "returns :bundle_invalid when an entry name holds shell metacharacters", %{tmp_dir: tmp_dir} do
+      {:ok, fixture_zip} =
+        :zip.create(
+          ~c"#{Path.join(tmp_dir, "fixture.zip")}",
+          [{~c"x'$(id>pwned)'.xcresult/Info.plist", "plist"}]
+        )
+
+      reject(&XCResultNIF.parse/2)
+
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(to_string(fixture_zip))
+    end
+
+    @tag :tmp_dir
+    test "returns :bundle_invalid for an AppleArchive bundle named with shell metacharacters", %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+
+      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+        bundle = Path.join(temp_dir, "x$(id>pwned).xcresult")
+        File.mkdir_p!(bundle)
+        File.write!(Path.join(bundle, "Info.plist"), "plist")
+        :ok
+      end)
+
+      reject(&XCResultNIF.parse/2)
+
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+    end
+
     test "cleans up temp directory even when processing fails" do
       missing_path = Path.join(System.tmp_dir!(), "definitely-not-an-archive-#{:erlang.unique_integer([:positive])}")
 

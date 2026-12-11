@@ -84,6 +84,12 @@
   never `:zip.unzip`, which does not stop an entry that inflates past its
   declared size. It rejects archives over the caller's declared byte and entry
   limits as `:archive_too_large`, and both workers fail those runs without retrying.
+  It also refuses entry names with shell quoting or substitution characters
+  (`'`, `"`, `` ` ``, `$`, `\`, control characters) as defense in depth, and
+  `XCResultProcessor` refuses a bundle path holding them after either archive
+  format is extracted (AppleArchive uploads bypass the zip extractor). xcresult
+  runs fail once as `:bundle_invalid`, build runs as `:corrupt_archive`. Native tools must still take extracted
+  paths as arguments, never inside a shell string.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to

@@ -63,6 +63,7 @@ defmodule Tuist.Processor.XCResultProcessor do
   defp process_archive(archive_path, temp_dir, read_coverage) do
     with :ok <- span("xcresult.extract_archive", fn -> extract_archive(archive_path, temp_dir) end),
          xcresult_path when not is_nil(xcresult_path) <- find_xcresult(temp_dir),
+         :ok <- validate_bundle_name(xcresult_path, temp_dir),
          :ok <- validate_xcresult(xcresult_path) do
       root_dir = Path.dirname(xcresult_path)
 
@@ -166,6 +167,20 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
+  # The bundle's path below the extraction directory is the one name from the
+  # upload that reaches native tools. The zip extractor already refuses such
+  # names; AppleArchive uploads are extracted by the NIF, so check here too.
+  defp validate_bundle_name(xcresult_path, temp_dir) do
+    relative = Path.relative_to(xcresult_path, temp_dir)
+    if ZipExtractor.shell_safe_name?(relative), do: :ok, else: refuse_name(relative)
+  end
+
+  # A replay cannot make the name acceptable, so the worker fails the run once.
+  defp refuse_name(name) do
+    Logger.warning("xcresult upload refused: entry name #{inspect(name)} holds shell metacharacters")
+    {:error, :bundle_invalid}
+  end
+
   # Callers upload either a PKZIP archive (legacy CLI clients) or an
   # AppleArchive payload (newer CLI clients — faster via LZFSE). Sniff the
   # magic bytes and dispatch: Erlang's `:zip` for PKZIP, the Swift NIF
@@ -188,6 +203,7 @@ defmodule Tuist.Processor.XCResultProcessor do
              ) do
           :ok -> :ok
           {:error, :archive_too_large} = error -> error
+          {:error, {:unsafe_entry_name, name}} -> refuse_name(name)
           {:error, reason} -> {:error, {:zip_unzip_failed, reason}}
         end
 
