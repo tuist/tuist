@@ -520,6 +520,12 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	mem.Close()
 	want, _ := os.ReadFile(memPath)
+	// The chunks the guest touched on its last resume, which the archive
+	// carries so the restore fetches them first; the restored memory must
+	// not depend on it.
+	if err := saveWorkingSet(vm.RootDir(h.jailBase, "src"), []int{528, 2047, 80, 1024}); err != nil {
+		t.Fatal(err)
+	}
 
 	archiveArgs := archiveArgs(server, "src")
 	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
@@ -1221,5 +1227,29 @@ func TestToolsDriveAsPmem(t *testing.T) {
 			}
 			checkBoot(h.launcher.Last(), "clone's cold boot")
 		})
+	}
+}
+
+func TestArchiveCarriesTheWorkingSetAsStoredMemoryChunks(t *testing.T) {
+	root := t.TempDir()
+	// 64 KiB resume chunks: 528 and 530 share 2 MiB chunk 16, 1024 is chunk
+	// 32 (zeros in the image below), and 9999 lies past a 128 MiB image.
+	if err := saveWorkingSet(root, []int{528, 2047, 530, 80, 1024, 9999}); err != nil {
+		t.Fatal(err)
+	}
+	set := archiveWorkingSet(root, 128<<20)
+	if got := fmt.Sprint(set); got != "[16 63 2 32]" {
+		t.Fatalf("archived working set %s, expected [16 63 2 32] in touch order", got)
+	}
+	index := archive.MemoryIndex{ChunkSize: archive.MemoryChunkSize, Size: 128 << 20, Chunks: make([]archive.MemoryChunk, 64)}
+	for _, i := range []int{2, 16, 63} {
+		index.Chunks[i].Length = 100
+	}
+	// A header from another writer may name chunks past the image.
+	if got := fmt.Sprint(storedWorkingSet(index, append(set, 64, -1))); got != "[16 63 2]" {
+		t.Fatalf("restore prefetch %s, expected only the stored chunks [16 63 2]", got)
+	}
+	if set := archiveWorkingSet(t.TempDir(), 128<<20); set != nil {
+		t.Fatalf("a jail without a working set archived %v", set)
 	}
 }

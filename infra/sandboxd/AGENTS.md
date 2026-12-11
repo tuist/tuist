@@ -268,7 +268,13 @@ memory image until they cold boot.
   each first-touched page by ranged GET (checked against the index's
   SHA-256) ahead of an eight-stream fill of the rest, whose streams also
   take the chunks a vCPU waits on first (a restored guest touches most of
-  its memory before its agent answers), answers
+  its memory before its agent answers). The fill waits until eight
+  streams have fetched the archive's `working_set` (the header's memory
+  entry: the 2 MiB chunks holding the 64 KiB chunks the sandbox's last
+  served resume faulted on, `mem.ws`, in touch order, at most 2,048; a
+  cold boot deletes `mem.ws`, since it names another image's chunks).
+  It is a hint, so the restore then fills the rest in address order. It
+  answers
   `memory_pending`, and emits `memory_loaded` once every chunk is
   installed (or a pause wrote the memory locally). A chunk that cannot be
   fetched kills the VM. Elsewhere it cold boots the disks (lazy disks arrive through their mounts

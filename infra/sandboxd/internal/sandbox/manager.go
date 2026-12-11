@@ -1615,8 +1615,9 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 	m.growRootfs(ctx, sb, inst, agent, log)
 	if coldBoot {
 		// The old memory image can never be valid again; the next pause
-		// writes a fresh pair.
-		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath} {
+		// writes a fresh pair. Neither can the chunks its resumes touched,
+		// which an archive would otherwise send a restore to fetch first.
+		for _, stale := range []string{firecracker.MemPath, firecracker.SnapshotPath, workingSetFile} {
 			_ = os.Remove(filepath.Join(sb.root, stale))
 		}
 	}

@@ -50,6 +50,9 @@ const (
 	// stream until it is loaded and the disks' fill starts (lazydisks.go).
 	memoryFaultWorkers = 8
 	memoryFillWorkers  = 8
+	// maxArchiveWorkingSet bounds the chunks an archive names for a warm
+	// restore to fetch first: 4 GiB of 2 MiB chunks.
+	maxArchiveWorkingSet = 2048
 )
 
 // A whole archive (a disk snapshot's, or one without memory) is downloaded
@@ -227,7 +230,7 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		}
 		defer memory.close()
 		memory.lazyDisks = args.LazyDisks
-		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat}
+		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat, WorkingSet: archiveWorkingSet(sb.root, memory.size)}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
 	res, yielded, err := m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, args.Background, start)
@@ -317,6 +320,31 @@ func openMemory(root string) (*archivedMemory, error) {
 		return nil, err
 	}
 	return &archivedMemory{mem: mem, snapshot: snapshot, size: info.Size()}, nil
+}
+
+// archiveWorkingSet maps the jail's last working set (workingSetFile, in
+// 64 KiB resume chunks) onto the archive's 2 MiB memory chunks, keeping the
+// order the guest first touched them. A warm restore waits for most of the
+// stored memory before its agent answers (about 75% in production,
+// 2026-12-11) and the fill takes chunks in address order, so fetching the
+// chunks a resume faulted on first gets the guest running sooner. It only
+// holds what the last resume faulted on before it answered, so the fill
+// still follows it.
+func archiveWorkingSet(root string, size int64) []int {
+	set := loadWorkingSet(root, int((size+resumeChunkSize-1)/resumeChunkSize))
+	per := int(archive.MemoryChunkSize / resumeChunkSize)
+	seen := make(map[int]bool, len(set))
+	var chunks []int
+	for _, i := range set {
+		if c := i / per; !seen[c] {
+			seen[c] = true
+			chunks = append(chunks, c)
+			if len(chunks) == maxArchiveWorkingSet {
+				break
+			}
+		}
+	}
+	return chunks
 }
 
 func (a *archivedMemory) close() {
@@ -567,7 +595,7 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 					return res, err
 				}
 			}
-			res, err = m.warmCreate(ctx, sb, src, args.WorkspaceGB, uid, log)
+			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, args.WorkspaceGB, uid, log)
 			sb.mu.Lock()
 			memoryLoaded := !sb.memoryPending
 			sb.mu.Unlock()
@@ -837,7 +865,7 @@ func (m *Manager) cloneArchivedFiles(src, dst string) error {
 // longer depends on this process. Until every chunk is on the node the sandbox depends on
 // the archive, so the server keeps it until EventMemoryLoaded; a chunk that
 // cannot be fetched kills the VM, which could never run on without it.
-func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
+func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workingSet []int, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
 	var disks *lazyDisks
 	if src.LazyDisks {
 		if !lazydisk.Supported() {
@@ -862,6 +890,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	if err != nil {
 		return protocol.CreateResult{}, err
 	}
+	prefetch := storedWorkingSet(index, workingSet)
 	seal, err := archiveSeal(src.Seal)
 	if err != nil {
 		return protocol.CreateResult{}, err
@@ -908,6 +937,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 		}
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: memoryFaultWorkers, FillWorkers: memoryFillWorkers, Release: true,
+			Prefetch: prefetch, PrefetchWorkers: memoryFillWorkers, FillAfterPrefetch: true,
 			OnLoaded: func(stats uffd.Stats) {
 				if stats.Released {
 					// The VM no longer needs this process, so a handover
@@ -975,7 +1005,8 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	m.refreshGauges()
 	stats := server.Stats()
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
-		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled)
+		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
+		"prefetch", len(prefetch), "prefetched", stats.Prefetched)
 	return protocol.CreateResult{BootMs: time.Since(started).Milliseconds(), MemoryPending: true}, nil
 }
 
@@ -1020,8 +1051,24 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 	id := sb.meta.ID
 	sb.mu.Unlock()
 	m.log.Info("sandbox memory loaded from its archive", "sandbox", id, "elapsed", elapsed,
-		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
 	m.restorePartLoaded(sb, true)
+}
+
+// storedWorkingSet keeps the working set's chunks that the archive stores:
+// a chunk of zeros needs no fetch, and the header may name chunks past the
+// image.
+func storedWorkingSet(index archive.MemoryIndex, set []int) []int {
+	stored := make([]int, 0, min(len(set), maxArchiveWorkingSet))
+	for _, i := range set {
+		if len(stored) == maxArchiveWorkingSet {
+			break
+		}
+		if i >= 0 && i < len(index.Chunks) && index.Chunks[i].Length > 0 {
+			stored = append(stored, i)
+		}
+	}
+	return stored
 }
 
 // baseSource writes every chunk a warm restore installs into the jail's

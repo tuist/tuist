@@ -141,13 +141,17 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
+	prefetched := make(chan struct{})
+	var prefetching sync.WaitGroup
 	if len(opts.Prefetch) > 0 {
 		ra, _ := src.(Readaheader)
 		if ra != nil {
 			ra.Readahead(opts.Prefetch[:min(prefetchWindow, len(opts.Prefetch))])
 		}
 		for range opts.PrefetchWorkers {
+			prefetching.Add(1)
 			wg.Go(func() {
+				defer prefetching.Done()
 				for ctx.Err() == nil {
 					select {
 					case i := <-s.faultQ:
@@ -179,11 +183,22 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			})
 		}
 	}
+	go func() {
+		prefetching.Wait()
+		close(prefetched)
+	}()
 	for range opts.FillWorkers {
 		wg.Go(func() {
 			if opts.FillAfter != nil {
 				select {
 				case <-opts.FillAfter:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if opts.FillAfterPrefetch {
+				select {
+				case <-prefetched:
 				case <-ctx.Done():
 					return
 				}
