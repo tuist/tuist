@@ -11,6 +11,11 @@
       "policy": "Employee leave and manager-review ownership remain outside workflow behaviors until explicit scoped adapters and approval conformance are available."
     },
     {
+      "domain": "tuist_data",
+      "execution_mode": "excluded",
+      "policy": "Raw SQL and analytics reads of production Tuist data run on Atlas's service identity and can return credentials; their tools stay excluded until a reviewed adapter exists."
+    },
+    {
       "domain": "accounts",
       "policy": "Business CRUD and POC lifecycle use existing domain rules. Public-content edits/deletions require exact approval."
     },

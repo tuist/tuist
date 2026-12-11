@@ -376,12 +376,18 @@ defmodule Atlas.Slack.ConversationAgent do
 
     case Users.get_user_by_email(email) do
       %Atlas.Users.User{} = mcp_user ->
+        requester = requester_atlas_user(opts)
+
+        # Scope-gated tools also check the person who wrote in the channel
+        # (Atlas.MCP.Tool.has_scope?/2): someone without an Atlas user holds none.
         claims = %{
           "scopes" => ["mcp"],
           "mcp_tool_groups" => tool_groups,
           "slack_app" => Atom.to_string(app_key),
           "slack_channel_id" => channel.channel_id,
-          "slack_agent" => Atom.to_string(agent)
+          "slack_agent" => Atom.to_string(agent),
+          "slack_requester_user_id" => requester && requester.id,
+          "slack_requester_scopes" => Users.scopes_for(requester)
         }
 
         {:ok, mcp_user, claims}

@@ -624,8 +624,8 @@ defmodule Atlas.MCP.Server do
   ]
   # Reads of production Tuist data through Atlas's service identity, which the
   # Tuist server cannot attribute to a person. Raw SQL rows can include
-  # credentials, so these need a role scope even on a personal MCP connection,
-  # where no tool group applies.
+  # credentials, so these need their own scope, which the Member role leaves
+  # out, even on a personal MCP connection, where no tool group applies.
   @tuist_database_tools [
     QueryTuistPostgres,
     ListTuistPostgresTables,
@@ -639,7 +639,6 @@ defmodule Atlas.MCP.Server do
     GetWebTraffic,
     GetWebJourneys
   ]
-  @engineering_read_tools [GetErrorEventContexts | @tuist_database_tools]
   @tuist_server_tools [
     QueryTuistPostgres,
     ListTuistPostgresTables,
@@ -1084,9 +1083,9 @@ defmodule Atlas.MCP.Server do
       module in @admin_tools -> ["admin:read"]
       module in @feature_flag_write_tools -> ["feature_flags:write"]
       module in @feature_flag_read_tools -> ["feature_flags:read"]
-      module in @error_alert_read_tools -> ["engineering:read"]
+      module in [GetErrorEventContexts | @error_alert_read_tools] -> ["engineering:read"]
       module in @error_alert_write_tools -> ["engineering:write"]
-      module in @engineering_read_tools -> ["engineering:read"]
+      module in @tuist_database_tools -> ["tuist_data:read"]
       true -> []
     end
   end
@@ -1201,7 +1200,7 @@ defmodule Atlas.MCP.Server do
   defp tool_allowed?(conn, tool_module) do
     admin_tool_allowed?(conn, tool_module) and automation_tool_allowed?(conn, tool_module) and
       approval_tool_allowed?(conn, tool_module) and feature_flag_tool_allowed?(conn, tool_module) and
-      error_context_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
+      scoped_read_tool_allowed?(conn, tool_module) and error_alert_tool_allowed?(conn, tool_module) and
       personal_connection_tool_allowed?(conn, tool_module) and
       (not restricted_mcp_session?(conn) or tool_group(tool_module) in allowed_tool_groups(conn))
   end
@@ -1248,9 +1247,16 @@ defmodule Atlas.MCP.Server do
   defp personal_connection_tool_allowed?(conn, module) when module in @signal_tools,
     do: Automation.allowed_context?(conn, :get_signal)
 
+  # Nudges.send/claim authorize the actor themselves, which in Slack is the shared operator.
+  defp personal_connection_tool_allowed?(conn, module) when module in [SendNudge, ClaimNudge],
+    do: not Tool.shared_slack_session?(conn)
+
   defp personal_connection_tool_allowed?(_conn, _tool_module), do: true
 
-  defp approval_tool_allowed?(conn, ReviewHoliday), do: Atlas.TimeOff.can_approve?(Tool.current_user(conn))
+  # TimeOff checks self-approval against the actor, which in Slack is the shared operator.
+  defp approval_tool_allowed?(conn, ReviewHoliday),
+    do: not Tool.shared_slack_session?(conn) and Tool.has_scope?(conn, "time_off_approvals:write")
+
   defp approval_tool_allowed?(_conn, _module), do: true
 
   defp static_tool_allowed_by_name?(conn, name) do
@@ -1290,53 +1296,51 @@ defmodule Atlas.MCP.Server do
   defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
-  defp error_context_tool_allowed?(conn, tool_module) when tool_module in @engineering_read_tools,
-    do: Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:read")
+  defp scoped_read_tool_allowed?(conn, GetErrorEventContexts), do: Tool.has_scope?(conn, "engineering:read")
 
-  defp error_context_tool_allowed?(_conn, _tool_module), do: true
+  defp scoped_read_tool_allowed?(conn, tool_module) when tool_module in @tuist_database_tools,
+    do: Tool.has_scope?(conn, "tuist_data:read")
+
+  defp scoped_read_tool_allowed?(_conn, _tool_module), do: true
 
   defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_read_tools,
-    do: Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:read")
+    do: Tool.has_scope?(conn, "engineering:read")
 
   defp error_alert_tool_allowed?(conn, tool_module) when tool_module in @error_alert_write_tools do
     ErrorAlertRules.write_context_allowed?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:write")
+      Tool.has_scope?(conn, "engineering:write")
   end
 
   defp error_alert_tool_allowed?(_conn, _tool_module), do: true
 
   defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_read_tools do
     Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "feature_flags:read")
+      Tool.has_scope?(conn, "feature_flags:read")
   end
 
   defp feature_flag_tool_allowed?(conn, tool_module) when tool_module in @feature_flag_write_tools do
     Atlas.TuistFeatureFlags.allowed_context?(conn) and
-      Atlas.Users.has_scope?(Tool.current_user(conn), "feature_flags:write")
+      Tool.has_scope?(conn, "feature_flags:write")
   end
 
   defp feature_flag_tool_allowed?(_conn, _tool_module), do: true
 
   defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_write_tools do
-    conn
-    |> Tool.current_user()
-    |> Atlas.Users.has_scope?("admin:write")
+    Tool.has_scope?(conn, "admin:write")
   end
 
   defp admin_tool_allowed?(conn, tool_module) when tool_module in @admin_tools do
-    conn
-    |> Tool.current_user()
-    |> Atlas.Users.has_scope?("admin:read")
+    Tool.has_scope?(conn, "admin:read")
   end
 
   defp admin_tool_allowed?(_conn, _tool_module), do: true
 
   defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_read_tools do
-    Atlas.Users.has_scope?(Tool.current_user(conn), "automation:read")
+    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:read")
   end
 
   defp automation_tool_allowed?(conn, tool_module) when tool_module in @automation_write_tools do
-    Atlas.Users.has_scope?(Tool.current_user(conn), "automation:write")
+    Automation.allowed_context?(conn, nil) and Tool.has_scope?(conn, "automation:write")
   end
 
   defp automation_tool_allowed?(_conn, _tool_module), do: true

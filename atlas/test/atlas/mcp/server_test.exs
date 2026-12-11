@@ -427,7 +427,7 @@ defmodule Atlas.MCP.ServerTest do
                                 get_tuist_kura_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
                                 get_web_traffic get_web_journeys)
 
-  test "Tuist production database tools require engineering:read, including over a personal MCP connection" do
+  test "Tuist production database tools require tuist_data:read, including over a personal MCP connection" do
     owner = Sandbox.start_owner!(Atlas.Repo, shared: false)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
     stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
@@ -439,9 +439,26 @@ defmodule Atlas.MCP.ServerTest do
           {[], %{}, false},
           {["accounts:read", "support:read"], %{}, false},
           {[], %{"mcp_tool_groups" => ["observability"]}, false},
-          {["engineering:read"], %{"mcp_tool_groups" => []}, false},
-          {["engineering:read"], %{}, true},
-          {["engineering:read"], %{"mcp_tool_groups" => ["observability"]}, true}
+          # Every Member holds engineering, which no longer covers these tools.
+          {["engineering:write"], %{}, false},
+          {["tuist_data:read"], %{"mcp_tool_groups" => []}, false},
+          {["tuist_data:read"], %{}, true},
+          {["tuist_data:read"], %{"mcp_tool_groups" => ["observability"]}, true},
+          # The Slack agent's configured user holds the scope; the person writing decides.
+          {["tuist_data:read"], %{"slack_agent" => "systems_investigator", "mcp_tool_groups" => ["observability"]},
+           false},
+          {["tuist_data:read"],
+           %{
+             "slack_agent" => "systems_investigator",
+             "mcp_tool_groups" => ["observability"],
+             "slack_requester_scopes" => ["engineering:write"]
+           }, false},
+          {["tuist_data:read"],
+           %{
+             "slack_agent" => "systems_investigator",
+             "mcp_tool_groups" => ["observability"],
+             "slack_requester_scopes" => ["tuist_data:read"]
+           }, true}
         ] do
       stub(Users, :has_scope?, fn %User{}, scope -> Atlas.Authorization.granted?(granted, scope) end)
       conn = %{assigns: %{current_user: %User{}, mcp_claims: claims}}
@@ -450,7 +467,7 @@ defmodule Atlas.MCP.ServerTest do
 
       for name <- @tuist_database_tool_names do
         assert name in names == allowed?, "#{name} listed=#{!allowed?} for #{inspect({granted, claims})}"
-        assert Server.workflow_tool_allowed?(%User{}, name) == "engineering:read" in granted
+        assert Server.workflow_tool_allowed?(%User{}, name) == "tuist_data:read" in granted
 
         response =
           Server.handle_message(conn, %{

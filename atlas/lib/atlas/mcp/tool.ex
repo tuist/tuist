@@ -9,6 +9,7 @@ defmodule Atlas.MCP.Tool do
 
   use AtlasWeb, :verified_routes
 
+  alias Atlas.Authorization
   alias Atlas.Documents.Document
   alias Atlas.Environment
   alias Atlas.Users
@@ -113,14 +114,40 @@ defmodule Atlas.MCP.Tool do
   end
 
   @doc """
+  Whether the caller holds `scope`. The Slack agent runs as one configured MCP
+  user on behalf of whoever wrote in the channel, so its sessions carry that
+  person's scopes in the `slack_requester_scopes` claim and both must hold the
+  scope. A Slack agent session without that claim holds no scope.
+  """
+  def has_scope?(conn, scope) when is_binary(scope) do
+    Users.has_scope?(current_user(conn), scope) and requester_has_scope?(conn, scope)
+  end
+
+  @doc """
+  Whether the call comes from the Slack agent, which runs as one configured
+  MCP user for everyone in a channel. Tools whose domain functions authorize
+  the actor themselves, rather than through `has_scope?/2`, refuse these
+  sessions, since that actor is not the person asking.
+  """
+  def shared_slack_session?(%{assigns: %{audit_interface: "slack"}}), do: true
+  def shared_slack_session?(%{assigns: %{mcp_claims: %{"slack_agent" => _agent}}}), do: true
+  def shared_slack_session?(_conn), do: false
+
+  defp requester_has_scope?(%{assigns: %{mcp_claims: %{"slack_requester_scopes" => scopes}}}, scope)
+       when is_list(scopes), do: Authorization.granted?(scopes, scope)
+
+  defp requester_has_scope?(%{assigns: %{mcp_claims: %{"slack_agent" => _agent}}}, _scope), do: false
+  defp requester_has_scope?(_conn, _scope), do: true
+
+  @doc """
   Ensure the caller holds the required scope. `scope` is a string like
   `"finance:write"`. `label` is used in error messages so a client sees which
   family of tools requested the permission.
   """
   def authorize_scope(conn, scope, label) when is_binary(scope) and is_binary(label) do
     case current_user(conn) do
-      %User{} = user ->
-        if Users.has_scope?(user, scope) do
+      %User{} ->
+        if has_scope?(conn, scope) do
           :ok
         else
           {:error, "#{label} require the #{scope} scope."}

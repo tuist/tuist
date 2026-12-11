@@ -156,6 +156,13 @@ it. `finance_transfer_request.created` events store each transfer's beneficiary
 name, IBAN, amount and reference, the same values `mcp.tool_called` already
 keeps as arguments. Both follow existing audit retention and export by actor.
 
+Audit events recorded during a Slack agent call also store the Atlas user ID of
+the person who wrote the Slack message as `slack_requester_user_id` metadata
+(absent when that person has no Atlas user), since the agent's MCP user is a
+shared operator. For a person's export, also select `audit_activities` whose
+metadata holds their user ID under that key. The `tuist-data` role grant made by
+migration is recorded as a `user.role_granted` event targeting each grantee.
+
 ## OVH invoices
 
 `ovh_list_invoices` reads invoice IDs on demand through the caller's own `ovh-orders` OAuth session and requires `finance:read`. `ovh_save_invoice` also requires `documents:write` and copies a selected PDF into the shared document library: an ordinary `documents` row with `source = "upload"`, the caller as `uploaded_by_id`, and `attributes.provider = "ovh"` plus `attributes.invoice_id`. The PDF uses the existing documents object-storage bucket, processing pipeline, deletion and backup retention. No signed download link, invoice password or OVH credential is stored in the document. Shared Slack, Orbit and Automation identities cannot use these personal tools.
