@@ -225,12 +225,11 @@
       "automerge": true
     },
     {
-      "description": "mise CLI version shared across all workflows (MISE_VERSION). One PR bumps every literal; CI on that PR exercises all workflows before it can automerge.",
+      "description": "mise CLI version in .github/actions/mise. Not automerged: each bump also needs the per-target SHA-256 lines next to the version updated from the release's minisign-signed SHASUMS256.txt, or every job fails the checksum before the new binary runs.",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["jdx/mise"],
       "commitMessagePrefix": "chore(infra):",
-      "commitMessageTopic": "mise",
-      "automerge": true
+      "commitMessageTopic": "mise"
     },
     {
       "description": "Server Dockerfile base images. Not automerged: a base image bump changes what ships in the server release.",
