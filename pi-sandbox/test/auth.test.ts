@@ -2,8 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { credentialsPath, lockPath, tuistToken, withLock } from '../src/auth.js';
+import { credentialsPath, lockPath, tuistLogin, tuistToken, withLock } from '../src/auth.js';
 import { imageMimeType } from '../src/extension.js';
+
+const spawn = vi.hoisted(() => vi.fn((_command: string, _args: string[], _options: object) => ({ on: () => ({ unref: () => {} }) })));
+vi.mock('node:child_process', () => ({ spawn }));
 
 const server = 'https://tuist.example';
 let home: string;
@@ -117,3 +120,35 @@ function jwt(expiresIn: number, type?: string) {
   const payload = { exp: Math.floor(Date.now() / 1000) + expiresIn, ...(type ? { type } : {}), nonce: Math.random() };
   return `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
 }
+
+test('signing in opens the page with the code filled in and shows the code on its own', async () => {
+  const complete = `${server}/auth/device?code=BWHL-CPXB`;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/api/auth/device_codes')
+    ? Response.json({
+      device_code: 'secret', user_code: 'BWHL-CPXB', verification_uri: `${server}/auth/device`,
+      verification_uri_complete: complete, interval: 1, expires_in: 300,
+    })
+    : Response.json({ access_token: jwt(600), refresh_token: 'refresh' })));
+  const show = vi.fn();
+
+  await tuistLogin(show, { serverURL: server });
+
+  const [message, prompt] = show.mock.calls[0]!;
+  expect(message.split('\n')).toContain('    BWHL-CPXB');
+  expect(prompt).toMatchObject({ userCode: 'BWHL-CPXB', url: complete });
+  expect(spawn.mock.calls[0]?.[1]).toEqual([complete]);
+});
+
+test('signing in opens only a page on the Tuist server, whatever address the server returns', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/api/auth/device_codes')
+    ? Response.json({
+      device_code: 'secret', user_code: 'BWHL-CPXB', verification_uri: 'file:///etc/passwd',
+      verification_uri_complete: 'https://attacker.example/auth/device?code=BWHL-CPXB', interval: 1, expires_in: 300,
+    })
+    : Response.json({ access_token: jwt(600), refresh_token: 'refresh' })));
+  spawn.mockClear();
+
+  await tuistLogin(() => {}, { serverURL: server });
+
+  expect(spawn.mock.calls[0]?.[1]).toEqual([`${server}/auth/device`]);
+});

@@ -103,11 +103,23 @@ async function refresh(serverURL: string, path: string, credentials: TuistCreden
   return body.access_token as string;
 }
 
+/** What the person signing in needs: the code to check, and where to check it. */
+export interface TuistLoginPrompt {
+  userCode: string;
+  /** The page to open: with the code filled in when the server supports it. */
+  url: string;
+  /** What to do there, such as checking that the page shows the same code. */
+  instruction: string;
+}
+
 /**
  * Signs in with the device authorization flow the CLI uses: the server issues a short code to
  * enter in the browser, and the session is stored where `tuist` and `mix tuist.login` read it.
  */
-export async function tuistLogin(show: (message: string) => void, options: { serverURL?: string; signal?: AbortSignal } = {}) {
+export async function tuistLogin(
+  show: (message: string, prompt?: TuistLoginPrompt) => void,
+  options: { serverURL?: string; signal?: AbortSignal } = {},
+) {
   const serverURL = options.serverURL ?? tuistServerURL();
   const started = await fetch(`${serverURL}/api/auth/device_codes`, { method: 'POST', headers: { accept: 'application/json' } });
   let code: string;
@@ -120,12 +132,22 @@ export async function tuistLogin(show: (message: string) => void, options: { ser
     show(`Open ${url} to sign in to Tuist.`);
     openBrowser(url);
   } else if (started.ok) {
-    const body = await started.json() as { device_code: string; user_code: string; verification_uri: string; interval?: number; expires_in?: number };
+    const body = await started.json() as {
+      device_code: string; user_code: string; verification_uri: string; verification_uri_complete?: string;
+      interval?: number; expires_in?: number;
+    };
     code = body.device_code;
     interval = Math.max(body.interval ?? 1, 1);
     attempts = Math.max(Math.floor((body.expires_in ?? 300) / interval), 1);
-    show(`Your Tuist sign-in code is ${body.user_code}. Enter it at ${body.verification_uri} to approve this device.`);
-    openBrowser(body.verification_uri);
+    // Servers before `verification_uri_complete` only take a typed code. Either address comes
+    // from the server, so only a web page on its own origin is opened, never a file or handler.
+    const complete = sameOrigin(body.verification_uri_complete, serverURL);
+    const url = complete ?? sameOrigin(body.verification_uri, serverURL) ?? `${serverURL}/auth/device`;
+    const next = complete
+      ? `Sign in at ${url} if the page shows the same code.`
+      : `Enter it at ${url} to approve this device.`;
+    show(`Your Tuist sign-in code:\n\n    ${body.user_code}\n\n${next}`, { userCode: body.user_code, url, instruction: next });
+    openBrowser(url);
   } else {
     throw new Error(`Could not start signing in to Tuist (HTTP ${started.status}).`);
   }
@@ -298,6 +320,17 @@ function normalizedHost(host: string) {
 
 async function exists(path: string) {
   return stat(path).then(() => true, () => false);
+}
+
+function sameOrigin(url: string | undefined, serverURL: string) {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    const server = new URL(serverURL);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === server.origin ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function openBrowser(url: string) {

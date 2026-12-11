@@ -19,6 +19,7 @@ import { bootedScript, NotBootedError, registerSimulatorTools, runDeviceScript }
 const selectionEntry = 'tuist-sandbox';
 // Bash commands that may boot a simulator, after which the view opens by itself.
 const simulatorCommand = /\b(simctl|xcodebuild|xcrun|tuist|Simulator)\b/;
+const loginWidget = 'tuist-login';
 type Selection = { sandboxId: string; cwd?: string; owned: boolean; account?: string };
 
 export default function tuistPiExtension(pi: ExtensionAPI): void {
@@ -33,9 +34,24 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
   let ui: ExtensionUIContext | undefined;
   // TUIST_ACCOUNT_HANDLE wins; a signed-in user picks an account once per conversation.
   let account: string | undefined;
+  // The code stays above the editor, emphasized, until signing in ends; a notification alone is
+  // one dim line in the transcript that is easy to miss.
   const login = async (dialogs: ExtensionUIContext) => {
-    const user = await tuistLogin(message => dialogs.notify(message, 'info'));
-    dialogs.notify(`Signed in to Tuist${user ? ` as ${user}` : ''}.`, 'info');
+    try {
+      const user = await tuistLogin((message, prompt) => {
+        if (!prompt) return dialogs.notify(message, 'info');
+        dialogs.notify(`Signing in to Tuist in your browser: ${prompt.url}`, 'info');
+        const { theme } = dialogs;
+        dialogs.setWidget(loginWidget, [
+          theme.fg('muted', 'Tuist sign-in code'),
+          `  ${theme.bold(theme.fg('accent', prompt.userCode))}`,
+          theme.fg('muted', prompt.instruction),
+        ]);
+      });
+      dialogs.notify(`Signed in to Tuist${user ? ` as ${user}` : ''}.`, 'info');
+    } finally {
+      dialogs.setWidget(loginWidget, undefined);
+    }
   };
   // Signs in and picks the account when the conversation has neither, so a first tool call works.
   const prepare = async (dialogs = ui) => {
