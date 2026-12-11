@@ -98,6 +98,53 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   def unused_retention_hours, do: @unused_retention_hours
 
   @doc """
+  The account's user snapshots (`Tuist.Sandboxes.snapshot/3`), newest first,
+  with their total count.
+  """
+  def list_user(account_id, page, page_size) do
+    query = from(s in DiskSnapshot, where: s.account_id == ^account_id and not is_nil(s.expires_at))
+
+    offset = (page - 1) * page_size
+    page_query = from(s in query, order_by: [desc: s.inserted_at, desc: s.id], limit: ^page_size, offset: ^offset)
+
+    {Repo.all(page_query), Repo.aggregate(query, :count)}
+  end
+
+  @doc "The account's user snapshot `id`, or nil."
+  def get_user(account_id, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        Repo.one(
+          from(s in DiskSnapshot, where: s.id == ^uuid and s.account_id == ^account_id and not is_nil(s.expires_at))
+        )
+
+      :error ->
+        nil
+    end
+  end
+
+  @doc "How many user snapshots the account holds, saving ones included."
+  def count_user(account_id),
+    do: Repo.aggregate(from(s in DiskSnapshot, where: s.account_id == ^account_id and not is_nil(s.expires_at)), :count)
+
+  @doc """
+  Saves a paused sandbox's disks as a user snapshot that expires at
+  `attrs.expires_at`, then queues its upload to object storage like any
+  snapshot (`Archives.queue_disk_snapshot/1`). `attrs` also carries the
+  optional `name`, the source's `guest_grant` and the creator. Its last pause
+  must have synced its disks, which every pause does.
+  """
+  def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs)
+      when is_binary(node_name) do
+    do_save(
+      sandbox,
+      Map.take(attrs, [:expires_at, :name, :guest_grant, :created_by_user_id, :created_by_account_token_id])
+    )
+  end
+
+  def save_user(%Sandbox{state: state}, _attrs), do: {:error, {:invalid_state, state}}
+
+  @doc """
   The newest ready snapshot an account saved under `amp_snapshot_id` that a
   sandbox of this template and workspace size can be created from.
   """
@@ -405,6 +452,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   # Orb from the current one and has it save the next. Once that save is
   # ready Amp boots new Orbs from it, so copies of the identifier the Orb
   # was spawned from are superseded too, not only older saves of this one.
+  # A user snapshot supersedes nothing: an account keeps as many as it took,
+  # each until its expiry.
+  defp delete_superseded(%DiskSnapshot{expires_at: %DateTime{}}, _sandbox), do: :ok
+
   defp delete_superseded(%DiskSnapshot{agent_environment_id: agent_environment_id} = snapshot, _sandbox)
        when is_integer(agent_environment_id) do
     query =
@@ -581,27 +632,19 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   @doc """
   Deletes snapshots unused for longer than Amp reuses one (keeping those
-  archived in account storage, without their node copy, for 14 days), saves
-  that never finished, builds that outlived their command's deadline (with their
-  builder sandbox), and failed builds old enough to try again.
+  archived in account storage, without their node copy, for 14 days), user
+  snapshots past their expiry whatever their use, saves that never finished,
+  builds that outlived their command's deadline (with their builder sandbox),
+  and failed builds old enough to try again.
   """
   def delete_expired do
     unused_before = DateTime.add(now(), -@unused_retention_hours, :hour)
-    stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
-    build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
-    failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
 
     drop_unused_node_copies(unused_before)
 
-    unfinished =
-      dynamic(
-        [s],
-        (s.state == :saving and s.updated_at < ^stuck_before) or
-          (s.state == :building and s.inserted_at < ^build_before) or
-          (s.state == :failed and s.updated_at < ^failed_before)
-      )
+    expired = dynamic([s], not is_nil(s.expires_at) and s.expires_at < ^now())
 
-    from(s in DiskSnapshot, where: ^dynamic([s], ^unused_ready(unused_before) or ^unfinished))
+    from(s in DiskSnapshot, where: ^dynamic([s], ^unused_ready(unused_before) or ^unfinished() or ^expired))
     |> Repo.all()
     |> Enum.each(fn snapshot ->
       Logger.info("sandboxes: deleting an expired disk snapshot",
@@ -624,25 +667,42 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     delete_expired_copies()
   end
 
+  # Saves that never finished, builds past their deadline, and failed builds
+  # old enough to try again.
+  defp unfinished do
+    stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
+    build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
+    failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
+
+    dynamic(
+      [s],
+      (s.state == :saving and s.updated_at < ^stuck_before) or
+        (s.state == :building and s.inserted_at < ^build_before) or
+        (s.state == :failed and s.updated_at < ^failed_before)
+    )
+  end
+
   # Ready snapshots past their retention: 72 hours unused, or 14 days for one
-  # archived in account storage.
+  # archived in account storage. A user snapshot keeps until its expiry.
   defp unused_ready(unused_before) do
     archive_before = DateTime.add(now(), -@account_archive_retention_days, :day)
 
     dynamic(
       [s],
-      s.state == :ready and
+      s.state == :ready and is_nil(s.expires_at) and
         (s.last_used_at < ^archive_before or
            (s.last_used_at < ^unused_before and (is_nil(s.archived_at) or not is_nil(s.archive_store))))
     )
   end
 
-  # Unused snapshots archived in account storage keep only their archive.
+  # Unused snapshots archived in account storage keep only their archive, and
+  # so do unused user snapshots archived anywhere: they outlive the 72 hours,
+  # and a node copy would hold its ceiling of the node's disk until expiry.
   defp drop_unused_node_copies(unused_before) do
     from(s in DiskSnapshot,
       where:
         s.state == :ready and s.last_used_at < ^unused_before and not is_nil(s.node_name) and
-          not is_nil(s.archived_at) and is_nil(s.archive_store),
+          not is_nil(s.archived_at) and (is_nil(s.archive_store) or not is_nil(s.expires_at)),
       select: {s.id, s.node_name}
     )
     |> Repo.all()

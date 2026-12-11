@@ -2163,6 +2163,52 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
+  Saves a user snapshot of the sandbox's disks (`DiskSnapshots.save_user/2`,
+  with `attrs` its expiry, name, guest grant and creator) under the sandbox's
+  lock, so no resume or pause slips between the pause and the save. A paused
+  sandbox is saved as it is. A running one is paused for the save, which
+  syncs its disks, and resumed right after, whether the save worked or not.
+  On Linux its processes keep running across that; a macOS host saves only a
+  stopped VM, so a running Mac cold boots and loses its processes. A resume
+  that fails, such as for room, leaves it paused for the next command to
+  resume; the snapshot stands.
+  """
+  def snapshot(%Sandbox{id: id}, attrs) do
+    with_sandbox_lock(id, fn ->
+      with_fresh(id, fn
+        %Sandbox{state: :running} = sandbox ->
+          with {:ok, paused} <- do_pause(sandbox) do
+            result = DiskSnapshots.save_user(paused, attrs)
+            resume_after_snapshot(id)
+            result
+          end
+
+        %Sandbox{state: :paused} = sandbox ->
+          DiskSnapshots.save_user(sandbox, attrs)
+
+        %Sandbox{state: state} ->
+          {:error, {:invalid_state, state}}
+      end)
+    end)
+  end
+
+  # The save may have changed the row (a Mac's `resident`), so read it again.
+  # Not `running_or_resume/1`: the snapshot is no new use of the sandbox, so
+  # it keeps its lifetime.
+  defp resume_after_snapshot(id) do
+    case with_fresh(id, &do_resume/1) do
+      {:ok, _running} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: a sandbox paused for a snapshot did not resume",
+          sandbox_id: id,
+          reason: inspect(reason)
+        )
+    end
+  end
+
+  @doc """
   Pauses the sandbox only if it is still running with no residency (and,
   with `:residency_epoch`, only if no residency started or ended since
   that epoch), checked against the row under the sandbox's lock. Answers

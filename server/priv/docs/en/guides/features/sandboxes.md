@@ -351,9 +351,24 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 - **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs, as the [table above](#xcode) does.
 - **A sandbox keeps its macOS for life.** `sw_vers` shows which one a Mac runs.
 
+## Snapshots {#snapshots}
+
+A snapshot saves a sandbox's files, so you can create new sandboxes that start with them: set up a project once, then give each agent task a fresh copy of it. It holds the sandbox's disks, not its memory, so processes in a new sandbox start afresh.
+
+| Task | API |
+| --- | --- |
+| Snapshot a sandbox | `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`, optionally with `name` and `expires_in_seconds` |
+| Create a sandbox from a snapshot | `POST /api/accounts/{account_handle}/sandboxes` with `{"snapshot_id": "<id>"}` |
+| List, show or delete snapshots | `GET .../sandboxes/snapshots`, `GET` or `DELETE .../sandboxes/snapshots/{snapshot_id}` |
+
+- **The sandbox keeps going.** A running Linux sandbox is paused briefly while its disks are saved, and its processes carry on. A running Mac restarts, so its processes stop.
+- **A new sandbox runs the snapshot's platform, image and disk size.** You can still choose its shape and lifetime.
+- **A snapshot is kept for a week by default.** Set `expires_in_seconds` to keep it from an hour to 30 days. An account holds up to 20 snapshots.
+- **Only sandboxes you create with the CLI, the API or MCP can be snapshotted**, by someone who can run commands in them. Creating a sandbox from a snapshot follows the same rule as reaching inside the sandbox it was taken of, including [creator-only access](#creator-only).
+
 ## Pricing {#pricing}
 
-You pay for sandboxes while they run. Paused and archived sandboxes are free, and so is their disk.
+You pay for sandboxes while they run. Paused and archived sandboxes are free, and so is their disk. So are snapshots, for now.
 
 - **macOS**: $0.05 per minute, like a macOS runner minute, whatever the sandbox's shape. A Mac hosts two sandboxes at most, so the smaller shapes cost the same.
 - **Linux**: priced on the Linux runner rate card, $0.048 per vCPU-hour plus $0.006 per GiB-hour of memory. A Linux sandbox is billed for the CPU it uses, but never for less than its [guarantee](#guaranteed-cpu), and for its shape's memory, or more if its VM holds more. A 2 vCPU / 8 GiB hour costs the same as an hour on the 2 vCPU / 8 GB Linux runner, $0.144.

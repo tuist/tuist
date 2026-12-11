@@ -967,6 +967,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/cache/multipart/complete`.
     /// - Remark: Generated from `#/paths//api/cache/multipart/complete/post(completeCacheArtifactMultipartUpload)`.
     func completeCacheArtifactMultipartUpload(_ input: Operations.completeCacheArtifactMultipartUpload.Input) async throws -> Operations.completeCacheArtifactMultipartUpload.Output
+    /// Snapshot a sandbox.
+    ///
+    /// Saves the sandbox's disks (its root file system and workspace, not its memory) as a snapshot that new sandboxes are created from with `snapshot_id`, and answers once it is saved. A running sandbox is paused for the save and resumed right after: a Linux sandbox's processes carry on, while a running Mac restarts and loses its processes. The sandbox itself is unchanged. Snapshots are kept until `expires_in_seconds` passes (a week by default, at most 30 days) or they are deleted; an account holds at most 20. Only sandboxes created through this API can be snapshotted, by callers who can run commands in them.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)`.
+    func createSandboxSnapshot(_ input: Operations.createSandboxSnapshot.Input) async throws -> Operations.createSandboxSnapshot.Output
     /// Archive a paused sandbox.
     ///
     /// Queues moving the paused sandbox's disks to object storage, which frees them on its node. The sandbox stays `paused` until the upload completes and then becomes `archived`; resuming restores it.
@@ -1618,6 +1625,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/me/push-device-registrations/{registration_id}`.
     /// - Remark: Generated from `#/paths//api/me/push-device-registrations/{registration_id}/delete(removePushDevice)`.
     func removePushDevice(_ input: Operations.removePushDevice.Input) async throws -> Operations.removePushDevice.Output
+    /// List snapshots.
+    ///
+    /// The account's snapshots of its sandboxes, newest first, until each expires or is deleted.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)`.
+    func listSandboxSnapshots(_ input: Operations.listSandboxSnapshots.Input) async throws -> Operations.listSandboxSnapshots.Output
     /// Get a Once run with its action totals, cache summary and, for test runs, test totals.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/once/runs/{once_run_id}`.
@@ -1637,6 +1651,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/once/actions`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/once/actions/get(listProjectOnceActions)`.
     func listProjectOnceActions(_ input: Operations.listProjectOnceActions.Input) async throws -> Operations.listProjectOnceActions.Output
+    /// Get a snapshot.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)`.
+    func getSandboxSnapshot(_ input: Operations.getSandboxSnapshot.Input) async throws -> Operations.getSandboxSnapshot.Output
+    /// Delete a snapshot.
+    ///
+    /// Sandboxes created from it keep their files.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)`.
+    func deleteSandboxSnapshot(_ input: Operations.deleteSandboxSnapshot.Input) async throws -> Operations.deleteSandboxSnapshot.Output
     /// List a branch's commits with their code coverage.
     ///
     /// One page of the branch's commits, newest first, each with its status, its figure and the change from the complete commit before it. A branch the commit graph holds lists its unmeasured commits too (`not_measured`); otherwise its commits are the measured ones its runs were labelled with, by when they ran.
@@ -4379,6 +4405,23 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Snapshot a sandbox.
+    ///
+    /// Saves the sandbox's disks (its root file system and workspace, not its memory) as a snapshot that new sandboxes are created from with `snapshot_id`, and answers once it is saved. A running sandbox is paused for the save and resumed right after: a Linux sandbox's processes carry on, while a running Mac restarts and loses its processes. The sandbox itself is unchanged. Snapshots are kept until `expires_in_seconds` passes (a week by default, at most 30 days) or they are deleted; an account holds at most 20. Only sandboxes created through this API can be snapshotted, by callers who can run commands in them.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)`.
+    public func createSandboxSnapshot(
+        path: Operations.createSandboxSnapshot.Input.Path,
+        headers: Operations.createSandboxSnapshot.Input.Headers = .init(),
+        body: Operations.createSandboxSnapshot.Input.Body? = nil
+    ) async throws -> Operations.createSandboxSnapshot.Output {
+        try await createSandboxSnapshot(Operations.createSandboxSnapshot.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Archive a paused sandbox.
     ///
     /// Queues moving the paused sandbox's disks to object storage, which frees them on its node. The sandbox stays `paused` until the upload completes and then becomes `archived`; resuming restores it.
@@ -5942,6 +5985,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List snapshots.
+    ///
+    /// The account's snapshots of its sandboxes, newest first, until each expires or is deleted.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)`.
+    public func listSandboxSnapshots(
+        path: Operations.listSandboxSnapshots.Input.Path,
+        query: Operations.listSandboxSnapshots.Input.Query = .init(),
+        headers: Operations.listSandboxSnapshots.Input.Headers = .init()
+    ) async throws -> Operations.listSandboxSnapshots.Output {
+        try await listSandboxSnapshots(Operations.listSandboxSnapshots.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// Get a Once run with its action totals, cache summary and, for test runs, test totals.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/once/runs/{once_run_id}`.
@@ -5986,6 +6046,34 @@ extension APIProtocol {
         try await listProjectOnceActions(Operations.listProjectOnceActions.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// Get a snapshot.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)`.
+    public func getSandboxSnapshot(
+        path: Operations.getSandboxSnapshot.Input.Path,
+        headers: Operations.getSandboxSnapshot.Input.Headers = .init()
+    ) async throws -> Operations.getSandboxSnapshot.Output {
+        try await getSandboxSnapshot(Operations.getSandboxSnapshot.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Delete a snapshot.
+    ///
+    /// Sandboxes created from it keep their files.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)`.
+    public func deleteSandboxSnapshot(
+        path: Operations.deleteSandboxSnapshot.Input.Path,
+        headers: Operations.deleteSandboxSnapshot.Input.Headers = .init()
+    ) async throws -> Operations.deleteSandboxSnapshot.Output {
+        try await deleteSandboxSnapshot(Operations.deleteSandboxSnapshot.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -8371,6 +8459,269 @@ public enum Components {
                 case git_commit_sha
                 case test_modules
                 case is_ci
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxSnapshots`.
+        public struct SandboxSnapshots: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata`.
+            public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/current_page`.
+                public var current_page: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/has_next_page`.
+                public var has_next_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/has_previous_page`.
+                public var has_previous_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/page_size`.
+                public var page_size: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/total_count`.
+                public var total_count: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata/total_pages`.
+                public var total_pages: Swift.Int
+                /// Creates a new `pagination_metadataPayload`.
+                ///
+                /// - Parameters:
+                ///   - current_page:
+                ///   - has_next_page:
+                ///   - has_previous_page:
+                ///   - page_size:
+                ///   - total_count:
+                ///   - total_pages:
+                public init(
+                    current_page: Swift.Int,
+                    has_next_page: Swift.Bool,
+                    has_previous_page: Swift.Bool,
+                    page_size: Swift.Int,
+                    total_count: Swift.Int,
+                    total_pages: Swift.Int
+                ) {
+                    self.current_page = current_page
+                    self.has_next_page = has_next_page
+                    self.has_previous_page = has_previous_page
+                    self.page_size = page_size
+                    self.total_count = total_count
+                    self.total_pages = total_pages
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case current_page
+                    case has_next_page
+                    case has_previous_page
+                    case page_size
+                    case total_count
+                    case total_pages
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.current_page = try container.decode(
+                        Swift.Int.self,
+                        forKey: .current_page
+                    )
+                    self.has_next_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_next_page
+                    )
+                    self.has_previous_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_previous_page
+                    )
+                    self.page_size = try container.decode(
+                        Swift.Int.self,
+                        forKey: .page_size
+                    )
+                    self.total_count = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_count
+                    )
+                    self.total_pages = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_pages
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "current_page",
+                        "has_next_page",
+                        "has_previous_page",
+                        "page_size",
+                        "total_count",
+                        "total_pages"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/pagination_metadata`.
+            public var pagination_metadata: Components.Schemas.SandboxSnapshots.pagination_metadataPayload
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload`.
+            public struct snapshotsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/created_at`.
+                public var created_at: Foundation.Date
+                /// When it is deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/expires_at`.
+                public var expires_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/id`.
+                public var id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/name`.
+                public var name: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/platform`.
+                @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case linux = "linux"
+                    case darwin = "darwin"
+                }
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/platform`.
+                public var platform: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.platformPayload
+                /// The sandbox it was taken of; null once that sandbox is deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/sandbox_id`.
+                public var sandbox_id: Swift.String?
+                /// What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/size_bytes`.
+                public var size_bytes: Swift.Int?
+                /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/status`.
+                public var status: Swift.String
+                /// The image its sandboxes run.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/template`.
+                public var template: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/workspace_gb`.
+                public var workspace_gb: Swift.Int
+                /// Creates a new `snapshotsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - created_at:
+                ///   - expires_at: When it is deleted.
+                ///   - id:
+                ///   - name:
+                ///   - platform:
+                ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
+                ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                ///   - template: The image its sandboxes run.
+                ///   - workspace_gb:
+                public init(
+                    created_at: Foundation.Date,
+                    expires_at: Foundation.Date,
+                    id: Swift.String,
+                    name: Swift.String? = nil,
+                    platform: Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.platformPayload,
+                    sandbox_id: Swift.String? = nil,
+                    size_bytes: Swift.Int? = nil,
+                    status: Swift.String,
+                    template: Swift.String,
+                    workspace_gb: Swift.Int
+                ) {
+                    self.created_at = created_at
+                    self.expires_at = expires_at
+                    self.id = id
+                    self.name = name
+                    self.platform = platform
+                    self.sandbox_id = sandbox_id
+                    self.size_bytes = size_bytes
+                    self.status = status
+                    self.template = template
+                    self.workspace_gb = workspace_gb
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case created_at
+                    case expires_at
+                    case id
+                    case name
+                    case platform
+                    case sandbox_id
+                    case size_bytes
+                    case status
+                    case template
+                    case workspace_gb
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.created_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .created_at
+                    )
+                    self.expires_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .expires_at
+                    )
+                    self.id = try container.decode(
+                        Swift.String.self,
+                        forKey: .id
+                    )
+                    self.name = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .name
+                    )
+                    self.platform = try container.decode(
+                        Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload.platformPayload.self,
+                        forKey: .platform
+                    )
+                    self.sandbox_id = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .sandbox_id
+                    )
+                    self.size_bytes = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .size_bytes
+                    )
+                    self.status = try container.decode(
+                        Swift.String.self,
+                        forKey: .status
+                    )
+                    self.template = try container.decode(
+                        Swift.String.self,
+                        forKey: .template
+                    )
+                    self.workspace_gb = try container.decode(
+                        Swift.Int.self,
+                        forKey: .workspace_gb
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "created_at",
+                        "expires_at",
+                        "id",
+                        "name",
+                        "platform",
+                        "sandbox_id",
+                        "size_bytes",
+                        "status",
+                        "template",
+                        "workspace_gb"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshots`.
+            public typealias snapshotsPayload = [Components.Schemas.SandboxSnapshots.snapshotsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshots`.
+            public var snapshots: Components.Schemas.SandboxSnapshots.snapshotsPayload
+            /// Creates a new `SandboxSnapshots`.
+            ///
+            /// - Parameters:
+            ///   - pagination_metadata:
+            ///   - snapshots:
+            public init(
+                pagination_metadata: Components.Schemas.SandboxSnapshots.pagination_metadataPayload,
+                snapshots: Components.Schemas.SandboxSnapshots.snapshotsPayload
+            ) {
+                self.pagination_metadata = pagination_metadata
+                self.snapshots = snapshots
+            }
+            public enum CodingKeys: String, CodingKey {
+                case pagination_metadata
+                case snapshots
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.pagination_metadata = try container.decode(
+                    Components.Schemas.SandboxSnapshots.pagination_metadataPayload.self,
+                    forKey: .pagination_metadata
+                )
+                self.snapshots = try container.decode(
+                    Components.Schemas.SandboxSnapshots.snapshotsPayload.self,
+                    forKey: .snapshots
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "pagination_metadata",
+                    "snapshots"
+                ])
             }
         }
         /// The page number to return.
@@ -17870,6 +18221,48 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case build_id
                 case multipart_upload_part
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot`.
+        public struct CreateSandboxSnapshot: Codable, Hashable, Sendable {
+            /// How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot/expires_in_seconds`.
+            public var expires_in_seconds: Swift.Int?
+            /// A label for the snapshot.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxSnapshot/name`.
+            public var name: Swift.String?
+            /// Creates a new `CreateSandboxSnapshot`.
+            ///
+            /// - Parameters:
+            ///   - expires_in_seconds: How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+            ///   - name: A label for the snapshot.
+            public init(
+                expires_in_seconds: Swift.Int? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.expires_in_seconds = expires_in_seconds
+                self.name = name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case expires_in_seconds
+                case name
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.expires_in_seconds = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .expires_in_seconds
+                )
+                self.name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "expires_in_seconds",
+                    "name"
+                ])
             }
         }
         /// The maximum number of cache runs to return in a single page.
@@ -34093,6 +34486,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
+            /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/snapshot_id`.
+            public var snapshot_id: Swift.String?
             /// Sandbox template name.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/template`.
@@ -34130,6 +34527,7 @@ public enum Components {
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
@@ -34144,6 +34542,7 @@ public enum Components {
                 os_version: Swift.String? = nil,
                 platform: Components.Schemas.CreateSandbox.platformPayload? = nil,
                 repository: Swift.String? = nil,
+                snapshot_id: Swift.String? = nil,
                 template: Swift.String? = nil,
                 vcpus: Components.Schemas.CreateSandbox.vcpusPayload? = nil,
                 wait_for_capacity: Swift.Bool? = nil,
@@ -34158,6 +34557,7 @@ public enum Components {
                 self.os_version = os_version
                 self.platform = platform
                 self.repository = repository
+                self.snapshot_id = snapshot_id
                 self.template = template
                 self.vcpus = vcpus
                 self.wait_for_capacity = wait_for_capacity
@@ -34173,6 +34573,7 @@ public enum Components {
                 case os_version
                 case platform
                 case repository
+                case snapshot_id
                 case template
                 case vcpus
                 case wait_for_capacity
@@ -42897,6 +43298,147 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/BuildCASOutputsIndexPageSize`.
         public typealias BuildCASOutputsIndexPageSize = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/SandboxSnapshot`.
+        public struct SandboxSnapshot: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/created_at`.
+            public var created_at: Foundation.Date
+            /// When it is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/expires_at`.
+            public var expires_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/name`.
+            public var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/platform`.
+            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case linux = "linux"
+                case darwin = "darwin"
+            }
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/platform`.
+            public var platform: Components.Schemas.SandboxSnapshot.platformPayload
+            /// The sandbox it was taken of; null once that sandbox is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/sandbox_id`.
+            public var sandbox_id: Swift.String?
+            /// What it stores: the archive's size once uploaded, else what its host measured; null until known.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/size_bytes`.
+            public var size_bytes: Swift.Int?
+            /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/status`.
+            public var status: Swift.String
+            /// The image its sandboxes run.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/template`.
+            public var template: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/workspace_gb`.
+            public var workspace_gb: Swift.Int
+            /// Creates a new `SandboxSnapshot`.
+            ///
+            /// - Parameters:
+            ///   - created_at:
+            ///   - expires_at: When it is deleted.
+            ///   - id:
+            ///   - name:
+            ///   - platform:
+            ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
+            ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
+            ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+            ///   - template: The image its sandboxes run.
+            ///   - workspace_gb:
+            public init(
+                created_at: Foundation.Date,
+                expires_at: Foundation.Date,
+                id: Swift.String,
+                name: Swift.String? = nil,
+                platform: Components.Schemas.SandboxSnapshot.platformPayload,
+                sandbox_id: Swift.String? = nil,
+                size_bytes: Swift.Int? = nil,
+                status: Swift.String,
+                template: Swift.String,
+                workspace_gb: Swift.Int
+            ) {
+                self.created_at = created_at
+                self.expires_at = expires_at
+                self.id = id
+                self.name = name
+                self.platform = platform
+                self.sandbox_id = sandbox_id
+                self.size_bytes = size_bytes
+                self.status = status
+                self.template = template
+                self.workspace_gb = workspace_gb
+            }
+            public enum CodingKeys: String, CodingKey {
+                case created_at
+                case expires_at
+                case id
+                case name
+                case platform
+                case sandbox_id
+                case size_bytes
+                case status
+                case template
+                case workspace_gb
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.created_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .created_at
+                )
+                self.expires_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .expires_at
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                self.platform = try container.decode(
+                    Components.Schemas.SandboxSnapshot.platformPayload.self,
+                    forKey: .platform
+                )
+                self.sandbox_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .sandbox_id
+                )
+                self.size_bytes = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .size_bytes
+                )
+                self.status = try container.decode(
+                    Swift.String.self,
+                    forKey: .status
+                )
+                self.template = try container.decode(
+                    Swift.String.self,
+                    forKey: .template
+                )
+                self.workspace_gb = try container.decode(
+                    Swift.Int.self,
+                    forKey: .workspace_gb
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "created_at",
+                    "expires_at",
+                    "id",
+                    "name",
+                    "platform",
+                    "sandbox_id",
+                    "size_bytes",
+                    "status",
+                    "template",
+                    "workspace_gb"
+                ])
+            }
+        }
         /// This response confirms that the upload has been completed successfully. The cache will now be able to serve the artifact.
         ///
         /// - Remark: Generated from `#/components/schemas/CacheArtifactMultipartUploadCompletion`.
@@ -51894,6 +52436,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
+                    /// Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/snapshot_id`.
+                    public var snapshot_id: Swift.String?
                     /// Sandbox template name.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/template`.
@@ -51931,6 +52477,7 @@ public enum Operations {
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
@@ -51945,6 +52492,7 @@ public enum Operations {
                         os_version: Swift.String? = nil,
                         platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload? = nil,
                         repository: Swift.String? = nil,
+                        snapshot_id: Swift.String? = nil,
                         template: Swift.String? = nil,
                         vcpus: Operations.createSandbox.Input.Body.jsonPayload.vcpusPayload? = nil,
                         wait_for_capacity: Swift.Bool? = nil,
@@ -51959,6 +52507,7 @@ public enum Operations {
                         self.os_version = os_version
                         self.platform = platform
                         self.repository = repository
+                        self.snapshot_id = snapshot_id
                         self.template = template
                         self.vcpus = vcpus
                         self.wait_for_capacity = wait_for_capacity
@@ -51974,6 +52523,7 @@ public enum Operations {
                         case os_version
                         case platform
                         case repository
+                        case snapshot_id
                         case template
                         case vcpus
                         case wait_for_capacity
@@ -129168,6 +129718,828 @@ public enum Operations {
             }
         }
     }
+    /// Snapshot a sandbox.
+    ///
+    /// Saves the sandbox's disks (its root file system and workspace, not its memory) as a snapshot that new sandboxes are created from with `snapshot_id`, and answers once it is saved. A running sandbox is paused for the save and resumed right after: a Linux sandbox's processes carry on, while a running Mac restarts and loses its processes. The sandbox itself is unchanged. Snapshots are kept until `expires_in_seconds` passes (a week by default, at most 30 days) or they are deleted; an account holds at most 20. Only sandboxes created through this API can be snapshotted, by callers who can run commands in them.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)`.
+    public enum createSandboxSnapshot {
+        public static let id: Swift.String = "createSandboxSnapshot"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                }
+            }
+            public var path: Operations.createSandboxSnapshot.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSandboxSnapshot.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSandboxSnapshot.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createSandboxSnapshot.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json/expires_in_seconds`.
+                    public var expires_in_seconds: Swift.Int?
+                    /// A label for the snapshot.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/json/name`.
+                    public var name: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - expires_in_seconds: How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.
+                    ///   - name: A label for the snapshot.
+                    public init(
+                        expires_in_seconds: Swift.Int? = nil,
+                        name: Swift.String? = nil
+                    ) {
+                        self.expires_in_seconds = expires_in_seconds
+                        self.name = name
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case expires_in_seconds
+                        case name
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.expires_in_seconds = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .expires_in_seconds
+                        )
+                        self.name = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .name
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "expires_in_seconds",
+                            "name"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/requestBody/content/application\/json`.
+                case json(Operations.createSandboxSnapshot.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createSandboxSnapshot.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createSandboxSnapshot.Input.Path,
+                headers: Operations.createSandboxSnapshot.Input.Headers = .init(),
+                body: Operations.createSandboxSnapshot.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// When it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/expires_at`.
+                        public var expires_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/name`.
+                        public var name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/platform`.
+                        @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case linux = "linux"
+                            case darwin = "darwin"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/platform`.
+                        public var platform: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.platformPayload
+                        /// The sandbox it was taken of; null once that sandbox is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/sandbox_id`.
+                        public var sandbox_id: Swift.String?
+                        /// What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/size_bytes`.
+                        public var size_bytes: Swift.Int?
+                        /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/status`.
+                        public var status: Swift.String
+                        /// The image its sandboxes run.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/template`.
+                        public var template: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/workspace_gb`.
+                        public var workspace_gb: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - expires_at: When it is deleted.
+                        ///   - id:
+                        ///   - name:
+                        ///   - platform:
+                        ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
+                        ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                        ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///   - template: The image its sandboxes run.
+                        ///   - workspace_gb:
+                        public init(
+                            created_at: Foundation.Date,
+                            expires_at: Foundation.Date,
+                            id: Swift.String,
+                            name: Swift.String? = nil,
+                            platform: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.platformPayload,
+                            sandbox_id: Swift.String? = nil,
+                            size_bytes: Swift.Int? = nil,
+                            status: Swift.String,
+                            template: Swift.String,
+                            workspace_gb: Swift.Int
+                        ) {
+                            self.created_at = created_at
+                            self.expires_at = expires_at
+                            self.id = id
+                            self.name = name
+                            self.platform = platform
+                            self.sandbox_id = sandbox_id
+                            self.size_bytes = size_bytes
+                            self.status = status
+                            self.template = template
+                            self.workspace_gb = workspace_gb
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case expires_at
+                            case id
+                            case name
+                            case platform
+                            case sandbox_id
+                            case size_bytes
+                            case status
+                            case template
+                            case workspace_gb
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self.expires_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .expires_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.platform = try container.decode(
+                                Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload.platformPayload.self,
+                                forKey: .platform
+                            )
+                            self.sandbox_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .sandbox_id
+                            )
+                            self.size_bytes = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .size_bytes
+                            )
+                            self.status = try container.decode(
+                                Swift.String.self,
+                                forKey: .status
+                            )
+                            self.template = try container.decode(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.workspace_gb = try container.decode(
+                                Swift.Int.self,
+                                forKey: .workspace_gb
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "expires_at",
+                                "id",
+                                "name",
+                                "platform",
+                                "sandbox_id",
+                                "size_bytes",
+                                "status",
+                                "template",
+                                "workspace_gb"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/application\/json`.
+                    case json(Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createSandboxSnapshot.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Snapshot
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createSandboxSnapshot.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createSandboxSnapshot.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createSandboxSnapshot.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createSandboxSnapshot.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createSandboxSnapshot.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createSandboxSnapshot.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createSandboxSnapshot.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createSandboxSnapshot.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createSandboxSnapshot.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createSandboxSnapshot.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// This server stores no snapshots
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createSandboxSnapshot.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createSandboxSnapshot.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createSandboxSnapshot.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createSandboxSnapshot.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createSandboxSnapshot.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createSandboxSnapshot.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createSandboxSnapshot.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.createSandboxSnapshot.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.createSandboxSnapshot.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.createSandboxSnapshot.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.createSandboxSnapshot.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxSnapshot.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxSnapshot.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/post(createSandboxSnapshot)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.createSandboxSnapshot.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.createSandboxSnapshot.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Archive a paused sandbox.
     ///
     /// Queues moving the paused sandbox's disks to object storage, which frees them on its node. The sandbox stays `paused` until the upload completes and then becomes `archived`; resuming restores it.
@@ -181854,6 +183226,611 @@ public enum Operations {
             }
         }
     }
+    /// List snapshots.
+    ///
+    /// The account's snapshots of its sandboxes, newest first, until each expires or is deleted.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)`.
+    public enum listSandboxSnapshots {
+        public static let id: Swift.String = "listSandboxSnapshots"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listSandboxSnapshots.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/query/page`.
+                public var page: Swift.Int?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/query/page_size`.
+                public var page_size: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - page:
+                ///   - page_size:
+                public init(
+                    page: Swift.Int? = nil,
+                    page_size: Swift.Int? = nil
+                ) {
+                    self.page = page
+                    self.page_size = page_size
+                }
+            }
+            public var query: Operations.listSandboxSnapshots.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSandboxSnapshots.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSandboxSnapshots.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listSandboxSnapshots.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listSandboxSnapshots.Input.Path,
+                query: Operations.listSandboxSnapshots.Input.Query = .init(),
+                headers: Operations.listSandboxSnapshots.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata`.
+                        public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/current_page`.
+                            public var current_page: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/has_next_page`.
+                            public var has_next_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/has_previous_page`.
+                            public var has_previous_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/page_size`.
+                            public var page_size: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/total_count`.
+                            public var total_count: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata/total_pages`.
+                            public var total_pages: Swift.Int
+                            /// Creates a new `pagination_metadataPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - current_page:
+                            ///   - has_next_page:
+                            ///   - has_previous_page:
+                            ///   - page_size:
+                            ///   - total_count:
+                            ///   - total_pages:
+                            public init(
+                                current_page: Swift.Int,
+                                has_next_page: Swift.Bool,
+                                has_previous_page: Swift.Bool,
+                                page_size: Swift.Int,
+                                total_count: Swift.Int,
+                                total_pages: Swift.Int
+                            ) {
+                                self.current_page = current_page
+                                self.has_next_page = has_next_page
+                                self.has_previous_page = has_previous_page
+                                self.page_size = page_size
+                                self.total_count = total_count
+                                self.total_pages = total_pages
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case current_page
+                                case has_next_page
+                                case has_previous_page
+                                case page_size
+                                case total_count
+                                case total_pages
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.current_page = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .current_page
+                                )
+                                self.has_next_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_next_page
+                                )
+                                self.has_previous_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_previous_page
+                                )
+                                self.page_size = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .page_size
+                                )
+                                self.total_count = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_count
+                                )
+                                self.total_pages = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_pages
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "current_page",
+                                    "has_next_page",
+                                    "has_previous_page",
+                                    "page_size",
+                                    "total_count",
+                                    "total_pages"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/pagination_metadata`.
+                        public var pagination_metadata: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.pagination_metadataPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload`.
+                        public struct snapshotsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/created_at`.
+                            public var created_at: Foundation.Date
+                            /// When it is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/expires_at`.
+                            public var expires_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/name`.
+                            public var name: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/platform`.
+                            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case linux = "linux"
+                                case darwin = "darwin"
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/platform`.
+                            public var platform: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.platformPayload
+                            /// The sandbox it was taken of; null once that sandbox is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/sandbox_id`.
+                            public var sandbox_id: Swift.String?
+                            /// What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/size_bytes`.
+                            public var size_bytes: Swift.Int?
+                            /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/status`.
+                            public var status: Swift.String
+                            /// The image its sandboxes run.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/template`.
+                            public var template: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/workspace_gb`.
+                            public var workspace_gb: Swift.Int
+                            /// Creates a new `snapshotsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - created_at:
+                            ///   - expires_at: When it is deleted.
+                            ///   - id:
+                            ///   - name:
+                            ///   - platform:
+                            ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
+                            ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                            ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                            ///   - template: The image its sandboxes run.
+                            ///   - workspace_gb:
+                            public init(
+                                created_at: Foundation.Date,
+                                expires_at: Foundation.Date,
+                                id: Swift.String,
+                                name: Swift.String? = nil,
+                                platform: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.platformPayload,
+                                sandbox_id: Swift.String? = nil,
+                                size_bytes: Swift.Int? = nil,
+                                status: Swift.String,
+                                template: Swift.String,
+                                workspace_gb: Swift.Int
+                            ) {
+                                self.created_at = created_at
+                                self.expires_at = expires_at
+                                self.id = id
+                                self.name = name
+                                self.platform = platform
+                                self.sandbox_id = sandbox_id
+                                self.size_bytes = size_bytes
+                                self.status = status
+                                self.template = template
+                                self.workspace_gb = workspace_gb
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case created_at
+                                case expires_at
+                                case id
+                                case name
+                                case platform
+                                case sandbox_id
+                                case size_bytes
+                                case status
+                                case template
+                                case workspace_gb
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.created_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .created_at
+                                )
+                                self.expires_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .expires_at
+                                )
+                                self.id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .id
+                                )
+                                self.name = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .name
+                                )
+                                self.platform = try container.decode(
+                                    Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload.platformPayload.self,
+                                    forKey: .platform
+                                )
+                                self.sandbox_id = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .sandbox_id
+                                )
+                                self.size_bytes = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .size_bytes
+                                )
+                                self.status = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .status
+                                )
+                                self.template = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .template
+                                )
+                                self.workspace_gb = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .workspace_gb
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "created_at",
+                                    "expires_at",
+                                    "id",
+                                    "name",
+                                    "platform",
+                                    "sandbox_id",
+                                    "size_bytes",
+                                    "status",
+                                    "template",
+                                    "workspace_gb"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshots`.
+                        public typealias snapshotsPayload = [Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshots`.
+                        public var snapshots: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - pagination_metadata:
+                        ///   - snapshots:
+                        public init(
+                            pagination_metadata: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.pagination_metadataPayload,
+                            snapshots: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayload
+                        ) {
+                            self.pagination_metadata = pagination_metadata
+                            self.snapshots = snapshots
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case pagination_metadata
+                            case snapshots
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.pagination_metadata = try container.decode(
+                                Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.pagination_metadataPayload.self,
+                                forKey: .pagination_metadata
+                            )
+                            self.snapshots = try container.decode(
+                                Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload.snapshotsPayload.self,
+                                forKey: .snapshots
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "pagination_metadata",
+                                "snapshots"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/application\/json`.
+                    case json(Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listSandboxSnapshots.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxSnapshots.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSandboxSnapshots.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Snapshots
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listSandboxSnapshots.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listSandboxSnapshots.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxSnapshots.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSandboxSnapshots.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid pagination
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listSandboxSnapshots.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listSandboxSnapshots.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxSnapshots.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSandboxSnapshots.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listSandboxSnapshots.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listSandboxSnapshots.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listSandboxSnapshots.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSandboxSnapshots.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listSandboxSnapshots.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listSandboxSnapshots.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/get(listSandboxSnapshots)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listSandboxSnapshots.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listSandboxSnapshots.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get a Once run with its action totals, cache summary and, for test runs, test totals.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/once/runs/{once_run_id}`.
@@ -183643,6 +185620,777 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get a snapshot.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)`.
+    public enum getSandboxSnapshot {
+        public static let id: Swift.String = "getSandboxSnapshot"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/path/snapshot_id`.
+                public var snapshot_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - snapshot_id:
+                public init(
+                    account_handle: Swift.String,
+                    snapshot_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.snapshot_id = snapshot_id
+                }
+            }
+            public var path: Operations.getSandboxSnapshot.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxSnapshot.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxSnapshot.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSandboxSnapshot.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSandboxSnapshot.Input.Path,
+                headers: Operations.getSandboxSnapshot.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/created_at`.
+                        public var created_at: Foundation.Date
+                        /// When it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/expires_at`.
+                        public var expires_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/name`.
+                        public var name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/platform`.
+                        @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case linux = "linux"
+                            case darwin = "darwin"
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/platform`.
+                        public var platform: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.platformPayload
+                        /// The sandbox it was taken of; null once that sandbox is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/sandbox_id`.
+                        public var sandbox_id: Swift.String?
+                        /// What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/size_bytes`.
+                        public var size_bytes: Swift.Int?
+                        /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/status`.
+                        public var status: Swift.String
+                        /// The image its sandboxes run.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/template`.
+                        public var template: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/workspace_gb`.
+                        public var workspace_gb: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - created_at:
+                        ///   - expires_at: When it is deleted.
+                        ///   - id:
+                        ///   - name:
+                        ///   - platform:
+                        ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
+                        ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
+                        ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///   - template: The image its sandboxes run.
+                        ///   - workspace_gb:
+                        public init(
+                            created_at: Foundation.Date,
+                            expires_at: Foundation.Date,
+                            id: Swift.String,
+                            name: Swift.String? = nil,
+                            platform: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.platformPayload,
+                            sandbox_id: Swift.String? = nil,
+                            size_bytes: Swift.Int? = nil,
+                            status: Swift.String,
+                            template: Swift.String,
+                            workspace_gb: Swift.Int
+                        ) {
+                            self.created_at = created_at
+                            self.expires_at = expires_at
+                            self.id = id
+                            self.name = name
+                            self.platform = platform
+                            self.sandbox_id = sandbox_id
+                            self.size_bytes = size_bytes
+                            self.status = status
+                            self.template = template
+                            self.workspace_gb = workspace_gb
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case created_at
+                            case expires_at
+                            case id
+                            case name
+                            case platform
+                            case sandbox_id
+                            case size_bytes
+                            case status
+                            case template
+                            case workspace_gb
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.created_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .created_at
+                            )
+                            self.expires_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .expires_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .name
+                            )
+                            self.platform = try container.decode(
+                                Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload.platformPayload.self,
+                                forKey: .platform
+                            )
+                            self.sandbox_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .sandbox_id
+                            )
+                            self.size_bytes = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .size_bytes
+                            )
+                            self.status = try container.decode(
+                                Swift.String.self,
+                                forKey: .status
+                            )
+                            self.template = try container.decode(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.workspace_gb = try container.decode(
+                                Swift.Int.self,
+                                forKey: .workspace_gb
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "created_at",
+                                "expires_at",
+                                "id",
+                                "name",
+                                "platform",
+                                "sandbox_id",
+                                "size_bytes",
+                                "status",
+                                "template",
+                                "workspace_gb"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSandboxSnapshot.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSnapshot.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxSnapshot.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Snapshot
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSandboxSnapshot.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSandboxSnapshot.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSnapshot.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxSnapshot.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSandboxSnapshot.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSandboxSnapshot.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSnapshot.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxSnapshot.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Snapshot not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getSandboxSnapshot.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getSandboxSnapshot.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSandboxSnapshot.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSnapshot.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSandboxSnapshot.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSandboxSnapshot.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/get(getSandboxSnapshot)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSandboxSnapshot.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSandboxSnapshot.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a snapshot.
+    ///
+    /// Sandboxes created from it keep their files.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)`.
+    public enum deleteSandboxSnapshot {
+        public static let id: Swift.String = "deleteSandboxSnapshot"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/path/snapshot_id`.
+                public var snapshot_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - snapshot_id:
+                public init(
+                    account_handle: Swift.String,
+                    snapshot_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.snapshot_id = snapshot_id
+                }
+            }
+            public var path: Operations.deleteSandboxSnapshot.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSandboxSnapshot.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSandboxSnapshot.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteSandboxSnapshot.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteSandboxSnapshot.Input.Path,
+                headers: Operations.deleteSandboxSnapshot.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// The snapshot was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteSandboxSnapshot.Output.NoContent)
+            /// The snapshot was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteSandboxSnapshot.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxSnapshot.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSandboxSnapshot.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteSandboxSnapshot.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteSandboxSnapshot.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxSnapshot.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSandboxSnapshot.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Snapshot not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteSandboxSnapshot.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteSandboxSnapshot.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteSandboxSnapshot.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSandboxSnapshot.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteSandboxSnapshot.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteSandboxSnapshot.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/delete(deleteSandboxSnapshot)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteSandboxSnapshot.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteSandboxSnapshot.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

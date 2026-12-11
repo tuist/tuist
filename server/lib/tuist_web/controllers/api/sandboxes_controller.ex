@@ -67,6 +67,10 @@ defmodule TuistWeb.API.SandboxesController do
     :extend,
     :delete,
     :archive,
+    :list_snapshots,
+    :show_snapshot,
+    :create_snapshot,
+    :delete_snapshot,
     :create_prebuild,
     :index_simulators,
     :create_simulator,
@@ -74,8 +78,10 @@ defmodule TuistWeb.API.SandboxesController do
     | @simulator_actions
   ]
 
-  # The actions that run code in the guest, read what ran there or hand it files.
+  # The actions that run code in the guest, read what ran there or hand it
+  # files. A snapshot copies everything the guest holds.
   @guest_actions [
+    :create_snapshot,
     :exec,
     :connect_port,
     :tunnel_port,
@@ -1856,6 +1862,89 @@ defmodule TuistWeb.API.SandboxesController do
   def archive(%{assigns: %{selected_account: account}} = conn, params) do
     case Query.run(:archive, account, string_keys(params)) do
       {:ok, sandbox} -> conn |> put_status(:accepted) |> json(sandbox)
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:list_snapshots,
+    tags: ["Sandbox snapshots"],
+    summary: "List snapshots.",
+    description: "The account's snapshots of its sandboxes, newest first, until each expires or is deleted.",
+    operation_id: "listSandboxSnapshots",
+    parameters: SandboxSchemas.parameters(:list_snapshots),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Snapshots", "application/json", SandboxSchemas.response(:list_snapshots)},
+        bad_request: {"Invalid pagination", "application/json", Error}
+      })
+  )
+
+  def list_snapshots(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:list_snapshots, account, string_keys(params)))
+
+  operation(:show_snapshot,
+    tags: ["Sandbox snapshots"],
+    summary: "Get a snapshot.",
+    operation_id: "getSandboxSnapshot",
+    parameters: SandboxSchemas.parameters(:show_snapshot),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Snapshot", "application/json", SandboxSchemas.response(:show_snapshot)},
+        not_found: {"Snapshot not found", "application/json", Error}
+      })
+  )
+
+  def show_snapshot(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_snapshot, account, string_keys(params)))
+
+  operation(:create_snapshot,
+    tags: ["Sandbox snapshots"],
+    summary: "Snapshot a sandbox.",
+    description:
+      "Saves the sandbox's disks (its root file system and workspace, not its memory) as a snapshot that new sandboxes are created from with `snapshot_id`, and answers once it is saved. A running sandbox is paused for the save and resumed right after: a Linux sandbox's processes carry on, while a running Mac restarts and loses its processes. The sandbox itself is unchanged. Snapshots are kept until `expires_in_seconds` passes (a week by default, at most 30 days) or they are deleted; an account holds at most 20. Only sandboxes created through this API can be snapshotted, by callers who can run commands in them.",
+    operation_id: "createSandboxSnapshot",
+    parameters: @sandbox_parameters,
+    request_body:
+      {"Snapshot params", "application/json",
+       %{SandboxSchemas.inputs(:create_snapshot) | title: "CreateSandboxSnapshot"}
+       |> Map.update!(:properties, &Map.drop(&1, [:account_handle, :sandbox_id]))
+       |> Map.update!(:required, &(&1 -- [:account_handle, :sandbox_id]))},
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        created: {"Snapshot", "application/json", SandboxSchemas.response(:create_snapshot)},
+        bad_request: {"Invalid params", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error},
+        unprocessable_entity: {"This server stores no snapshots", "application/json", Error}
+      })
+  )
+
+  def create_snapshot(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
+    params = params |> Map.merge(body) |> string_keys()
+
+    case Query.run(:create_snapshot, account, params, TuistWeb.Authentication.authenticated_subject(conn)) do
+      {:ok, snapshot} -> conn |> put_status(:created) |> json(snapshot)
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:delete_snapshot,
+    tags: ["Sandbox snapshots"],
+    summary: "Delete a snapshot.",
+    description: "Sandboxes created from it keep their files.",
+    operation_id: "deleteSandboxSnapshot",
+    parameters: SandboxSchemas.parameters(:delete_snapshot),
+    responses:
+      Map.merge(@error_responses, %{
+        no_content: "The snapshot was deleted",
+        not_found: {"Snapshot not found", "application/json", Error}
+      })
+  )
+
+  def delete_snapshot(%{assigns: %{selected_account: account}} = conn, params) do
+    case Query.run(:delete_snapshot, account, string_keys(params)) do
+      {:ok, _deleted} -> send_resp(conn, :no_content, "")
       error -> respond(conn, error)
     end
   end

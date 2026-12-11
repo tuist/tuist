@@ -527,6 +527,37 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   one build and a failed script waits an hour. `delete_expired/0` drops
   builds older than 90 minutes with their builder and failed rows after an
   hour.
+- User snapshots (`Sandboxes.snapshot/2`, `Query.run(:create_snapshot)`,
+  `POST .../sandboxes/:sandbox_id/snapshots`; `GET`/`DELETE .../snapshots`):
+  a `DiskSnapshot` row with `expires_at` (which marks the kind), an optional
+  `name`, the source's `guest_grant` and its creator. The save is the Orb
+  path (`DiskSnapshots.save_user/2` into `do_save/3`: `save_disks`, the
+  node's ceiling reservation, `Archives.queue_disk_snapshot/1`), under the
+  sandbox's lock; a running sandbox is paused for it (every pause syncs disks;
+  sandboxd refuses `save_disks` otherwise) and resumed with `do_resume/1`,
+  which keeps its lifetime. A Mac's save stops its VM, so it cold boots. A
+  create with `snapshot_id` passes it as `from_disk_snapshot`, so placement,
+  node copies, archive restores and the macOS host paths are the Orb ones;
+  the snapshot fixes platform, template and workspace, and the new sandbox's
+  `guest_grant` is the snapshot's. Creating from one is checked as reaching
+  inside its source (`snapshot_access/3`: `creator_access?/2`, then
+  `CommandCredentials.guest_access?/2` against the snapshot's grant), and
+  taking one is a guest action in the controller; only plain sandboxes
+  (`member_sandbox?/1`) can be taken. Storage: snapshots need the archive
+  tier (`snapshots_unavailable` without it), because the archive is their
+  durable copy: a node copy is lost with its node and dropped first under
+  disk pressure, and `drop_unused_node_copies/1` drops an archived user
+  snapshot's after 72 hours unused wherever it is archived. Encryption is the
+  archives': the node copy sits on `/data/sandboxes`, encrypted on nodes the
+  chart's `sandboxes.encryptedData` enrolled (a node label in production), and
+  the object is sealed with the account's key where `sandbox_sealed_archives`
+  is on, plain otherwise. Retention: nothing supersedes
+  them and use does not keep them; `delete_expired/0` deletes them at
+  `expires_at` (an hour to 30 days, a week by default). Billing: none yet.
+  The pause and save are billed as the sandbox's running time, storage is
+  Tuist's cost, bounded by 20 per account and the 30-day ceiling. Metering
+  stored snapshot bytes is a pricing decision for Marek. No popularity
+  copies: `spawns/1` finds no Orb for them.
 - `Tuist.Sandboxes.ClaudeCodeSnapshots`: a `claude_code` environment's
   optional `setup_script`, on Linux and macOS. A macOS builder runs the
   script without `runuser` (guest commands already run as `runner`) and is

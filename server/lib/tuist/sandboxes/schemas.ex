@@ -221,12 +221,46 @@ defmodule Tuist.Sandboxes.Schemas do
         "Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: #{Enum.join(choices, ", ")}. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life."
     })
     |> Map.put(:os_version, os_version())
+    |> Map.put(:snapshot_id, %Schema{
+      type: :string,
+      format: "uuid",
+      description:
+        "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+    })
     |> Map.put(:repository, %Schema{
       type: :string,
       minLength: 3,
       maxLength: 500,
       description:
         "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+    })
+  end
+
+  @doc "A user snapshot of a sandbox's disks (`Query.snapshot/1`)."
+  def snapshot do
+    object("SandboxSnapshot", %{
+      id: uuid(),
+      name: %Schema{type: :string, nullable: true},
+      sandbox_id: %Schema{
+        type: :string,
+        format: "uuid",
+        nullable: true,
+        description: "The sandbox it was taken of; null once that sandbox is deleted."
+      },
+      platform: %Schema{type: :string, enum: ["linux", "darwin"]},
+      template: %Schema{type: :string, description: "The image its sandboxes run."},
+      workspace_gb: integer(),
+      status: %Schema{
+        type: :string,
+        description: "`saving` while its disks are copied, then `ready`, when sandboxes can be created from it."
+      },
+      size_bytes: %Schema{
+        type: :integer,
+        nullable: true,
+        description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+      },
+      created_at: timestamp(),
+      expires_at: %Schema{type: :string, format: "date-time", description: "When it is deleted."}
     })
   end
 
@@ -325,6 +359,14 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:list_prebuilds),
     do: object("Prebuilds", %{prebuilds: array(prebuild()), pagination_metadata: pagination()})
+
+  def response(:list_snapshots),
+    do: object("SandboxSnapshots", %{snapshots: array(snapshot()), pagination_metadata: pagination()})
+
+  def response(action) when action in [:show_snapshot, :create_snapshot], do: snapshot()
+
+  def response(:delete_snapshot),
+    do: object("SandboxSnapshotDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
   def response(:show_prebuild), do: prebuild(true)
   def response(:create_prebuild), do: prebuild()
@@ -880,6 +922,25 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp fields(:show_prebuild), do: %{prebuild_id: %Schema{type: :string, format: "uuid"}}
 
+  defp fields(:list_snapshots), do: fields(:list_prebuilds)
+
+  defp fields(action) when action in [:show_snapshot, :delete_snapshot],
+    do: %{snapshot_id: %Schema{type: :string, format: "uuid"}}
+
+  defp fields(:create_snapshot) do
+    %{
+      sandbox_id: uuid(),
+      name: %Schema{type: :string, minLength: 1, maxLength: 255, description: "A label for the snapshot."},
+      expires_in_seconds: %Schema{
+        type: :integer,
+        minimum: 3600,
+        maximum: 30 * 86_400,
+        default: 7 * 86_400,
+        description: "How long the snapshot is kept, in seconds: a week by default, an hour to 30 days."
+      }
+    }
+  end
+
   defp fields(:create_prebuild) do
     %{
       repository: repository_input(),
@@ -923,8 +984,19 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   defp required(action)
-       when action in [:list, :analytics, :usage, :create, :list_prebuilds, :simulators, :settings, :update_settings],
-       do: [:account_handle]
+       when action in [
+              :list,
+              :analytics,
+              :usage,
+              :create,
+              :list_prebuilds,
+              :list_snapshots,
+              :simulators,
+              :settings,
+              :update_settings
+            ], do: [:account_handle]
+
+  defp required(action) when action in [:show_snapshot, :delete_snapshot], do: [:account_handle, :snapshot_id]
 
   defp required(:create_simulator), do: [:account_handle, :device]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
@@ -950,7 +1022,9 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id], do: :path, else: :query
+      location =
+        if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id, :snapshot_id], do: :path, else: :query
+
       parameter = [in: location, type: type, required: key in schema.required]
       # An object in the query, such as `labels`, is sent as `labels[key]=value`.
       if type.type == :object, do: {key, parameter ++ [style: :deepObject, explode: true]}, else: {key, parameter}

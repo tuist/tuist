@@ -23,6 +23,12 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   wrote, measured as `disk_bytes`; they are archived and copied like Linux
   ones, but only onto hosts running the image they were saved from.
 
+  A user snapshot is one an account took of its own sandbox through the API
+  (`Tuist.Sandboxes.snapshot/3`): it has an `expires_at`, which neither Amp's
+  nor Claude Code's have, an optional `name`, the source's `guest_grant`, which
+  a sandbox created from it inherits, and its creator. Nothing supersedes it,
+  and it is deleted at its expiry or by its account, not after a spell unused.
+
   Once ready, a Linux copy is also uploaded to object storage (the `archive_*`
   fields, like a sandbox archive's) so any node can create a sandbox from
   it. An archived snapshot whose node copy is gone keeps its row with a
@@ -33,6 +39,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
 
@@ -69,10 +76,16 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     # The commit of the repository's default branch a macOS repository
     # snapshot's build cloned, as GitHub reported it when the build began.
     field :commit_sha, :string
+    # User snapshots (`Tuist.Sandboxes.snapshot/3`).
+    field :expires_at, :utc_datetime
+    field :name, :string
+    field :guest_grant, :map
+    field :created_by_account_token_id, Ecto.UUID
 
     belongs_to :account, Account
     belongs_to :source_sandbox, Sandbox, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    belongs_to :created_by_user, User
 
     timestamps(type: :utc_datetime)
   end
@@ -94,21 +107,32 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :repository,
       :setup_sha256,
       :platform,
-      :commit_sha
+      :commit_sha,
+      :expires_at,
+      :name,
+      :guest_grant,
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
     |> validate_required([:account_id, :node_name, :template, :workspace_gb, :last_used_at])
     |> validate_key()
   end
 
   # Amp names its snapshots; a Claude Code snapshot is named by its
-  # environment, repository and setup script instead.
+  # environment, repository and setup script instead, and a user snapshot by
+  # its id alone.
   defp validate_key(changeset) do
-    if get_field(changeset, :agent_environment_id) do
-      validate_required(changeset, [:repository, :setup_sha256])
-    else
-      changeset
-      |> validate_required([:amp_snapshot_id])
-      |> validate_length(:amp_snapshot_id, min: 1, max: 255)
+    cond do
+      get_field(changeset, :expires_at) ->
+        validate_length(changeset, :name, max: 255)
+
+      get_field(changeset, :agent_environment_id) ->
+        validate_required(changeset, [:repository, :setup_sha256])
+
+      true ->
+        changeset
+        |> validate_required([:amp_snapshot_id])
+        |> validate_length(:amp_snapshot_id, min: 1, max: 255)
     end
   end
 

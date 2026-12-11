@@ -70,9 +70,10 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
   (`/logs`, `/tests`, ...) into the runner's home with synthetic firmlinks,
   since the system volume is read-only. The Deep Agents backends map Deep
   Agents' artifact roots to `/tmp/deepagents` on macOS for the same reason.
-- Snapshots, Linux ports, PTYs and network policy are declared unsupported.
-  Linux ports and programmatic port URLs now exist (gap 2) but no adapter
-  uses them yet.
+- Linux ports, PTYs and network policy are declared unsupported, and so are
+  snapshots until each adapter adopts the snapshot endpoints (gap 3;
+  ComputeSDK's is on a branch). Linux ports and programmatic port URLs now
+  exist (gap 2) but no adapter uses them yet.
 
 ## Gaps in the Sandboxes API
 
@@ -96,11 +97,24 @@ unblocks.
    share link anyone can open, and `rotate_token=true` revokes the old token.
    Adapters still declare these unsupported until they adopt them, and
    Linux nodes without the relay still answer `ports_unsupported`.
-3. **Snapshots of any sandbox** (six). Create, restore and delete with an
-   expiry, and create from a snapshot. Only repository prebuilds exist today.
-   Unblocks snapshot capabilities, `from`/template options, AI SDK harness
-   templates, Mastra checkpoints, and Harbor task images built once instead
-   of per trial.
+3. **Snapshots of any sandbox** (six). Shipped on the server, not yet in
+   adapters: `POST .../:sandbox_id/snapshots` (`name`, `expires_in_seconds`:
+   an hour to 30 days, a week by default) saves a plain sandbox's disks on
+   Linux and macOS and answers once it is `ready`; `GET .../snapshots`,
+   `GET` and `DELETE .../snapshots/:snapshot_id`; create takes `snapshot_id`
+   and boots the snapshot's platform, image and workspace. A running Linux
+   sandbox is paused for the save and resumed with its processes; a running
+   Mac restarts. Snapshots hold disks, not memory, so a sandbox created from
+   one starts its processes afresh, and there is no in-place restore of an
+   existing sandbox: create a new one from the snapshot and delete the old.
+   An account holds at most 20. Not yet in the CLI or MCP. Unblocks snapshot
+   capabilities, `from`/template options (ComputeSDK's `snapshotId`), AI SDK
+   harness templates, Mastra checkpoints, and Harbor task images built once
+   instead of per trial. The ComputeSDK adapter implements snapshot create,
+   list, delete and `snapshotId` on tuist/computesdk `add-tuist-snapshots`,
+   tested only against stubbed requests until a live canary run; the other
+   adapters still declare snapshots unsupported until they are updated and
+   their live checks rerun.
 4. **`env` on create, and `env`, `cwd` and `args` on `exec`** (four;
    detached commands already take them). Removes the shell prelude adapters
    add to every command.

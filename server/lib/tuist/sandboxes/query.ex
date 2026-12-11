@@ -7,6 +7,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Environment
   alias Tuist.RateLimit
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
@@ -15,6 +16,8 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.RepositoryBoot
@@ -45,6 +48,16 @@ defmodule Tuist.Sandboxes.Query do
   # Offsets past any output make a read return the sizes alone.
   @past_end Bitwise.bsl(1, 62)
   @creates_per_minute 10
+  # User snapshots (`Sandboxes.snapshot/2`): a week by default, an hour to 30
+  # days, and at most this many an account holds at once. Each is a whole
+  # sandbox's disks in object storage (4 to 20 GiB measured on Orb snapshots,
+  # 2026-11), stored at Tuist's cost: nothing bills them yet.
+  @snapshot_default_expiry_seconds 7 * 86_400
+  @snapshot_min_expiry_seconds 3600
+  @snapshot_max_expiry_seconds 30 * 86_400
+  @snapshots_per_account 20
+  # Fields a sandbox created from a snapshot takes from it.
+  @snapshot_fixed_fields ~w(platform template xcode_version os_version workspace_gb repository)
   @settings_fields [
     {"member_limit_enabled", :sandbox_member_limit_enabled},
     {"running_sandboxes_per_member", :sandbox_member_running_limit},
@@ -154,6 +167,26 @@ defmodule Tuist.Sandboxes.Query do
   def run(:delete, account, params) do
     with {:ok, found} <- find(account, params),
          {:ok, _deleted} <- Sandboxes.delete(found) do
+      {:ok, %{id: found.id, deleted: true}}
+    end
+  end
+
+  def run(:list_snapshots, account, params) do
+    with {:ok, page, size} <- pagination(params) do
+      {snapshots, count} = DiskSnapshots.list_user(account.id, page, size)
+      {:ok, %{snapshots: Enum.map(snapshots, &snapshot/1), pagination_metadata: metadata(page, size, count)}}
+    end
+  end
+
+  def run(:show_snapshot, account, params) do
+    with {:ok, found} <- find_snapshot(account, params), do: {:ok, snapshot(found)}
+  end
+
+  def run(:delete_snapshot, account, params) do
+    with {:ok, found} <- find_snapshot(account, params) do
+      # A delete that could not reach storage keeps the row without a node,
+      # and the expiry sweep deletes it again; to the caller it is gone.
+      _ = DiskSnapshots.delete(found)
       {:ok, %{id: found.id, deleted: true}}
     end
   end
@@ -450,6 +483,30 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # A snapshot of a plain sandbox's disks (`Sandboxes.snapshot/2`), which new
+  # sandboxes are created from (`snapshot_id` on `:create`). It holds whatever
+  # the guest held, so it keeps the sandbox's `guest_grant` and its creator,
+  # and creating from it is checked like reaching inside (`snapshot_access/3`).
+  # Snapshots live in the archive tier: without it a snapshot would be a node
+  # copy alone, lost with its node, so they are refused there.
+  def run(:create_snapshot, account, params, created_by) do
+    with :ok <- snapshots_available(),
+         {:ok, found} <- find(account, params),
+         true <- Sandboxes.member_sandbox?(found) || {:error, :snapshot_not_supported},
+         {:ok, expires_at} <- snapshot_expiry(params["expires_in_seconds"]),
+         true <- DiskSnapshots.count_user(account.id) < @snapshots_per_account || {:error, :snapshot_limit},
+         {:ok, saved} <-
+           Sandboxes.snapshot(found, %{
+             expires_at: expires_at,
+             name: params["name"],
+             guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
+             created_by_user_id: creator_user_id(created_by),
+             created_by_account_token_id: creator_token_id(created_by)
+           }) do
+      {:ok, snapshot(saved)}
+    end
+  end
+
   # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
   # A macOS sandbox for a `repository` boots from its Claude Code macOS
   # snapshot when one is ready, and has one built otherwise.
@@ -480,16 +537,22 @@ defmodule Tuist.Sandboxes.Query do
 
     with :ok <- limit_creates(account),
          :ok <- name_free(account, attrs[:name]),
-         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
+         {:ok, user_snapshot} <- snapshot_source(account, params, created_by),
+         {:ok, source} <-
+           if(user_snapshot,
+             do: {:ok, nil},
+             else: ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs)
+           ),
          # The source's template and workspace are the ones its snapshot was
          # saved with (a bundle's template, for an Xcode a bundle holds), which
          # a restore keeps.
          attrs =
            if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template, :workspace_gb])), else: attrs),
+         attrs = if(user_snapshot, do: from_snapshot(attrs, user_snapshot), else: attrs),
          {:ok, created} <-
            name_taken(
              Sandboxes.create_sandbox(account, attrs,
-               from_disk_snapshot: source && source.snapshot,
+               from_disk_snapshot: user_snapshot || (source && source.snapshot),
                capacity_wait_ms: capacity_wait_ms(params),
                discard_refused: true
              ),
@@ -548,6 +611,98 @@ defmodule Tuist.Sandboxes.Query do
   defp creator_token_id(%AuthenticatedAccount{issued_by: nil, token_id: id}), do: id
   defp creator_token_id(_subject), do: nil
 
+  defp snapshots_available,
+    do: if(Environment.sandbox_archive_after_hours(), do: :ok, else: {:error, :snapshots_unavailable})
+
+  defp snapshot_expiry(nil), do: snapshot_expiry(@snapshot_default_expiry_seconds)
+
+  defp snapshot_expiry(seconds)
+       when is_integer(seconds) and seconds >= @snapshot_min_expiry_seconds and seconds <= @snapshot_max_expiry_seconds,
+       do: {:ok, DateTime.utc_now() |> DateTime.add(seconds, :second) |> DateTime.truncate(:second)}
+
+  defp snapshot_expiry(_seconds),
+    do:
+      {:error,
+       {:invalid_input,
+        "`expires_in_seconds` is from #{@snapshot_min_expiry_seconds} (an hour) to #{@snapshot_max_expiry_seconds} (30 days)."}}
+
+  defp find_snapshot(account, params) do
+    case DiskSnapshots.get_user(account.id, params["snapshot_id"]) do
+      %DiskSnapshot{} = found -> {:ok, found}
+      nil -> {:error, :snapshot_not_found}
+    end
+  end
+
+  # The user snapshot a create boots from, ready and not past its expiry
+  # (the sweep deletes it within a minute or so).
+  defp snapshot_source(_account, %{"snapshot_id" => nil}, _created_by), do: {:ok, nil}
+
+  defp snapshot_source(account, %{"snapshot_id" => _id} = params, created_by) do
+    fixed = for field <- @snapshot_fixed_fields, params[field] != nil, do: field
+
+    with {:ok, found} <- find_snapshot(account, params),
+         true <- DateTime.after?(found.expires_at, DateTime.utc_now()) || {:error, :snapshot_not_found},
+         true <- found.state == :ready || {:error, :snapshot_not_ready},
+         true <-
+           fixed == [] ||
+             {:error,
+              {:invalid_input,
+               "A sandbox created from a snapshot runs the snapshot's platform, image and workspace: leave out #{Enum.map_join(fixed, ", ", &"`#{&1}`")}."}},
+         :ok <- snapshot_access(created_by, account, found) do
+      {:ok, found}
+    end
+  end
+
+  defp snapshot_source(_account, _params, _created_by), do: {:ok, nil}
+
+  # A sandbox created from a snapshot holds what the snapshot's guest held,
+  # so its guest grant is the snapshot's, which the caller must cover.
+  defp from_snapshot(attrs, %DiskSnapshot{} = found) do
+    Map.merge(attrs, %{
+      platform: found.platform,
+      template: found.template,
+      workspace_gb: found.workspace_gb,
+      guest_grant: found.guest_grant
+    })
+  end
+
+  # Creating a sandbox from a snapshot reaches what its source's guest held,
+  # so it is checked as reaching inside the source would be: under
+  # creator-only access only the snapshot's creator may, and otherwise anyone
+  # whose own cache access covers its guest grant.
+  defp snapshot_access(subject, account, %DiskSnapshot{} = found) do
+    source = %Sandbox{
+      account: account,
+      account_id: account.id,
+      purpose: :agent,
+      guest_grant: found.guest_grant || %{"scopes" => []},
+      created_by_user_id: found.created_by_user_id,
+      created_by_account_token_id: found.created_by_account_token_id
+    }
+
+    cond do
+      not Sandboxes.creator_access?(subject, source) -> {:error, :creator_only}
+      not CommandCredentials.guest_access?(subject, source) -> {:error, :guest_grant_exceeded}
+      true -> :ok
+    end
+  end
+
+  @doc "The public shape of a user snapshot (`Schemas.snapshot/0`)."
+  def snapshot(%DiskSnapshot{} = found) do
+    %{
+      id: found.id,
+      name: found.name,
+      sandbox_id: found.source_sandbox_id,
+      platform: found.platform,
+      template: found.template,
+      workspace_gb: found.workspace_gb,
+      status: if(found.state == :ready, do: "ready", else: "saving"),
+      size_bytes: found.archive_bytes || found.disk_bytes,
+      created_at: found.inserted_at,
+      expires_at: found.expires_at
+    }
+  end
+
   # Every 503, and every refusal at an account or member limit, comes after
   # the server already waited for a node, for capacity or for a sandbox to
   # stop, so an immediate retry only repeats that wait. The hint is longer
@@ -588,6 +743,26 @@ defmodule Tuist.Sandboxes.Query do
        "The account already has a sandbox named `#{name}`: #{id}. Use it, or delete it to reuse the name."}
 
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
+  defp describe(:snapshot_not_found), do: {:not_found, "not_found", "Snapshot not found."}
+
+  defp describe(:snapshot_not_ready),
+    do: {:conflict, "snapshot_not_ready", "The snapshot is still being saved. Retry once its status is `ready`."}
+
+  defp describe(:snapshot_limit),
+    do:
+      {:conflict, "snapshot_limit",
+       "The account holds #{@snapshots_per_account} snapshots, the most it may. Delete one, or wait for one to expire."}
+
+  defp describe(:snapshot_not_supported),
+    do:
+      {:conflict, "snapshot_not_supported",
+       "Only sandboxes created through the API can be snapshotted: this one serves an agent environment, an Amp Orb or remote execution."}
+
+  defp describe(:snapshots_unavailable),
+    do:
+      {:unprocessable_entity, "snapshots_unavailable",
+       "This server keeps no sandbox archives (`TUIST_SANDBOX_ARCHIVE_AFTER_HOURS` is unset), where snapshots are stored."}
+
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 
@@ -912,7 +1087,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another

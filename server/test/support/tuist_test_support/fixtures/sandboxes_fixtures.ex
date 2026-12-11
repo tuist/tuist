@@ -129,13 +129,20 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
     account = Keyword.get_lazy(opts, :account, fn -> AccountsFixtures.account_fixture() end)
 
     agent_environment_id = Keyword.get(opts, :agent_environment_id)
+    # A user snapshot (`Tuist.Sandboxes.snapshot/2`) has an expiry and no Amp id.
+    expires_at = opts |> Keyword.get(:expires_at) |> truncate()
 
     Repo.insert!(%DiskSnapshot{
       account_id: account.id,
       amp_snapshot_id:
         Keyword.get_lazy(opts, :amp_snapshot_id, fn ->
-          if is_nil(agent_environment_id), do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
+          if is_nil(agent_environment_id) and is_nil(expires_at),
+            do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
         end),
+      expires_at: expires_at,
+      name: Keyword.get(opts, :name),
+      guest_grant: Keyword.get(opts, :guest_grant),
+      created_by_user_id: Keyword.get(opts, :created_by_user_id),
       lineage_id: Keyword.get(opts, :lineage_id),
       agent_environment_id: agent_environment_id,
       repository: Keyword.get(opts, :repository),

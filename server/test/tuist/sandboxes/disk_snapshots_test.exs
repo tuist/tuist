@@ -265,6 +265,19 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
              Enum.sort([old.id, in_rack.id])
   end
 
+  test "delete_expired/0 keeps a user snapshot until its expiry, however long it went unused" do
+    soon = DateTime.add(DateTime.utc_now(), 3600)
+    unused = backdate(disk_snapshot_fixture(node_name: "node-a", expires_at: soon), :last_used_at, 10 * 24 * 3600)
+    expired = disk_snapshot_fixture(node_name: "node-a", expires_at: DateTime.add(DateTime.utc_now(), -60))
+
+    expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == expired.id -> {:ok, %{}} end)
+
+    DiskSnapshots.delete_expired()
+
+    assert Repo.reload(unused)
+    refute Repo.reload(expired)
+  end
+
   describe "delete/1" do
     test "removes the node copy and the row at once and the archive object only after its signed URLs expire" do
       snapshot = disk_snapshot_fixture(node_name: "node-a", archive_key: "k", archived_at: DateTime.utc_now())

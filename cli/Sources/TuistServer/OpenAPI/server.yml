@@ -868,6 +868,131 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxSnapshots:
+      additionalProperties: false
+      properties:
+        pagination_metadata:
+          additionalProperties: false
+          properties:
+            current_page:
+              type: integer
+              x-struct:
+              x-validate:
+            has_next_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            has_previous_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            page_size:
+              type: integer
+              x-struct:
+              x-validate:
+            total_count:
+              type: integer
+              x-struct:
+              x-validate:
+            total_pages:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - current_page
+            - has_next_page
+            - has_previous_page
+            - page_size
+            - total_count
+            - total_pages
+          title: SandboxPagination
+          type: object
+          x-struct:
+          x-validate:
+        snapshots:
+          items:
+            additionalProperties: false
+            properties:
+              created_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              expires_at:
+                description: When it is deleted.
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              name:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              platform:
+                enum:
+                  - linux
+                  - darwin
+                type: string
+                x-struct:
+                x-validate:
+              sandbox_id:
+                description: The sandbox it was taken of; null once that sandbox is deleted.
+                format: uuid
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              size_bytes:
+                description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              status:
+                description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                type: string
+                x-struct:
+                x-validate:
+              template:
+                description: The image its sandboxes run.
+                type: string
+                x-struct:
+                x-validate:
+              workspace_gb:
+                type: integer
+                x-struct:
+                x-validate:
+            required:
+              - created_at
+              - expires_at
+              - id
+              - name
+              - platform
+              - sandbox_id
+              - size_bytes
+              - status
+              - template
+              - workspace_gb
+            title: SandboxSnapshot
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - pagination_metadata
+        - snapshots
+      title: SandboxSnapshots
+      type: object
+      x-struct:
+      x-validate:
     MixBuildsIndexPage:
       default: 1
       description: The page number to return.
@@ -1139,13 +1264,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - end_at
         - page
         - page_size
         - total_count
         - total_pages
-        - has_next_page
         - has_previous_page
+        - has_next_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -7378,6 +7503,28 @@ components:
       type: object
       x-struct:
       x-validate:
+    CreateSandboxSnapshot:
+      additionalProperties: false
+      properties:
+        expires_in_seconds:
+          default: 604800
+          description: 'How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.'
+          maximum: 2592000
+          minimum: 3600
+          type: integer
+          x-struct:
+          x-validate:
+        name:
+          description: A label for the snapshot.
+          maxLength: 255
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+      title: CreateSandboxSnapshot
+      type: object
+      x-struct:
+      x-validate:
     CacheRunsIndexPageSize:
       default: 20
       description: The maximum number of cache runs to return in a single page.
@@ -7606,8 +7753,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -7952,13 +8099,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8754,8 +8901,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - mnemonic
               - status_code
+              - mnemonic
               - execution_path
               - cached_result
               - queued_at
@@ -11312,8 +11459,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - mnemonic
         - status_code
+        - mnemonic
         - execution_path
         - cached_result
         - queued_at
@@ -11329,7 +11476,7 @@ components:
       additionalProperties: false
       properties:
         os_version:
-          description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
+          description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -16206,13 +16353,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -17676,7 +17823,7 @@ components:
           x-struct:
           x-validate:
         os_version:
-          description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
+          description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -17694,6 +17841,12 @@ components:
           description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
           maxLength: 500
           minLength: 3
+          type: string
+          x-struct:
+          x-validate:
+        snapshot_id:
+          description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+          format: uuid
           type: string
           x-struct:
           x-validate:
@@ -18882,8 +19035,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -20623,44 +20776,44 @@ components:
           x-validate:
       required:
         - errors
-        - stderr_truncated
-        - invocation_id
-        - queued_at
-        - execution_path
-        - arguments_truncated
-        - duration_ms
-        - working_directory
-        - output_paths
-        - do_not_cache
-        - action_digest
         - timeout_ms
+        - environment
+        - tool_version
+        - queue_ms
+        - queued_at
+        - duration_ms
+        - stdout_size_bytes
+        - tool_name
+        - worker
+        - configuration_id
+        - platform
+        - stderr_truncated
+        - memory_gb
+        - stderr
+        - stderr_size_bytes
+        - arguments
+        - target
+        - output_paths
+        - stdout_truncated
+        - sandbox_id
+        - execution_ms
+        - arguments_truncated
+        - action_digest
+        - stdout
+        - status_message
+        - input_fetch_ms
+        - status_code
         - mnemonic
         - output_count
-        - stdout_size_bytes
-        - stderr_size_bytes
-        - stderr
-        - arguments
-        - worker
-        - tool_version
-        - exit_code
-        - execution_ms
-        - status_message
-        - target
-        - stdout
-        - queue_ms
-        - sandbox_id
-        - memory_gb
-        - configuration_id
-        - input_fetch_ms
-        - timestamps
         - id
-        - output_upload_ms
-        - platform
+        - invocation_id
+        - execution_path
+        - working_directory
         - cached_result
-        - environment
-        - tool_name
-        - status_code
-        - stdout_truncated
+        - timestamps
+        - do_not_cache
+        - exit_code
+        - output_upload_ms
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -23696,6 +23849,79 @@ components:
       minimum: 1
       title: BuildCASOutputsIndexPageSize
       type: integer
+      x-struct:
+      x-validate:
+    SandboxSnapshot:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        expires_at:
+          description: When it is deleted.
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        platform:
+          enum:
+            - linux
+            - darwin
+          type: string
+          x-struct:
+          x-validate:
+        sandbox_id:
+          description: The sandbox it was taken of; null once that sandbox is deleted.
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        size_bytes:
+          description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        status:
+          description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+          type: string
+          x-struct:
+          x-validate:
+        template:
+          description: The image its sandboxes run.
+          type: string
+          x-struct:
+          x-validate:
+        workspace_gb:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - created_at
+        - expires_at
+        - id
+        - name
+        - platform
+        - sandbox_id
+        - size_bytes
+        - status
+        - template
+        - workspace_gb
+      title: SandboxSnapshot
+      type: object
       x-struct:
       x-validate:
     CacheArtifactMultipartUploadCompletion:
@@ -27994,7 +28220,7 @@ paths:
                   x-struct:
                   x-validate:
                 os_version:
-                  description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
+                  description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -28012,6 +28238,12 @@ paths:
                   description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
                   maxLength: 500
                   minLength: 3
+                  type: string
+                  x-struct:
+                  x-validate:
+                snapshot_id:
+                  description: "Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold."
+                  format: uuid
                   type: string
                   x-struct:
                   x-validate:
@@ -35552,7 +35784,7 @@ paths:
               additionalProperties: false
               properties:
                 os_version:
-                  description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
+                  description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -36298,8 +36530,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -45371,13 +45603,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -48079,44 +48311,44 @@ paths:
                     x-validate:
                 required:
                   - errors
-                  - stderr_truncated
-                  - invocation_id
-                  - queued_at
-                  - execution_path
-                  - arguments_truncated
-                  - duration_ms
-                  - working_directory
-                  - output_paths
-                  - do_not_cache
-                  - action_digest
                   - timeout_ms
+                  - environment
+                  - tool_version
+                  - queue_ms
+                  - queued_at
+                  - duration_ms
+                  - stdout_size_bytes
+                  - tool_name
+                  - worker
+                  - configuration_id
+                  - platform
+                  - stderr_truncated
+                  - memory_gb
+                  - stderr
+                  - stderr_size_bytes
+                  - arguments
+                  - target
+                  - output_paths
+                  - stdout_truncated
+                  - sandbox_id
+                  - execution_ms
+                  - arguments_truncated
+                  - action_digest
+                  - stdout
+                  - status_message
+                  - input_fetch_ms
+                  - status_code
                   - mnemonic
                   - output_count
-                  - stdout_size_bytes
-                  - stderr_size_bytes
-                  - stderr
-                  - arguments
-                  - worker
-                  - tool_version
-                  - exit_code
-                  - execution_ms
-                  - status_message
-                  - target
-                  - stdout
-                  - queue_ms
-                  - sandbox_id
-                  - memory_gb
-                  - configuration_id
-                  - input_fetch_ms
-                  - timestamps
                   - id
-                  - output_upload_ms
-                  - platform
+                  - invocation_id
+                  - execution_path
+                  - working_directory
                   - cached_result
-                  - environment
-                  - tool_name
-                  - status_code
-                  - stdout_truncated
+                  - timestamps
+                  - do_not_cache
+                  - exit_code
+                  - output_upload_ms
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -50121,8 +50353,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - mnemonic
                         - status_code
+                        - mnemonic
                         - execution_path
                         - cached_result
                         - queued_at
@@ -54272,6 +54504,205 @@ paths:
       summary: It completes a multi-part upload.
       tags:
         - Cache
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots:
+    post:
+      callbacks: {}
+      description: "Saves the sandbox's disks (its root file system and workspace, not its memory) as a snapshot that new sandboxes are created from with `snapshot_id`, and answers once it is saved. A running sandbox is paused for the save and resumed right after: a Linux sandbox's processes carry on, while a running Mac restarts and loses its processes. The sandbox itself is unchanged. Snapshots are kept until `expires_in_seconds` passes (a week by default, at most 30 days) or they are deleted; an account holds at most 20. Only sandboxes created through this API can be snapshotted, by callers who can run commands in them."
+      operationId: createSandboxSnapshot
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                expires_in_seconds:
+                  default: 604800
+                  description: 'How long the snapshot is kept, in seconds: a week by default, an hour to 30 days.'
+                  maximum: 2592000
+                  minimum: 3600
+                  type: integer
+                  x-struct:
+                  x-validate:
+                name:
+                  description: A label for the snapshot.
+                  maxLength: 255
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              title: CreateSandboxSnapshot
+              type: object
+              x-struct:
+              x-validate:
+        description: Snapshot params
+        required: false
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  expires_at:
+                    description: When it is deleted.
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  platform:
+                    enum:
+                      - linux
+                      - darwin
+                    type: string
+                    x-struct:
+                    x-validate:
+                  sandbox_id:
+                    description: The sandbox it was taken of; null once that sandbox is deleted.
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  size_bytes:
+                    description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    description: The image its sandboxes run.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workspace_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - expires_at
+                  - id
+                  - name
+                  - platform
+                  - sandbox_id
+                  - size_bytes
+                  - status
+                  - template
+                  - workspace_gb
+                title: SandboxSnapshot
+                type: object
+                x-struct:
+                x-validate:
+          description: Snapshot
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: This server stores no snapshots
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Snapshot a sandbox.
+      tags:
+        - Sandbox snapshots
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive:
     post:
       callbacks: {}
@@ -56134,13 +56565,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -72577,6 +73008,207 @@ paths:
       summary: Removes one of the signed-in user's devices
       tags:
         - Push devices
+  /api/accounts/{account_handle}/sandboxes/snapshots:
+    get:
+      callbacks: {}
+      description: The account's snapshots of its sandboxes, newest first, until each expires or is deleted.
+      operationId: listSandboxSnapshots
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            maximum: 100000
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page_size
+          required: false
+          schema:
+            maximum: 100
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  pagination_metadata:
+                    additionalProperties: false
+                    properties:
+                      current_page:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      has_next_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      has_previous_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      page_size:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_count:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_pages:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - current_page
+                      - has_next_page
+                      - has_previous_page
+                      - page_size
+                      - total_count
+                      - total_pages
+                    title: SandboxPagination
+                    type: object
+                    x-struct:
+                    x-validate:
+                  snapshots:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        created_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        expires_at:
+                          description: When it is deleted.
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        platform:
+                          enum:
+                            - linux
+                            - darwin
+                          type: string
+                          x-struct:
+                          x-validate:
+                        sandbox_id:
+                          description: The sandbox it was taken of; null once that sandbox is deleted.
+                          format: uuid
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        size_bytes:
+                          description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        status:
+                          description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                        template:
+                          description: The image its sandboxes run.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        workspace_gb:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                      required:
+                        - created_at
+                        - expires_at
+                        - id
+                        - name
+                        - platform
+                        - sandbox_id
+                        - size_bytes
+                        - status
+                        - template
+                        - workspace_gb
+                      title: SandboxSnapshot
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - pagination_metadata
+                  - snapshots
+                title: SandboxSnapshots
+                type: object
+                x-struct:
+                x-validate:
+          description: Snapshots
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid pagination
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List snapshots.
+      tags:
+        - Sandbox snapshots
   /api/projects/{account_handle}/{project_handle}/once/runs/{once_run_id}:
     get:
       callbacks: {}
@@ -73314,6 +73946,205 @@ paths:
       summary: List Struo actions across builds.
       tags:
         - OnceAction
+  /api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}:
+    delete:
+      callbacks: {}
+      description: Sandboxes created from it keep their files.
+      operationId: deleteSandboxSnapshot
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: snapshot_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: The snapshot was deleted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Snapshot not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a snapshot.
+      tags:
+        - Sandbox snapshots
+    get:
+      callbacks: {}
+      operationId: getSandboxSnapshot
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: snapshot_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  created_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  expires_at:
+                    description: When it is deleted.
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  platform:
+                    enum:
+                      - linux
+                      - darwin
+                    type: string
+                    x-struct:
+                    x-validate:
+                  sandbox_id:
+                    description: The sandbox it was taken of; null once that sandbox is deleted.
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  size_bytes:
+                    description: "What it stores: the archive's size once uploaded, else what its host measured; null until known."
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    description: The image its sandboxes run.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workspace_gb:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - created_at
+                  - expires_at
+                  - id
+                  - name
+                  - platform
+                  - sandbox_id
+                  - size_bytes
+                  - status
+                  - template
+                  - workspace_gb
+                title: SandboxSnapshot
+                type: object
+                x-struct:
+                x-validate:
+          description: Snapshot
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Snapshot not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get a snapshot.
+      tags:
+        - Sandbox snapshots
   /api/projects/{account_handle}/{project_handle}/tests/coverage/commits:
     get:
       callbacks: {}

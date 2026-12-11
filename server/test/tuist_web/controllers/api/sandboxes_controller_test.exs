@@ -2835,6 +2835,145 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end
   end
 
+  describe "snapshots" do
+    defp snapshot_node(name), do: %{name: name, disk: %{}, templates: [%{name: "default", ready: true, rootfs_bytes: 1}]}
+
+    setup do
+      # Snapshots are stored in the archive tier.
+      stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
+      stub(Nodes, :connected_nodes, fn -> [snapshot_node("node-a")] end)
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      :ok
+    end
+
+    test "snapshots a running sandbox without stopping it, and creates sandboxes from the snapshot", %{
+      conn: conn,
+      account: account
+    } do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+
+      # Paused for the save, which needs synced disks, and resumed right after.
+      expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
+
+      expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id ->
+        {:ok, %{"bytes" => 123}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
+      before = DateTime.truncate(DateTime.utc_now(), :second)
+
+      assert %{"id" => snapshot_id, "status" => "ready", "name" => "after setup", "expires_at" => expires_at} =
+               created =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{
+                 name: "after setup",
+                 expires_in_seconds: 3600
+               })
+               |> json_response(:created)
+
+      assert created["sandbox_id"] == source.id
+      assert created["workspace_gb"] == 30
+      {:ok, expires_at, _} = DateTime.from_iso8601(expires_at)
+      assert DateTime.diff(expires_at, before) >= 3600
+      assert DateTime.diff(expires_at, DateTime.utc_now()) <= 3600
+      assert Repo.reload!(source).state == :running
+      # Uploaded to the archive like any disk snapshot.
+      assert [_] = all_enqueued(worker: Tuist.Sandboxes.Workers.ArchiveDiskSnapshotWorker)
+
+      assert %{"snapshots" => [%{"id" => ^snapshot_id}], "pagination_metadata" => %{"total_count" => 1}} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots") |> json_response(:ok)
+
+      assert %{"id" => ^snapshot_id} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}") |> json_response(:ok)
+
+      # The new sandbox clones the snapshot's disks and runs its workspace.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: ^snapshot_id, workspace_gb: 30}, _opts ->
+        {:ok, %{"template_tag" => "sha-abc"}}
+      end)
+
+      assert %{"state" => "running", "workspace_gb" => 30} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, vcpus: 2, memory_mb: 4096})
+               |> json_response(:created)
+
+      # The snapshot fixes the platform, image and workspace.
+      assert %{"code" => "invalid_input", "message" => message} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, workspace_gb: 10})
+               |> json_response(:bad_request)
+
+      assert message =~ "`workspace_gb`"
+
+      expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: ^snapshot_id}, _opts -> {:ok, %{}} end)
+
+      conn
+      |> delete(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}")
+      |> response(:no_content)
+
+      assert %{"code" => "not_found"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id})
+               |> json_response(:not_found)
+    end
+
+    test "creating from a snapshot needs the cache access its source's commands could hold", %{
+      conn: conn,
+      account: account
+    } do
+      snapshot =
+        disk_snapshot_fixture(
+          account: account,
+          node_name: "node-a",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600),
+          guest_grant: %{"scopes" => ["ci"], "all_projects" => true}
+        )
+
+      # One create in all: the refused one never reaches a node.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", %{from_disk_snapshot: _}, _opts -> {:ok, %{}} end)
+
+      assert %{"code" => "forbidden", "message" => message} =
+               account
+               |> token_conn(["account:sandboxes:write"])
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:forbidden)
+
+      assert message =~ "cache access this credential lacks"
+
+      # The account's own administrator covers it.
+      assert %{"state" => "running"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:created)
+
+      assert %Sandbox{guest_grant: %{"scopes" => ["ci"]}} =
+               Repo.one!(from(s in Sandbox, where: s.account_id == ^account.id))
+    end
+
+    test "refuses sandboxes an integration owns, and snapshots without an archive tier", %{
+      conn: conn,
+      account: account
+    } do
+      orb = sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "snapshot_not_supported"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{orb.id}/snapshots", %{})
+               |> json_response(:conflict)
+
+      stub(Environment, :sandbox_archive_after_hours, fn -> nil end)
+      plain = sandbox_fixture(account: account, node_name: "node-a")
+
+      assert %{"code" => "snapshots_unavailable"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{plain.id}/snapshots", %{})
+               |> json_response(:unprocessable_entity)
+    end
+  end
+
   describe "usage" do
     setup do
       stub(DateTime, :utc_now, fn -> ~U[2026-10-20 00:00:00.000000Z] end)
