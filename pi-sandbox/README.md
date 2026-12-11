@@ -23,6 +23,18 @@ Run `/tuist-sandbox` in Pi to create a Mac or Linux sandbox, reconnect to the cu
 
 Other extensions and MCP tools can run on the host. To load only this extension and disable MCP, use `pi --no-extensions --no-mcp -e npm:@tuist/pi-sandbox --tuist-sandbox macos`. Pi still discovers local resources such as skills. The adapter does not mount the local checkout. Clone your repo in the sandbox or attach to one that already contains it.
 
+## iOS simulators
+
+In a macOS sandbox, the agent drives iOS simulators with `sim_boot`, `sim_screenshot`, `sim_describe` (the accessibility tree), `sim_tap` (by accessibility identifier, label, or point), `sim_swipe`, `sim_type`, `sim_button`, and `sim_launch` (a bundle ID, or an `.app` path in the sandbox, which it installs first). Screenshots reach the model as images. Input uses AXe at `/opt/axe/axe` on the sandbox image.
+
+In a terminal with the Kitty graphics protocol, such as Ghostty, kitty, or WezTerm, the simulator also shows live beside the conversation. The view opens by itself once a simulator is booted, after a `sim_*` tool or a bash command that mentions `simctl`, `xcodebuild`, `xcrun`, or `tuist`. It leaves the keyboard with Pi: click the view to tap and type into the simulator, and press Esc to return to Pi. The view closes when the simulator shuts down.
+
+- `/sim [device] [--fps N]` opens the view, or focuses it, on a booted simulator, or boots the device (default: the newest Pro iPhone). Esc closes a view opened this way. The default frame cap is 30 fps.
+- `/sim close` closes the view. It stays closed for that simulator until it shuts down or you run `/sim`.
+- `/sim auto off` and `/sim auto on` turn opening by itself off and on for this Pi session. `TUIST_SIM_AUTO_OPEN=0` starts with it off.
+
+The view runs [serve-sim](https://www.npmjs.com/package/serve-sim) in the sandbox through `npx` (about 3 seconds the first time) and reaches it through a loopback port on your machine that the Tuist API forwards to the sandbox. A random token guards the stream and input. Pi converts each frame to PNG for the terminal, which takes about 100 ms of CPU per frame at the view's size, so the view shows about 20 to 30 frames per second while the screen moves. Keyboard input works headless on Xcode 26; on Xcode 27, serve-sim needs Device Hub in front, which a headless sandbox does not have.
+
 ## Pi Durable
 
 Install Pi Durable in your app, then install the locally built adapter tarball (`npm pack` from this directory). Use the adapter's `env` with `Harness.open`:

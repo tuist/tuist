@@ -21,20 +21,28 @@
     "@earendil-works/chord": "^1.9.0",
     "@earendil-works/pi-durable": "^1.9.0",
     "@earendil-works/pi-env": "^1.9.0",
-    "@tuist/ai-sdk-sandbox": "^0.1.1"
+    "@silvia-odwyer/photon-node": "0.3.4",
+    "@tuist/ai-sdk-sandbox": "^0.1.1",
+    "ws": "^8.18.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.9.0"
+    "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@earendil-works/pi-tui": "^1.9.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
       "optional": true
     }
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.9.0",
     "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@earendil-works/pi-tui": "^1.9.0",
     "@types/node": "22",
+    "@types/ws": "^8.18.2",
     "typebox": "1.3.27",
     "typescript": "5",
     "vitest": "^5.1.2"

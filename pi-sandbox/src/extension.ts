@@ -13,8 +13,12 @@ import { getOrThrow } from '@earendil-works/pi-durable/env';
 import type { TSchema } from 'typebox';
 import { hasTuistCredentials, tuistAccounts, tuistLogin, tuistServerURL, tuistToken } from './auth.js';
 import { createTuistPiSandbox, resumeTuistPiSandbox, type TuistPiSandbox, type TuistPiSandboxCreateOptions, type TuistPiSandboxResumeOptions } from './index.js';
+import { parseSimArgs, showSimulator, simulatorViewUnavailable, type SimulatorViewControl } from './sim-view.js';
+import { bootedScript, NotBootedError, registerSimulatorTools, runDeviceScript } from './simulator.js';
 
 const selectionEntry = 'tuist-sandbox';
+// Bash commands that may boot a simulator, after which the view opens by itself.
+const simulatorCommand = /\b(simctl|xcodebuild|xcrun|tuist|Simulator)\b/;
 type Selection = { sandboxId: string; cwd?: string; owned: boolean; account?: string };
 
 export default function tuistPiExtension(pi: ExtensionAPI): void {
@@ -53,7 +57,66 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
     selection = { sandboxId: connected.id, cwd: connected.env.cwd, owned, ...(account ? { account } : {}) };
     pi.appendEntry(selectionEntry, selection);
   };
+  // The simulator view: at most one, opened by /sim or by itself once a simulator boots.
+  type View = { control?: SimulatorViewControl; abort: AbortController; byUser: boolean; done: Promise<void> };
+  let view: View | undefined;
+  let autoOpen = process.env.TUIST_SIM_AUTO_OPEN !== '0';
+  // Simulators whose view the user closed, or whose background open failed, so the next tool call
+  // doesn't reopen it. It clears once no simulator is booted, and with /sim.
+  const dismissed = new Set<string>();
+  const simulatorCalls = new Set<string>();
+  // Cancels the view, including one that is still starting. A close by the user is remembered.
+  const closeView = (byUser = false) => {
+    if (!view) return;
+    view.byUser = byUser;
+    view.abort.abort();
+  };
+  const openView = (dialogs: ExtensionUIContext, connected: TuistPiSandbox, device: string | undefined, maxFps: number | undefined, background: boolean) => {
+    const abort = new AbortController();
+    const entry: View = { abort, byUser: false, done: Promise.resolve() };
+    view = entry;
+    entry.done = showSimulator(dialogs, connected, {
+      device, maxFps, background, signal: abort.signal,
+      onOpen: control => { entry.control = control; },
+    }).then(end => {
+      // Esc on a view /sim opened closes it without aborting; that is the user's close too.
+      if (end.reason === 'closed' && (entry.byUser || !abort.signal.aborted)) dismissed.add(end.udid);
+      else if (end.error && !background) dialogs.notify(`The simulator view closed: ${end.error}`, 'warning');
+    }, error => {
+      if (abort.signal.aborted) {
+        // /sim close while a background view was still starting.
+        if (entry.byUser && device) dismissed.add(device);
+        return;
+      }
+      if (error instanceof NotBootedError) return;
+      dialogs.notify(background ? `The simulator view could not open: ${error}` : String(error), background ? 'warning' : 'error');
+      // A background open that failed waits for /sim or the next boot rather than retrying on every tool call.
+      if (background && device) dismissed.add(device);
+    }).finally(() => {
+      if (view === entry) view = undefined;
+    });
+  };
+  // Opens the view of the booted simulator without taking the keyboard. It never boots one, and
+  // stays quiet where it can't draw, such as outside Kitty-protocol terminals or on Linux.
+  const autoOpenView = async (dialogs: ExtensionUIContext) => {
+    const current = open;
+    if (!autoOpen || view || !current) return;
+    const connected = await current.catch(() => undefined);
+    if (!connected || simulatorViewUnavailable(connected)) return;
+    const booted = await runDeviceScript(connected.env, bootedScript, {}).catch((error: Error) => error);
+    // Once nothing is booted, a closed view may open again on the next boot.
+    if (booted instanceof NotBootedError) dismissed.clear();
+    if (booted instanceof Error) return;
+    const udid = booted.slice(0, 36);
+    // The sandbox may have changed, or a view opened, while the check ran.
+    if (dismissed.has(udid) || view || !autoOpen || open !== current) return;
+    openView(dialogs, connected, udid, undefined, true);
+  };
   const disconnect = async () => {
+    const closing = view;
+    closeView();
+    await closing?.done;
+    dismissed.clear();
     const current = await open?.catch(() => undefined);
     open = undefined;
     if (selection?.owned) await current?.stop();
@@ -136,7 +199,8 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
     register(createReadToolDefinition('/', { operations: { readFile, access, detectImageMimeType } }));
     register(createWriteToolDefinition('/', { operations: { writeFile, mkdir } }));
     register(createEditToolDefinition('/', { operations: { readFile, writeFile, access } }));
-    pi.setActiveTools(['read', 'write', 'edit', 'bash']);
+    const simulatorTools = registerSimulatorTools(pi, async () => (await sandbox()).env);
+    pi.setActiveTools(['read', 'write', 'edit', 'bash', ...simulatorTools]);
   }
 
   pi.on('session_start', async (_event, ctx) => {
@@ -209,6 +273,63 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
         ctx.ui.notify(String(error), 'error');
       }
     },
+  });
+  pi.registerCommand('sim', {
+    description: 'Show the sandbox\'s iOS simulator live: click to tap, type to type. /sim [device] [--fps N], /sim close, /sim auto on|off',
+    async handler(args, ctx) {
+      const command = args.trim();
+      if (command === 'close') {
+        closeView(true);
+        return;
+      }
+      const auto = /^auto(?:\s+(on|off))?$/.exec(command);
+      if (auto) {
+        autoOpen = auto[1] ? auto[1] === 'on' : !autoOpen;
+        if (!autoOpen) closeView();
+        ctx.ui.notify(`The simulator view ${autoOpen ? 'opens by itself when a simulator boots' : 'opens only with /sim'}.`, 'info');
+        return;
+      }
+      if (!active) {
+        ctx.ui.notify('Pick a macOS sandbox with /tuist-sandbox first.', 'warning');
+        return;
+      }
+      let device: string | undefined;
+      let maxFps: number | undefined;
+      try {
+        [device, maxFps] = parseSimArgs(command);
+      } catch (error) {
+        ctx.ui.notify(String(error), 'error');
+        return;
+      }
+      const shown = view?.control;
+      if (shown && (!device || device === shown.udid || device === shown.name)) {
+        shown.focus();
+        return;
+      }
+      if (view && !shown) {
+        ctx.ui.notify('The simulator view is opening.', 'info');
+        return;
+      }
+      const replaced = view;
+      closeView();
+      try {
+        await replaced?.done;
+        const connected = await sandbox();
+        dismissed.clear();
+        openView(ctx.ui, connected, device, maxFps, false);
+      } catch (error) {
+        ctx.ui.notify(String(error), 'error');
+      }
+    },
+  });
+  // A sim_* tool or a bash command that may have booted a simulator opens its view, so the user
+  // watches the agent work without running /sim.
+  pi.on('tool_execution_start', event => {
+    if (event.toolName === 'bash' && simulatorCommand.test(String(event.args?.command ?? ''))) simulatorCalls.add(event.toolCallId);
+  });
+  pi.on('tool_execution_end', (event, ctx) => {
+    const simulator = simulatorCalls.delete(event.toolCallId) || event.toolName.startsWith('sim_');
+    if (simulator && active && ctx.mode === 'tui') void autoOpenView(ctx.ui);
   });
   pi.on('before_agent_start', event => active ? ({
     systemPrompt: `${event.systemPrompt}\n\nThe coding tools run in a Tuist sandbox. The host working directory is not mounted there. Use relative paths in the sandbox, or run pwd to discover its working directory.`,
