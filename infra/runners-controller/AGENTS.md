@@ -507,13 +507,19 @@ cancellable and leaves the reserve intact. See
     then reserves the next host, so a pool short several Pods of a
     one-per-host shape gets them one host at a time instead of one per
     timeout), or after
-    `reservationTimeout` (15m), and at most one host is held per fleet
+    `reservationTimeout` (15m). A fleet holds one host
     (`maxFleetReservations`; the count is taken over the pool's own
     fleet nodes, so darwin and linux hold separate budgets), since a
     reservation is capacity withdrawn from the small shapes while it
-    converges. On the production Linux fleet, a handful of bare-metal
-    boxes, one reservation is already a large share of it, which is why
-    the cap stays at one and why `healthyNodes` floors it.
+    converges, and `healthyNodes` floors it. Past that one, a pool with
+    `spec.largeShapeHosts` and queued jobs (`reservationBacked`) may take
+    a host per Pod it still has to place, up to `maxParallelReservations`
+    (3) fleet-wide (`reservationRoom`): its shape needs a whole host, and
+    one drain at a time left the last 5 of a 15-job 16vcpu-32gb burst
+    waiting 437 to 1,073 s on 2026-12-11. Hosts held beyond the Pods
+    still to place go back at once, newest first
+    (`releaseSurplusReservations`), and a pool yields only to a
+    longer-starved sibling that could take the host itself.
 
     A Pod no queued job waits for (warm spare: the pool's `queued` does not
     exceed its bound idle Pods, `reservationBacked`) reserves only a host
