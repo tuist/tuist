@@ -109,7 +109,7 @@ defmodule Tuist.Runners.Workers.StaleClaimsWorker do
   end
 
   defp recover_one(%{workflow_job_id: id, claimed_at: handle}) do
-    case Claims.release(id, handle) do
+    case Claims.release(id, handle, "stale_claim") do
       :ok ->
         true
 
