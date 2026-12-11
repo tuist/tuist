@@ -19,10 +19,12 @@ defmodule Tuist.Runners.ImageRollouts do
   on any blip; a wave that cannot soak within its deadline pauses the
   rollout.
 
-  The gate compares each line's candidate against its control: the same
-  routed accounts' jobs that the line's own runners took
-  (`ImageCandidates.outcomes/2`), since the line was staged: a one-sided z
-  of 2.33, with at least 30 jobs a side and five excess failures.
+  The gate compares each line's candidate against its control: the routed
+  accounts' jobs on the line's own runners over the week before staging and
+  since (`ImageCandidates.outcomes/2`): a one-sided z of 2.33, with at
+  least 10 candidate jobs, 30 control jobs and five excess failures. A line
+  with fewer jobs passes on its soak alone unless its candidate already
+  failed five, and its `line_promoted` event says so (`gate: soak_only`).
 
   `:expedited` rollouts (everything outside production, and any rollout an
   operator expedites) skip the waves and promote once every line is staged.
@@ -54,8 +56,10 @@ defmodule Tuist.Runners.ImageRollouts do
 
   @usage_window_days 7
 
-  # The deploy script's judge() thresholds.
-  @min_jobs 30
+  # A rollout routes a line ~1-15 jobs (0.86.3); the control reaches back a
+  # week, so it can hold out for more than the candidate.
+  @min_candidate_jobs 10
+  @min_control_jobs 30
   @min_excess_failures 5
   @z 2.33
 
@@ -461,6 +465,15 @@ defmodule Tuist.Runners.ImageRollouts do
     end)
   end
 
+  # Whether the gate compared the line's jobs or let it through on its soak
+  # alone. Expedited rollouts have no gate.
+  defp promotion_evidence(%ImageRollout{mode: :expedited}, _line), do: %{}
+
+  defp promotion_evidence(_rollout, line) do
+    outcomes = ImageCandidates.outcomes(line.candidate_pool, line.staged_at)
+    Map.put(outcomes, :gate, if(comparable?(outcomes), do: "judged", else: "soak_only"))
+  end
+
   defp promote_lines(rollout, lines) do
     Enum.reduce_while(lines, :ok, fn
       %ImageRolloutLine{promoted_at: %DateTime{}}, :ok ->
@@ -470,7 +483,15 @@ defmodule Tuist.Runners.ImageRollouts do
         case LineImages.promote(line.line, line.target_image) do
           :ok ->
             line |> ImageRolloutLine.update_changeset(%{promoted_at: now()}) |> Repo.update!()
-            record_event(rollout, "line_promoted", @system_actor, nil, %{line: line.line, image: line.target_image})
+
+            record_event(
+              rollout,
+              "line_promoted",
+              @system_actor,
+              nil,
+              Map.merge(%{line: line.line, image: line.target_image}, promotion_evidence(rollout, line))
+            )
+
             {:cont, :ok}
 
           {:error, reason} ->
@@ -583,11 +604,11 @@ defmodule Tuist.Runners.ImageRollouts do
   # The deploy script's judge(), minus its longest-soak escape: here the
   # wave deadline pauses a line that cannot vouch for itself, and an
   # operator decides.
-  def judge(%{candidate: %{jobs: cj, failures: cf} = candidate, control: %{jobs: kj, failures: kf} = control}) do
+  def judge(%{candidate: %{jobs: cj, failures: cf} = candidate, control: %{jobs: kj, failures: kf} = control} = outcomes) do
     seen = %{candidate: candidate, control: control}
 
     cond do
-      cj < @min_jobs or kj < @min_jobs ->
+      not comparable?(outcomes) ->
         if cf >= @min_excess_failures, do: {:unhealthy, :too_few_jobs_with_failures}, else: :healthy
 
       regressed?(cj, cf, kj, kf) ->
@@ -597,6 +618,9 @@ defmodule Tuist.Runners.ImageRollouts do
         :healthy
     end
   end
+
+  defp comparable?(%{candidate: %{jobs: cj}, control: %{jobs: kj}}),
+    do: cj >= @min_candidate_jobs and kj >= @min_control_jobs
 
   defp regressed?(cj, cf, kj, kf) do
     control_rate = kf / kj

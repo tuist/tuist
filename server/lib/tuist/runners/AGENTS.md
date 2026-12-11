@@ -88,7 +88,11 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
 - `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout at a time, account waves frozen at
   creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
   macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
-  a `judge()` per line against its control. Dispatch routes a candidate pool
+  a `judge()` per line against its control: the routed accounts' jobs on
+  the line's own runners over the week before staging, since a rollout
+  routes too few jobs to compare against the line's share alone. A line
+  without 10 candidate and 30 control jobs passes on its soak, and its
+  `line_promoted` event records `gate: soak_only`. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns
   it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts

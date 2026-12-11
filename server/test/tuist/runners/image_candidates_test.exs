@@ -42,22 +42,27 @@ defmodule Tuist.Runners.ImageCandidatesTest do
     })
   end
 
-  test "splits candidate-routed jobs by the pool whose runner ran them, not the pool they were routed to",
+  test "compares the candidate's own runs with the same accounts' runs on the line over the week before",
        %{account: account, since: since} do
+    other = account_fixture()
+    days_ago = &DateTime.add(since, -&1 * 86_400, :second)
+
     # Routed to the candidate, run by the candidate's runners: one of three fails.
     job(account, @candidate, @candidate, "success")
     job(account, @candidate, @candidate, "success")
     job(account, @candidate, @candidate, "failure")
-    # Routed to the candidate, run by the line's runners: the control.
+    # The account's jobs on the line's runners, routed to either pool: the control.
     job(account, @candidate, @line, "success")
-    job(account, @candidate, @line, "failure")
-    job(account, @candidate, @line, "failure")
-    # The line's own jobs belong to neither group.
-    job(account, @line, @line, "failure")
+    job(account, @line, @line, "success", started_at: days_ago.(3))
+    job(account, @line, @line, "failure", started_at: days_ago.(3))
+    job(account, @line, @line, "failure", started_at: days_ago.(6))
+    # Too old, or an account the rollout did not route.
+    job(account, @line, @line, "failure", started_at: days_ago.(8))
+    job(other, @line, @line, "failure", started_at: days_ago.(1))
 
     assert ImageCandidates.outcomes(@candidate, since) == %{
              candidate: %{jobs: 3, failures: 1},
-             control: %{jobs: 3, failures: 2}
+             control: %{jobs: 4, failures: 2}
            }
   end
 

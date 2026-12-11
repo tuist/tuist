@@ -104,6 +104,11 @@ defmodule Tuist.Runners.ImageRolloutsTest do
 
   defp actions(rollout), do: rollout |> ImageRollouts.events() |> Enum.map(& &1.action)
 
+  defp promoted_metadata(rollout) do
+    [%{metadata: metadata}] = rollout |> ImageRollouts.events() |> Enum.filter(&(&1.action == "line_promoted"))
+    metadata
+  end
+
   defp waves(rollout) do
     ImageRolloutWaveAssignment
     |> where([a], a.runner_image_rollout_id == ^rollout.id)
@@ -237,6 +242,20 @@ defmodule Tuist.Runners.ImageRolloutsTest do
 
       assert %ImageRollout{status: :completed, completed_at: %DateTime{}} = reload(rollout)
       assert [%ImageRolloutLine{promoted_at: %DateTime{}}] = ImageRollouts.lines(rollout)
+      assert %{"gate" => "soak_only"} = promoted_metadata(rollout)
+    end
+
+    test "a line with enough jobs to compare is promoted as judged", %{tuist: tuist} do
+      rollout = 3 |> running_wave() |> set(wave_healthy_since: ago(5 * 60))
+      for _ <- 1..10, do: outcome(tuist, @candidate_pool, "success")
+      for _ <- 1..30, do: outcome(tuist, @line_pool, "success")
+
+      ImageRollouts.sync()
+
+      assert reload(rollout).status == :completed
+
+      assert %{"gate" => "judged", "candidate" => %{"jobs" => 10}, "control" => %{"jobs" => 30}} =
+               promoted_metadata(rollout)
     end
 
     test "a failed probe resets the soak clock, and the wave deadline pauses the rollout" do
@@ -388,9 +407,16 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert ImageRollouts.judge(outcomes(30, 4, 100, 0)) == :healthy
     end
 
+    test "10 candidate jobs are enough against a week of control jobs" do
+      # 6/10 against 5/100: the five excess failures are the binding floor.
+      assert {:regressed, _} = ImageRollouts.judge(outcomes(10, 6, 100, 5))
+      assert ImageRollouts.judge(outcomes(10, 5, 100, 5)) == :healthy
+    end
+
     test "too few jobs to compare is healthy unless the candidate already failed 5" do
-      assert ImageRollouts.judge(outcomes(10, 4, 200, 0)) == :healthy
-      assert ImageRollouts.judge(outcomes(10, 5, 200, 0)) == {:unhealthy, :too_few_jobs_with_failures}
+      assert ImageRollouts.judge(outcomes(9, 4, 200, 0)) == :healthy
+      assert ImageRollouts.judge(outcomes(9, 5, 200, 0)) == {:unhealthy, :too_few_jobs_with_failures}
+      assert ImageRollouts.judge(outcomes(100, 5, 29, 0)) == {:unhealthy, :too_few_jobs_with_failures}
     end
   end
 
