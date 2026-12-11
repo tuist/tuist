@@ -87,7 +87,7 @@
   ],
   "packageRules": [
     {
-      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Reusable workflows these files call (sandbox-image.yml, sandboxd-image.yml, …) run with the caller's credentials: .github/scripts/action-pins-check.py reads these patterns, follows the calls, and fails CI on a tag reference in any of them. Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
+      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Reusable workflows these files call (sandbox-image.yml, sandboxd-image.yml, …) run with the caller's credentials: .github/scripts/action-pins-check.py reads these patterns, follows the calls, and fails CI on a tag reference in any of them. pulse-metric-split.yml and notify-failure.yml are listed by name because they install the 1Password CLI and then run it with a service-account token (the deployer kubeconfig and the cache vault). Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["!tuist/**"],
@@ -98,6 +98,8 @@
         ".github/workflows/*promote*.yml",
         ".github/workflows/*-rc.yml",
         ".github/workflows/*apply*.yml",
+        ".github/workflows/pulse-metric-split.yml",
+        ".github/workflows/notify-failure.yml",
         ".github/actions/**"
       ],
       "pinDigests": true
