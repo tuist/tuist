@@ -78,7 +78,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   rows placed there (creating, running, resuming) and of errored rows
   whose jail the node still reports, checked under the node's lock. An
   errored row the node reports with `disk_bytes` holds that measured use
-  (its VM is gone, so it cannot grow) instead of its ceiling. A
+  (its VM is gone, so it cannot grow) instead of its ceiling. A running
+  Orb the node reports running with `disk_bytes` holds that use plus 12 GiB
+  of growth, never above its ceiling (Marek's decision, 2026-12-11: Orbs
+  held 8-22 GiB of 38 GiB ceilings while 13 nodes refused about 620 creates
+  an hour on their budget); `filesystem_room?/2` still checks a new
+  sandbox's whole ceiling, so a host near its /data peak takes none. A
   paused row the node reports paused with `disk_bytes` (its jail's
   exclusive bytes, measured after the pause) reserves that use instead,
   and the node keeps the largest growth one of its paused rows could make
