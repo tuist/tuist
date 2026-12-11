@@ -350,7 +350,8 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
       )
 
     assert %{"accepted" => 1} = json_response(response, 202)
-    assert ClickHouseRepo.one(from e in UsageEvent, where: e.event_id == ^event_id, select: e.account_id) == account.id
+    stored_id = "self-hosted:#{account.id}:#{event_id}"
+    assert ClickHouseRepo.one(from e in UsageEvent, where: e.event_id == ^stored_id, select: e.account_id) == account.id
   end
 
   test "a self-hosted node's usage lands on its credential's account whatever the casing of its tenant", %{conn: conn} do
@@ -367,10 +368,74 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
 
     assert %{"accepted" => 1} = json_response(conn, 202)
 
+    stored_id = "self-hosted:#{account.id}:#{event_id}"
+
     assert [%UsageEvent{account_id: account_id}] =
-             ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^event_id))
+             ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^stored_id))
 
     assert account_id == account.id
+  end
+
+  test "a self-hosted credential cannot replace another tenant's usage by reusing its event id (TUIST-X8-03)" do
+    victim = AccountsFixtures.organization_fixture().account
+    attacker = AccountsFixtures.organization_fixture().account
+    stub(SelfHostedClients, :verify, fn "self-hosted-client", "self-hosted-secret" -> {:ok, attacker} end)
+    window_start = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_unix()
+    event_id = "kura-0:#{window_start}:#{victim.name}:ios:public:egress:download:http:xcode"
+
+    victim_event =
+      build_event(%{"event_id" => event_id, "tenant_id" => victim.name, "window_start_unix_seconds" => window_start})
+
+    # The victim's managed node reported this window earlier: readers keep the
+    # newest row per event id.
+    IngestRepo.insert_all(UsageEvent, [
+      %{
+        event_id: event_id,
+        account_id: victim.id,
+        project_id: 0,
+        node_id: "kura-0",
+        region: "eu-west",
+        traffic_plane: "public",
+        direction: "egress",
+        operation: "download",
+        protocol: "http",
+        artifact_kind: "xcode",
+        bytes: 5_000_000_000,
+        request_count: 1_000,
+        origin: "",
+        window_start: window_start |> DateTime.from_unix!() |> DateTime.to_naive(),
+        window_seconds: 60,
+        inserted_at: NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600) |> NaiveDateTime.truncate(:second)
+      }
+    ])
+
+    forged =
+      post_events(
+        build_conn(),
+        [Map.merge(victim_event, %{"tenant_id" => attacker.name, "bytes" => 0, "request_count" => 0})],
+        authorization: authorization_header("self-hosted-client", "self-hosted-secret")
+      )
+
+    assert %{"accepted" => 1} = json_response(forged, 202)
+
+    date = window_start |> DateTime.from_unix!() |> DateTime.to_date()
+
+    assert [%{hit_count: 1_000}] =
+             Enum.filter(Tuist.Kura.StorageTelemetry.hit_day_aggregates([date]), &(&1.account_id == victim.id))
+
+    period_start = DateTime.from_unix!(window_start - 60)
+    period_end = DateTime.from_unix!(window_start + 60)
+
+    assert [%{bytes: 5_000_000_000, requests: 1_000}] =
+             Tuist.Billing.UsageMeters.cache_downloads(victim.id, period_start, period_end)
+
+    # A merge keeps one row per event id, whatever account the readers filter
+    # on, so the victim's row must survive one.
+    assert %{rows: [[1_000]]} =
+             ClickHouseRepo.query!(
+               "SELECT sum(request_count) FROM kura_usage_events FINAL WHERE account_id = {account_id:Int64}",
+               %{"account_id" => victim.id}
+             )
   end
 
   test "a self-hosted credential cannot attribute storage telemetry to another tenant", %{conn: conn} do

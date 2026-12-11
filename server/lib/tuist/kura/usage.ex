@@ -106,9 +106,16 @@ defmodule Tuist.Kura.Usage do
     result
   end
 
+  # The table keeps one row per event id across every account, and readers take
+  # the newest. A node's ids carry no secret, so a self-hosted node could reuse
+  # another tenant's (or its own account's managed nodes') ids and replace their
+  # rows. Its ids are kept in a namespace of their own, per credential account,
+  # a missing id included.
   def create_events(events, %Account{id: account_id}, opts)
       when is_list(events) and length(events) <= @max_events_per_batch do
-    insert_events(events, fn _event -> account_id end, false, opts)
+    events
+    |> Enum.map(&Map.put(&1, "event_id", "self-hosted:#{account_id}:#{&1["event_id"]}"))
+    |> insert_events(fn _event -> account_id end, false, opts)
   end
 
   def create_events(events, _account, _opts) when is_list(events), do: {:error, :too_many_events}
