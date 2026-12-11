@@ -172,13 +172,30 @@ defmodule Tuist.Processor.XCResultProcessor do
   # names; AppleArchive uploads are extracted by the NIF, so check here too.
   defp validate_bundle_name(xcresult_path, temp_dir) do
     relative = Path.relative_to(xcresult_path, temp_dir)
-    if ZipExtractor.shell_safe_name?(relative), do: :ok, else: refuse_name(relative)
+    if ZipExtractor.shell_safe_name?(relative), do: :ok, else: refuse_entry(relative, "holds shell metacharacters")
   end
 
-  # A replay cannot make the name acceptable, so the worker fails the run once.
-  defp refuse_name(name) do
-    Logger.warning("xcresult upload refused: entry name #{inspect(name)} holds shell metacharacters")
+  # A replay cannot make the entry acceptable, so the worker fails the run once.
+  defp refuse_entry(name, why) do
+    Logger.warning("xcresult upload refused: entry #{inspect(name)} #{why}")
     {:error, :bundle_invalid}
+  end
+
+  # The NIF refuses any AppleArchive entry other than a directory or a regular
+  # file (a symbolic link would let later reads leave the extraction
+  # directory) and reports it as `unsupported_entry`. Other failures stay
+  # opaque and retryable.
+  defp decompress_archive(archive_path, temp_dir) do
+    case XCResultNIF.decompress_archive(archive_path, temp_dir) do
+      {:error, failure} = error when is_binary(failure) ->
+        case JSON.decode(failure) do
+          {:ok, %{"code" => "unsupported_entry", "path" => path}} -> refuse_entry(path, "is not a file or directory")
+          _ -> error
+        end
+
+      result ->
+        result
+    end
   end
 
   # Callers upload either a PKZIP archive (legacy CLI clients) or an
@@ -203,12 +220,12 @@ defmodule Tuist.Processor.XCResultProcessor do
              ) do
           :ok -> :ok
           {:error, :archive_too_large} = error -> error
-          {:error, {:unsafe_entry_name, name}} -> refuse_name(name)
+          {:error, {:unsafe_entry_name, name}} -> refuse_entry(name, "has an unsafe name")
           {:error, reason} -> {:error, {:zip_unzip_failed, reason}}
         end
 
       {:ok, _} ->
-        XCResultNIF.decompress_archive(archive_path, temp_dir)
+        decompress_archive(archive_path, temp_dir)
 
       {:error, reason} ->
         {:error, {:archive_read_failed, reason}}

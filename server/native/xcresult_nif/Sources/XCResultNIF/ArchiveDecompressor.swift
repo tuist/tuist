@@ -24,11 +24,14 @@ public func decompressArchiveNIF(
         )
         return 0
     } catch {
-        writeCString(
-            "{\"error\": \"\(error.localizedDescription.replacingOccurrences(of: "\"", with: "\\\""))\"}",
-            outputPtr: errorPtr,
-            outputLen: errorLen
-        )
+        var failure = ["error": error.localizedDescription]
+        if case let ArchiveDecompressorError.unsupportedEntry(path, _) = error {
+            failure["code"] = "unsupported_entry"
+            failure["path"] = path
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "{\"error\": \"archive decompression failed\"}"
+        writeCString(json, outputPtr: errorPtr, outputLen: errorLen)
         return 1
     }
 }
@@ -36,13 +39,27 @@ public func decompressArchiveNIF(
 enum ArchiveDecompressorError: LocalizedError {
     case openStreamFailed(String)
     case decompressionFailed(String)
+    case unsupportedEntry(path: String, type: String)
 
     var errorDescription: String? {
         switch self {
         case let .openStreamFailed(detail): return "could not open archive stream: \(detail)"
         case let .decompressionFailed(detail): return "archive decompression failed: \(detail)"
+        case let .unsupportedEntry(path, type): return "archive entry \(path) is a \(type), not a file or directory"
         }
     }
+}
+
+/// The first entry the extract filter refused, kept for the error the extraction then throws.
+private final class RefusedEntry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entry: (path: String, type: String)?
+
+    func record(path: String, type: String) {
+        lock.withLock { if entry == nil { entry = (path, type) } }
+    }
+
+    var value: (path: String, type: String)? { lock.withLock { entry } }
 }
 
 enum ArchiveDecompressor {
@@ -70,6 +87,22 @@ enum ArchiveDecompressor {
         }
         defer { try? decompressStream.close() }
 
+        // Uploads are tenant-controlled. Xcode result bundles hold only
+        // directories and regular files, so any other entry (a symbolic link
+        // above all, which later reads by the parser, xcresulttool or the
+        // processor would follow out of the destination) fails the whole
+        // extraction. AppleArchive itself refuses `..` and absolute paths.
+        let refused = RefusedEntry()
+        // The extract stream hands the filter each entry's header before it
+        // creates the entry; the decode stream's filter gets no header.
+        let filter: ArchiveHeader.EntryFilter = { message, path, data in
+            guard message == .extractBegin, case let .header(header) = data else { return .ok }
+            let type = header.entryType
+            if type == .regularFile || type == .directory { return .ok }
+            refused.record(path: path.string, type: type.map { "\($0)" } ?? "entry of unknown type")
+            return .cancel
+        }
+
         guard let decodeStream = ArchiveStream.decodeStream(readingFrom: decompressStream) else {
             throw ArchiveDecompressorError.openStreamFailed("decode stream")
         }
@@ -77,6 +110,7 @@ enum ArchiveDecompressor {
 
         guard let extractStream = ArchiveStream.extractStream(
             extractingTo: target,
+            selectUsing: filter,
             flags: [.ignoreOperationNotPermitted]
         ) else {
             throw ArchiveDecompressorError.openStreamFailed("extract stream")
@@ -86,7 +120,13 @@ enum ArchiveDecompressor {
         do {
             _ = try ArchiveStream.process(readingFrom: decodeStream, writingTo: extractStream)
         } catch {
+            if let entry = refused.value {
+                throw ArchiveDecompressorError.unsupportedEntry(path: entry.path, type: entry.type)
+            }
             throw ArchiveDecompressorError.decompressionFailed(error.localizedDescription)
+        }
+        if let entry = refused.value {
+            throw ArchiveDecompressorError.unsupportedEntry(path: entry.path, type: entry.type)
         }
     }
 }

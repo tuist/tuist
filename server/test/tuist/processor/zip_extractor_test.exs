@@ -108,6 +108,21 @@ defmodule Tuist.Processor.ZipExtractorTest do
     assert File.read!(Path.join(destination, name)) == "object"
   end
 
+  # A symbolic link in the bundle would let later reads leave the extraction
+  # directory. The extractor writes every entry as a regular file, so an entry
+  # the archive marks as a link holds its target as text and points nowhere.
+  test "extracts an entry marked as a symbolic link as a regular file", %{tmp_dir: tmp_dir} do
+    outside = Path.join(tmp_dir, "outside")
+    File.write!(outside, "secret")
+    archive = mark_as_symlink(zip(tmp_dir, [{~c"Test.xcresult/link", outside}]))
+    destination = Path.join(tmp_dir, "out")
+
+    assert :ok = ZipExtractor.extract(archive, destination, @limits)
+    extracted = Path.join(destination, "Test.xcresult/link")
+    assert {:ok, %File.Stat{type: :regular}} = File.lstat(extracted)
+    assert File.read!(extracted) == outside
+  end
+
   test "passes through the reasons :zip gives for a malformed archive", %{tmp_dir: tmp_dir} do
     archive = zip(tmp_dir, [{~c"log", "content"}])
     content = File.read!(archive)
@@ -159,6 +174,18 @@ defmodule Tuist.Processor.ZipExtractorTest do
           central::32-little, 0::16>>
     )
 
+    path
+  end
+
+  # Marks a single-entry archive's entry as a Unix symbolic link, as `zip -y`
+  # writes one: made by Unix (high byte 3) with the link's mode in the upper
+  # half of the external attributes.
+  defp mark_as_symlink(path) do
+    content = File.read!(path)
+    {central, _} = :binary.match(content, <<0x02014B50::32-little>>)
+    <<before::binary-size(^central + 4), _made_by::16, rest::binary>> = content
+    content = <<before::binary, 0x031E::16-little, rest::binary>>
+    File.write!(path, replace_uint32(content, central + 38, Bitwise.bsl(0o120777, 16)))
     path
   end
 

@@ -1059,6 +1059,22 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
     end
 
+    @tag :tmp_dir
+    test "returns :bundle_invalid when the AppleArchive holds an entry that is not a file or directory",
+         %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+
+      expect(XCResultNIF, :decompress_archive, fn _archive_path, _temp_dir ->
+        {:error,
+         ~s({"code":"unsupported_entry","error":"archive entry b.xcresult/link is a link, not a file or directory","path":"b.xcresult/link"})}
+      end)
+
+      reject(&XCResultNIF.parse/2)
+
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+    end
+
     test "cleans up temp directory even when processing fails" do
       missing_path = Path.join(System.tmp_dir!(), "definitely-not-an-archive-#{:erlang.unique_integer([:positive])}")
 

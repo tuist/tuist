@@ -90,6 +90,12 @@
   format is extracted (AppleArchive uploads bypass the zip extractor). xcresult
   runs fail once as `:bundle_invalid`, build runs as `:corrupt_archive`. Native tools must still take extracted
   paths as arguments, never inside a shell string.
+- Extracted uploads never contain symbolic links, so later reads cannot leave
+  the extraction directory. `ZipExtractor` writes every entry as a regular
+  file (a link entry holds its target as text); the NIF's AppleArchive
+  extraction refuses any entry other than a directory or regular file and
+  reports `unsupported_entry`, which `XCResultProcessor` fails once as
+  `:bundle_invalid`. Xcode result bundles hold only those two entry types.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to
