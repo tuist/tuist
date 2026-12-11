@@ -348,6 +348,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 view = SettingsNavigationPreview.session
                 booted = true
                 await PushNotifications.shared.attach(self)
+                await navigateFromLaunchArguments()
                 return
             }
         #endif
@@ -373,6 +374,10 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         // A notification tap that launched the app opens once the core is up.
         await PushNotifications.shared.attach(self)
         ThreadLiveActivity.shared.attach(self)
+        await navigateFromLaunchArguments()
+    }
+
+    private func navigateFromLaunchArguments() async {
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--navigate"), index + 1 < arguments.count {
             await perform("navigate", ["url": arguments[index + 1]])
