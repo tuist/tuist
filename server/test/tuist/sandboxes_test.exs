@@ -1069,6 +1069,24 @@ defmodule Tuist.SandboxesTest do
 
       assert events(sandbox) == ["failed"]
     end
+
+    test "another node's worker_exited and sandbox_died leave a sandbox alone" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-b", residency_work_id: "work_1", residency_epoch: 1)
+      placing = sandbox_fixture(state: :creating, node_name: nil)
+
+      for event <- [
+            %{"event" => "worker_exited", "sandbox_id" => sandbox.id},
+            %{"event" => "worker_exited", "sandbox_id" => sandbox.id, "work_id" => "work_1"},
+            %{"event" => "sandbox_died", "sandbox_id" => sandbox.id, "reason" => "firecracker exited"},
+            %{"event" => "sandbox_died", "sandbox_id" => placing.id, "reason" => "firecracker exited"}
+          ] do
+        assert :ok = Sandboxes.handle_node_event("node-a", event)
+      end
+
+      assert %Sandbox{state: :running, residency_work_id: "work_1", residency_epoch: 1} = Repo.reload!(sandbox)
+      assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(placing)
+      assert [] = all_enqueued(worker: PauseSandboxWorker)
+    end
   end
 
   describe "reconcile_node_report/2" do
@@ -1384,7 +1402,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "adopts reported sandboxes, errors the missing ones and deletes orphans" do
-      reported = sandbox_fixture(state: :error, node_name: nil, error_message: "missing on node")
+      reported = sandbox_fixture(state: :error, node_name: "node-a", error_message: "missing on node")
       moved = sandbox_fixture(state: :running, node_name: "node-b")
 
       missing =
@@ -1424,6 +1442,40 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(untouched)
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
+    end
+
+    test "no report places a sandbox that is on no node" do
+      refused = sandbox_fixture(state: :error, node_name: nil, error_message: "no node had room")
+
+      released =
+        [state: :error, node_name: nil, error_message: "node left the cluster", last_active_at: DateTime.utc_now()]
+        |> sandbox_fixture()
+        |> backdate(600)
+
+      placing = sandbox_fixture(state: :creating, node_name: nil)
+      stale_failed_create = [state: :error, node_name: nil] |> sandbox_fixture() |> backdate(600)
+
+      # Only the copy of a create that failed long ago, and never came up,
+      # goes; the rest may be placed on the reporter next or hold a session.
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        assert id == stale_failed_create.id
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{
+                 "sandboxes" => [
+                   %{"id" => refused.id, "state" => "running"},
+                   %{"id" => released.id, "state" => "running"},
+                   %{"id" => placing.id, "state" => "error", "error" => "boom"},
+                   %{"id" => stale_failed_create.id, "state" => "running"}
+                 ]
+               })
+
+      assert %Sandbox{state: :error, node_name: nil, error_message: "no node had room"} = Repo.reload!(refused)
+      assert %Sandbox{state: :error, node_name: nil, error_message: "node left the cluster"} = Repo.reload!(released)
+      assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(placing)
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(stale_failed_create)
     end
 
     test "never moves a sandbox that lives on another node to the reporting node" do

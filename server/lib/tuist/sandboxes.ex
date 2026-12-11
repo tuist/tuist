@@ -3450,24 +3450,7 @@ defmodule Tuist.Sandboxes do
           duration_ms: event["duration_ms"]
         )
 
-        cond do
-          sandbox.platform == :darwin ->
-            if sandbox.node_name == node_name and sandbox.node_uid == event["generation"] and
-                 sandbox.residency_work_id == event["work_id"],
-               do: {:ok, _sandbox} = end_residency(sandbox)
-
-          # The node frees the worker's slot before this event reaches us, so
-          # the next turn's worker can already hold the sandbox: end only the
-          # residency of the worker that exited.
-          is_binary(event["work_id"]) ->
-            _ = end_residency(sandbox.id, event["work_id"])
-
-          # Daemons before `work_id` was echoed.
-          true ->
-            {:ok, _sandbox} = end_residency(sandbox)
-        end
-
-        :ok
+        worker_exited(sandbox, node_name, event)
 
       _ ->
         :ok
@@ -3479,7 +3462,10 @@ defmodule Tuist.Sandboxes do
       %Sandbox{state: state} = sandbox when state != :deleted ->
         Logger.warning("sandboxes: sandbox died", sandbox_id: sandbox.id, node: node_name, reason: event["reason"])
 
-        if sandbox.platform != :darwin or (sandbox.node_name == node_name and sandbox.node_uid == event["generation"]) do
+        # Only the node the sandbox is placed on runs its VM; on macOS, only
+        # that host's current generation.
+        if sandbox.node_name == node_name and
+             (sandbox.platform != :darwin or sandbox.node_uid == event["generation"]) do
           error_or_revert(sandbox, event["reason"] || "sandbox died")
         end
 
@@ -3513,6 +3499,31 @@ defmodule Tuist.Sandboxes do
 
   def handle_node_event(node_name, event) do
     Logger.warning("sandboxes: unknown node event", node: node_name, node_event: inspect(event))
+    :ok
+  end
+
+  defp worker_exited(%Sandbox{platform: :darwin} = sandbox, node_name, event) do
+    if sandbox.node_name == node_name and sandbox.node_uid == event["generation"] and
+         sandbox.residency_work_id == event["work_id"],
+       do: {:ok, _sandbox} = end_residency(sandbox)
+
+    :ok
+  end
+
+  # Only the node the sandbox is placed on runs its worker.
+  defp worker_exited(%Sandbox{node_name: assigned}, node_name, _event) when assigned != node_name, do: :ok
+
+  # The node frees the worker's slot before this event reaches us, so the
+  # next turn's worker can already hold the sandbox: end only the residency
+  # of the worker that exited.
+  defp worker_exited(%Sandbox{} = sandbox, _node_name, %{"work_id" => work_id}) when is_binary(work_id) do
+    _ = end_residency(sandbox.id, work_id)
+    :ok
+  end
+
+  # Daemons before `work_id` was echoed.
+  defp worker_exited(%Sandbox{} = sandbox, _node_name, _event) do
+    {:ok, _sandbox} = end_residency(sandbox)
     :ok
   end
 
@@ -3747,6 +3758,31 @@ defmodule Tuist.Sandboxes do
   # Archiving deletes the jail after the row is archived; a node that missed
   # that delete still lists it.
   defp reconcile_reported(%Sandbox{state: :archived, id: id}, node_name, _reported), do: delete_orphan(node_name, id)
+
+  # A row with no node is either being placed (a create or restore, which
+  # sets the node before any node hears of it) or holds nothing: a create
+  # released after a timeout, disconnect or refusal, or a sandbox whose node
+  # left the cluster, which spawns and routers delete and replace. No report
+  # places it, whatever it says: adopting one handed any node the sandbox's
+  # commands and credentials, and an `error` report reverted a restore in
+  # flight. A failed create that never came up (every create that succeeds
+  # sets `last_active_at`) holds no user state and is never placed again, so
+  # once past any create still in flight its copy goes, as on macOS. Any
+  # other copy stays until the row is deleted (then it is an orphan).
+  defp reconcile_reported(%Sandbox{node_name: nil, id: id} = sandbox, node_name, reported) do
+    if sandbox.state == :error and is_nil(sandbox.last_active_at) and
+         DateTime.before?(sandbox.updated_at, DateTime.add(now(), -@stuck_after_seconds, :second)) do
+      delete_orphan(node_name, id)
+    else
+      Logger.warning("sandboxes: ignoring a node's report of a sandbox placed on no node",
+        sandbox_id: id,
+        node: node_name,
+        reported_state: inspect(reported["state"])
+      )
+
+      :ok
+    end
+  end
 
   # A paused copy left on a former node is not evidence that the current
   # node stopped the VM. In particular it cannot release a new residency.
