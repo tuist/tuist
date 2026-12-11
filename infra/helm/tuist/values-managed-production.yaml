@@ -91,6 +91,15 @@ server:
   # scripts/server-debian-suite-switch.sh tuist-k8s-production tuist bookworm
   image:
     debianSuite: trixie
+  # Two new pods at a time: at the autoscaler's 7 replicas, one at a time took
+  # about 2:50 of every deploy. Each pod holds TUIST_DATABASE_POOL_SIZE (15)
+  # direct connections, so 9 pods at the peak need 135 of the cluster's
+  # max_connections (200) beside the PgBouncer pool, the registry and the
+  # migration job. Raise max_connections before going to 3.
+  strategy:
+    rollingUpdate:
+      maxSurge: 2
+      maxUnavailable: 0
   cacheS3:
     bucket: tuist-cas-production
     xcodeCacheBucket: tuist-xcode-cache-production
