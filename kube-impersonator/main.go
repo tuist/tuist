@@ -144,7 +144,7 @@ func main() {
 
 	policyClient := &http.Client{Timeout: cfg.policyTimeout}
 	proxy := &httputil.ReverseProxy{
-		Director:  rewriteToApiserver(apiURL, tokens),
+		Rewrite:   rewriteToApiserver(apiURL, tokens),
 		Transport: apiTransport,
 		ErrorLog:  log.New(os.Stderr, "[proxy] ", log.LstdFlags),
 	}
@@ -293,9 +293,20 @@ func callPolicy(ctx context.Context, c *http.Client, policyURL, host string, hea
 	return identity{user: user, groups: groups}, nil
 }
 
-func rewriteToApiserver(target *url.URL, tokens *tokenStore) func(*http.Request) {
-	return func(req *http.Request) {
+// rewriteToApiserver is a ReverseProxy Rewrite, not a Director: the
+// proxy deletes the headers a client's Connection header names after a
+// Director runs but before Rewrite does. As a Director, `Connection:
+// Impersonate-User, Impersonate-Group, Authorization` deleted the
+// identity and bearer set here.
+func rewriteToApiserver(target *url.URL, tokens *tokenStore) func(*httputil.ProxyRequest) {
+	return func(pr *httputil.ProxyRequest) {
+		req := pr.Out
 		id, _ := req.Context().Value(identityKey).(identity)
+
+		// Keep the forwarded chain the Director path sent, so the
+		// apiserver's audit sourceIPs still name the client.
+		req.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
+		pr.SetXForwarded()
 
 		req.URL.Scheme = target.Scheme
 		req.URL.Host = target.Host

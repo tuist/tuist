@@ -71,7 +71,7 @@ func newOrbFixture(t *testing.T) *orbFixture {
 	apiURL, _ := url.Parse(api.URL)
 
 	tokens := &tokenStore{token: "pod-sa-token"}
-	proxy := &httputil.ReverseProxy{Director: rewriteToApiserver(apiURL, tokens)}
+	proxy := &httputil.ReverseProxy{Rewrite: rewriteToApiserver(apiURL, tokens)}
 	verifier := newOrbVerifier(orbConfig{
 		issuer: f.issuer, jwksURL: jwks.URL, audience: testAudience, workspaceID: testWorkspace, projectID: testProject,
 	}, http.DefaultClient)
@@ -166,6 +166,37 @@ func TestOrbValidTokenIsImpersonatedFromVerifiedClaims(t *testing.T) {
 	}
 	if got := api.Get("Impersonate-User"); got != "amp-orb:marek@tuist.dev:"+testThread {
 		t.Errorf("Impersonate-User = %q", got)
+	}
+}
+
+// A client's Connection header names hop-by-hop headers the proxy
+// deletes. It must not delete the bearer or impersonation the sidecar
+// adds, or the request reaches the apiserver as the pod's own account.
+func TestConnectionHeaderCannotStripSidecarHeaders(t *testing.T) {
+	f := newOrbFixture(t)
+	hop := http.Header{
+		"Connection":      {"Impersonate-User, Impersonate-Group, Authorization"},
+		"X-Forwarded-For": {"203.0.113.7"},
+	}
+
+	if got := f.do(t, sign(t, f.key, rs256, f.claims()), hop); got != http.StatusTeapot {
+		t.Fatalf("status = %d, want the apiserver's 418", got)
+	}
+	<-f.policyHit
+
+	api := <-f.apiHit
+	if api.Get("Authorization") != "Bearer pod-sa-token" {
+		t.Errorf("apiserver Authorization = %q", api.Get("Authorization"))
+	}
+	if got := api.Get("Impersonate-User"); got != "amp-orb:marek@tuist.dev:"+testThread {
+		t.Errorf("Impersonate-User = %q", got)
+	}
+	if got := api.Values("Impersonate-Group"); len(got) != 1 || got[0] != "tuist-eng" {
+		t.Errorf("Impersonate-Group = %v", got)
+	}
+	// The apiserver's audit sourceIPs come from this chain.
+	if got := api.Get("X-Forwarded-For"); got != "203.0.113.7, 127.0.0.1" {
+		t.Errorf("X-Forwarded-For = %q", got)
 	}
 }
 
