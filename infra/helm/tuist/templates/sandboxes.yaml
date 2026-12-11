@@ -472,6 +472,11 @@ spec:
             - name: DIRECT_EXEC_ADDR
               value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
             {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -579,6 +584,11 @@ spec:
             - name: DIRECT_EXEC_ADDR
               value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
             {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -619,6 +629,10 @@ spec:
             {{- if .Values.sandboxSsh.enabled }}
             - name: direct-exec
               containerPort: {{ .Values.sandboxSsh.ptyPort }}
+            {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            - name: port-relay
+              containerPort: {{ .Values.sandboxes.portRelay.port }}
             {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: admin
@@ -1122,6 +1136,27 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.sandboxSsh.ptyPort }}
+    {{- end }}
+    {{- if .Values.sandboxes.portRelay.enabled }}
+    # Port forwards: the server and the HTTPS ports gateway, to the relay only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+        {{- if .Values.sandboxPorts.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxes.portRelay.port }}
     {{- end }}
     {{- if .Values.sandboxes.admin.enabled }}
     # Bring-up only: validation Jobs in this namespace labelled as admin

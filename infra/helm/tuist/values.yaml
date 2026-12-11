@@ -3180,6 +3180,12 @@ accountImages:
 # separate substrate on the same nodes. See infra/sandboxd/AGENTS.md.
 sandboxes:
   enabled: false
+  # sandboxd's port relay on Linux sandbox nodes (PORT_RELAY_ADDR): where the
+  # server's port forwards and the sandboxPorts gateway present open_port
+  # tickets, as on a macOS host's relay. Off answers `ports_unsupported`.
+  portRelay:
+    enabled: false
+    port: 7072
   # Fleet-wide floor of remote execution VM slots (infra/helm/remote-execution
   # workers on shared Linux hosts) that the runners-controller's compute
   # allocator keeps ready ahead of runner warm stock, spread over the workers

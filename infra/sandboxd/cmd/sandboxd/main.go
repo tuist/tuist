@@ -82,6 +82,7 @@ func main() {
 	metricsAddr := envOr("METRICS_ADDR", ":9470")
 	adminAddr := os.Getenv("ADMIN_ADDR")
 	directExecAddr := os.Getenv("DIRECT_EXEC_ADDR")
+	portRelayAddr := os.Getenv("PORT_RELAY_ADDR")
 	bootTimeout := durationEnv(logger, "BOOT_TIMEOUT", sandbox.DefaultBootTimeout)
 	templateBootTimeout := durationEnv(logger, "TEMPLATE_BOOT_TIMEOUT", template.DefaultBootTimeout)
 	shutdownTimeout := durationEnv(logger, "SHUTDOWN_TIMEOUT", 60*time.Second)
@@ -654,6 +655,21 @@ func main() {
 		}()
 	}
 
+	if portRelayAddr != "" {
+		relay, err := net.Listen("tcp", portRelayAddr)
+		if err != nil {
+			logger.Error("port relay", "error", err)
+			os.Exit(1)
+		}
+		go func() {
+			logger.Info("port relay listening", "addr", portRelayAddr)
+			if err := direct.ServePortRelay(ctx, relay, manager, logger); err != nil {
+				logger.Error("port relay", "error", err)
+				os.Exit(1)
+			}
+		}()
+	}
+
 	disk := diskusage.Accounter{
 		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
 		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
@@ -690,6 +706,7 @@ func main() {
 					ExecutionDeadlines:     true,
 					ExecutionSlots:         executionSlots,
 					DirectExecEndpoint:     directExecEndpoint,
+					PortRelayEndpoint:      portRelayAddr,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
 					SealedArchives:         true,

@@ -51,8 +51,9 @@ const (
 	OpReleaseResidency = "release_residency"
 	// OpOpenPort admits one connection to a guest loopback port: the node
 	// accepts it on its port relay listener from a caller that presents the
-	// ticket whose SHA-256 the command carries. The answer is an
-	// OpenPortResult.
+	// ticket whose SHA-256 the command carries. A macOS host answers an
+	// OpenPortResult; a Linux node answers nothing and advertises its relay
+	// as Hello.PortRelayEndpoint instead, without sessions.
 	OpOpenPort = "open_port"
 	// OpOpenReversePort admits a reverse forward on a guest loopback port
 	// (`tuist sandbox port-forward -R`), the same way: without a
@@ -266,6 +267,9 @@ type Hello struct {
 	DefaultTemplateTag string `json:"default_template_tag,omitempty"`
 	// DirectExecEndpoint serves claims of claimed execs.
 	DirectExecEndpoint string `json:"direct_exec_endpoint,omitempty"`
+	// PortRelayEndpoint is the Linux node's port relay (`host:port`), where
+	// a caller presents an open_port ticket as on a macOS host.
+	PortRelayEndpoint string `json:"port_relay_endpoint,omitempty"`
 	// SnapshotCompat is equal on nodes that can restore each other's
 	// memory snapshots; an archive with memory restores warm only on them.
 	SnapshotCompat string `json:"snapshot_compat,omitempty"`

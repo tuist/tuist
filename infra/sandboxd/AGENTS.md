@@ -714,6 +714,19 @@ the server's WebSocket. The sandbox counts as busy, and refuses a pause,
 while the terminal is open. The direct endpoint's network policy has to admit
 the SSH gateway's Pods as well as the execution gateway's.
 
+`open_port` (`{sandbox_id, port, ticket_sha256, expires_at_ms}`, at most two
+minutes ahead; `session` may only be empty or `"new"`, since Linux has no
+resumable sessions) admits one TCP connection to a port on a running
+sandbox's loopback and answers `{}` at once. The server or the HTTPS port
+gateway then connects to `PORT_RELAY_ADDR` (advertised as
+`port_relay_endpoint` in `hello`) and sends `tuist-port-ticket <ticket>\n`
+within 10 s, then the connection's bytes: the same relay protocol as a macOS
+host. The daemon starts sbx-agent's `connect` op (protocol 3) and splices
+the two, half-closes included, for at most an hour. A refused ticket, or
+nothing listening on the port, closes the connection without an answer. The
+port relay's network policy has to admit the server's and the port
+gateway's Pods.
+
 An `exec` with a `claim` waits up to `claim.timeout_ms` for a caller to post
 `{sandbox_id, nonce, value}` to `POST /v1/claims` on `DIRECT_EXEC_ADDR`
 (advertised as `direct_exec_endpoint` in `hello`). The nonce must hash to
@@ -943,6 +956,7 @@ agent so the manager runs end to end without KVM).
 | `ALLOWED_SHAPES` | | The only shapes `create` and template builds accept. Empty accepts any valid shape. |
 | `DISK_BUDGET_GIB` | `0` | Share of the data filesystem sandboxes may reserve, reported as `disk.budget_bytes`; the server reserves each sandbox's ceiling against it. `0` reports no budget. |
 | `DIRECT_EXEC_ADDR` | | Listen address for claims of claimed execs, e.g. `$(POD_IP):7071`. Empty disables claims. |
+| `PORT_RELAY_ADDR` | | Listen address of the port relay for `open_port`, e.g. `$(POD_IP):7072`, advertised as `hello.port_relay_endpoint`. Empty disables it: `hello` advertises no endpoint, and the server answers `ports_unsupported`. |
 | `POD_NAME` | | The daemon's Pod (downward API), reported in `hello.elastic` so the server can resize it. |
 | `MEMORY_FLOOR_GIB`, `MEMORY_CEILING_GIB` | `0`, `0` | The memory the Pod starts at and the most the server may grow it to, reported in `hello.elastic`. A ceiling not above the floor keeps the limit fixed. |
 | `CPU_FLOOR_MILLI`, `CPU_CEILING_MILLI` | `0`, `0` | The CPU request the Pod starts at and the most the server may raise it to, in millicores, reported in `hello.elastic`. There is no CPU limit either way. A ceiling not above the floor keeps the request fixed. |

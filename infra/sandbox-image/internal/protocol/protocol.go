@@ -25,6 +25,11 @@ const (
 	// frames both ways (see PTYFrame): sandboxd splices it to the `ssh
 	// tuist.run` gateway.
 	OpPTY = "pty"
+	// OpConnect dials Port on the guest's loopback (127.0.0.1, then ::1).
+	// After a started frame the connection stops carrying JSON and carries
+	// that TCP connection's bytes both ways: sandboxd splices it to a port
+	// relay caller.
+	OpConnect = "connect"
 )
 
 // PTY frames are a type byte, a big-endian uint32 payload length and the
@@ -51,7 +56,8 @@ const (
 //	0  ping, set_time, configure (format_workspace), write_file, exec, kill
 //	1  the same ops; first agent to report its protocol version
 //	2  pty
-const ProtocolVersion = 2
+//	3  connect
+const ProtocolVersion = 3
 
 const (
 	TypePong    = "pong"
@@ -100,6 +106,9 @@ type Request struct {
 	// pty
 	Rows uint16 `json:"rows,omitempty"`
 	Cols uint16 `json:"cols,omitempty"`
+
+	// connect
+	Port int `json:"port,omitempty"`
 }
 
 // Response is the union of every response frame; Type selects the shape.

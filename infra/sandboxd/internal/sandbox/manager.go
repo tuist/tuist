@@ -154,6 +154,7 @@ type Manager struct {
 	log       *slog.Logger
 	claims    *Claims
 	ptys      *PTYs
+	ports     *PTYs
 	blobs     *blobcache.Cache
 	// checkouts and checkoutLimits serve workers' checkout grants.
 	checkouts      checkout.Agent
@@ -290,6 +291,7 @@ func New(cfg Config, deps Deps) *Manager {
 		sandboxes: map[string]*Sandbox{},
 		claims:    NewClaims(),
 		ptys:      NewPTYs(),
+		ports:     NewPTYs(),
 	}
 	m.SetDefaultTemplateTag(cfg.DefaultTemplateTag)
 	return m

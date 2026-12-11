@@ -104,7 +104,9 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   shell, or one `bash -lc` command, on a new terminal as `user` in
   `/workspace` and, after its `started` frame, carries binary PTY frames
   both ways (`internal/protocol`: data, resize, EOF, signal; exit last); a
-  caller that goes away hangs the shell up.
+  caller that goes away hangs the shell up. `connect` (protocol version 3)
+  dials `port` on the guest's loopback (`127.0.0.1`, then `::1`) and, after
+  its `started` frame, carries that TCP connection's bytes both ways.
 - `sbx-worker` reads `ANTHROPIC_SESSION_ID`, `ANTHROPIC_WORK_ID`,
   `ANTHROPIC_ENVIRONMENT_ID`, `ANTHROPIC_ENVIRONMENT_KEY`,
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the
