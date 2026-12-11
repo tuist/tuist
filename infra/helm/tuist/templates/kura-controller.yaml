@@ -412,6 +412,9 @@ spec:
             - --otlp-traces-endpoint={{ .Values.kuraController.telemetry.otlpTracesEndpoint }}
             {{- end }}
             - --deployment-environment={{ .Values.kuraController.telemetry.deploymentEnvironment | default "production" }}
+            {{- if .Values.kuraController.managedCredentials.enabled }}
+            - --managed-credentials=true
+            {{- end }}
             {{- if .Values.kuraController.privateReplication.enabled }}
             - --private-replication=true
             {{- end }}

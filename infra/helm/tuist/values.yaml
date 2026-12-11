@@ -289,6 +289,13 @@ pdcAgent:
       memory: 1Gi
 
 kuraController:
+  # Give each Kura pod a credential bound to its own tenant, derived from the
+  # deployment control-plane secret, and stop pods referencing
+  # kura-shared-secrets (TUIST-X10-01). Turn on only after every server replica,
+  # rollback targets included, verifies managed credentials; then set
+  # TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED=false on the server and rotate the secret.
+  managedCredentials:
+    enabled: false
   privateReplication:
     enabled: false
   enabled: false
