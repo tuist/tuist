@@ -29,7 +29,7 @@ The `suite` and `test` scopes are **evidence**. They record which files, and whe
 | Scope | Shown in the UI |
 | --- | --- |
 | `run` | A commit's and a branch's totals and trend, the targets and files tables, and each file's page: its figures, its functions (line, covered lines, executions) and its trend. Per-line execution counts are stored, but no page shows the source line by line yet. |
-| `suite`, `test` | Never shown on their own. They show up only through carried coverage: the commit's and each file's figures include the lines carried from skipped tests, without saying which ones. Why a figure is `partial` (`coverage_commits.gap_reasons`) is stored but not displayed yet. |
+| `suite`, `test` | Never shown on their own. They show up only through carried coverage: the commit's and each file's figures include the lines carried from skipped tests, without saying which ones. A commit's page counts its tests as measured, carried forward or not determined, and its Gaps tab lists why a `partial` figure is a lower bound (`coverage_commits.gap_reasons`, grouped by what fixes them), without naming the tests behind each reason. |
 
 ## How the data flows
 

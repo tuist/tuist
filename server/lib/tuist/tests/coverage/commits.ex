@@ -33,6 +33,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Fold
+  alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.ExcludedPaths
@@ -78,6 +79,71 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   @doc "Why the commit's figure is a lower bound (`Tuist.Tests.Coverage.GapReasons`), none when it is whole."
   def gap_reasons(row), do: GapReasons.decode(Map.get(row, :gap_reasons) || 0)
+
+  @doc """
+  Why the commit's figure is a lower bound, grouped by what a reader can do
+  about it (`GapReasons.groups/1`). A figure that is a lower bound with no
+  reason stored is one whose schemes' runs all left tests out without
+  naming them (`partial_schemes`), its own group. Empty for a whole figure.
+  """
+  def gap_groups(row) do
+    case {incomplete?(row), gap_reasons(row)} do
+      {false, _reasons} -> []
+      {true, []} -> [{:partial_schemes, []}]
+      {true, reasons} -> GapReasons.groups(reasons)
+    end
+  end
+
+  # Gaps the fold settles before it counts which tests were skipped, so the
+  # skipped tests behind them are in no count: a target's tests it never
+  # listed, or the tests a caller left out.
+  @uncounted_reasons [:caller_selected_tests, :target_without_history, :test_list_changed]
+  # The fold stops before resolving any skipped test when one of these holds
+  # for the whole commit, so they leave the skipped count at zero.
+  @uncounted_when_none_counted [:tracked_file_changed, :no_ancestor]
+
+  @doc """
+  The commit's tests split by how its figure accounts for them: `measured`,
+  the distinct tests its runs executed (`Tuist.Tests.Analytics.test_case_counts/2`
+  over the runs the figure counts); `carried`, the skipped tests whose coverage
+  was carried forward; and `not_determined`, the skipped tests whose coverage
+  couldn't be. What any run of the commit executed is dropped from the skipped
+  tests before they are counted (`Reported`), so the three never overlap.
+
+  `uncounted` says the figure also leaves out skipped tests no count holds
+  (`@uncounted_reasons`, a lower bound with no reason stored, or a commit
+  whose fold stopped before counting), so the three don't add up to the suite.
+  """
+  def test_breakdown(project_id, row) do
+    measured =
+      case Map.get(row, :test_run_ids) || [] do
+        [] ->
+          0
+
+        # Coverage folds only runs of reporting version 0 (`Coverage.publish/4`),
+        # whose test cases the per-run view holds.
+        run_ids ->
+          counts = TestsAnalytics.test_case_counts(project_id, Enum.map(run_ids, &%{id: &1}))
+          counts.passed + counts.failed
+      end
+
+    skipped = Map.get(row, :skipped_tests_count) || 0
+    carried = Map.get(row, :carried_tests_count) || 0
+
+    %{
+      measured: measured,
+      carried: carried,
+      not_determined: max(skipped - carried, 0),
+      uncounted: incomplete?(row) and uncounted?(gap_reasons(row), skipped)
+    }
+  end
+
+  defp uncounted?([], _skipped), do: true
+
+  defp uncounted?(reasons, skipped),
+    do:
+      Enum.any?(@uncounted_reasons, &(&1 in reasons)) or
+        (skipped == 0 and Enum.any?(@uncounted_when_none_counted, &(&1 in reasons)))
 
   @doc "Narrows a query over `CoverageCommit` to the commits whose figure is complete (`incomplete?/1`)."
   def complete_figures(query), do: where(query, [c], c.reported_kind != "partial")

@@ -1274,6 +1274,39 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       assert "head" in confirmed_commits(project)
     end
 
+    test "splits a commit's tests into those its runs executed and those carried forward", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now())
+      selective_run(project, account, "head", "text")
+
+      # testAdd() ran at head; TextKitTests' two tests were carried from base.
+      assert Commits.test_breakdown(project.id, Commits.summary(project.id, "head")) ==
+               %{measured: 1, carried: 2, not_determined: 0, uncounted: false}
+
+      # base ran all three.
+      assert Commits.test_breakdown(project.id, Commits.summary(project.id, "base")) ==
+               %{measured: 3, carried: 0, not_determined: 0, uncounted: false}
+    end
+
+    test "says a commit leaves out skipped tests no count holds when a target it skipped has no history", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now(), %{hits: [{"EmptyKitTests", :miss, "old"}]})
+      selective_run(project, account, "head", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
+      summary = Commits.summary(project.id, "head")
+
+      assert Commits.incomplete?(summary)
+      assert %{measured: 1, carried: 2, uncounted: true} = Commits.test_breakdown(project.id, summary)
+
+      assert Commits.gap_groups(summary) == [
+               unidentified_tests: [:target_without_history],
+               unbuilt_files: [:unbuilt_file_uncarried]
+             ]
+    end
+
     test "carries a target without tests it skipped without a gap, at its commit and the next that skips it", %{
       account: account,
       project: project
