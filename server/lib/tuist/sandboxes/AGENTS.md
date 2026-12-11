@@ -536,9 +536,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `POST .../sandboxes/:sandbox_id/snapshots`; `GET`/`DELETE .../snapshots`):
   a `DiskSnapshot` row with `expires_at` (which marks the kind), an optional
   `name`, the source's `guest_grant` and its creator. The save is the Orb
-  path (`DiskSnapshots.save_user/2` into `do_save/3`: `save_disks`, the
+  path (`DiskSnapshots.save_user/3` into `do_save/3`: `save_disks`, the
   node's ceiling reservation, `Archives.queue_disk_snapshot/1`), under the
-  sandbox's lock; a running sandbox is paused for it (every pause syncs disks;
+  sandbox's lock. The source keeps its reservation, so the node must take a
+  second ceiling, and placement packs nodes: on 2026-12-11 both production
+  saves were refused at once and answered a misleading `fleet_busy`. A
+  refused save now calls `Archives.make_node_room/1` and retries for the
+  create's capacity wait, then answers `host_disk_full` (503, one host's disk,
+  not the fleet); `reserve_disk_snapshot/4` logs which check refused it. A
+  running sandbox is paused for the save (every pause syncs disks;
   sandboxd refuses `save_disks` otherwise) and resumed with `do_resume/1`,
   which keeps its lifetime. A Mac's save stops its VM, so it cold boots. A
   create with `snapshot_id` passes it as `from_disk_snapshot`, so placement,

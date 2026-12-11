@@ -497,13 +497,15 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, expires_at} <- snapshot_expiry(params["expires_in_seconds"]),
          true <- DiskSnapshots.count_user(account.id) < @snapshots_per_account || {:error, :snapshot_limit},
          {:ok, saved} <-
-           Sandboxes.snapshot(found, %{
-             expires_at: expires_at,
-             name: params["name"],
-             guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
-             created_by_user_id: creator_user_id(created_by),
-             created_by_account_token_id: creator_token_id(created_by)
-           }) do
+           Sandboxes.snapshot(
+             found,
+             %{
+               expires_at: expires_at,
+               name: params["name"],
+               guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
+               created_by_user_id: creator_user_id(created_by),
+               created_by_account_token_id: creator_token_id(created_by)
+             }, room_wait_ms: capacity_wait_ms()) do
       {:ok, snapshot(saved)}
     end
   end
@@ -764,6 +766,13 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:conflict, "snapshot_not_supported",
        "Only sandboxes created through the API can be snapshotted: this one serves an agent environment, an Amp Orb or remote execution."}
+
+  # One host's disk, not the fleet: the sandbox's disks live there, so no
+  # other host can take its snapshot, and another provider would not have them.
+  defp describe(:snapshot_no_disk),
+    do:
+      {:service_unavailable, "host_disk_full",
+       "The host this sandbox runs on has no disk for the snapshot right now; the server waited #{div(capacity_wait_ms(), 1000)} seconds while it freed room. The sandbox itself is unchanged. The host keeps freeing room by moving idle sandboxes to storage, so try once more in a few minutes."}
 
   defp describe(:snapshots_unavailable),
     do:

@@ -367,6 +367,7 @@ A snapshot saves a sandbox's files, so you can create new sandboxes that start w
 | Delete a snapshot | `tuist sandbox snapshots delete <snapshot-id> --yes` | `DELETE .../sandboxes/snapshots/{snapshot_id}` | `delete_sandbox_snapshot` |
 
 - **The sandbox keeps going.** A running Linux sandbox is paused briefly while its disks are saved, and its processes carry on. A running Mac restarts, so its processes stop.
+- **A snapshot is saved on the host the sandbox runs on.** When that host is short of disk, the server spends up to 25 seconds freeing room there. If the host still has no room, the request fails with `host_disk_full` and the sandbox is unchanged. Try again in a few minutes.
 - **A new sandbox runs the snapshot's platform, image and disk size.** You can still choose its shape and lifetime.
 - **A snapshot is kept for a week by default.** Set `expires_in_seconds` to keep it from an hour to 30 days. An account holds up to 20 snapshots.
 - **Only sandboxes you create with the CLI, the API or MCP can be snapshotted**, by someone who can run commands in them. Creating a sandbox from a snapshot follows the same rule as reaching inside the sandbox it was taken of, including [creator-only access](#creator-only).

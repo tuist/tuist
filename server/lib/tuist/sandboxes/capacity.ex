@@ -978,6 +978,13 @@ defmodule Tuist.Sandboxes.Capacity do
           {:error, reason} -> Repo.rollback(reason)
         end
       else
+        Logger.info("sandboxes: a node has no disk for a disk snapshot",
+          node: node_name,
+          ceiling_bytes: ceiling,
+          fits_budget: fits_budget,
+          fits_filesystem: fits_filesystem
+        )
+
         Repo.rollback(:no_capacity)
       end
     end)

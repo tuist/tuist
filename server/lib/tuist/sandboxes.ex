@@ -2207,20 +2207,22 @@ defmodule Tuist.Sandboxes do
   On Linux its processes keep running across that; a macOS host saves only a
   stopped VM, so a running Mac cold boots and loses its processes. A resume
   that fails, such as for room, leaves it paused for the next command to
-  resume; the snapshot stands.
+  resume; the snapshot stands. `opts` go to `DiskSnapshots.save_user/3`,
+  such as how long it waits for its node to free disk; a running sandbox
+  stays paused while it does.
   """
-  def snapshot(%Sandbox{id: id}, attrs) do
+  def snapshot(%Sandbox{id: id}, attrs, opts \\ []) do
     with_sandbox_lock(id, fn ->
       with_fresh(id, fn
         %Sandbox{state: :running} = sandbox ->
           with {:ok, paused} <- do_pause(sandbox) do
-            result = DiskSnapshots.save_user(paused, attrs)
+            result = DiskSnapshots.save_user(paused, attrs, opts)
             resume_after_snapshot(id)
             result
           end
 
         %Sandbox{state: :paused} = sandbox ->
-          DiskSnapshots.save_user(sandbox, attrs)
+          DiskSnapshots.save_user(sandbox, attrs, opts)
 
         %Sandbox{state: state} ->
           {:error, {:invalid_state, state}}

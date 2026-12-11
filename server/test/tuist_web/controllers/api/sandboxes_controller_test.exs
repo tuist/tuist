@@ -2938,6 +2938,45 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:not_found)
     end
 
+    test "frees disk on the source's node for a snapshot, and says so when the node has none", %{
+      conn: conn,
+      account: account
+    } do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+      node = snapshot_node("node-a")
+      # The source's disks and one snapshot of them fit, with a copy of
+      # another snapshot taking the rest until it is dropped.
+      budget =
+        Capacity.disk_ceiling_bytes(source, node) +
+          Capacity.disk_snapshot_ceiling_bytes(%{workspace_gb: 30, template: "default"}, node) + 1024 ** 3
+
+      stub(Nodes, :connected_nodes, fn -> [%{node | disk: %{budget_bytes: budget}}] end)
+      other = disk_snapshot_fixture(account: account, node_name: "node-b", workspace_gb: 10)
+      disk_snapshot_copy_fixture(other, node_name: "node-a", last_used_at: DateTime.add(DateTime.utc_now(), -7200))
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
+        "node-a", "resume", _args, _opts -> {:ok, %{}}
+        "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == other.id -> {:ok, %{}}
+        "node-a", "save_disks", _args, _opts -> {:ok, %{"bytes" => 123}}
+      end)
+
+      assert %{"status" => "ready"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:created)
+
+      # A second snapshot finds nothing left to drop: the error names the
+      # host's disk, not a busy fleet another host could serve.
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
+
+      assert Repo.reload!(source).state == :running
+      assert DiskSnapshots.count_user(account.id) == 1
+    end
+
     test "creating from a snapshot needs the cache access its source's commands could hold", %{
       conn: conn,
       account: account

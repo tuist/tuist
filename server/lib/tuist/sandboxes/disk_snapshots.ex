@@ -73,6 +73,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   # A report can be older than a save that just finished.
   @report_grace_seconds 120
   @save_timeout 120_000
+  # How often a user snapshot the node refused for disk tries again (`save_user/3`).
+  @user_room_poll_ms 2_000
   # A snapshot is popular once this many Orbs were spawned in its lineage
   # within the window. Measured in production (2026-11): a busy project
   # spawns over ten Orbs a day.
@@ -133,16 +135,42 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   snapshot (`Archives.queue_disk_snapshot/1`). `attrs` also carries the
   optional `name`, the source's `guest_grant` and the creator. Its last pause
   must have synced its disks, which every pause does.
+
+  The source keeps its disks, so its node must take the snapshot's ceiling
+  on top of the source's own, and placement packs sandboxes onto the
+  busiest node: both production attempts on 2026-12-11 found no room on the
+  first try. A refused save asks the node to free room
+  (`Archives.make_node_room/1`, which drops snapshot copies and cached jails
+  at once) and tries again for up to `room_wait_ms:` (default none), then
+  answers `{:error, :snapshot_no_disk}`.
   """
-  def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs)
+  def save_user(sandbox, attrs, opts \\ [])
+
+  def save_user(%Sandbox{state: :paused, node_name: node_name} = sandbox, %{expires_at: %DateTime{}} = attrs, opts)
       when is_binary(node_name) do
-    do_save(
-      sandbox,
-      Map.take(attrs, [:expires_at, :name, :guest_grant, :created_by_user_id, :created_by_account_token_id])
-    )
+    key = Map.take(attrs, [:expires_at, :name, :guest_grant, :created_by_user_id, :created_by_account_token_id])
+    save_user_making_room(sandbox, key, System.monotonic_time(:millisecond) + Keyword.get(opts, :room_wait_ms, 0))
   end
 
-  def save_user(%Sandbox{state: state}, _attrs), do: {:error, {:invalid_state, state}}
+  def save_user(%Sandbox{state: state}, _attrs, _opts), do: {:error, {:invalid_state, state}}
+
+  defp save_user_making_room(sandbox, key, deadline) do
+    case do_save(sandbox, key) do
+      {:error, :no_capacity} ->
+        Archives.make_node_room([sandbox.node_name])
+        wait = min(@user_room_poll_ms, deadline - System.monotonic_time(:millisecond))
+
+        if wait > 0 do
+          Process.sleep(wait)
+          save_user_making_room(sandbox, key, deadline)
+        else
+          {:error, :snapshot_no_disk}
+        end
+
+      result ->
+        result
+    end
+  end
 
   @doc """
   The newest ready snapshot an account saved under `amp_snapshot_id` that a
