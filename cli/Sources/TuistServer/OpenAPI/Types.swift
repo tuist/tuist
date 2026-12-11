@@ -34463,7 +34463,7 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/memory_mb`.
             public var memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload?
-            /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+            /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/name`.
             public var name: Swift.String?
@@ -34523,7 +34523,7 @@ public enum Components {
             ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
             ///   - memory_mb:
-            ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+            ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
@@ -37924,7 +37924,7 @@ public enum Components {
             public var lifetime_seconds: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/Sandbox/memory_mb`.
             public var memory_mb: Swift.Int
-            /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+            /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
             ///
             /// - Remark: Generated from `#/components/schemas/Sandbox/name`.
             public var name: Swift.String?
@@ -37991,7 +37991,7 @@ public enum Components {
             ///   - last_active_at:
             ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
             ///   - memory_mb:
-            ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+            ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
             ///   - node_name:
             ///   - paused_at:
             ///   - platform:
@@ -41082,7 +41082,7 @@ public enum Components {
                 public var lifetime_seconds: Swift.Int?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/memory_mb`.
                 public var memory_mb: Swift.Int
-                /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/name`.
                 public var name: Swift.String?
@@ -41149,7 +41149,7 @@ public enum Components {
                 ///   - last_active_at:
                 ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                 ///   - memory_mb:
-                ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                 ///   - node_name:
                 ///   - paused_at:
                 ///   - platform:
@@ -51864,7 +51864,7 @@ public enum Operations {
                             public var lifetime_seconds: Swift.Int?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/memory_mb`.
                             public var memory_mb: Swift.Int
-                            /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                            /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/name`.
                             public var name: Swift.String?
@@ -51931,7 +51931,7 @@ public enum Operations {
                             ///   - last_active_at:
                             ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                             ///   - memory_mb:
-                            ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                            ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                             ///   - node_name:
                             ///   - paused_at:
                             ///   - platform:
@@ -52413,7 +52413,7 @@ public enum Operations {
                     }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/memory_mb`.
                     public var memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload?
-                    /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+                    /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/name`.
                     public var name: Swift.String?
@@ -52473,7 +52473,7 @@ public enum Operations {
                     ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
                     ///   - memory_mb:
-                    ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+                    ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
@@ -52621,7 +52621,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/name`.
                         public var name: Swift.String?
@@ -52688,7 +52688,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -72272,7 +72272,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/name`.
                         public var name: Swift.String?
@@ -72339,7 +72339,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -95801,7 +95801,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/name`.
                         public var name: Swift.String?
@@ -95868,7 +95868,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -116262,7 +116262,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/name`.
                         public var name: Swift.String?
@@ -116329,7 +116329,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -130668,7 +130668,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/name`.
                         public var name: Swift.String?
@@ -130735,7 +130735,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -153222,7 +153222,7 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
-                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        /// The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/name`.
                         public var name: Swift.String?
@@ -153289,7 +153289,7 @@ public enum Operations {
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
-                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///   - name: The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:

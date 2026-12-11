@@ -397,9 +397,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   does not, since a pause costs about what they save. Placement logs
   `sandboxes: placed a sandbox with checkout nodes` with the nodes and the
   path it took (`room`, `grown`, `reclaimed`, `none`).
-- Names and labels (`Sandbox.name`, `Sandbox.labels`): chosen only by a
+- Names and labels (`Sandbox.name`, `Sandbox.labels`): chosen by a
   create's caller (`Query.run(:create)`: API, MCP, CLI, `ssh tuist.run new
-  --name`), never changed after. A name is unique among the account's
+  --name`), or generated as `<adjective>-<noun>` there when it chose none
+  (`Names.generate/1`), never changed after. A name is unique among the account's
   sandboxes that are not deleted (partial index
   `sandboxes_account_id_name_index`), so a delete frees it; `Query` checks it
   before the create waits for room and maps a losing race on the index to the

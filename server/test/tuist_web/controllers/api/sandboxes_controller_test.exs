@@ -1034,6 +1034,26 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:created)
     end
 
+    test "names a sandbox whose creator chose no name", %{conn: conn, account: account} do
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      names =
+        for _ <- 1..2 do
+          assert %{"id" => id, "name" => name} =
+                   conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created)
+
+          assert name =~ ~r/\A[a-z]+-[a-z]+\z/
+
+          assert %{"sandboxes" => [%{"id" => ^id}]} =
+                   conn |> get("/api/accounts/#{account.name}/sandboxes?name=#{name}") |> json_response(:ok)
+
+          name
+        end
+
+      assert names == Enum.uniq(names)
+    end
+
     test "two sandboxes of an account cannot hold one name even when their creates race", %{account: account} do
       sandbox_fixture(account: account, name: "taken")
 

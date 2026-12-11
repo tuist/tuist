@@ -130,7 +130,9 @@ unblocks.
    by `name=` (exact) and `labels[key]=value` (every pair must match; an
    object in MCP). A name is unique among the account's sandboxes until that
    sandbox is deleted: a second create answers 409 `name_taken`, whose
-   message names the holder's id. Both are fixed for life. `ssh <name>@tuist.run`
+   message names the holder's id. A create without `name` gets a generated
+   one such as `brisk-otter`, so `name` is set on every new sandbox. Both are
+   fixed for life. `ssh <name>@tuist.run`
    attaches to a named sandbox. Adapters still to switch: ComputeSDK passes
    `name` and `metadata`; OpenCore and the Deep Agents backends can drop
    their keyed lookups through `exec`, which could not find a paused sandbox.

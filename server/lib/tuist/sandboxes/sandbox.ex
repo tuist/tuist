@@ -160,7 +160,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     # sandboxes have neither and never expire.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
-    # Chosen by the creator, unique among the account's sandboxes that are
+    # Chosen by the creator or generated (`Names`), unique among the account's sandboxes that are
     # not deleted (`sandboxes_account_id_name_index`).
     field :name, :string
     # String keys to string values, chosen by the creator and filtered on

@@ -157,7 +157,7 @@ defmodule Tuist.Sandboxes.Schemas do
         name: %Schema{
           type: :string,
           nullable: true,
-          description: "The name its creator gave it, unique among the account's sandboxes until it is deleted."
+          description: "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
         },
         labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
         error_message: %Schema{type: :string, nullable: true},
@@ -206,7 +206,7 @@ defmodule Tuist.Sandboxes.Schemas do
     |> Map.put(:name, %{
       name()
       | description:
-          "A name to find the sandbox by: #{Sandbox.max_name_length()} characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life."
+          "A name to find the sandbox by: #{Sandbox.max_name_length()} characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life."
     })
     |> Map.put(:labels, %{
       labels()

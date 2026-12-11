@@ -18,6 +18,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Names
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.RepositoryBoot
@@ -537,6 +538,8 @@ defmodule Tuist.Sandboxes.Query do
 
     with :ok <- limit_creates(account),
          :ok <- name_free(account, attrs[:name]),
+         # One the creator did not choose reads better in `ssh <name>@tuist.run` than an id.
+         attrs = if(attrs[:name], do: attrs, else: Map.put(attrs, :name, Names.generate(account))),
          {:ok, user_snapshot} <- snapshot_source(account, params, created_by),
          {:ok, source} <-
            if(user_snapshot,
