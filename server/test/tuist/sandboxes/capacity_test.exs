@@ -4,6 +4,7 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.Draining
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
   alias Tuist.Sandboxes.Capacity
@@ -1149,6 +1150,22 @@ defmodule Tuist.Sandboxes.CapacityTest do
       started = System.monotonic_time(:millisecond)
 
       assert {:error, :no_capacity} = Capacity.admit(paused)
+      # The test config waits up to a second for a deferral the grant backs.
+      assert System.monotonic_time(:millisecond) - started < 500
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
+    end
+
+    test "a draining server stops waiting for a deferred growth and leaves the sandbox paused", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod -> {:ok, %{"status" => deferred_status()}} end)
+      stub(Draining, :draining?, fn -> true end)
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, :server_draining} = Capacity.admit(paused)
       # The test config waits up to a second for a deferral the grant backs.
       assert System.monotonic_time(:millisecond) - started < 500
       assert %Sandbox{state: :paused} = Repo.reload!(paused)

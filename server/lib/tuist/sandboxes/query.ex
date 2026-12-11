@@ -738,6 +738,10 @@ defmodule Tuist.Sandboxes.Query do
       match?({:rate_limited, _seconds}, reason) ->
         Map.put(answer, :retry_after, elem(reason, 1))
 
+      # Another server answers the retry at once, unlike a refusal for room.
+      reason == :server_draining ->
+        Map.put(answer, :retry_after, 1)
+
       status == :service_unavailable or reason in @limit_reasons ->
         Map.put(answer, :retry_after, @waited_retry_after_seconds)
 
@@ -1005,6 +1009,11 @@ defmodule Tuist.Sandboxes.Query do
       {:service_unavailable, "archive_unavailable",
        "The storage that holds this sandbox's archive is not configured on this server, so the archive can't be reached."}
 
+  defp describe(:server_draining),
+    do:
+      {:service_unavailable, "server_draining",
+       "The server that took the request is restarting while the sandbox's node made room for it. The sandbox stays paused; retry, and another server resumes it."}
+
   defp describe(:not_connected), do: {:service_unavailable, "node_not_connected", "The sandbox's node is not connected."}
 
   defp describe(:node_disconnected),
@@ -1105,7 +1114,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another

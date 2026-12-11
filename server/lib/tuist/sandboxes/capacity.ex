@@ -63,6 +63,7 @@ defmodule Tuist.Sandboxes.Capacity do
 
   import Ecto.Query
 
+  alias Tuist.Draining
   alias Tuist.Environment
   alias Tuist.Images
   alias Tuist.KeyValueStore
@@ -1587,9 +1588,7 @@ defmodule Tuist.Sandboxes.Capacity do
       {:ok, _pid, info} ->
         node = Map.put(info, :name, node_name)
 
-        reserve = fn node ->
-          reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
-        end
+        reserve = &reserve_resume(&1, sandbox, charge, quota?)
 
         with true <- disk_space?(node, sandbox),
              true <- resume_disk_room?(node, sandbox),
@@ -1607,7 +1606,8 @@ defmodule Tuist.Sandboxes.Capacity do
                  :sandbox_concurrency_limit,
                  :sandbox_macos_concurrency_limit,
                  :sandbox_member_concurrency_limit,
-                 :sandbox_account_busy
+                 :sandbox_account_busy,
+                 :server_draining
                ] ->
             {:error, reason}
 
@@ -1622,6 +1622,16 @@ defmodule Tuist.Sandboxes.Capacity do
       {:error, :not_connected} = error ->
         error
     end
+  end
+
+  # The account row is claimed under the node's lock, where it is not waited
+  # for, so the shared account of a team that uses sandboxes all day refused
+  # resumes at once with 409 `account_busy` (production, 2026-12-11). Each
+  # attempt is a whole transaction, so nothing is held between them.
+  defp reserve_resume(node, sandbox, charge, quota?) do
+    Concurrency.retry_busy(fn ->
+      reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
+    end)
   end
 
   # The resume took its ceiling back, and the room for its next pause, from
@@ -1650,16 +1660,28 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # A draining server closes its connections about 30 s after the drain
+  # starts, sooner than this wait can end, so its request failed with a 502
+  # (production, 2026-12-11: an exec and a resume of one sandbox during a
+  # rollout that also restarted the runner controller, whose retirement
+  # the growth waited for). It answers `:server_draining` instead, which
+  # leaves the sandbox paused and the growth asked for, so the client's
+  # retry on another server admits it.
   defp await_deferred_growth(node, limit, wait_ms) do
     Nodes.await(
       fn ->
-        if allocation_outcome(Repo.get(SandboxNode, node.name), node, limit) == :allowed do
-          case await_growth(node, limit, 0, :applied) do
-            {:ok, _grown} = grown -> grown
-            not_yet -> {:retry, not_yet}
-          end
-        else
-          {:deferred, limit}
+        cond do
+          Draining.draining?() ->
+            {:error, :server_draining}
+
+          allocation_outcome(Repo.get(SandboxNode, node.name), node, limit) == :allowed ->
+            case await_growth(node, limit, 0, :applied) do
+              {:ok, _grown} = grown -> grown
+              not_yet -> {:retry, not_yet}
+            end
+
+          true ->
+            {:deferred, limit}
         end
       end,
       wait_ms

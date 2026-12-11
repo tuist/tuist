@@ -143,7 +143,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   execution daemons' unapplied growths already cover. A resume, which runs only on its own node and whose refusal archives the
   sandbox, instead waits out its node's deferral (up to 60 s) for as long as
   the grant still offers the memory, since the runners controller retires
-  idle runners on a deferral; a revoked or shrunk grant ends the wait. A
+  idle runners on a deferral; a revoked or shrunk grant ends the wait, and
+  so does the server draining (`Tuist.Draining`), whose connections close
+  about 30 s into a rollout: the resume answers `server_draining` (503,
+  `retry-after: 1`) and the sandbox stays paused for the retry. A
   resume's growth counts once the Pod status shows the kubelet applied it
   (the VM container's cgroup already holds it), not once the daemon reports
   it, about 480 ms later (December 2026); only that resume budgets against
@@ -1002,7 +1005,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   a paused checkpoint before archiving (`Sandboxes.sync_paused_disks/1`) skips
   them: it pauses again at once, and an account at its limit must still archive. The admission locks the account row with `SKIP LOCKED`, so any
   transaction holding that row answers `:sandbox_account_busy`; outside a
-  transaction `Concurrency.admit/3` tries again for 3 s first. Legacy Tuist threads' sandboxes are hidden from the account and use
+  transaction `Concurrency.admit/3` tries again for 3 s first, and a resume,
+  which claims the row under its node's lock, retries its whole reservation
+  the same way (`Concurrency.retry_busy/1`). Legacy Tuist threads' sandboxes are hidden from the account and use
   none of it (`Sandboxes.not_thread/0`). Disk is not an account limit: each node's disk budget bounds
   it, and archiving frees it, so concurrency analytics chart no disk.
 - Per-member limit (`Concurrency.change_member_limits/2`): a count, not a
