@@ -1807,6 +1807,70 @@ struct ResolveTests {
         }
     }
 
+    @Test
+    func theSourceControlTokenIsNotSentToAnArtifactHostItIsNotScopedTo() async throws {
+        try await withLocalHTTPServer { server in
+            try await withTemporaryDirectory { root in
+                server.respond(to: "/Framework.zip", with: [.status(401)])
+                var request = try await mirroredBinaryTargetRestoreRequest(
+                    root: root,
+                    original: "https://artifacts.invalid/Framework.zip",
+                    mirror: server.url(path: "/Framework.zip"),
+                    checksum: String(repeating: "0", count: 64)
+                )
+                // Only the token could authenticate this request, not the developer's netrc or keychain.
+                request.netrc = .init(isEnabled: false, disableKeychain: true)
+
+                let error = await #expect(throws: (any Error).self) {
+                    try await withoutAmbientMirrorConfig(
+                        adding: ["SWIFTPM_SOURCE_CONTROL_TOKEN": "ghp_secret"]
+                    ) {
+                        try await SwifterPM().restore(request)
+                    }
+                }
+
+                #expect(server.requestedAuthorizations.allSatisfy { $0 == nil })
+                #expect(!server.requestedAuthorizations.isEmpty)
+                let message = String(describing: try #require(error))
+                #expect(message.contains("SWIFTPM_SOURCE_CONTROL_TOKEN was not sent to 127.0.0.1"))
+                #expect(message.contains("SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS=*"))
+                #expect(!message.contains("ghp_secret"))
+            }
+        }
+    }
+
+    @Test
+    func theSourceControlTokenHostsOptInRestoresAPrivateArtifact() async throws {
+        try await withLocalHTTPServer { server in
+            try await withTemporaryDirectory { root in
+                let archive = root.appendingPathComponent("Framework.zip")
+                try await writeXCFrameworkZip(at: archive, targetName: "Framework", marker: "private")
+                let data = try await fileSystem.readFile(at: archive.absolutePath)
+                server.respond(to: "/Framework.zip", with: [.ok(data)])
+                var request = try await mirroredBinaryTargetRestoreRequest(
+                    root: root,
+                    original: "https://artifacts.invalid/Framework.zip",
+                    mirror: server.url(path: "/Framework.zip"),
+                    checksum: Hashing.sha256Hex(data)
+                )
+                request.netrc = .init(isEnabled: false, disableKeychain: true)
+
+                try await withoutAmbientMirrorConfig(adding: [
+                    "SWIFTPM_SOURCE_CONTROL_TOKEN": "ghp_secret",
+                    "SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS": "*",
+                ]) {
+                    try await SwifterPM().restore(request)
+                }
+
+                #expect(server.requestedAuthorizations == [
+                    "Basic " + Data("token:ghp_secret".utf8).base64EncodedString(),
+                ])
+                let scratch = try #require(request.scratchDirectory)
+                #expect(try await restoredBinaryArtifactMarker(scratch: scratch, identity: "app") == "private")
+            }
+        }
+    }
+
     /// A root package with one remote binary target, mirrored through the shared configuration
     /// directory passed as `--config-path`.
     private func mirroredBinaryTargetRestoreRequest(
@@ -1857,9 +1921,16 @@ struct ResolveTests {
         }
     }
 
-    private func withoutAmbientMirrorConfig<T>(_ body: () async throws -> T) async throws -> T {
+    private func withoutAmbientMirrorConfig<T>(
+        adding overrides: [String: String] = [:],
+        _ body: () async throws -> T
+    ) async throws -> T {
         var environment = ProcessInfo.processInfo.environment
         environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+        environment["SWIFTPM_NETRC_DATA"] = nil
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment.merge(overrides) { _, new in new }
         return try await Environment.$values.withValue(environment) {
             try await body()
         }

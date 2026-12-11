@@ -462,7 +462,8 @@ enum HTTPAuthorization {
 
         let netrc = Environment.netrc
         return try await prioritizedHeader(
-            sourceControlToken: environment["SWIFTPM_SOURCE_CONTROL_TOKEN"],
+            sourceControlToken: sourceControlTokenApplies(to: url, environment: environment)
+                ? environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] : nil,
             netrcCredential: netrc.credential(for: url),
             keychain: {
                 netrc.keychainDisabled ? nil : try await KeychainAuthorization.httpCredential(for: url)
@@ -470,12 +471,45 @@ enum HTTPAuthorization {
         )
     }
 
+    /// Hosts that receive `SWIFTPM_SOURCE_CONTROL_TOKEN` without an opt-in: GitHub, which
+    /// serves private release assets on both.
+    static let defaultSourceControlTokenHosts: Set<String> = ["github.com", "api.github.com"]
+    static let sourceControlTokenHostsVariable = "SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"
+
+    /// Unlike SwiftPM, which sends the token to every download host, SwifterPM sends it over
+    /// HTTPS to GitHub and to the hosts listed in `SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS`. A
+    /// manifest names its binary artifact URLs, and the token goes out before the checksum can
+    /// be checked, so any other host would receive it. `*` restores SwiftPM's behaviour.
+    static func sourceControlTokenApplies(to url: URL, environment: [String: String]) -> Bool {
+        let hosts = (environment[sourceControlTokenHostsVariable] ?? "")
+            .split(separator: ",")
+            .map { entry -> String in
+                let entry = entry.trimmingCharacters(in: .whitespaces).lowercased()
+                return entry.hasSuffix(":443") ? String(entry.dropLast(4)) : entry
+            }
+            .filter { !$0.isEmpty }
+        if hosts.contains("*") { return true }
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil
+        else { return false }
+        // A listed host covers the default port; another port must be listed as `host:port`.
+        let origin = url.port.map { $0 == 443 ? host : "\(host):\($0)" } ?? host
+        return defaultSourceControlTokenHosts.union(hosts).contains(origin)
+    }
+
+    /// Whether `SWIFTPM_SOURCE_CONTROL_TOKEN` is set but not sent to `url`, so a failed
+    /// download can name the fix.
+    static func withholdsSourceControlToken(from url: URL) -> Bool {
+        let environment = Environment.current
+        guard let token = environment["SWIFTPM_SOURCE_CONTROL_TOKEN"], !token.isEmpty else { return false }
+        return !sourceControlTokenApplies(to: url, environment: environment)
+    }
+
     static func prioritizedHeader(
         sourceControlToken: String?,
         netrcCredential: RegistryCredential?,
         keychain: () async throws -> RegistryCredential?
     ) async throws -> String? {
-        // SwiftPM's source-control environment provider is deliberately not host-scoped.
         if let token = sourceControlToken, !token.isEmpty {
             return basicHeader(RegistryCredential(user: "token", password: token))
         }
