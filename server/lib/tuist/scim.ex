@@ -676,11 +676,23 @@ defmodule Tuist.SCIM do
   # and is what lets the identity provider attach the user again later, so it
   # stays. The account itself always stays.
   defp remove_from_organization(%User{} = user, %Organization{} = organization) do
-    if Accounts.sso_automatic_enrollment_allowed?(organization, user.email) do
-      Accounts.remove_user_from_organization(user, organization)
-    else
-      remove_role(user, organization)
-    end
+    # One transaction under the membership lock, so the marker and the role
+    # removal land together and a concurrent sign-in sees both or neither.
+    {:ok, :ok} =
+      Repo.transaction(fn ->
+        lock_membership(user.id, organization.id)
+        # Keeps automatic enrollment from admitting them again, even if the
+        # organization turns it on later.
+        :ok = Accounts.record_scim_deprovision(user, organization)
+
+        if Accounts.sso_automatic_enrollment_allowed?(organization, user.email) do
+          Accounts.remove_user_from_organization(user, organization)
+        else
+          remove_role(user, organization)
+        end
+      end)
+
+    :ok
   end
 
   defp remove_role(%User{id: user_id}, %Organization{id: organization_id}) do

@@ -535,7 +535,7 @@ defmodule TuistWeb.AuthController do
 
   defp log_in_linked_sso_user(conn, existing_user, invitation, auth_params, sso_organization, return_to) do
     if invitation &&
-         not Accounts.sso_automatic_enrollment_allowed?(sso_organization, existing_user.email) do
+         not Accounts.sso_automatically_enrolls?(sso_organization, existing_user) do
       conn
       |> put_session(:user_return_to, ~p"/auth/invitations/#{invitation.token}")
       |> Authentication.log_in_user(
