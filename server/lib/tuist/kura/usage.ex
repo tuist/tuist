@@ -11,9 +11,11 @@ defmodule Tuist.Kura.Usage do
   alias Tuist.KeyValueStore.LoadLimiter
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Identity
+  alias Tuist.Kura.Server
   alias Tuist.Kura.StorageTelemetry
   alias Tuist.Kura.UsageEvent
   alias Tuist.Projects
+  alias Tuist.Repo
 
   @max_events_per_batch 5_000
   @batch_timeout 3_000
@@ -119,6 +121,76 @@ defmodule Tuist.Kura.Usage do
   end
 
   def create_events(events, _account, _opts) when is_list(events), do: {:error, :too_many_events}
+
+  @doc """
+  Binds a managed pod's event ids to the account its tenant-bound credential
+  authenticated as, before the batch goes through trusted managed ingestion.
+
+  Usage, eviction and snapshot tables each keep one row per event id across
+  every account, so a pod reusing another tenant's ids would replace that
+  tenant's rows. An id the pod provably owns is kept byte for byte, so a batch
+  redelivered across a deploy still dedupes against what an earlier server
+  stored: a usage id whose tenant field (`<node>:<window>:<tenant>:…`) is one of
+  the account's handles, and an eviction or snapshot id (`evict:<node>:…`,
+  `snapshot:<node>:…`) whose node is a pod of one of the account's own
+  instances (`<instance>-<n>.<instance>-headless.…`, the instance being a
+  `kura_servers.provisioner_node_ref`). Any other id is moved into a namespace
+  of the account's own, `managed:<account_id>:<id>`, where it can only replace
+  rows the same account wrote that way. `handles` are the account's
+  `Identity.handles/1`.
+
+  The instance check relies on `provisioner_node_ref`s (`kura-<tenant>-<cluster_id>`)
+  being unique across accounts, which holds while no `cluster_id` is another
+  one with a `<x>-` prefix.
+  """
+  def bind_managed_event_ids(%Account{} = account, handles, {events, evictions, snapshots}) do
+    handles = MapSet.new(handles)
+    namespaced = &"managed:#{account.id}:#{&1}"
+
+    headless =
+      if evictions == [] and snapshots == [] do
+        MapSet.new()
+      else
+        from(s in Server,
+          where: s.account_id == ^account.id and not is_nil(s.provisioner_node_ref),
+          select: s.provisioner_node_ref
+        )
+        |> Repo.all()
+        |> MapSet.new(&"#{&1}-headless")
+      end
+
+    bind = fn items, owned? ->
+      Enum.map(items, fn item ->
+        id = item["event_id"]
+        if is_binary(id) and owned?.(id), do: item, else: Map.put(item, "event_id", namespaced.(id))
+      end)
+    end
+
+    {bind.(events, &usage_id_owned?(&1, handles)), bind.(evictions, &node_id_owned?(&1, "evict", headless)),
+     bind.(snapshots, &node_id_owned?(&1, "snapshot", headless))}
+  end
+
+  defp usage_id_owned?(id, handles) do
+    case String.split(id, ":") do
+      [node, _window, tenant | _rest] when node not in ["self-hosted", "managed"] ->
+        MapSet.member?(handles, String.downcase(tenant))
+
+      _other ->
+        false
+    end
+  end
+
+  defp node_id_owned?(id, kind, headless) do
+    with [^kind, node, _rest] <- String.split(id, ":", parts: 3),
+         [pod, service | _domain] <- String.split(node, "."),
+         true <- MapSet.member?(headless, service),
+         prefix = String.replace_suffix(service, "-headless", "-"),
+         true <- String.starts_with?(pod, prefix) do
+      String.match?(String.replace_prefix(pod, prefix, ""), ~r/\A\d+\z/)
+    else
+      _ -> false
+    end
+  end
 
   # Only trusted managed-node traffic refreshes hosted capacity. Replayed old
   # rollups, replication, storage snapshots and self-hosted reports do not.

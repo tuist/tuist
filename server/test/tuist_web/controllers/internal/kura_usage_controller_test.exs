@@ -18,6 +18,7 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
   alias Tuist.Kura.UsageEvent
   alias Tuist.OAuth.Clients
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.KuraFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup :set_mimic_from_context
@@ -146,6 +147,141 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
       assert ClickHouseRepo.all(UsageEvent) == []
     end
 
+    test "keeps a managed pod's own event ids, so a redelivered batch still dedupes", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(name: "acme").account
+      pod = managed_pod_host(KuraFixtures.active_server_fixture(account))
+      usage_id = "#{pod}:1774438400:acme:ios:public:egress:download:http:xcode:US-IL"
+      eviction_id = "evict:#{pod}:segment-1"
+      snapshot_id = "snapshot:#{pod}:7"
+
+      payload = %{
+        "schema_version" => 1,
+        "events" => [build_event(%{"event_id" => usage_id, "node_id" => pod})],
+        "evictions" => [build_eviction(%{"event_id" => eviction_id, "node_id" => pod})],
+        "storage_snapshots" => [build_snapshot(%{"event_id" => snapshot_id, "node_id" => pod})]
+      }
+
+      for request <- [conn, build_conn()] do
+        response =
+          request
+          |> put_req_header("authorization", managed_authorization("acme"))
+          |> post("/_internal/kura/usage", payload)
+
+        assert %{"accepted" => 1} = json_response(response, 202)
+      end
+
+      assert final_rows("kura_usage_events", account.id) == [[usage_id]]
+      assert final_rows("kura_eviction_events", account.id) == [[eviction_id]]
+      assert final_rows("kura_storage_snapshots", account.id) == [[snapshot_id]]
+    end
+
+    test "keeps the event ids a renamed account's pod reports under its permanent tenant", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(name: "acme").account
+      pod = managed_pod_host(KuraFixtures.active_server_fixture(account))
+      {:ok, _renamed} = Accounts.update_account(account, %{name: "acme-renamed-#{account.id}"})
+      usage_id = "#{pod}:1774438400:acme:ios:public:egress:download:http:xcode"
+
+      response =
+        post_events(conn, [build_event(%{"event_id" => usage_id, "node_id" => pod})],
+          authorization: managed_authorization("acme")
+        )
+
+      assert %{"accepted" => 1} = json_response(response, 202)
+      assert final_rows("kura_usage_events", account.id) == [[usage_id]]
+    end
+
+    test "a managed pod cannot replace another tenant's usage or storage telemetry by reusing its event ids", %{
+      conn: conn
+    } do
+      attacker = AccountsFixtures.organization_fixture(name: "acme").account
+      KuraFixtures.active_server_fixture(attacker)
+      victim = AccountsFixtures.organization_fixture().account
+      victim_pod = managed_pod_host(KuraFixtures.active_server_fixture(victim))
+      usage_id = "#{victim_pod}:1774438400:#{victim.name}:ios:public:egress:download:http:xcode"
+      eviction_id = "evict:#{victim_pod}:segment-1"
+      snapshot_id = "snapshot:#{victim_pod}:7"
+      earlier = NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600) |> NaiveDateTime.truncate(:second)
+
+      # The victim's pod reported these an hour ago; readers keep the newest row per id.
+      IngestRepo.insert_all(UsageEvent, [
+        %{
+          event_id: usage_id,
+          account_id: victim.id,
+          project_id: 0,
+          node_id: victim_pod,
+          region: "eu-west",
+          traffic_plane: "public",
+          direction: "egress",
+          operation: "download",
+          protocol: "http",
+          artifact_kind: "xcode",
+          bytes: 5_000_000_000,
+          request_count: 1_000,
+          origin: "",
+          window_start: ~N[2026-03-25 12:00:00],
+          window_seconds: 60,
+          inserted_at: earlier
+        }
+      ])
+
+      IngestRepo.insert_all(EvictionEvent, [
+        %{
+          event_id: eviction_id,
+          account_id: victim.id,
+          node_id: victim_pod,
+          region: "eu-west",
+          segment_id: "segment-1",
+          reason: "capacity",
+          evicted_at: ~N[2026-03-25 12:00:00],
+          segment_created_at: ~N[2026-03-24 12:00:00],
+          newest_content_at: ~N[2026-03-25 11:00:00],
+          artifact_count: 12,
+          bytes: 536_870_912,
+          inserted_at: earlier
+        }
+      ])
+
+      IngestRepo.insert_all(StorageSnapshot, [
+        %{
+          event_id: snapshot_id,
+          account_id: victim.id,
+          node_id: victim_pod,
+          region: "eu-west",
+          captured_at: ~N[2026-03-25 12:00:00],
+          ring_budget_bytes: 26_843_545_600,
+          desired_segment_count: 50,
+          live_segment_count: 10,
+          live_segment_bytes: 5_368_709_120,
+          oldest_segment_created_at: ~N[2026-03-24 12:00:00],
+          newest_content_at: ~N[2026-03-25 11:00:00],
+          inserted_at: earlier
+        }
+      ])
+
+      response =
+        conn
+        |> put_req_header("authorization", managed_authorization("acme"))
+        |> post("/_internal/kura/usage", %{
+          "schema_version" => 1,
+          "events" => [
+            build_event(%{"event_id" => usage_id, "node_id" => victim_pod, "bytes" => 0, "request_count" => 0})
+          ],
+          "evictions" => [build_eviction(%{"event_id" => eviction_id, "node_id" => victim_pod, "bytes" => 0})],
+          "storage_snapshots" => [
+            build_snapshot(%{"event_id" => snapshot_id, "node_id" => victim_pod, "live_segment_bytes" => 0})
+          ]
+        })
+
+      assert %{"accepted" => 1} = json_response(response, 202)
+
+      assert final_rows("kura_usage_events", victim.id) == [[usage_id]]
+      assert final_rows("kura_eviction_events", victim.id) == [[eviction_id]]
+      assert final_rows("kura_storage_snapshots", victim.id) == [[snapshot_id]]
+      assert final_rows("kura_usage_events", attacker.id) == [["managed:#{attacker.id}:#{usage_id}"]]
+      assert final_rows("kura_eviction_events", attacker.id) == [["managed:#{attacker.id}:#{eviction_id}"]]
+      assert final_rows("kura_storage_snapshots", attacker.id) == [["managed:#{attacker.id}:#{snapshot_id}"]]
+    end
+
     test "rejects the deployment-wide credential once it is no longer accepted", %{conn: conn, kura_client: client} do
       AccountsFixtures.organization_fixture(name: "victim")
 
@@ -192,6 +328,21 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
       |> post("/_internal/kura/usage", %{"schema_version" => 2})
 
     assert %{"error" => "invalid_payload"} = json_response(conn, 400)
+  end
+
+  # A managed pod's node id: the host of the KURA_NODE_URL the kura-controller
+  # renders, `<instance>-<ordinal>.<instance>-headless.<namespace>.svc.cluster.local`.
+  defp managed_pod_host(%{provisioner_node_ref: instance}),
+    do: "#{instance}-0.#{instance}-headless.kura.svc.cluster.local"
+
+  defp managed_authorization(tenant),
+    do: authorization_header(ManagedCredentials.client_id(tenant), ManagedCredentials.secret(tenant))
+
+  defp final_rows(table, account_id) do
+    ClickHouseRepo.query!(
+      "SELECT event_id FROM #{table} FINAL WHERE account_id = {account_id:Int64} ORDER BY event_id",
+      %{"account_id" => account_id}
+    ).rows
   end
 
   defp build_eviction(overrides) do

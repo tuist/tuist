@@ -3,7 +3,6 @@ defmodule TuistWeb.Internal.KuraUsageController do
 
   alias Boruta.BasicAuth
   alias Boruta.Oauth.Authorization.Client
-  alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Kura.Identity
   alias Tuist.Kura.ManagedCredentials
@@ -22,7 +21,12 @@ defmodule TuistWeb.Internal.KuraUsageController do
         # ingestion (storage telemetry, origins, demand), but only for its own
         # account: one foreign tenant rejects the whole batch.
         {:ok, {:managed, account}} ->
-          if events_scoped_to_account?(events ++ evictions ++ storage_snapshots, account) do
+          handles = Identity.handles(account)
+
+          if events_scoped_to_handles?(events ++ evictions ++ storage_snapshots, handles) do
+            {events, evictions, storage_snapshots} =
+              Usage.bind_managed_event_ids(account, handles, {events, evictions, storage_snapshots})
+
             ingest(conn, events, evictions, storage_snapshots, nil)
           else
             conn
@@ -31,7 +35,7 @@ defmodule TuistWeb.Internal.KuraUsageController do
           end
 
         {:ok, {:account, account}} ->
-          if events_scoped_to_account?(events ++ evictions ++ storage_snapshots, account) do
+          if events_scoped_to_handles?(events ++ evictions ++ storage_snapshots, Identity.handles(account)) do
             # Storage telemetry from a self-hosted credential is discarded, not
             # persisted: every field in it (region included) is
             # customer-controlled, while claim sizing reads the tables as
@@ -97,8 +101,7 @@ defmodule TuistWeb.Internal.KuraUsageController do
   # A self-hosted credential may only report usage for its own tenant. Rejecting
   # the whole batch on any foreign `tenant_id` keeps a customer's node from
   # attributing traffic or storage telemetry to another account.
-  defp events_scoped_to_account?(events, %Account{} = account) do
-    handles = Identity.handles(account)
+  defp events_scoped_to_handles?(events, handles) do
     Enum.all?(events, &(String.downcase(to_string(&1["tenant_id"])) in handles))
   end
 
