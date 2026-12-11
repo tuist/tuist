@@ -57,6 +57,12 @@ its CI pools run; the rented fleet only the default.
 {{- end }}
 {{- end }}
 {{- $fleets := list (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
+{{- /* infra/helm/runner-nodes symlinks this template for the control
+DaemonSets alone (`tuist.rendersRunnerNodeDaemonSets`): Helm's wait holds a
+DaemonSet until every Mac runs its new Pod, so one Pod stuck terminating on a
+Mac held the tuist release for its whole timeout and rolled it back
+(2026-12-11). Everything else here stays in the tuist release. */}}
+{{- if ne .Chart.Name "runner-nodes" }}
 {{- if not .Values.sandboxes.enabled }}
 apiVersion: v1
 kind: Namespace
@@ -100,6 +106,8 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "tuist.componentName" (dict "root" . "component" "macos-sandbox-reader") }}
+{{- end }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 {{- range $fleets }}
 ---
 # One control DaemonSet per fleet, because each fleet's hosts boot their own
@@ -109,6 +117,9 @@ kind: DaemonSet
 metadata:
   name: tuist-macos-sandboxd-{{ .key }}
   namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: macos-sandboxd
 spec:
   selector:
     matchLabels:
@@ -146,8 +157,9 @@ spec:
           # configured CPU/RAM separately, including while resident-paused.
           resources: {}
 {{- end }}
+{{- end }}
 {{- with .Values.sandboxes.macos.warm }}
-{{- if .enabled }}
+{{- if and .enabled (ne $.Chart.Name "runner-nodes") }}
 {{- $warm := . }}
 {{- $basePoolName := include "tuist.componentName" (dict "root" $ "component" "runner-pool-macos-sandbox-warm") }}
 {{- $warmFleet := $warm.fleetSelector | default (include "tuist.runnersFleetName" $) }}
