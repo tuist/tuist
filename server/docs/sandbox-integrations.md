@@ -149,11 +149,10 @@ unblocks.
     reports `running` until the client closes stdin or the deadline. The
     feeder should end when the process exits. The OpenAI Agents client prints
     an exit marker and closes stdin itself.
-14. **Command timeouts are coarse** (Mastra). `CommandWatchWorker` kills a
-    command at its `timeout_ms` on a 15-second check, and `deadline_at`
-    rounds to whole seconds, so `timeout_ms: 100` lets `sleep 10` finish
-    with exit 0. Enforcing the deadline in the guest would remove Mastra's
-    client-side timer.
+14. **Command timeouts without `timeout_ms` are coarse** (Mastra). A command
+    started with `timeout_ms` is killed in the guest at its deadline. One
+    without it follows the sandbox's deadline, which `CommandWatchWorker`
+    enforces on a 15-second check so that an extension can move it.
 15. **Docker and OCI images on Linux** (Harbor). Linux templates ship
     without Docker, so Harbor installs it in every sandbox (about 15 s), and
     the guest kernel has neither nf_tables nor the iptables `raw` table, so
