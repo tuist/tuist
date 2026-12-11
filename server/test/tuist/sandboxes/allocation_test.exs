@@ -91,7 +91,14 @@ defmodule Tuist.Sandboxes.AllocationTest do
   end
 
   test "pressure pauses idle VMs immediately, preserves active turns and bypasses growth hold", %{node: node} do
-    idle = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+    idle =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -60)
+      )
+
     active = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096, residency_work_id: "active")
     assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
 
@@ -121,6 +128,44 @@ defmodule Tuist.Sandboxes.AllocationTest do
 
     assert [%{args: %{"node_names" => [^node_name], "ci" => true}}] =
              all_enqueued(worker: ArchiveSandboxesWorker)
+  end
+
+  test "pressure spares a sandbox created or used in the last ten seconds", %{node: node} do
+    settled =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -11)
+      )
+
+    created = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+
+    used =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -600),
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -2)
+      )
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
+    settled_id = settled.id
+
+    stub(Nodes, :call, fn
+      _name, "pause", %{sandbox_id: ^settled_id}, _ -> {:ok, %{}}
+      _name, "pause", %{sandbox_id: id}, _ -> flunk("paused #{id}, which was used a moment ago")
+      _name, _op, _args, _ -> {:ok, %{}}
+    end)
+
+    stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _, _, _ -> {:ok, %{}} end)
+    stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+    assert :ok = Capacity.reconcile_allocation(node.name)
+    assert Repo.reload!(settled).state == :paused
+    assert Repo.reload!(created).state == :running
+    assert Repo.reload!(used).state == :running
   end
 
   test "an expired grant reclaims without moving paused sandboxes off the node", %{node: node, row: row} do
