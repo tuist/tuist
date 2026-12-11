@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-logr/logr"
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -590,6 +591,26 @@ func TestSandboxFloorHostsKeepDedicatedHostsThroughAQueue(t *testing.T) {
 				t.Fatalf("remote execution host %s kept its floor taint through the queue", d.node)
 			}
 		}
+	}
+}
+
+// A 16 vCPU floor never takes a remote execution host, even the emptiest
+// one: its taint would keep the worker DaemonSet off the host, and the runner
+// would take the CPU the worker grows its VMs into.
+func TestSandboxFloorHostsSkipRemoteExecutionHostsForLargeShapes(t *testing.T) {
+	big := linuxFleetPool("big", 1, 32768, 2, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.LargeShapeHosts = true
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	execution := riseL("node-a")
+	execution.Labels[podtemplate.RemoteExecutionHostLabel] = "true"
+	nodes := []corev1.Node{execution, riseL("node-b")}
+	daemons := []sandboxDaemon{{node: "node-b", cpuMilli: 4000}}
+
+	avoided, _, _ := sandboxFloorHosts(nodes, nil, daemons, map[string]*tuistv1.RunnerPool{big.Name: big}, nil, nil)
+	if len(avoided) != 1 || avoided["node-b"] != big.Name {
+		t.Fatalf("avoided %v, want only node-b for %s", avoided, big.Name)
 	}
 }
 

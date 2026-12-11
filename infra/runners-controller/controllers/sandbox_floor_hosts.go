@@ -415,7 +415,8 @@ func (r *RunnerPoolReconciler) retireIdlePodsOnFloorHosts(ctx context.Context, p
 }
 
 // retireOwnIdlePodsOnLargeShapeHosts retires the pool's idle runners left on
-// hosts labelled podtemplate.LargeShapeHostLabel after the label went on.
+// hosts poolMayUseNode now rules out: a large-shape host for a small pool, or
+// a remote execution host for a large one, after the label went on.
 // The pool's new Pods can no longer schedule there, and an idle one left
 // behind would claim the next job and keep the host from a whole-host shape.
 // Each pool retires only its own, so the large shapes never retire each

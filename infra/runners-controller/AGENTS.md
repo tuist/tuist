@@ -262,7 +262,11 @@ cancellable and leaves the reserve intact. See
     pool's first floor hosts from that, as many as it less the hosts the
     pool's runners hold, busy or idle, so the pool keeps that many hosts
     through a surge of small jobs and yields the rest. Hosts with a remote
-    execution worker are picked after the others and never exempt. A host
+    execution worker are picked after the others and never exempt. Pools
+    with `spec.largeShapeHosts` never use a host labelled
+    `tuist.dev/remote-execution-host=true`: their Pods require the label
+    absent, and their floors, reservations and shape caps skip it, since a
+    30-CPU runner takes the CPU the worker grows its VMs into. A host
     marked for another floor is picked last, so the 16 vCPU floors do not
     trade half-emptied hosts. Hosts an operator labels
     `tuist.dev/large-shape-host=true` are fixed whole hosts for pools with

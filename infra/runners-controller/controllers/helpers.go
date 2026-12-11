@@ -61,10 +61,23 @@ func isLargeShapeHost(node *corev1.Node) bool {
 	return node.Labels[podtemplate.LargeShapeHostLabel] == "true"
 }
 
+// isRemoteExecutionHost reports whether the node runs a remote execution
+// worker (podtemplate.RemoteExecutionHostLabel).
+func isRemoteExecutionHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.RemoteExecutionHostLabel] == "true"
+}
+
 // poolMayUseNode reports whether the pool's Pods can schedule on the node as
-// far as the large-shape label goes: other pools' Pods require it absent.
+// far as the host-group labels go: only pools with spec.largeShapeHosts may
+// use a large-shape host, and those pools never use a remote execution host.
 func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
-	return pool.Spec.OS != "linux" || pool.Spec.LargeShapeHosts || !isLargeShapeHost(node)
+	if pool.Spec.OS != "linux" {
+		return true
+	}
+	if pool.Spec.LargeShapeHosts {
+		return !isRemoteExecutionHost(node)
+	}
+	return !isLargeShapeHost(node)
 }
 
 // hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod

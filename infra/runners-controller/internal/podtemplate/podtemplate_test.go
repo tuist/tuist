@@ -1985,8 +1985,13 @@ func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
 	pool := basePool("linux")
 	pool.Spec.LargeShapeHosts = true
 	large := build(t, pool).Spec.Affinity.NodeAffinity
-	if large.RequiredDuringSchedulingIgnoredDuringExecution != nil {
-		t.Fatalf("large pool must still run on the rest of the fleet, required %+v", large.RequiredDuringSchedulingIgnoredDuringExecution)
+	// It runs on the rest of the fleet too, except remote execution hosts.
+	required = large.RequiredDuringSchedulingIgnoredDuringExecution
+	if required == nil || len(required.NodeSelectorTerms) != 1 {
+		t.Fatalf("large pool required affinity = %+v, want one term", required)
+	}
+	if exprs := required.NodeSelectorTerms[0].MatchExpressions; len(exprs) != 1 || exprs[0].Key != RemoteExecutionHostLabel || exprs[0].Operator != corev1.NodeSelectorOpNotIn {
+		t.Fatalf("large pool required %+v, want only %s NotIn", exprs, RemoteExecutionHostLabel)
 	}
 	prefs := large.PreferredDuringSchedulingIgnoredDuringExecution
 	if len(prefs) != 1 || prefs[0].Preference.MatchExpressions[0].Key != LargeShapeHostLabel || prefs[0].Preference.MatchExpressions[0].Operator != corev1.NodeSelectorOpIn {
