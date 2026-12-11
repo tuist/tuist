@@ -4,6 +4,7 @@ import Foundation
 import Path
 import TestCoverageAttribution
 import Testing
+import TuistAlert
 import TuistProcess
 import TuistTestSupport
 @testable import TuistCargoCommand
@@ -44,6 +45,55 @@ struct CargoCoverageTests {
         #expect(CargoCoverage.partial(["nextest", "run"], failed: true))
         #expect(!CargoCoverage.partial(["nextest", "run", "--max-fail", "all"], failed: true))
         #expect(CargoCoverage.partial(["test", "--no-fail-fast", "cart"], failed: false))
+    }
+
+    /// Coverage-based selection can leave every test of the run's binaries filtered out or ignored: the runner only
+    /// lists them, no test process runs, and no profile is written, which instrumentation doesn't explain.
+    @Test(.inTemporaryDirectory) func warnsAboutMissingProfilesOnlyWhenATestRan() async throws {
+        let directory = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)
+        let processes = directory.appendingPathComponent("processes")
+        try FileManager.default.createDirectory(at: processes, withIntermediateDirectories: true)
+        let binary = directory.appendingPathComponent("store-0a1b2c").path
+        func record(_ name: String, _ arguments: [String]) throws {
+            try Data((arguments.joined(separator: "\0") + "\0").utf8).write(to: processes.appendingPathComponent(name))
+        }
+        let coverage = CargoCoverage(
+            directory: directory, profdata: "/nonexistent/llvm-profdata", cov: "/nonexistent/llvm-cov",
+            toolVersion: "", platform: "x86_64-unknown-linux-gnu", attributes: true
+        )
+        func warnings(executed: Bool) async -> Int {
+            let alertController = AlertController()
+            let result = await AlertController.$current.withValue(alertController) {
+                await coverage.collect(
+                    binaries: [binary: "store"], tests: [("store", "", "slow")], packages: [],
+                    workspaceRoot: directory.path, repositoryRoot: directory.path, workingDirectory: directory.path,
+                    partial: true, executed: executed
+                )
+            }
+            #expect(result == nil)
+            return alertController.warnings().count
+        }
+
+        try record("1", [binary, "--list", "--format", "terse"])
+        // The report says a test ran (a doctest, say), but no process of the recorded binaries did.
+        #expect(await warnings(executed: true) == 0)
+
+        try record("2", [binary, "--exact", "slow"])
+        // A test process ran and wrote nothing: its binary wasn't instrumented.
+        #expect(await warnings(executed: false) == 1)
+    }
+
+    /// A selection that left every reported test unexecuted sends an empty partial result, so the server folds the
+    /// commit with the skipped tests carried; a run that executed a test, or reported none, sends nothing.
+    @Test func reportsEmptyPartialCoverageOnlyWhenTheSelectionRanNothing() throws {
+        let result = try #require(CargoCoverage.unexecuted(selectionSkipped: true, tests: 7, ran: 0, paths: ["crates/**"]))
+        #expect(result.files.isEmpty)
+        #expect(result.partial)
+        #expect(result.evidence == nil)
+        #expect(result.paths == ["crates/**"])
+        #expect(CargoCoverage.unexecuted(selectionSkipped: true, tests: 7, ran: 1, paths: []) == nil)
+        #expect(CargoCoverage.unexecuted(selectionSkipped: false, tests: 7, ran: 0, paths: []) == nil)
+        #expect(CargoCoverage.unexecuted(selectionSkipped: true, tests: 0, ran: 0, paths: []) == nil)
     }
 
     @Test func instrumentationKeepsTheProjectsFlags() {

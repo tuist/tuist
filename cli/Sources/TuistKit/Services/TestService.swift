@@ -3505,6 +3505,15 @@ public struct TestService { // swiftlint:disable:this type_body_length
         }
     }
 
+    /// The coverage a run that skipped every test reports: none, unless coverage-based selection
+    /// decided it and the run collects coverage. Then it measured nothing on purpose, and an empty
+    /// partial block says so, so the server folds its commit with every skipped test carried, as
+    /// for Gradle, Mix and Cargo. A run that executed tests and lost its coverage sends none.
+    static func skippedRunCoverage(coverageEnabled: Bool?, testImpactRunId: String?) -> TestRunCoverage? {
+        guard coverageEnabled == true, testImpactRunId != nil else { return nil }
+        return TestRunCoverage(tool: "xccov", partial: true, files: [])
+    }
+
     private func uploadSkippedTestSummary(
         schemeName: String?,
         config: Tuist,
@@ -3552,6 +3561,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
             coverage: UploadResultBundleService.uploadsCoverage(config: config)
         )
 
+        let testImpactRunId = await RunMetadataStorage.current.testImpactRunId
         let test = try await createTestService.createTest(
             fullHandle: fullHandle,
             serverURL: serverURL,
@@ -3578,9 +3588,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
             skipTestIdentifiers: [],
             stressNewTests: nil,
             gitHistory: gitHistory?.payload,
-            coverage: nil,
+            coverage: Self.skippedRunCoverage(coverageEnabled: coverageEnabled, testImpactRunId: testImpactRunId),
             coverageEnabled: coverageEnabled,
-            testImpactRunId: await RunMetadataStorage.current.testImpactRunId
+            testImpactRunId: testImpactRunId
         )
 
         await RunMetadataStorage.current.update(testRunId: test.id)

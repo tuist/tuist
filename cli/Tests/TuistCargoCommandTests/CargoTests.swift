@@ -369,13 +369,13 @@ struct CargoReportingTests {
         let project = ["TUIST_PROJECT": "acme/rust"]
         #expect(CargoCommand.coverageCompleteArguments(
             in: ["tuist", "--verbose", "cargo", "coverage-complete", "--commit", "abc1234"], environment: project
-        ) == ["tuist", "--verbose", "coverage", "complete", "--full-handle", "acme/rust", "--commit", "abc1234"])
+        ) == ["tuist", "--verbose", "coverage", "complete", "--cargo-alias", "--full-handle", "acme/rust", "--commit", "abc1234"])
         #expect(CargoCommand.coverageCompleteArguments(
             in: ["tuist", "cargo", "coverage-complete", "--full-handle=acme/explicit"], environment: project
-        ) == ["tuist", "coverage", "complete", "--full-handle=acme/explicit"])
+        ) == ["tuist", "coverage", "complete", "--cargo-alias", "--full-handle=acme/explicit"])
         #expect(CargoCommand.coverageCompleteArguments(
             in: ["tuist", "cargo", "coverage-complete", "--json"], environment: ["TUIST_PROJECT": ""]
-        ) == ["tuist", "coverage", "complete", "--json"])
+        ) == ["tuist", "coverage", "complete", "--cargo-alias", "--json"])
         #expect(CargoCommand.coverageCompleteArguments(in: ["tuist", "cargo", "test"], environment: project) == nil)
         #expect(CargoCommand.coverageCompleteArguments(in: ["tuist", "coverage", "complete"], environment: project) == nil)
     }

@@ -10515,6 +10515,19 @@ extension StressNewTestsResult {
 
 @Suite(.coverageAttribution)
 struct TestServiceCoverageEnabledTests {
+    /// A run coverage-based selection left nothing to run measured nothing on purpose: its empty
+    /// partial block lets the server fold the commit with the skipped tests carried. Without
+    /// coverage, or without a selection, it sends none.
+    @Test func reportsEmptyPartialCoverageOnlyForASelectionThatRanNothing() {
+        #expect(
+            TestService.skippedRunCoverage(coverageEnabled: true, testImpactRunId: "run")
+                == TestRunCoverage(tool: "xccov", partial: true, files: [])
+        )
+        #expect(TestService.skippedRunCoverage(coverageEnabled: true, testImpactRunId: nil) == nil)
+        #expect(TestService.skippedRunCoverage(coverageEnabled: false, testImpactRunId: "run") == nil)
+        #expect(TestService.skippedRunCoverage(coverageEnabled: nil, testImpactRunId: "run") == nil)
+    }
+
     @Test(.withMockedEnvironment())
     func isFalseWhenTuistDoesNotUploadCoverage() {
         #expect(

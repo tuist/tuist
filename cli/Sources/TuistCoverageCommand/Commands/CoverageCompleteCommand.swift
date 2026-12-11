@@ -42,10 +42,16 @@ public struct CoverageCompleteCommand: AsyncParsableCommand, NooraReadyCommand {
     @Flag(help: "Print the commit's coverage as JSON.", envKey: .coverageCompleteJSON)
     var json: Bool = false
 
+    /// Set by `tuist cargo coverage-complete`, which rewrites itself to this command, so its output names the alias.
+    @Flag(name: .customLong("cargo-alias"), help: .hidden)
+    var cargoAlias: Bool = false
+
     public var jsonThroughNoora: Bool = true
 
     public func run() async throws {
-        try await CoverageCompleteCommandService().run(
+        try await CoverageCompleteCommandService(
+            commandName: cargoAlias ? "tuist cargo coverage-complete" : "tuist coverage complete"
+        ).run(
             path: path,
             fullHandle: fullHandle,
             commit: commit,
