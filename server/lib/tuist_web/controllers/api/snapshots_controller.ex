@@ -11,6 +11,7 @@ defmodule TuistWeb.API.SnapshotsController do
   alias OpenApiSpex.Schema
   alias Tuist.FeatureFlags
   alias Tuist.Snapshots
+  alias Tuist.VCS.RemoteURL
   alias TuistWeb.API.Schemas.Error
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -176,7 +177,7 @@ defmodule TuistWeb.API.SnapshotsController do
       git_commit_sha: Map.get(body, :git_commit_sha),
       git_branch: Map.get(body, :git_branch),
       git_ref: Map.get(body, :git_ref),
-      git_remote_url_origin: Map.get(body, :git_remote_url_origin),
+      git_remote_url_origin: RemoteURL.strip_credentials(Map.get(body, :git_remote_url_origin)),
       merge_base_sha: Map.get(body, :merge_base_sha),
       pull_request_number: Map.get(body, :pull_request_number),
       pull_request_title: Map.get(body, :pull_request_title),

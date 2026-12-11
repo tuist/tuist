@@ -23,6 +23,14 @@ defmodule Tuist.VCS.RemoteURLTest do
       assert RemoteURL.strip_credentials("https://github.com/tuist/tuist.git") == "https://github.com/tuist/tuist.git"
     end
 
+    test "removes credentials from an address behind a remote helper" do
+      assert RemoteURL.strip_credentials("https::https://x-access-token:fake-token@github.com/tuist/tuist.git") ==
+               "https::https://github.com/tuist/tuist.git"
+
+      assert RemoteURL.strip_credentials("codecommit::us-east-1://profile@repo") ==
+               "codecommit::us-east-1://profile@repo"
+    end
+
     test "returns an scp-style remote unchanged" do
       assert RemoteURL.strip_credentials("git@github.com:tuist/tuist.git") == "git@github.com:tuist/tuist.git"
     end

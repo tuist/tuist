@@ -4,6 +4,7 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
 
   import Ecto.Query
 
+  alias Tuist.Snapshots.Build
   alias Tuist.Snapshots.Image
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
   alias Tuist.Storage
@@ -61,7 +62,7 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
              images["ProfileCard.png"]
 
     assert %{status: "skipped", content_hash: nil} = images["Settings.png"]
-    assert Tuist.Repo.get!(Tuist.Snapshots.Build, build_id).pull_request_title == "Refresh the profile card"
+    assert Tuist.Repo.get!(Build, build_id).pull_request_title == "Refresh the profile card"
 
     assert tags == %{"ui_mode" => "dark", "device" => "id:pixel_7"}
     assert response["build"]["state"] == "uploading"
@@ -87,6 +88,25 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
 
     assert %{"id" => ^build_id, "state" => "processing"} =
              conn |> get(builds_url(user, project, "/#{build_id}")) |> json_response(:ok)
+  end
+
+  test "stores the build's remote without the credentials a CI clone URL carries", %{
+    conn: conn,
+    user: user,
+    project: project
+  } do
+    response =
+      conn
+      |> post(builds_url(user, project), %{
+        set: "android-phone",
+        git_commit_sha: String.duplicate("a", 40),
+        git_remote_url_origin: "https://x-access-token:ghs_secret@github.com/tuist/tuist.git",
+        images: [%{name: "ProfileCard.png", content_hash: @hash, width: 800, height: 400}]
+      })
+      |> json_response(:ok)
+
+    assert Tuist.Repo.get!(Build, response["build"]["id"]).git_remote_url_origin ==
+             "https://github.com/tuist/tuist.git"
   end
 
   test "another project's build is not found", %{conn: conn, user: user, project: project} do
