@@ -48,6 +48,7 @@ defmodule Tuist.Runners.WorkflowJobs do
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.JobReports
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
@@ -90,6 +91,22 @@ defmodule Tuist.Runners.WorkflowJobs do
     )
     |> Repo.all()
     |> Map.new()
+  end
+
+  @doc """
+  The jobs among `workflow_job_ids` whose lane reports its own finish
+  from inside the VM (`Tuist.Runners.JobReports.reported_providers/0`).
+  Their completion is the job's word rather than proof the VM stopped.
+  """
+  def reported_lane_ids([]), do: MapSet.new()
+
+  def reported_lane_ids(workflow_job_ids) when is_list(workflow_job_ids) do
+    from(j in WorkflowJob,
+      where: j.workflow_job_id in ^workflow_job_ids and j.provider in ^JobReports.reported_providers(),
+      select: j.workflow_job_id
+    )
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   @doc """
