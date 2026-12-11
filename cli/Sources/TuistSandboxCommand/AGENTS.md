@@ -42,7 +42,9 @@
   CLI never sends them. Its errors are `SandboxesServiceError`s. Apps reach a
   simulator only from the caller's side: `install --preview` or a local .app
   (packed as a gzipped tar like `cp`) or .zip, uploaded through
-  `.../simulators/:id/uploads`, never a path on the Mac.
+  `.../simulators/:id/uploads`, never a path on the Mac. `--preview` (on
+  `install` and `create`) takes an ID or, like `tuist run`, a dashboard link,
+  whose host is the server and whose account applies unless `--account` is passed.
   The simulator ID is an optional first positional (`SimulatorID`) that falls
   back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
   `open-url`, `type`, `key`, `button`) is optional too and settled in

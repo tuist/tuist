@@ -20,6 +20,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case noBootedSimulator(String?)
     case portsUnsupported
     case prebuildFailed(String, String?)
+    case invalidPreviewURL(String)
 
     var errorDescription: String? {
         switch self {
@@ -48,6 +49,8 @@ enum SandboxCommandError: LocalizedError, Equatable {
         case let .prebuildFailed(id, error):
             return "Prebuild \(id) failed\(error.map { ": \($0)" } ?? ".") "
                 + "`tuist sandbox prebuilds show \(id)` prints its output."
+        case let .invalidPreviewURL(url):
+            return "\(url) is not a Preview link. Pass a Preview's ID or a link like https://tuist.dev/<account>/<project>/previews/<id>."
         }
     }
 }

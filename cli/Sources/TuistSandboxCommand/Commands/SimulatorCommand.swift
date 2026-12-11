@@ -91,7 +91,7 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, help: "The device type's name, such as \"iPhone 17 Pro\".")
     var device: String
 
-    @Option(name: .long, help: "A Preview ID to install and launch once the simulator is booted.")
+    @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
     var preview: String?
 
     public var jsonThroughNoora: Bool { true }
@@ -144,7 +144,7 @@ public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
         commandName: "install",
         abstract: "Install an app on the simulator from a Preview or from this machine.",
         discussion: """
-        Pass --preview with a Preview ID, whose iOS simulator build the simulator's Mac downloads, or the path of a \
+        Pass --preview with a Preview's ID or link, whose iOS simulator build the simulator's Mac downloads, or the path of a \
         simulator .app (or a .zip holding one) on this machine, which is uploaded first. Device builds and .ipa files \
         do not run on a simulator.
         """
@@ -155,7 +155,7 @@ public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
     var app: String?
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "A Preview of one of the account's projects to install.")
+    @Option(name: .long, help: "The ID or link of a Preview of one of the account's projects to install.")
     var preview: String?
 
     @Flag(name: .long, help: "Launch the app once installed, restarting a running copy.")

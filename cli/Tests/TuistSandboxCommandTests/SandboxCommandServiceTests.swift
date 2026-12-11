@@ -147,6 +147,34 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aPreviewLinkInstallsThatPreviewFromTheLinksServerAndAccount() async throws {
+        given(simulatorsService).installSimulatorApp(
+            accountHandle: .value("linked-account"),
+            serverURL: .value(URL(string: "https://canary.tuist.dev:8443")!),
+            simulatorID: .value(Self.id),
+            previewID: .value("01a241d9-94c8-718b-acc1-55f7b9d7700b"),
+            uploadID: .value(nil),
+            launch: .value(false)
+        ).willReturn(try Self.decode(#"{"app_id":"dev.tuist.app","device":"UDID","launched":false}"#))
+
+        try await subject(fullHandle: nil).installSimulatorApp(
+            options: Self.values(),
+            simulatorID: Self.id,
+            previewID: "https://canary.tuist.dev:8443/linked-account/app/previews/01a241d9-94c8-718b-acc1-55f7b9d7700b",
+            localPath: nil,
+            launch: false
+        )
+        #expect(ui().contains("Installed dev.tuist.app."))
+
+        let notAPreview = "https://tuist.dev/linked-account/app/bundles/01a241d9-94c8-718b-acc1-55f7b9d7700b"
+        await #expect(throws: SandboxCommandError.invalidPreviewURL(notAPreview)) {
+            try await subject().installSimulatorApp(
+                options: Self.values(), simulatorID: Self.id, previewID: notAPreview, localPath: nil, launch: false
+            )
+        }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
     func installingALocalAppUploadsItPackedAtTheArchiveRootAndInstallsThatUpload() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = directory.appendingPathComponent("Build/App.app")

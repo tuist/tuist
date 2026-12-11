@@ -18,7 +18,7 @@ extension SandboxCommandService {
 
     /// Boots a simulator and, with `previewID`, installs and launches that Preview on it.
     func createSimulator(options: SandboxOptions.Values, device: String, previewID: String? = nil) async throws {
-        let (accountHandle, serverURL) = try await resolve(options)
+        let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
         let simulator = try await step("Booting a \(device) simulator...", done: "Simulator booted", options: options) {
             try await simulatorsService.createSimulator(accountHandle: accountHandle, serverURL: serverURL, device: device)
         }
@@ -48,7 +48,7 @@ extension SandboxCommandService {
         localPath: String?,
         launch: Bool
     ) async throws {
-        let (accountHandle, serverURL) = try await resolve(options)
+        let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
         let installed = try await step(
             launch ? "Installing and launching the app..." : "Installing the app...",
             done: launch ? "App launched" : "App installed",
@@ -185,6 +185,20 @@ extension SandboxCommandService {
             url: url
         )
         try output(SimulatorURLOpened(id: simulatorID, url: url), options: options) { "Opened \($0.url)." }
+    }
+
+    /// `--preview` takes a Preview's ID or, as `tuist run` does, its link
+    /// (`https://tuist.dev/<account>/<project>/previews/<id>`), whose server and account then apply;
+    /// `--account` still names the account.
+    private func resolve(_ options: SandboxOptions.Values, preview: String?) async throws -> (String, URL, String?) {
+        guard let preview, let link = URL(string: preview), let scheme = link.scheme, let host = link.host else {
+            let (accountHandle, serverURL) = try await resolve(options)
+            return (accountHandle, serverURL, preview)
+        }
+        guard link.pathComponents.count == 5, link.pathComponents[3] == "previews",
+              let serverURL = URL(string: "\(scheme)://\(host)\(link.port.map { ":\($0)" } ?? "")")
+        else { throw SandboxCommandError.invalidPreviewURL(preview) }
+        return (options.account ?? link.pathComponents[1], serverURL, link.lastPathComponent)
     }
 
     private static func exportHint(_ simulator: ServerSimulator) -> String {
