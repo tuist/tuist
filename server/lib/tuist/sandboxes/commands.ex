@@ -152,6 +152,7 @@ defmodule Tuist.Sandboxes.Commands do
                   use Time::HiRes qw(time sleep);
                   my ($d, $ms) = @ARGV;
                   my $end = time + $ms / 1000;
+                  if (open(my $pid, '>', "$d/watch_pid")) { print $pid $$; close $pid }
                   while (!-e "$d/exit_code") {
                     my $left = $end - time;
                     if ($left <= 0) { exec "/bin/bash", "$d/kill.sh" or exit 1 }
@@ -161,6 +162,15 @@ defmodule Tuist.Sandboxes.Commands do
                   TUIST_REASON=timeout TUIST_NOTE="$timeout_note" \
                     perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
                     perl "$d/watch.pl" "$d" "$timeout_ms" < /dev/null > /dev/null 2>&1 &
+                  # A macOS guest kills the exec's process group once it
+                  # returns, so wait until the watchdog is in its own session.
+                  # If it never starts, the server's watcher still kills the
+                  # command, only later.
+                  i=0
+                  while [ ! -s "$d/watch_pid" ] && [ "$i" -lt 200 ]; do
+                    i=$((i + 1))
+                    sleep 0.05
+                  done
                   fi
                   """
 

@@ -472,13 +472,30 @@ defmodule Tuist.Sandboxes.CommandsTest do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       marker = Path.join(home, "late")
 
-      # Runs the real start and read scripts, as the guest would.
+      # Runs the real start and read scripts, as the guest would. Like a macOS
+      # guest, it kills the exec's process group as soon as the exec returns,
+      # so a watchdog not yet in a session of its own dies with it.
       stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
-        {output, code} =
-          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+        out = Path.join(home, "exec.out")
+        code_file = Path.join(home, "exec.code")
 
-        opts[:on_stream].({:stdout, output})
-        {:ok, %{"exit_code" => code}}
+        System.cmd(
+          "setsid",
+          [
+            "--wait",
+            "/bin/bash",
+            "-c",
+            ~S|/bin/bash -c "$1" > "$2"; echo $? > "$3"; kill -KILL -- -$$|,
+            "_",
+            script,
+            out,
+            code_file
+          ],
+          env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home})
+        )
+
+        opts[:on_stream].({:stdout, File.read!(out)})
+        {:ok, %{"exit_code" => code_file |> File.read!() |> String.trim() |> String.to_integer()}}
       end)
 
       {:ok, command} = Commands.start(sandbox, %{command: "echo started; sleep 2; touch #{marker}", timeout_ms: 300})
