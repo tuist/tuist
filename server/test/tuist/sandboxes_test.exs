@@ -1384,6 +1384,42 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
     end
 
+    test "never moves a sandbox that lives on another node to the reporting node" do
+      running =
+        sandbox_fixture(state: :running, node_name: "node-b", residency_work_id: "work_1", residency_epoch: 1)
+
+      paused = [state: :paused, node_name: "node-b"] |> sandbox_fixture() |> backdate(60)
+      resuming = sandbox_fixture(state: :resuming, node_name: "node-b")
+      errored = sandbox_fixture(state: :error, node_name: "node-b")
+      test_pid = self()
+
+      # Whatever node-a says of them (no state, a state sandboxd never
+      # sends, a late restore still `creating`, a running copy of a row
+      # now paused elsewhere), node-a gets none of these sandboxes' commands
+      # and credentials; only its own stale copies are deleted.
+      expect(Nodes, :call, 4, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        send(test_pid, {:deleted, id})
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{
+                 "sandboxes" => [
+                   %{"id" => running.id, "finished_work_id" => "work_1"},
+                   %{"id" => paused.id, "state" => "running"},
+                   %{"id" => resuming.id, "state" => "stopped"},
+                   %{"id" => errored.id, "state" => "creating"}
+                 ]
+               })
+
+      for %Sandbox{id: id} <- [running, paused, resuming, errored], do: assert_receive({:deleted, ^id})
+
+      assert %Sandbox{state: :running, node_name: "node-b", residency_work_id: "work_1"} = Repo.reload!(running)
+      assert %Sandbox{state: :paused, node_name: "node-b"} = Repo.reload!(paused)
+      assert %Sandbox{state: :resuming, node_name: "node-b"} = Repo.reload!(resuming)
+      assert %Sandbox{state: :error, node_name: "node-b"} = Repo.reload!(errored)
+    end
+
     test "deletes a host's copy of a failed macOS create the server released" do
       released =
         [

@@ -3635,7 +3635,9 @@ defmodule Tuist.Sandboxes do
          (sandbox.node_name == node_name and sandbox.node_uid == generation) do
       reconcile_reported(sandbox, node_name, reported)
 
-      if is_binary(sandbox.residency_work_id) and reported["finished_work_id"] == sandbox.residency_work_id do
+      # Only the node the row is placed on ran its worker.
+      if is_binary(sandbox.residency_work_id) and sandbox.node_name == node_name and
+           reported["finished_work_id"] == sandbox.residency_work_id do
         # sandboxd reports it for a worker whose worker_exited never went
         # out, as one a shutdown or handover stopped after its connection
         # closed; the work id keeps a newer residency.
@@ -3725,6 +3727,24 @@ defmodule Tuist.Sandboxes do
     end
 
     :ok
+  end
+
+  # Placement records the node on the row before any create, restore or
+  # resume, so no other node's report moves the row, whatever state it
+  # names (none, `creating`, or a running copy of a row now paused or
+  # errored elsewhere). Adopting one routed the sandbox's commands and
+  # credentials to the reporting node and had the node running the VM
+  # delete it. The reporter's copy is stale; only it goes.
+  defp reconcile_reported(%Sandbox{node_name: assigned, id: id}, node_name, reported)
+       when not is_nil(assigned) and assigned != node_name do
+    Logger.warning("sandboxes: deleting a node's copy of a sandbox placed on another node",
+      sandbox_id: id,
+      node: node_name,
+      assigned_node: assigned,
+      reported_state: inspect(reported["state"])
+    )
+
+    delete_orphan(node_name, id)
   end
 
   defp reconcile_reported(%Sandbox{} = sandbox, node_name, reported) do
