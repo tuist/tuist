@@ -6,7 +6,8 @@
 //!
 //! Environment:
 //! - TUIST_CAS_PROXY_SOCKET: unix socket path to listen on
-//!   (default ~/.local/state/tuist/cas-proxy.sock; see `default_proxy_socket`)
+//!   (default ~/.local/state/tuist/cas-proxy.sock; see `default_proxy_socket`).
+//!   With no home directory and no override the proxy refuses to start.
 //! - TUIST_CAS_REMOTE_GRPC_URL: REAPI endpoint. Empty or unset while the
 //!   account has none serving yet: the proxy then serves from the local cache
 //!   and adopts the endpoint once resolution finds one.
@@ -94,12 +95,10 @@ fn drain(arguments: &[String]) -> i32 {
     let timeout = value_of("--timeout-ms")
         .and_then(|millis| millis.parse::<u64>().ok())
         .map_or(DEFAULT_DRAIN_TIMEOUT, std::time::Duration::from_millis);
-    let socket_path = value_of("--socket").unwrap_or_else(|| {
-        std::env::var("TUIST_CAS_PROXY_SOCKET")
-            .ok()
-            .filter(|socket| !socket.is_empty())
-            .unwrap_or_else(tuist_cas_plugin::default_proxy_socket)
-    });
+    let Some(socket_path) = value_of("--socket").or_else(tuist_cas_plugin::proxy_socket) else {
+        eprintln!("cas drain could not run ({NO_SOCKET})");
+        return 1;
+    };
     // No instance: the proxy resolves the path's own from its registry, which
     // the build that wrote the spool primed.
     match (ProxyClient { socket_path }).drain(&cas_path, "", timeout) {
@@ -119,6 +118,9 @@ fn drain(arguments: &[String]) -> i32 {
 }
 
 const DEFAULT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+const NO_SOCKET: &str =
+    "no home directory to find the proxy socket in; set HOME or TUIST_CAS_PROXY_SOCKET";
 
 /// The path holds no store (EX_USAGE, like any other argument we cannot use).
 const NOT_A_STORE: i32 = 64;
@@ -162,14 +164,13 @@ fn prune(arguments: &[String]) -> i32 {
     let limit_bytes = value_of("--limit-bytes")
         .and_then(|bytes| bytes.parse::<u64>().ok())
         .unwrap_or(0);
-    let socket_path = value_of("--socket").unwrap_or_else(|| {
-        std::env::var("TUIST_CAS_PROXY_SOCKET")
-            .ok()
-            .filter(|socket| !socket.is_empty())
-            .unwrap_or_else(tuist_cas_plugin::default_proxy_socket)
-    });
+    let socket_path = value_of("--socket").or_else(tuist_cas_plugin::proxy_socket);
 
-    let why_local = match (ProxyClient { socket_path }).prune(&cas_path, limit_bytes) {
+    let asked = match socket_path {
+        Some(socket_path) => (ProxyClient { socket_path }).prune(&cas_path, limit_bytes),
+        None => Err(NO_SOCKET.to_string()),
+    };
+    let why_local = match asked {
         Ok(Some(reclaimed)) => {
             eprintln!("proxy pruned {cas_path}, reclaiming {reclaimed} bytes");
             return 0;
@@ -225,10 +226,10 @@ fn main() {
         }
     }
 
-    let socket_path = std::env::var("TUIST_CAS_PROXY_SOCKET")
-        .ok()
-        .filter(|socket| !socket.is_empty())
-        .unwrap_or_else(tuist_cas_plugin::default_proxy_socket);
+    let Some(socket_path) = tuist_cas_plugin::proxy_socket() else {
+        eprintln!("tuist-cas-proxy cannot start: {NO_SOCKET}");
+        std::process::exit(2);
+    };
     let grpc_url = std::env::var("TUIST_CAS_REMOTE_GRPC_URL").unwrap_or_default();
     let tokens = TokenProvider::from_env();
     // Resolve the upstream via the shared `upstream_path()` so the proxy gets the
