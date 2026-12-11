@@ -255,7 +255,7 @@ defmodule TuistOps.JIT.ApprovalsTest do
       stub_default_roles()
 
       stub(OrgMembership, :membership, fn "esnunes" ->
-        {:ok, %{state: "active", role: "member"}}
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
       end)
 
       stub(SlackClient, :post_message, fn _channel, _blocks -> {:ok, "1780000000.000001"} end)
@@ -300,22 +300,28 @@ defmodule TuistOps.JIT.ApprovalsTest do
       stub(SlackClient, :update_message, fn _, _, _ -> :ok end)
 
       stub(OrgMembership, :membership, fn "esnunes" ->
-        {:ok, %{state: "active", role: "member"}}
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
       end)
 
+      # GitHub's answer to the promotion names the account that got the role.
       expect(OrgMembership, :set_role, fn "esnunes", "admin" ->
-        {:ok, %{state: "active", role: "admin"}}
+        {:ok, %{state: "active", role: "admin", user_id: 5555}}
       end)
 
       req = insert_request!(github_request_attrs())
 
-      assert {:ok, %Request{status: "approved"}, %Elevation{github_login: "esnunes"}} =
+      assert {:ok, %Request{status: "approved"},
+              %Elevation{github_login: "esnunes", github_user_id: 5555}} =
                Approvals.approve(req.id, %{slack_id: "U_EDUARDO", email: "eduardo.ext@tuist.dev"})
     end
 
     test "approve/2 marks the request failed without an elevation when GitHub fails" do
       stub_default_roles()
-      stub(OrgMembership, :membership, fn _ -> {:ok, %{state: "active", role: "member"}} end)
+
+      stub(OrgMembership, :membership, fn _ ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
+
       stub(OrgMembership, :set_role, fn _, _ -> {:error, {:github_status, 403, %{}}} end)
       pid = self()
 
@@ -338,7 +344,11 @@ defmodule TuistOps.JIT.ApprovalsTest do
     test "revoke/2 pulls the GitHub revert forward" do
       stub_default_roles()
       stub(SlackClient, :update_message, fn _, _, _ -> :ok end)
-      stub(OrgMembership, :membership, fn _ -> {:ok, %{state: "active", role: "member"}} end)
+
+      stub(OrgMembership, :membership, fn _ ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
+
       stub(OrgMembership, :set_role, fn _, _ -> {:ok, %{state: "active", role: "admin"}} end)
 
       req = insert_request!(github_request_attrs())
@@ -361,6 +371,20 @@ defmodule TuistOps.JIT.ApprovalsTest do
 
       assert {:error, {:github_api_failed, {:github_status, 403, _}}} =
                Approvals.request_elevation(github_request_attrs())
+    end
+
+    test "approve/2 refuses to promote when GitHub omits the account id" do
+      stub_default_roles()
+      stub(SlackClient, :update_message, fn _, _, _ -> :ok end)
+      stub(OrgMembership, :membership, fn _ -> {:ok, %{state: "active", role: "member"}} end)
+      reject(&OrgMembership.set_role/2)
+
+      req = insert_request!(github_request_attrs())
+
+      assert {:error, {:github_promote_failed, {:unexpected_membership, _}}} =
+               Approvals.approve(req.id, %{slack_id: "U_EDUARDO", email: "eduardo.ext@tuist.dev"})
+
+      refute Repo.get_by(Elevation, request_id: req.id)
     end
 
     test "approve/2 refuses to promote a login that became admin meanwhile" do

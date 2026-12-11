@@ -22,6 +22,7 @@ defmodule TuistOps.JIT.Elevation do
     field :requester_email, :string
     field :target_group, :string
     field :github_login, :string
+    field :github_user_id, :integer
     field :orb_thread_id, :string
     field :expires_at, :utc_datetime
     field :status, :string, default: "active"
@@ -40,6 +41,7 @@ defmodule TuistOps.JIT.Elevation do
       :requester_email,
       :target_group,
       :github_login,
+      :github_user_id,
       :orb_thread_id,
       :expires_at
     ])

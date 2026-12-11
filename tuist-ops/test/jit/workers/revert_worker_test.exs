@@ -57,6 +57,7 @@ defmodule TuistOps.JIT.Workers.RevertWorkerTest do
       requester_email: request.requester_email,
       target_group: request.target_group,
       github_login: request.github_login,
+      github_user_id: Keyword.get(opts, :github_user_id),
       status: Keyword.get(opts, :status, "active"),
       expires_at: expires_at,
       reverted_at: Keyword.get(opts, :reverted_at)
@@ -70,8 +71,10 @@ defmodule TuistOps.JIT.Workers.RevertWorkerTest do
     |> RevertWorker.perform()
   end
 
-  defp insert_github_elevation! do
-    insert_active_elevation!(target_group: "github:org-admin", github_login: "esnunes")
+  defp insert_github_elevation!(opts \\ []) do
+    insert_active_elevation!(
+      Keyword.merge([target_group: "github:org-admin", github_login: "esnunes"], opts)
+    )
   end
 
   describe "perform/1" do
@@ -164,6 +167,121 @@ defmodule TuistOps.JIT.Workers.RevertWorkerTest do
 
         assert :ok = run_worker(elev.id)
         assert Repo.get!(Elevation, elev.id).status == "reverted"
+      end
+    end
+
+    test "demotes the promoted account after it renames its login" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+
+      # The old login no longer resolves; the account is an owner under its new one.
+      stub(OrgMembership, :membership, fn "esnunes" -> {:error, :not_member} end)
+      stub(OrgMembership, :admin_login, fn 4242 -> {:ok, "esnunes-new"} end)
+
+      expect(OrgMembership, :set_role, fn "esnunes-new", "member" ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
+
+      assert :ok = run_worker(elev.id)
+      assert Repo.get!(Elevation, elev.id).status == "reverted"
+    end
+
+    test "leaves a standing owner who took over the old login and demotes the renamed account" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+
+      stub(OrgMembership, :membership, fn "esnunes" ->
+        {:ok, %{state: "active", role: "admin", user_id: 9999}}
+      end)
+
+      stub(OrgMembership, :admin_login, fn 4242 -> {:ok, "esnunes-new"} end)
+
+      expect(OrgMembership, :set_role, fn "esnunes-new", "member" ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
+
+      assert :ok = run_worker(elev.id)
+    end
+
+    test "an account that is an owner under neither lookup only flips the row" do
+      reject(&OrgMembership.set_role/2)
+      stub(OrgMembership, :admin_login, fn 4242 -> {:error, :not_admin} end)
+
+      for current_login <- [{:ok, "esnunes-new"}, {:error, :not_found}] do
+        elev = insert_github_elevation!(github_user_id: 4242)
+
+        stub(OrgMembership, :membership, fn
+          "esnunes" -> {:error, :not_member}
+          "esnunes-new" -> {:ok, %{state: "active", role: "member", user_id: 4242}}
+        end)
+
+        stub(OrgMembership, :login_for_user_id, fn 4242 -> current_login end)
+
+        assert :ok = run_worker(elev.id)
+        assert Repo.get!(Elevation, elev.id).status == "reverted"
+      end
+    end
+
+    test "demotes a renamed owner the owner list leaves out" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+      stub(OrgMembership, :admin_login, fn 4242 -> {:error, :not_admin} end)
+      stub(OrgMembership, :login_for_user_id, fn 4242 -> {:ok, "esnunes-new"} end)
+
+      stub(OrgMembership, :membership, fn
+        "esnunes" -> {:error, :not_member}
+        "esnunes-new" -> {:ok, %{state: "active", role: "admin", user_id: 4242}}
+      end)
+
+      expect(OrgMembership, :set_role, fn "esnunes-new", "member" ->
+        {:ok, %{state: "active", role: "member", user_id: 4242}}
+      end)
+
+      assert :ok = run_worker(elev.id)
+      assert Repo.get!(Elevation, elev.id).status == "reverted"
+    end
+
+    test "the hidden-owner check retries when the login changes hands mid-lookup" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+      stub(OrgMembership, :admin_login, fn 4242 -> {:error, :not_admin} end)
+      stub(OrgMembership, :login_for_user_id, fn 4242 -> {:ok, "esnunes-new"} end)
+      reject(&OrgMembership.set_role/2)
+
+      stub(OrgMembership, :membership, fn
+        "esnunes" -> {:error, :not_member}
+        "esnunes-new" -> {:ok, %{state: "active", role: "member", user_id: 7777}}
+      end)
+
+      assert {:error, {:unexpected_membership, _}} = run_worker(elev.id)
+      assert Repo.get!(Elevation, elev.id).status == "active"
+    end
+
+    test "a demote answered for another account retries" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+
+      stub(OrgMembership, :membership, fn "esnunes" ->
+        {:ok, %{state: "active", role: "admin", user_id: 4242}}
+      end)
+
+      stub(OrgMembership, :set_role, fn "esnunes", "member" ->
+        {:ok, %{state: "active", role: "member", user_id: 7777}}
+      end)
+
+      assert {:error, {:unexpected_membership, _}} = run_worker(elev.id)
+      assert Repo.get!(Elevation, elev.id).status == "active"
+    end
+
+    test "a rename racing the demote retries instead of reporting a revert" do
+      elev = insert_github_elevation!(github_user_id: 4242)
+      stub(OrgMembership, :membership, fn _ -> {:error, :not_member} end)
+      stub(OrgMembership, :admin_login, fn 4242 -> {:ok, "esnunes-new"} end)
+      reject(&SlackClient.update_message/3)
+
+      for answer <- [
+            {:error, :not_member},
+            {:ok, %{state: "pending", role: "member", user_id: 7777}}
+          ] do
+        stub(OrgMembership, :set_role, fn "esnunes-new", "member" -> answer end)
+
+        assert {:error, _} = run_worker(elev.id)
+        assert Repo.get!(Elevation, elev.id).status == "active"
       end
     end
 
