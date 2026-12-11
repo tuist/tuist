@@ -99,9 +99,9 @@ defmodule Tuist.MixProject do
       # pin stays because plug is otherwise an unconstrained transitive dep and
       # every `mix deps.get` re-resolves it to the latest, churning the lock and
       # forcing full recompiles. 1.20.5 caps JSON decoding at about 2MB of dense
-      # JSON by default, below the 50MB bodies the endpoint accepts, so moving to
-      # it needs `:max_parse_heap_size` set on the endpoint's parser first.
-      {:plug, "1.20.4", override: true},
+      # JSON by default, so the endpoint's parser sets `:max_parse_heap_size`
+      # for the 50MB bodies it accepts.
+      {:plug, "1.20.5", override: true},
       {:credo, "== 1.7.19", only: [:dev, :test], runtime: false},
       {:sentry, "~> 11.0.4"},
       {:tower, "0.8.0"},
