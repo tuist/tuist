@@ -20,7 +20,9 @@ defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
   require Logger
 
   @issue_ref_re ~r/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*#(\d+)/i
-  @pr_ref_re ~r/#(\d+)/
+  # ` (#N)` at the end of a line, or the link git-cliff turns it into,
+  # ` ([#N](https://github.com/owner/repo/pull/N))`, whose two numbers must match.
+  @pr_ref_re ~r{\((?:#(\d+)|\[#(\d+)\]\(https://github\.com/[^/\s()]+/[^/\s()]+/pull/\2\))\)\h*\r?$}m
   @max_issue_refs_per_pr 50
 
   @closed_events_query """
@@ -81,13 +83,16 @@ defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
   end
 
   @doc """
-  Extracts pull request numbers referenced in a release body. Auto-generated
-  release notes list PRs as `#NNN` links.
+  Extracts the pull requests merged into a release. The notes list each
+  squash-merge commit's subject, which GitHub ends with the merged pull
+  request's ` (#NNN)`, which git-cliff links to the pull request. Only that
+  trailing number counts: the rest of the line is the pull request's title,
+  which its author controls, and a revert names the pull request it undoes.
   """
   def pr_numbers(body) when is_binary(body) do
     @pr_ref_re
     |> Regex.scan(body, capture: :all_but_first)
-    |> Enum.map(fn [n] -> String.to_integer(n) end)
+    |> Enum.map(fn groups -> groups |> Enum.find(&(&1 != "")) |> String.to_integer() end)
     |> Enum.uniq()
   end
 
