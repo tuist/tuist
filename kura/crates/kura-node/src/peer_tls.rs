@@ -118,11 +118,16 @@ impl PeerClientFactory {
     }
 
     fn builder(&self, timeouts: PeerClientTimeouts) -> Result<reqwest::ClientBuilder, String> {
-        let mut builder = Client::builder().connect_timeout(Duration::from_secs(5));
+        // No peer route answers with a redirect, and the peer URLs a node dials
+        // come partly from self-hosted nodes that chose them at enrollment. A
+        // redirect would let such a peer, which passes mTLS with the leaf the
+        // account CA issued it, point this node at an address inside its own
+        // network (TUIST-X8-06), so a redirect is returned as the answer.
+        let mut builder = Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none());
         if self.topology_routing {
-            builder = builder
-                .redirect(reqwest::redirect::Policy::none())
-                .no_proxy();
+            builder = builder.no_proxy();
         }
         if timeouts == PeerClientTimeouts::Download {
             // Idle/read timeout, NOT a total request timeout. A backfill
@@ -362,6 +367,43 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, pem).expect("write PEM");
         path
+    }
+
+    // TUIST-X8-06: a peer's redirect must not send this node to another address.
+    #[tokio::test]
+    async fn peer_clients_do_not_follow_redirects() {
+        let target_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let target = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let destination = format!("http://{}/latest/meta-data/", target.local_addr().unwrap());
+        let hits = target_hits.clone();
+        let target_app = Router::new().fallback(move || {
+            hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "secret" }
+        });
+        tokio::spawn(async move { axum::serve(target, target_app).await.unwrap() });
+
+        let peer = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let peer_url = format!("http://{}", peer.local_addr().unwrap());
+        let peer_app = Router::new().fallback(move || {
+            let destination = destination.clone();
+            async move { axum::response::Redirect::temporary(&destination) }
+        });
+        tokio::spawn(async move { axum::serve(peer, peer_app).await.unwrap() });
+
+        let response = PeerClientFactory::plain()
+            .build()
+            .unwrap()
+            .get(format!("{peer_url}/_internal/status"))
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     // End-to-end proof that the internal mTLS listener surfaces the verified
