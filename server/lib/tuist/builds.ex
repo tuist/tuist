@@ -127,7 +127,7 @@ defmodule Tuist.Builds do
         other -> other
       end)
 
-    changeset = Build.create_changeset(%Build{}, attrs)
+    changeset = %Build{} |> Build.create_changeset(attrs) |> reject_id_of_another_project()
 
     if changeset.valid? do
       build = Ecto.Changeset.apply_changes(changeset)
@@ -175,6 +175,30 @@ defmodule Tuist.Builds do
       {:error, changeset}
     end
   end
+
+  # Build ids come from the client and ClickHouse enforces no uniqueness, while
+  # issues, files, targets, cache tasks, CAS outputs and steps are read by build
+  # id alone. A build reusing another project's id would read that project's
+  # child rows and add its own to them, so an id only other projects hold is
+  # refused. An id the project already holds is its own row being replaced (the
+  # processing worker writes over its placeholder), which stays allowed even
+  # when another project shares it from before this check. Two first claims of
+  # one id inside a buffer flush window can still both pass.
+  defp reject_id_of_another_project(%Ecto.Changeset{valid?: true} = changeset) do
+    id = Ecto.Changeset.get_field(changeset, :id)
+    project_id = Ecto.Changeset.get_field(changeset, :project_id)
+
+    holders =
+      ClickHouseRepo.all(from(b in Build, where: b.id == ^id, select: b.project_id, distinct: true))
+
+    if holders != [] and project_id not in holders do
+      Ecto.Changeset.add_error(changeset, :id, "belongs to another project")
+    else
+      changeset
+    end
+  end
+
+  defp reject_id_of_another_project(changeset), do: changeset
 
   defp create_build_files(build, files) do
     now = :second |> DateTime.utc_now() |> DateTime.to_naive()

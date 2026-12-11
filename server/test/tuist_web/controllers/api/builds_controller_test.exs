@@ -609,6 +609,64 @@ defmodule TuistWeb.API.BuildsControllerTest do
              }
     end
 
+    test "rejects an existing build identifier from another project, so its issues stay with that project", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      other_project = ProjectsFixtures.project_fixture()
+
+      {:ok, other_build} =
+        RunsFixtures.build_fixture(
+          project_id: other_project.id,
+          issues: [
+            %{
+              type: "error",
+              target: "Payments",
+              project: "App",
+              title: "cannot find 'internalToken' in scope",
+              signature: "error:cannot-find",
+              step_type: "swift_compilation",
+              path: "Sources/Payments/Ledger.swift",
+              message: "cannot find 'internalToken' in scope",
+              starting_line: 1,
+              ending_line: 1,
+              starting_column: 1,
+              ending_column: 1
+            }
+          ]
+        )
+
+      create_conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/builds", %{
+          id: other_build.id,
+          is_ci: false,
+          issues: [
+            %{
+              type: "warning",
+              target: "Injected",
+              project: "App",
+              title: "injected",
+              signature: "warning:injected",
+              step_type: "swift_compilation",
+              starting_line: 1,
+              ending_line: 1,
+              starting_column: 1,
+              ending_column: 1
+            }
+          ]
+        })
+
+      assert json_response(create_conn, :bad_request) == %{"message" => "The request parameters are invalid"}
+
+      issues_conn = get(conn, "/api/projects/#{user.account.name}/#{project.name}/xcode/builds/#{other_build.id}/issues")
+
+      assert json_response(issues_conn, :not_found)
+      assert [%{target: "Payments"}] = Builds.list_build_issues(other_build.id)
+    end
+
     test "attributes the run to the authenticated user while keeping storage under the project account", %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
       organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
