@@ -1,6 +1,6 @@
 defmodule TuistWeb.Plugs.DrainingPlug do
   @moduledoc """
-  While the server drains (`TuistWeb.Draining`), answers HTTP/1.x requests with
+  While the server drains (`Tuist.Draining`), answers HTTP/1.x requests with
   `Connection: close`, so each kept-alive connection closes after a complete
   response and the client opens its next one on a pod that keeps serving.
   HTTP/2 forbids the header, so HTTP/2 connections are left to the endpoint's
@@ -11,7 +11,7 @@ defmodule TuistWeb.Plugs.DrainingPlug do
 
   import Plug.Conn
 
-  alias TuistWeb.Draining
+  alias Tuist.Draining
 
   @http1 [:"HTTP/1", :"HTTP/1.0", :"HTTP/1.1"]
 

@@ -1,4 +1,4 @@
-defmodule TuistWeb.Draining do
+defmodule Tuist.Draining do
   @moduledoc """
   Whether this server is draining before it stops.
 

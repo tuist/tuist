@@ -51,7 +51,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   pull_request:
@@ -79,7 +79,7 @@ on:
       - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
-      - server/lib/tuist_web/draining.ex
+      - server/lib/tuist/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
   merge_group: {}

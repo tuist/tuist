@@ -2,7 +2,7 @@
 #MISE description="Check that server pods drain before they stop and the edge retries only requests that never reached a pod"
 set -euo pipefail
 
-# A server pod's preStop marks it draining (the file TuistWeb.Draining polls)
+# A server pod's preStop marks it draining (the file Tuist.Draining polls)
 # and waits while endpoints stop routing to it. Its grace period must cover that
 # wait, Bandit's shutdown_timeout and Oban's shutdown grace period (15 s each).
 # The managed server Ingress moves a request to another pod only on a connect
@@ -24,8 +24,8 @@ render() {
   helm template "$@" | yq -o json -I0 'select(.kind != null)' | jq -s . > "$WORK/$out.json"
 }
 
-drain_file="$(sed -n 's/^  @file_path "\(.*\)"$/\1/p' "$ROOT/server/lib/tuist_web/draining.ex")"
-[ -n "$drain_file" ] || fail "TuistWeb.Draining declares no @file_path"
+drain_file="$(sed -n 's/^  @file_path "\(.*\)"$/\1/p' "$ROOT/server/lib/tuist/draining.ex")"
+[ -n "$drain_file" ] || fail "Tuist.Draining declares no @file_path"
 
 helm dependency update "$HELM/platform" >/dev/null
 
