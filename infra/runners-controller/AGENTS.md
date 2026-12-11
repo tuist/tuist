@@ -127,7 +127,10 @@ cancellable and leaves the reserve intact. See
   idle runners at once instead of deferring:
 
   - *Starved* means the sibling has Pods the scheduler refused with
-    `Insufficient …` for at least `preemptionWait` (5s), backed by
+    `Insufficient …` for at least `preemptionWait` (5s; `linuxPreemptionWait`,
+    1m, on Linux, where a burst's Pods are routinely refused for seconds
+    and a 5s wait made the small pools retire about 1,100 of each other's
+    warm runners a day), backed by
     dispatchable `queued` jobs its own idle bound Pods cannot absorb:
     `min(rejected, queued - idleBound)`. `withheld` work (accounts at
     their concurrency limit) never preempts. Entitlement is not checked
@@ -157,6 +160,12 @@ cancellable and leaves the reserve intact. See
     never drops below its allocation, so `minWarmPoolFloor` yields exactly as
     the allocator already decides: floors are funded only after every
     pool's real load, so a queued job outranks a sibling's warm floor.
+  - No trading back: a pool that gave runners up records the pools it gave
+    them for on itself (`tuist.dev/preempted-for-pools`, a JSON map of pool
+    to time), and for `preemptionTradeBack` (10m) it serves only the demand
+    of other starved pools, never theirs. On 2026-12-11 2×8 and 4×16 took
+    each other's runners in alternating bursts, each retired runner booting
+    cold on the other side.
   - Only warm idle runners (`isIdle` + `isWarmCapacity`, the same
     signals the node-drain reap uses) that have been warm for at least
     `preemptionGrace` (2m) are eligible, oldest first, except that runners

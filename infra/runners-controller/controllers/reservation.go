@@ -464,7 +464,7 @@ func (r *RunnerPoolReconciler) canFastReserve(ctx context.Context, pool *tuistv1
 				if pod.Spec.NodeName != "" && isIdle(pod) {
 					idleBound++
 				}
-				rejected = rejected || (pod.Spec.NodeName == "" && rejectedForCapacity(pod, now))
+				rejected = rejected || (pod.Spec.NodeName == "" && rejectedForCapacity(pod, now, preemptionWait))
 			}
 		}
 		if pod.Spec.NodeName != node.Name {

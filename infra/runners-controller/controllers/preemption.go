@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -30,6 +31,24 @@ const (
 	// lack of resources before surplus idle runners can yield. Fresh
 	// dispatchable demand and the victim's allocation still bound every cut.
 	preemptionWait = 5 * time.Second
+
+	// linuxPreemptionWait replaces preemptionWait for a Linux pool's starved
+	// Pods. A Linux burst's Pods are routinely refused for a few seconds
+	// while seats free up, and at 5 s on 2026-12-11 the small pools retired
+	// about 1,100 of each other's warm runners in a day: 2×8 gave 189 to
+	// 4×16 in six hours while 4×16 gave 53 back.
+	linuxPreemptionWait = time.Minute
+
+	// preemptionTradeBack is how long a pool that gave up runners for a
+	// sibling cannot take runners from that sibling in return. Without it two
+	// pools with alternating bursts retire each other's warm runners in turn,
+	// and every runner retired boots cold on the other side.
+	preemptionTradeBack = 10 * time.Minute
+
+	// preemptedForPoolsAnnotation on a RunnerPool records, as a JSON map of
+	// pool name to RFC 3339 time, the siblings it last gave runners up for
+	// within preemptionTradeBack.
+	preemptedForPoolsAnnotation = "tuist.dev/preempted-for-pools"
 
 	// preemptionGrace is how long an idle runner must have been warm before
 	// it can be preempted.
@@ -71,6 +90,9 @@ type preemptionPool struct {
 	preemptible []*corev1.Pod
 	// unboundIdle are unclaimed Pods with no node yet.
 	unboundIdle []*corev1.Pod
+	// gaveTo names the pools this pool gave runners up for within
+	// preemptionTradeBack. Those pools cannot take its runners back.
+	gaveTo map[string]bool
 }
 
 // starvedNeed is how many of the pool's queued jobs wait on a Pod the
@@ -100,7 +122,8 @@ func (p *preemptionPool) surplus() int32 {
 // per pool per round, in name order, so every reconcile computes the same
 // split. A victim never drops below its allocation. A victim also drops its
 // unbound idle Pods within its surplus, since those would otherwise race the
-// starved Pods for the seats being freed.
+// starved Pods for the seats being freed. A victim only serves the demand of
+// starved pools it did not just take runners from (gaveTo).
 func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []string) {
 	sorted := append([]*preemptionPool(nil), pools...)
 	sort.Slice(sorted, func(a, b int) bool { return sorted[a].name < sorted[b].name })
@@ -122,8 +145,17 @@ func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []
 
 	var victims []*preemptionPool
 	limits := map[string]int{}
+	eligible := map[string]int64{}
 	for _, p := range sorted {
 		if p.starvedNeed() > 0 || p.surplus() <= 0 || p.cost <= 0 {
+			continue
+		}
+		for _, s := range sorted {
+			if need := s.starvedNeed(); need > 0 && !s.gaveTo[p.name] {
+				eligible[p.name] += int64(need) * s.cost
+			}
+		}
+		if eligible[p.name] <= 0 {
 			continue
 		}
 		limit := int(p.surplus())
@@ -141,7 +173,7 @@ func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []
 			if demand <= 0 {
 				break
 			}
-			if taken[v.name] < limits[v.name] {
+			if taken[v.name] < limits[v.name] && int64(taken[v.name])*v.cost < eligible[v.name] {
 				taken[v.name]++
 				demand -= v.cost
 				progressed = true
@@ -181,6 +213,11 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		cost:      member.cost,
 		queued:    member.queued,
 		allocated: member.allocated,
+		gaveTo:    recentPreemptions(member.pool, now),
+	}
+	wait := preemptionWait
+	if member.pool.Spec.OS == "linux" {
+		wait = linuxPreemptionWait
 	}
 
 	var alive, seated int32
@@ -201,7 +238,7 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		}
 
 		if !bound {
-			if rejectedForCapacity(pod, now) && !isRunnerImageCandidate(member.pool) {
+			if rejectedForCapacity(pod, now, wait) && !isRunnerImageCandidate(member.pool) {
 				p.rejected++
 			}
 			if isIdle(pod) && !isStaleRunner(pod, member.pool) {
@@ -287,11 +324,10 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 	inputs := make([]*preemptionPool, 0, len(fleet.members))
 	var mine *preemptionPool
 	for name, member := range fleet.members {
-		replicas := member.pool.Spec.Replicas
 		if name == pool.Name {
-			replicas = pool.Spec.Replicas
+			member.pool = pool
 		}
-		input := classifyForPreemption(member, replicas, byPool[name], now)
+		input := classifyForPreemption(member, member.pool.Spec.Replicas, byPool[name], now)
 		if name == pool.Name {
 			mine = input
 		}
@@ -348,7 +384,10 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 
 	current := pool.Spec.Replicas
 	target := mine.replicas - int32(len(chosen))
-	if err := r.applyReplicas(ctx, pool, target); err != nil {
+	original := pool.DeepCopy()
+	pool.Spec.Replicas = target
+	recordPreemptions(pool, starved, now)
+	if err := r.Patch(ctx, pool, client.MergeFrom(original)); err != nil {
 		return false, fmt.Errorf("lower replicas for preemption: %w", err)
 	}
 	if err := r.Get(ctx, client.ObjectKeyFromObject(pool), pool); err != nil {
@@ -476,11 +515,11 @@ func preferPodsOnNodes(pods []*corev1.Pod, nodes map[string]bool) []*corev1.Pod 
 }
 
 // rejectedForCapacity reports whether the scheduler has refused a Pod for
-// insufficient resources for at least preemptionWait. Refusals for any other
-// reason (taints, selectors) cannot be fixed by freeing a seat.
-func rejectedForCapacity(pod *corev1.Pod, now time.Time) bool {
+// insufficient resources for at least `wait`. Refusals for any other reason
+// (taints, selectors) cannot be fixed by freeing a seat.
+func rejectedForCapacity(pod *corev1.Pod, now time.Time, wait time.Duration) bool {
 	since, ok := unschedulableSince(pod)
-	if !ok || now.Sub(since) < preemptionWait {
+	if !ok || now.Sub(since) < wait {
 		return false
 	}
 	for _, condition := range pod.Status.Conditions {
@@ -521,4 +560,39 @@ func preemptionMark(pod *corev1.Pod, now time.Time) (string, bool) {
 		return "", false
 	}
 	return pod.Annotations[preemptedForAnnotation], true
+}
+
+// recentPreemptions returns the pools `pool` gave runners up for within
+// preemptionTradeBack, read from preemptedForPoolsAnnotation.
+func recentPreemptions(pool *tuistv1.RunnerPool, now time.Time) map[string]bool {
+	var stamps map[string]string
+	if err := json.Unmarshal([]byte(pool.Annotations[preemptedForPoolsAnnotation]), &stamps); err != nil {
+		return nil
+	}
+	recent := map[string]bool{}
+	for name, stamp := range stamps {
+		if at, err := time.Parse(time.RFC3339, stamp); err == nil && now.Sub(at) < preemptionTradeBack {
+			recent[name] = true
+		}
+	}
+	return recent
+}
+
+// recordPreemptions stamps `starved` into pool's preemptedForPoolsAnnotation
+// and drops entries older than preemptionTradeBack.
+func recordPreemptions(pool *tuistv1.RunnerPool, starved []string, now time.Time) {
+	var stamps map[string]string
+	_ = json.Unmarshal([]byte(pool.Annotations[preemptedForPoolsAnnotation]), &stamps)
+	kept := map[string]string{}
+	for name := range recentPreemptions(pool, now) {
+		kept[name] = stamps[name]
+	}
+	for _, name := range starved {
+		kept[name] = now.UTC().Format(time.RFC3339)
+	}
+	encoded, _ := json.Marshal(kept)
+	if pool.Annotations == nil {
+		pool.Annotations = map[string]string{}
+	}
+	pool.Annotations[preemptedForPoolsAnnotation] = string(encoded)
 }

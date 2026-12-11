@@ -61,7 +61,7 @@ func (r *AutoscalerReconciler) imageBuilders(ctx context.Context, fleetSelector 
 		}
 		builder := imageBuilder{node: pod.Spec.NodeName}
 		if builder.node == "" {
-			if pod.Spec.NodeSelector[fleetNodePoolLabel] != fleetSelector || !rejectedForCapacity(pod, now) {
+			if pod.Spec.NodeSelector[fleetNodePoolLabel] != fleetSelector || !rejectedForCapacity(pod, now, preemptionWait) {
 				continue
 			}
 			builder.waiting = true
