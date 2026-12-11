@@ -74,7 +74,7 @@ public protocol APIProtocol: Sendable {
     func listSandboxes(_ input: Operations.listSandboxes.Input) async throws -> Operations.listSandboxes.Output
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -603,6 +603,8 @@ public protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/post(writeSandboxCommandStdin)`.
     func writeSandboxCommandStdin(_ input: Operations.writeSandboxCommandStdin.Input) async throws -> Operations.writeSandboxCommandStdin.Output
     /// Resume a paused sandbox.
+    ///
+    /// At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/post(resumeSandbox)`.
@@ -1438,7 +1440,7 @@ public protocol APIProtocol: Sendable {
     func completeShardUpload(_ input: Operations.completeShardUpload.Input) async throws -> Operations.completeShardUpload.Output
     /// Run a command.
     ///
-    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
+    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/post(execSandboxCommand)`.
@@ -2210,7 +2212,7 @@ extension APIProtocol {
     }
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -3476,15 +3478,19 @@ extension APIProtocol {
     }
     /// Resume a paused sandbox.
     ///
+    /// At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once.
+    ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/post(resumeSandbox)`.
     public func resumeSandbox(
         path: Operations.resumeSandbox.Input.Path,
-        headers: Operations.resumeSandbox.Input.Headers = .init()
+        headers: Operations.resumeSandbox.Input.Headers = .init(),
+        body: Operations.resumeSandbox.Input.Body? = nil
     ) async throws -> Operations.resumeSandbox.Output {
         try await resumeSandbox(Operations.resumeSandbox.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
     /// List CAS outputs for a given build.
@@ -5512,7 +5518,7 @@ extension APIProtocol {
     }
     /// Run a command.
     ///
-    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
+    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/post(execSandboxCommand)`.
@@ -14697,7 +14703,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/skipped_test_suites`.
             public var skipped_test_suites: [Swift.String]?
-            /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
+            /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/test_impact_run_id`.
             public var test_impact_run_id: Swift.String?
@@ -14721,7 +14727,7 @@ public enum Components {
             ///   - shard_min: Minimum number of shards.
             ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
             ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-            ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
+            ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
             ///   - test_suites: Test suite names (for suite-level granularity).
             public init(
                 build_run_id: Swift.String? = nil,
@@ -14843,7 +14849,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Shard/suites`.
             public var suites: Components.Schemas.Shard.suitesPayload
-            /// For a plan that distributes a selection by module (Mix): the impact run, which the shard reports with its tests. Absent for other plans.
+            /// For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.
             ///
             /// - Remark: Generated from `#/components/schemas/Shard/test_impact_run_id`.
             public var test_impact_run_id: Swift.String?
@@ -14857,7 +14863,7 @@ public enum Components {
             ///   - skip: Test identifiers this shard must skip (`-skip-testing`). Set on the final suite catch-all shard, which runs everything not explicitly assigned to earlier shards so newly added or un-enumerated suites are not dropped. Empty for regular shards.
             ///   - skipped_tests: For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. A plan that distributes the selection by module (Mix) gives every shard the run's whole list. Absent for other plans.
             ///   - suites: The test suites assigned to this shard, grouped by module name.
-            ///   - test_impact_run_id: For a plan that distributes a selection by module (Mix): the impact run, which the shard reports with its tests. Absent for other plans.
+            ///   - test_impact_run_id: For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.
             public init(
                 download_url: Swift.String? = nil,
                 download_urls: [Swift.String],
@@ -18366,6 +18372,23 @@ public enum Components {
                 case vcpus
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ResumeSandbox`.
+        public struct ResumeSandbox: Codable, Hashable, Sendable {
+            /// Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ResumeSandbox/wait_for_capacity`.
+            public var wait_for_capacity: Swift.Bool?
+            /// Creates a new `ResumeSandbox`.
+            ///
+            /// - Parameters:
+            ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+            public init(wait_for_capacity: Swift.Bool? = nil) {
+                self.wait_for_capacity = wait_for_capacity
+            }
+            public enum CodingKeys: String, CodingKey {
+                case wait_for_capacity
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SnapshotBuild`.
         public struct SnapshotBuild: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SnapshotBuild/added_count`.
@@ -20962,27 +20985,43 @@ public enum Components {
             public var exit_code: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/SandboxExecResult/stderr`.
             public var stderr: Swift.String
+            /// Whether stderr was cut at 1 MiB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExecResult/stderr_truncated`.
+            public var stderr_truncated: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SandboxExecResult/stdout`.
             public var stdout: Swift.String
+            /// Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExecResult/stdout_truncated`.
+            public var stdout_truncated: Swift.Bool?
             /// Creates a new `SandboxExecResult`.
             ///
             /// - Parameters:
             ///   - exit_code:
             ///   - stderr:
+            ///   - stderr_truncated: Whether stderr was cut at 1 MiB.
             ///   - stdout:
+            ///   - stdout_truncated: Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
             public init(
                 exit_code: Swift.Int? = nil,
                 stderr: Swift.String,
-                stdout: Swift.String
+                stderr_truncated: Swift.Bool? = nil,
+                stdout: Swift.String,
+                stdout_truncated: Swift.Bool? = nil
             ) {
                 self.exit_code = exit_code
                 self.stderr = stderr
+                self.stderr_truncated = stderr_truncated
                 self.stdout = stdout
+                self.stdout_truncated = stdout_truncated
             }
             public enum CodingKeys: String, CodingKey {
                 case exit_code
                 case stderr
+                case stderr_truncated
                 case stdout
+                case stdout_truncated
             }
         }
         /// - Remark: Generated from `#/components/schemas/OrganizationAIConfiguration`.
@@ -22908,6 +22947,10 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment`.
         public struct SandboxAgentEnvironment: Codable, Hashable, Sendable {
+            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/account_image_id`.
+            public var account_image_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/agent_model`.
             public var agent_model: Swift.String
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/agent_system_prompt`.
@@ -22985,6 +23028,7 @@ public enum Components {
             /// Creates a new `SandboxAgentEnvironment`.
             ///
             /// - Parameters:
+            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///   - agent_model:
             ///   - agent_system_prompt:
             ///   - anthropic_agent_id: The Anthropic agent Tuist created for this environment's model and system prompt.
@@ -23013,6 +23057,7 @@ public enum Components {
             ///   - workspace_gb:
             ///   - xcode_version: The Xcode a macOS environment's sandboxes boot; null is the default Xcode.
             public init(
+                account_image_id: Swift.String? = nil,
                 agent_model: Swift.String,
                 agent_system_prompt: Swift.String? = nil,
                 anthropic_agent_id: Swift.String? = nil,
@@ -23041,6 +23086,7 @@ public enum Components {
                 workspace_gb: Swift.Int,
                 xcode_version: Swift.String? = nil
             ) {
+                self.account_image_id = account_image_id
                 self.agent_model = agent_model
                 self.agent_system_prompt = agent_system_prompt
                 self.anthropic_agent_id = anthropic_agent_id
@@ -23070,6 +23116,7 @@ public enum Components {
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case account_image_id
                 case agent_model
                 case agent_system_prompt
                 case anthropic_agent_id
@@ -24893,6 +24940,10 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment`.
         public struct CreateSandboxAgentEnvironment: Codable, Hashable, Sendable {
+            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/account_image_id`.
+            public var account_image_id: Swift.String?
             /// The model agent sessions run.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/agent_model`.
@@ -24999,6 +25050,7 @@ public enum Components {
             /// Creates a new `CreateSandboxAgentEnvironment`.
             ///
             /// - Parameters:
+            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///   - agent_model: The model agent sessions run.
             ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
             ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -25021,6 +25073,7 @@ public enum Components {
             ///   - workspace_gb:
             ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
             public init(
+                account_image_id: Swift.String? = nil,
                 agent_model: Swift.String? = nil,
                 agent_system_prompt: Swift.String? = nil,
                 anthropic_api_key: Swift.String? = nil,
@@ -25043,6 +25096,7 @@ public enum Components {
                 workspace_gb: Swift.Int? = nil,
                 xcode_version: Swift.String? = nil
             ) {
+                self.account_image_id = account_image_id
                 self.agent_model = agent_model
                 self.agent_system_prompt = agent_system_prompt
                 self.anthropic_api_key = anthropic_api_key
@@ -25066,6 +25120,7 @@ public enum Components {
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case account_image_id
                 case agent_model
                 case agent_system_prompt
                 case anthropic_api_key
@@ -33943,6 +33998,30 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/guaranteed_vcpus`.
             public var guaranteed_vcpus: Swift.Double?
+            /// Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/labels`.
+            public struct labelsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                public var additionalProperties: [String: Swift.String]
+                /// Creates a new `labelsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                public init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                public init(from decoder: any Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/labels`.
+            public var labels: Components.Schemas.CreateSandbox.labelsPayload?
             /// How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/lifetime_seconds`.
@@ -33956,6 +34035,10 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/memory_mb`.
             public var memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload?
+            /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/name`.
+            public var name: Swift.String?
             /// macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/os_version`.
@@ -33991,6 +34074,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/vcpus`.
             public var vcpus: Components.Schemas.CreateSandbox.vcpusPayload?
+            /// Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/wait_for_capacity`.
+            public var wait_for_capacity: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/workspace_gb`.
             public var workspace_gb: Swift.Int?
             /// macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
@@ -34001,47 +34088,59 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
+            ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
             ///   - memory_mb:
+            ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
+            ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
             ///   - workspace_gb:
             ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
             public init(
                 guaranteed_vcpus: Swift.Double? = nil,
+                labels: Components.Schemas.CreateSandbox.labelsPayload? = nil,
                 lifetime_seconds: Swift.Int? = nil,
                 memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload? = nil,
+                name: Swift.String? = nil,
                 os_version: Swift.String? = nil,
                 platform: Components.Schemas.CreateSandbox.platformPayload? = nil,
                 repository: Swift.String? = nil,
                 template: Swift.String? = nil,
                 vcpus: Components.Schemas.CreateSandbox.vcpusPayload? = nil,
+                wait_for_capacity: Swift.Bool? = nil,
                 workspace_gb: Swift.Int? = nil,
                 xcode_version: Swift.String? = nil
             ) {
                 self.guaranteed_vcpus = guaranteed_vcpus
+                self.labels = labels
                 self.lifetime_seconds = lifetime_seconds
                 self.memory_mb = memory_mb
+                self.name = name
                 self.os_version = os_version
                 self.platform = platform
                 self.repository = repository
                 self.template = template
                 self.vcpus = vcpus
+                self.wait_for_capacity = wait_for_capacity
                 self.workspace_gb = workspace_gb
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
                 case guaranteed_vcpus
+                case labels
                 case lifetime_seconds
                 case memory_mb
+                case name
                 case os_version
                 case platform
                 case repository
                 case template
                 case vcpus
+                case wait_for_capacity
                 case workspace_gb
                 case xcode_version
             }
@@ -37324,6 +37423,30 @@ public enum Components {
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/Sandbox/inserted_at`.
             public var inserted_at: Foundation.Date
+            /// The labels its creator gave it. Empty when it has none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/labels`.
+            public struct labelsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                public var additionalProperties: [String: Swift.String]
+                /// Creates a new `labelsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                public init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                public init(from decoder: any Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// The labels its creator gave it. Empty when it has none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/labels`.
+            public var labels: Components.Schemas.Sandbox.labelsPayload?
             /// - Remark: Generated from `#/components/schemas/Sandbox/last_active_at`.
             public var last_active_at: Foundation.Date?
             /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -37332,6 +37455,10 @@ public enum Components {
             public var lifetime_seconds: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/Sandbox/memory_mb`.
             public var memory_mb: Swift.Int
+            /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Sandbox/name`.
+            public var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Sandbox/node_name`.
             public var node_name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Sandbox/paused_at`.
@@ -37391,9 +37518,11 @@ public enum Components {
             ///   - hostname:
             ///   - id:
             ///   - inserted_at:
+            ///   - labels: The labels its creator gave it. Empty when it has none.
             ///   - last_active_at:
             ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
             ///   - memory_mb:
+            ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
             ///   - node_name:
             ///   - paused_at:
             ///   - platform:
@@ -37418,9 +37547,11 @@ public enum Components {
                 hostname: Swift.String? = nil,
                 id: Swift.String,
                 inserted_at: Foundation.Date,
+                labels: Components.Schemas.Sandbox.labelsPayload? = nil,
                 last_active_at: Foundation.Date? = nil,
                 lifetime_seconds: Swift.Int? = nil,
                 memory_mb: Swift.Int,
+                name: Swift.String? = nil,
                 node_name: Swift.String? = nil,
                 paused_at: Foundation.Date? = nil,
                 platform: Components.Schemas.Sandbox.platformPayload? = nil,
@@ -37445,9 +37576,11 @@ public enum Components {
                 self.hostname = hostname
                 self.id = id
                 self.inserted_at = inserted_at
+                self.labels = labels
                 self.last_active_at = last_active_at
                 self.lifetime_seconds = lifetime_seconds
                 self.memory_mb = memory_mb
+                self.name = name
                 self.node_name = node_name
                 self.paused_at = paused_at
                 self.platform = platform
@@ -37473,9 +37606,11 @@ public enum Components {
                 case hostname
                 case id
                 case inserted_at
+                case labels
                 case last_active_at
                 case lifetime_seconds
                 case memory_mb
+                case name
                 case node_name
                 case paused_at
                 case platform
@@ -40446,6 +40581,30 @@ public enum Components {
                 public var id: Swift.String
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/inserted_at`.
                 public var inserted_at: Foundation.Date
+                /// The labels its creator gave it. Empty when it has none.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/labels`.
+                public struct labelsPayload: Codable, Hashable, Sendable {
+                    /// A container of undocumented properties.
+                    public var additionalProperties: [String: Swift.String]
+                    /// Creates a new `labelsPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    public init(additionalProperties: [String: Swift.String] = .init()) {
+                        self.additionalProperties = additionalProperties
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                    }
+                    public func encode(to encoder: any Encoder) throws {
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                /// The labels its creator gave it. Empty when it has none.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/labels`.
+                public var labels: Components.Schemas.Sandboxes.sandboxesPayloadPayload.labelsPayload?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/last_active_at`.
                 public var last_active_at: Foundation.Date?
                 /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -40454,6 +40613,10 @@ public enum Components {
                 public var lifetime_seconds: Swift.Int?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/memory_mb`.
                 public var memory_mb: Swift.Int
+                /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/name`.
+                public var name: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/node_name`.
                 public var node_name: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Sandboxes/sandboxesPayload/paused_at`.
@@ -40513,9 +40676,11 @@ public enum Components {
                 ///   - hostname:
                 ///   - id:
                 ///   - inserted_at:
+                ///   - labels: The labels its creator gave it. Empty when it has none.
                 ///   - last_active_at:
                 ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                 ///   - memory_mb:
+                ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                 ///   - node_name:
                 ///   - paused_at:
                 ///   - platform:
@@ -40540,9 +40705,11 @@ public enum Components {
                     hostname: Swift.String? = nil,
                     id: Swift.String,
                     inserted_at: Foundation.Date,
+                    labels: Components.Schemas.Sandboxes.sandboxesPayloadPayload.labelsPayload? = nil,
                     last_active_at: Foundation.Date? = nil,
                     lifetime_seconds: Swift.Int? = nil,
                     memory_mb: Swift.Int,
+                    name: Swift.String? = nil,
                     node_name: Swift.String? = nil,
                     paused_at: Foundation.Date? = nil,
                     platform: Components.Schemas.Sandboxes.sandboxesPayloadPayload.platformPayload? = nil,
@@ -40567,9 +40734,11 @@ public enum Components {
                     self.hostname = hostname
                     self.id = id
                     self.inserted_at = inserted_at
+                    self.labels = labels
                     self.last_active_at = last_active_at
                     self.lifetime_seconds = lifetime_seconds
                     self.memory_mb = memory_mb
+                    self.name = name
                     self.node_name = node_name
                     self.paused_at = paused_at
                     self.platform = platform
@@ -40595,9 +40764,11 @@ public enum Components {
                     case hostname
                     case id
                     case inserted_at
+                    case labels
                     case last_active_at
                     case lifetime_seconds
                     case memory_mb
+                    case name
                     case node_name
                     case paused_at
                     case platform
@@ -41068,6 +41239,10 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment`.
         public struct UpdateSandboxAgentEnvironment: Codable, Hashable, Sendable {
+            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/account_image_id`.
+            public var account_image_id: Swift.String?
             /// The model agent sessions run.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSandboxAgentEnvironment/agent_model`.
@@ -41111,6 +41286,7 @@ public enum Components {
             /// Creates a new `UpdateSandboxAgentEnvironment`.
             ///
             /// - Parameters:
+            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
             ///   - agent_model: The model agent sessions run.
             ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
             ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -41122,6 +41298,7 @@ public enum Components {
             ///   - setup_script: Claude Code environments: a Bash script that prepares a repository, such as installing dependencies or prebuilding. When a session finds no snapshot of its repository, a builder sandbox clones the default branch, runs the script there as the sandbox's user for up to an hour and saves the disks; later sessions boot from that snapshot. On macOS a build starts only on a host with no other VM and both VM slots free. Changing the script or the image builds each repository again. At most 64 KB.
             ///   - xcode_version: A macOS environment's Xcode, one of those the server's macOS sandboxes serve; null is the default Xcode. Sessions that already have a sandbox keep theirs.
             public init(
+                account_image_id: Swift.String? = nil,
                 agent_model: Swift.String? = nil,
                 agent_system_prompt: Swift.String? = nil,
                 anthropic_api_key: Swift.String? = nil,
@@ -41133,6 +41310,7 @@ public enum Components {
                 setup_script: Swift.String? = nil,
                 xcode_version: Swift.String? = nil
             ) {
+                self.account_image_id = account_image_id
                 self.agent_model = agent_model
                 self.agent_system_prompt = agent_system_prompt
                 self.anthropic_api_key = anthropic_api_key
@@ -41145,6 +41323,7 @@ public enum Components {
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case account_image_id
                 case agent_model
                 case agent_system_prompt
                 case anthropic_api_key
@@ -47901,7 +48080,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)/responses/429`.
             ///
@@ -48426,7 +48605,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/429`.
             ///
@@ -48945,7 +49124,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/429`.
             ///
@@ -50779,6 +50958,34 @@ public enum Operations {
             public var path: Operations.listSandboxes.Input.Path
             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/query`.
             public struct Query: Sendable, Hashable {
+                /// Only sandboxes with every one of these labels, as `labels[key]=value` query parameters (an object in MCP).
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/query/labels`.
+                public struct labelsPayload: Codable, Hashable, Sendable {
+                    /// A container of undocumented properties.
+                    public var additionalProperties: [String: Swift.String]
+                    /// Creates a new `labelsPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    public init(additionalProperties: [String: Swift.String] = .init()) {
+                        self.additionalProperties = additionalProperties
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                    }
+                    public func encode(to encoder: any Encoder) throws {
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/query/labels`.
+                public var labels: Operations.listSandboxes.Input.Query.labelsPayload?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/query/name`.
+                public var name: Swift.String?
                 ///
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/query/page`.
@@ -50831,6 +51038,8 @@ public enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
+                ///   - labels:
+                ///   - name:
                 ///   - page:
                 ///   - page_size:
                 ///   - search:
@@ -50839,6 +51048,8 @@ public enum Operations {
                 ///   - status:
                 ///   - vcpus:
                 public init(
+                    labels: Operations.listSandboxes.Input.Query.labelsPayload? = nil,
+                    name: Swift.String? = nil,
                     page: Swift.Int? = nil,
                     page_size: Swift.Int? = nil,
                     search: Swift.String? = nil,
@@ -50847,6 +51058,8 @@ public enum Operations {
                     status: Operations.listSandboxes.Input.Query.statusPayload? = nil,
                     vcpus: Swift.Int? = nil
                 ) {
+                    self.labels = labels
+                    self.name = name
                     self.page = page
                     self.page_size = page_size
                     self.search = search
@@ -51009,6 +51222,30 @@ public enum Operations {
                             public var id: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/inserted_at`.
                             public var inserted_at: Foundation.Date
+                            /// The labels its creator gave it. Empty when it has none.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/labels`.
+                            public struct labelsPayload: Codable, Hashable, Sendable {
+                                /// A container of undocumented properties.
+                                public var additionalProperties: [String: Swift.String]
+                                /// Creates a new `labelsPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - additionalProperties: A container of undocumented properties.
+                                public init(additionalProperties: [String: Swift.String] = .init()) {
+                                    self.additionalProperties = additionalProperties
+                                }
+                                public init(from decoder: any Decoder) throws {
+                                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                                }
+                                public func encode(to encoder: any Encoder) throws {
+                                    try encoder.encodeAdditionalProperties(additionalProperties)
+                                }
+                            }
+                            /// The labels its creator gave it. Empty when it has none.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/labels`.
+                            public var labels: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.labelsPayload?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/last_active_at`.
                             public var last_active_at: Foundation.Date?
                             /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -51017,6 +51254,10 @@ public enum Operations {
                             public var lifetime_seconds: Swift.Int?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/memory_mb`.
                             public var memory_mb: Swift.Int
+                            /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/name`.
+                            public var name: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/node_name`.
                             public var node_name: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/GET/responses/200/content/json/sandboxesPayload/paused_at`.
@@ -51076,9 +51317,11 @@ public enum Operations {
                             ///   - hostname:
                             ///   - id:
                             ///   - inserted_at:
+                            ///   - labels: The labels its creator gave it. Empty when it has none.
                             ///   - last_active_at:
                             ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                             ///   - memory_mb:
+                            ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                             ///   - node_name:
                             ///   - paused_at:
                             ///   - platform:
@@ -51103,9 +51346,11 @@ public enum Operations {
                                 hostname: Swift.String? = nil,
                                 id: Swift.String,
                                 inserted_at: Foundation.Date,
+                                labels: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.labelsPayload? = nil,
                                 last_active_at: Foundation.Date? = nil,
                                 lifetime_seconds: Swift.Int? = nil,
                                 memory_mb: Swift.Int,
+                                name: Swift.String? = nil,
                                 node_name: Swift.String? = nil,
                                 paused_at: Foundation.Date? = nil,
                                 platform: Operations.listSandboxes.Output.Ok.Body.jsonPayload.sandboxesPayloadPayload.platformPayload? = nil,
@@ -51130,9 +51375,11 @@ public enum Operations {
                                 self.hostname = hostname
                                 self.id = id
                                 self.inserted_at = inserted_at
+                                self.labels = labels
                                 self.last_active_at = last_active_at
                                 self.lifetime_seconds = lifetime_seconds
                                 self.memory_mb = memory_mb
+                                self.name = name
                                 self.node_name = node_name
                                 self.paused_at = paused_at
                                 self.platform = platform
@@ -51158,9 +51405,11 @@ public enum Operations {
                                 case hostname
                                 case id
                                 case inserted_at
+                                case labels
                                 case last_active_at
                                 case lifetime_seconds
                                 case memory_mb
+                                case name
                                 case node_name
                                 case paused_at
                                 case platform
@@ -51419,7 +51668,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/get(listSandboxes)/responses/429`.
             ///
@@ -51475,7 +51724,7 @@ public enum Operations {
     }
     /// Create a sandbox.
     ///
-    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.
+    /// Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
@@ -51517,6 +51766,30 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/guaranteed_vcpus`.
                     public var guaranteed_vcpus: Swift.Double?
+                    /// Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/labels`.
+                    public struct labelsPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        public var additionalProperties: [String: Swift.String]
+                        /// Creates a new `labelsPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        public init(additionalProperties: [String: Swift.String] = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        public func encode(to encoder: any Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/labels`.
+                    public var labels: Operations.createSandbox.Input.Body.jsonPayload.labelsPayload?
                     /// How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/lifetime_seconds`.
@@ -51530,6 +51803,10 @@ public enum Operations {
                     }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/memory_mb`.
                     public var memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload?
+                    /// A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/name`.
+                    public var name: Swift.String?
                     /// macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/os_version`.
@@ -51565,6 +51842,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/vcpus`.
                     public var vcpus: Operations.createSandbox.Input.Body.jsonPayload.vcpusPayload?
+                    /// Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/wait_for_capacity`.
+                    public var wait_for_capacity: Swift.Bool?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/workspace_gb`.
                     public var workspace_gb: Swift.Int?
                     /// macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
@@ -51575,47 +51856,59 @@ public enum Operations {
                     ///
                     /// - Parameters:
                     ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
+                    ///   - labels: Labels to filter the account's sandboxes by, such as `{"thread": "..."}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life.
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
                     ///   - memory_mb:
+                    ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life.
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
+                    ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
                     ///   - workspace_gb:
                     ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
                     public init(
                         guaranteed_vcpus: Swift.Double? = nil,
+                        labels: Operations.createSandbox.Input.Body.jsonPayload.labelsPayload? = nil,
                         lifetime_seconds: Swift.Int? = nil,
                         memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload? = nil,
+                        name: Swift.String? = nil,
                         os_version: Swift.String? = nil,
                         platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload? = nil,
                         repository: Swift.String? = nil,
                         template: Swift.String? = nil,
                         vcpus: Operations.createSandbox.Input.Body.jsonPayload.vcpusPayload? = nil,
+                        wait_for_capacity: Swift.Bool? = nil,
                         workspace_gb: Swift.Int? = nil,
                         xcode_version: Swift.String? = nil
                     ) {
                         self.guaranteed_vcpus = guaranteed_vcpus
+                        self.labels = labels
                         self.lifetime_seconds = lifetime_seconds
                         self.memory_mb = memory_mb
+                        self.name = name
                         self.os_version = os_version
                         self.platform = platform
                         self.repository = repository
                         self.template = template
                         self.vcpus = vcpus
+                        self.wait_for_capacity = wait_for_capacity
                         self.workspace_gb = workspace_gb
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
                         case guaranteed_vcpus
+                        case labels
                         case lifetime_seconds
                         case memory_mb
+                        case name
                         case os_version
                         case platform
                         case repository
                         case template
                         case vcpus
+                        case wait_for_capacity
                         case workspace_gb
                         case xcode_version
                     }
@@ -51678,6 +51971,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/labels`.
+                        public var labels: Operations.createSandbox.Output.Created.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -51686,6 +52003,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/responses/201/content/json/paused_at`.
@@ -51745,9 +52066,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -51772,9 +52095,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.createSandbox.Output.Created.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.createSandbox.Output.Created.Body.jsonPayload.platformPayload? = nil,
@@ -51799,9 +52124,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -51827,9 +52154,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -52022,7 +52351,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The sandbox is not in a state that allows the operation
+            /// Another sandbox of the account has the name (`name_taken`), or the operation conflicts with the sandbox's state
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)/responses/409`.
             ///
@@ -52103,7 +52432,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)/responses/429`.
             ///
@@ -53610,7 +53939,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/get(connectSandboxPort)/responses/429`.
             ///
@@ -56111,7 +56440,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/amp-orbs/{orb_id}/post(dispatchAmpOrb)/responses/429`.
             ///
@@ -59581,7 +59910,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/install/post(installSimulatorApp)/responses/429`.
             ///
@@ -67517,7 +67846,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/cancel/post(cancelSandboxCommand)/responses/429`.
             ///
@@ -71228,6 +71557,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/labels`.
+                        public var labels: Operations.getSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -71236,6 +71589,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/GET/responses/200/content/json/paused_at`.
@@ -71295,9 +71652,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -71322,9 +71681,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.getSandbox.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.getSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
@@ -71349,9 +71710,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -71377,9 +71740,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -71602,7 +71967,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/get(getSandbox)/responses/429`.
             ///
@@ -71959,7 +72324,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/delete(deleteSandbox)/responses/429`.
             ///
@@ -75287,7 +75652,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)/responses/429`.
             ///
@@ -76026,7 +76391,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/429`.
             ///
@@ -77739,7 +78104,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)/responses/429`.
             ///
@@ -81885,7 +82250,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/analytics/get(getSandboxAnalytics)/responses/429`.
             ///
@@ -89855,7 +90220,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/get(getSandboxCommand)/responses/429`.
             ///
@@ -91576,7 +91941,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/get(listSandboxCommands)/responses/429`.
             ///
@@ -92227,7 +92592,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/post(startSandboxCommand)/responses/429`.
             ///
@@ -94392,7 +94757,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/stdin/post(writeSandboxCommandStdin)/responses/429`.
             ///
@@ -94601,6 +94966,8 @@ public enum Operations {
     }
     /// Resume a paused sandbox.
     ///
+    /// At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once.
+    ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/post(resumeSandbox)`.
     public enum resumeSandbox {
@@ -94642,17 +95009,43 @@ public enum Operations {
                 }
             }
             public var headers: Operations.resumeSandbox.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/requestBody/json/wait_for_capacity`.
+                    public var wait_for_capacity: Swift.Bool?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - wait_for_capacity: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+                    public init(wait_for_capacity: Swift.Bool? = nil) {
+                        self.wait_for_capacity = wait_for_capacity
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case wait_for_capacity
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/requestBody/content/application\/json`.
+                case json(Operations.resumeSandbox.Input.Body.jsonPayload)
+            }
+            public var body: Operations.resumeSandbox.Input.Body?
             /// Creates a new `Input`.
             ///
             /// - Parameters:
             ///   - path:
             ///   - headers:
+            ///   - body:
             public init(
                 path: Operations.resumeSandbox.Input.Path,
-                headers: Operations.resumeSandbox.Input.Headers = .init()
+                headers: Operations.resumeSandbox.Input.Headers = .init(),
+                body: Operations.resumeSandbox.Input.Body? = nil
             ) {
                 self.path = path
                 self.headers = headers
+                self.body = body
             }
         }
         @frozen public enum Output: Sendable, Hashable {
@@ -94693,6 +95086,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/labels`.
+                        public var labels: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -94701,6 +95118,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/POST/responses/200/content/json/paused_at`.
@@ -94760,9 +95181,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -94787,9 +95210,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.resumeSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
@@ -94814,9 +95239,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -94842,9 +95269,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -95118,7 +95547,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume/post(resumeSandbox)/responses/429`.
             ///
@@ -100554,7 +100983,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/files/get(readSandboxFile)/responses/429`.
             ///
@@ -101295,7 +101724,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/files/put(writeSandboxFile)/responses/429`.
             ///
@@ -104249,7 +104678,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/429`.
             ///
@@ -105750,7 +106179,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads/post(createSimulatorUpload)/responses/429`.
             ///
@@ -115118,6 +115547,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/labels`.
+                        public var labels: Operations.extendSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -115126,6 +115579,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/POST/responses/200/content/json/paused_at`.
@@ -115185,9 +115642,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -115212,9 +115671,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.extendSandbox.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.extendSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
@@ -115239,9 +115700,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -115267,9 +115730,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -115594,7 +116059,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/extend/post(extendSandbox)/responses/429`.
             ///
@@ -116569,7 +117034,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch/post(launchSimulatorApp)/responses/429`.
             ///
@@ -119573,7 +120038,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/input/post(sendSimulatorInput)/responses/429`.
             ///
@@ -128666,6 +129131,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/labels`.
+                        public var labels: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -128674,6 +129163,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/POST/responses/202/content/json/paused_at`.
@@ -128733,9 +129226,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -128760,9 +129255,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.archiveSandbox.Output.Accepted.Body.jsonPayload.platformPayload? = nil,
@@ -128787,9 +129284,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -128815,9 +129314,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -129091,7 +129592,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/post(archiveSandbox)/responses/429`.
             ///
@@ -130772,6 +131273,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload`.
                         public struct agent_environmentsPayloadPayload: Codable, Hashable, Sendable {
+                            /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/account_image_id`.
+                            public var account_image_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/agent_model`.
                             public var agent_model: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/agent_system_prompt`.
@@ -130849,6 +131354,7 @@ public enum Operations {
                             /// Creates a new `agent_environmentsPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                             ///   - agent_model:
                             ///   - agent_system_prompt:
                             ///   - anthropic_agent_id: The Anthropic agent Tuist created for this environment's model and system prompt.
@@ -130877,6 +131383,7 @@ public enum Operations {
                             ///   - workspace_gb:
                             ///   - xcode_version: The Xcode a macOS environment's sandboxes boot; null is the default Xcode.
                             public init(
+                                account_image_id: Swift.String? = nil,
                                 agent_model: Swift.String,
                                 agent_system_prompt: Swift.String? = nil,
                                 anthropic_agent_id: Swift.String? = nil,
@@ -130905,6 +131412,7 @@ public enum Operations {
                                 workspace_gb: Swift.Int,
                                 xcode_version: Swift.String? = nil
                             ) {
+                                self.account_image_id = account_image_id
                                 self.agent_model = agent_model
                                 self.agent_system_prompt = agent_system_prompt
                                 self.anthropic_agent_id = anthropic_agent_id
@@ -130934,6 +131442,7 @@ public enum Operations {
                                 self.xcode_version = xcode_version
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case account_image_id
                                 case agent_model
                                 case agent_system_prompt
                                 case anthropic_agent_id
@@ -131135,7 +131644,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)/responses/429`.
             ///
@@ -131229,6 +131738,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/account_image_id`.
+                    public var account_image_id: Swift.String?
                     /// The model agent sessions run.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/agent_model`.
@@ -131335,6 +131848,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///   - agent_model: The model agent sessions run.
                     ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
                     ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -131357,6 +131871,7 @@ public enum Operations {
                     ///   - workspace_gb:
                     ///   - xcode_version: macOS only: the exact Xcode version the sandbox boots, such as `26.1.1`, one of those the server's macOS sandboxes serve. Pass the Xcode the repository builds with: another one, even another patch release, misses its caches and ready snapshot. Implies `platform: darwin`. Omitted, macOS sandboxes boot the default Xcode. A sandbox keeps its Xcode for life.
                     public init(
+                        account_image_id: Swift.String? = nil,
                         agent_model: Swift.String? = nil,
                         agent_system_prompt: Swift.String? = nil,
                         anthropic_api_key: Swift.String? = nil,
@@ -131379,6 +131894,7 @@ public enum Operations {
                         workspace_gb: Swift.Int? = nil,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.account_image_id = account_image_id
                         self.agent_model = agent_model
                         self.agent_system_prompt = agent_system_prompt
                         self.anthropic_api_key = anthropic_api_key
@@ -131402,6 +131918,7 @@ public enum Operations {
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case account_image_id
                         case agent_model
                         case agent_system_prompt
                         case anthropic_api_key
@@ -131453,6 +131970,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/account_image_id`.
+                        public var account_image_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/agent_model`.
                         public var agent_model: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/agent_system_prompt`.
@@ -131530,6 +132051,7 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                         ///   - agent_model:
                         ///   - agent_system_prompt:
                         ///   - anthropic_agent_id: The Anthropic agent Tuist created for this environment's model and system prompt.
@@ -131558,6 +132080,7 @@ public enum Operations {
                         ///   - workspace_gb:
                         ///   - xcode_version: The Xcode a macOS environment's sandboxes boot; null is the default Xcode.
                         public init(
+                            account_image_id: Swift.String? = nil,
                             agent_model: Swift.String,
                             agent_system_prompt: Swift.String? = nil,
                             anthropic_agent_id: Swift.String? = nil,
@@ -131586,6 +132109,7 @@ public enum Operations {
                             workspace_gb: Swift.Int,
                             xcode_version: Swift.String? = nil
                         ) {
+                            self.account_image_id = account_image_id
                             self.agent_model = agent_model
                             self.agent_system_prompt = agent_system_prompt
                             self.anthropic_agent_id = anthropic_agent_id
@@ -131615,6 +132139,7 @@ public enum Operations {
                             self.xcode_version = xcode_version
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case account_image_id
                             case agent_model
                             case agent_system_prompt
                             case anthropic_agent_id
@@ -131852,7 +132377,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/post(createSandboxAgentEnvironment)/responses/429`.
             ///
@@ -134831,7 +135356,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)/responses/429`.
             ///
@@ -151160,6 +151685,30 @@ public enum Operations {
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/labels`.
+                        public struct labelsPayload: Codable, Hashable, Sendable {
+                            /// A container of undocumented properties.
+                            public var additionalProperties: [String: Swift.String]
+                            /// Creates a new `labelsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - additionalProperties: A container of undocumented properties.
+                            public init(additionalProperties: [String: Swift.String] = .init()) {
+                                self.additionalProperties = additionalProperties
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                            }
+                            public func encode(to encoder: any Encoder) throws {
+                                try encoder.encodeAdditionalProperties(additionalProperties)
+                            }
+                        }
+                        /// The labels its creator gave it. Empty when it has none.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/labels`.
+                        public var labels: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.labelsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date?
                         /// How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
@@ -151168,6 +151717,10 @@ public enum Operations {
                         public var lifetime_seconds: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/memory_mb`.
                         public var memory_mb: Swift.Int
+                        /// The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/name`.
+                        public var name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/node_name`.
                         public var node_name: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/POST/responses/200/content/json/paused_at`.
@@ -151227,9 +151780,11 @@ public enum Operations {
                         ///   - hostname:
                         ///   - id:
                         ///   - inserted_at:
+                        ///   - labels: The labels its creator gave it. Empty when it has none.
                         ///   - last_active_at:
                         ///   - lifetime_seconds: How long the sandbox may run after each create, resume or extension. Null for sandboxes an integration (an Amp Orb, a Claude session) owns, which never expire.
                         ///   - memory_mb:
+                        ///   - name: The name its creator gave it, unique among the account's sandboxes until it is deleted.
                         ///   - node_name:
                         ///   - paused_at:
                         ///   - platform:
@@ -151254,9 +151809,11 @@ public enum Operations {
                             hostname: Swift.String? = nil,
                             id: Swift.String,
                             inserted_at: Foundation.Date,
+                            labels: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.labelsPayload? = nil,
                             last_active_at: Foundation.Date? = nil,
                             lifetime_seconds: Swift.Int? = nil,
                             memory_mb: Swift.Int,
+                            name: Swift.String? = nil,
                             node_name: Swift.String? = nil,
                             paused_at: Foundation.Date? = nil,
                             platform: Operations.pauseSandbox.Output.Ok.Body.jsonPayload.platformPayload? = nil,
@@ -151281,9 +151838,11 @@ public enum Operations {
                             self.hostname = hostname
                             self.id = id
                             self.inserted_at = inserted_at
+                            self.labels = labels
                             self.last_active_at = last_active_at
                             self.lifetime_seconds = lifetime_seconds
                             self.memory_mb = memory_mb
+                            self.name = name
                             self.node_name = node_name
                             self.paused_at = paused_at
                             self.platform = platform
@@ -151309,9 +151868,11 @@ public enum Operations {
                             case hostname
                             case id
                             case inserted_at
+                            case labels
                             case last_active_at
                             case lifetime_seconds
                             case memory_mb
+                            case name
                             case node_name
                             case paused_at
                             case platform
@@ -151585,7 +152146,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/post(pauseSandbox)/responses/429`.
             ///
@@ -151841,6 +152402,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/account_image_id`.
+                    public var account_image_id: Swift.String?
                     /// The model agent sessions run.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/requestBody/json/agent_model`.
@@ -151884,6 +152449,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                     ///   - agent_model: The model agent sessions run.
                     ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
                     ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
@@ -151895,6 +152461,7 @@ public enum Operations {
                     ///   - setup_script: Claude Code environments: a Bash script that prepares a repository, such as installing dependencies or prebuilding. When a session finds no snapshot of its repository, a builder sandbox clones the default branch, runs the script there as the sandbox's user for up to an hour and saves the disks; later sessions boot from that snapshot. On macOS a build starts only on a host with no other VM and both VM slots free. Changing the script or the image builds each repository again. At most 64 KB.
                     ///   - xcode_version: A macOS environment's Xcode, one of those the server's macOS sandboxes serve; null is the default Xcode. Sessions that already have a sandbox keep theirs.
                     public init(
+                        account_image_id: Swift.String? = nil,
                         agent_model: Swift.String? = nil,
                         agent_system_prompt: Swift.String? = nil,
                         anthropic_api_key: Swift.String? = nil,
@@ -151906,6 +152473,7 @@ public enum Operations {
                         setup_script: Swift.String? = nil,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.account_image_id = account_image_id
                         self.agent_model = agent_model
                         self.agent_system_prompt = agent_system_prompt
                         self.anthropic_api_key = anthropic_api_key
@@ -151918,6 +152486,7 @@ public enum Operations {
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case account_image_id
                         case agent_model
                         case agent_system_prompt
                         case anthropic_api_key
@@ -151958,6 +152527,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/account_image_id`.
+                        public var account_image_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/agent_model`.
                         public var agent_model: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/agent_system_prompt`.
@@ -152035,6 +152608,7 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - account_image_id: The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs.
                         ///   - agent_model:
                         ///   - agent_system_prompt:
                         ///   - anthropic_agent_id: The Anthropic agent Tuist created for this environment's model and system prompt.
@@ -152063,6 +152637,7 @@ public enum Operations {
                         ///   - workspace_gb:
                         ///   - xcode_version: The Xcode a macOS environment's sandboxes boot; null is the default Xcode.
                         public init(
+                            account_image_id: Swift.String? = nil,
                             agent_model: Swift.String,
                             agent_system_prompt: Swift.String? = nil,
                             anthropic_agent_id: Swift.String? = nil,
@@ -152091,6 +152666,7 @@ public enum Operations {
                             workspace_gb: Swift.Int,
                             xcode_version: Swift.String? = nil
                         ) {
+                            self.account_image_id = account_image_id
                             self.agent_model = agent_model
                             self.agent_system_prompt = agent_system_prompt
                             self.anthropic_agent_id = anthropic_agent_id
@@ -152120,6 +152696,7 @@ public enum Operations {
                             self.xcode_version = xcode_version
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case account_image_id
                             case agent_model
                             case agent_system_prompt
                             case anthropic_agent_id
@@ -152408,7 +152985,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/patch(updateSandboxAgentEnvironment)/responses/429`.
             ///
@@ -152716,7 +153293,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/delete(deleteSandboxAgentEnvironment)/responses/429`.
             ///
@@ -154258,7 +154835,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/429`.
             ///
@@ -159070,7 +159647,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/skipped_test_suites`.
                     public var skipped_test_suites: [Swift.String]?
-                    /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
+                    /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/test_impact_run_id`.
                     public var test_impact_run_id: Swift.String?
@@ -159094,7 +159671,7 @@ public enum Operations {
                     ///   - shard_min: Minimum number of shards.
                     ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
                     ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-                    ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
+                    ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
                     ///   - test_suites: Test suite names (for suite-level granularity).
                     public init(
                         build_run_id: Swift.String? = nil,
@@ -166500,7 +167077,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/{command_id}/logs/get(streamSandboxCommandLogs)/responses/429`.
             ///
@@ -168037,7 +168614,7 @@ public enum Operations {
     }
     /// Run a command.
     ///
-    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
+    /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/post(execSandboxCommand)`.
@@ -168139,27 +168716,43 @@ public enum Operations {
                         public var exit_code: Swift.Int?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/POST/responses/200/content/json/stderr`.
                         public var stderr: Swift.String
+                        /// Whether stderr was cut at 1 MiB.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/POST/responses/200/content/json/stderr_truncated`.
+                        public var stderr_truncated: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/POST/responses/200/content/json/stdout`.
                         public var stdout: Swift.String
+                        /// Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/POST/responses/200/content/json/stdout_truncated`.
+                        public var stdout_truncated: Swift.Bool?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
                         ///   - exit_code:
                         ///   - stderr:
+                        ///   - stderr_truncated: Whether stderr was cut at 1 MiB.
                         ///   - stdout:
+                        ///   - stdout_truncated: Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
                         public init(
                             exit_code: Swift.Int? = nil,
                             stderr: Swift.String,
-                            stdout: Swift.String
+                            stderr_truncated: Swift.Bool? = nil,
+                            stdout: Swift.String,
+                            stdout_truncated: Swift.Bool? = nil
                         ) {
                             self.exit_code = exit_code
                             self.stderr = stderr
+                            self.stderr_truncated = stderr_truncated
                             self.stdout = stdout
+                            self.stdout_truncated = stdout_truncated
                         }
                         public enum CodingKeys: String, CodingKey {
                             case exit_code
                             case stderr
+                            case stderr_truncated
                             case stdout
+                            case stdout_truncated
                         }
                     }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/POST/responses/200/content/application\/json`.
@@ -168421,7 +169014,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec/post(execSandboxCommand)/responses/429`.
             ///
@@ -172500,7 +173093,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/usage/get(getSandboxUsage)/responses/429`.
             ///
@@ -176420,7 +177013,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)/responses/429`.
             ///
@@ -186868,7 +187461,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)/responses/429`.
             ///
@@ -187304,7 +187897,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)/responses/429`.
             ///
@@ -197708,7 +198301,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)/responses/429`.
             ///
@@ -210278,7 +210871,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            /// The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/uploads/post(createSandboxUpload)/responses/429`.
             ///

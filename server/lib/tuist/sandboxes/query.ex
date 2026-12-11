@@ -29,8 +29,8 @@ defmodule Tuist.Sandboxes.Query do
   require Logger
 
   @max_range_seconds 90 * 86_400
-  @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil}
-  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds)
+  @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil, "name" => nil, "labels" => nil}
+  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds name labels)
   @capacity_wait_ms 25_000
   # A read answers well inside an MCP client's 60-second tool timeout, and
   # returns as soon as new output arrives.
@@ -475,6 +475,7 @@ defmodule Tuist.Sandboxes.Query do
     attrs = Map.put(attrs, :created_by_account_token_id, creator_token_id(created_by))
 
     with :ok <- limit_creates(account),
+         :ok <- name_free(account, attrs[:name]),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
          # The source's template and workspace are the ones its snapshot was
          # saved with (a bundle's template, for an Xcode a bundle holds), which
@@ -482,10 +483,14 @@ defmodule Tuist.Sandboxes.Query do
          attrs =
            if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template, :workspace_gb])), else: attrs),
          {:ok, created} <-
-           Sandboxes.create_sandbox(account, attrs,
-             from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms(params),
-             discard_refused: true
+           name_taken(
+             Sandboxes.create_sandbox(account, attrs,
+               from_disk_snapshot: source && source.snapshot,
+               capacity_wait_ms: capacity_wait_ms(params),
+               discard_refused: true
+             ),
+             account,
+             attrs[:name]
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
       held = kept(created)
@@ -498,6 +503,32 @@ defmodule Tuist.Sandboxes.Query do
       {:ok, sandbox(held)}
     end
   end
+
+  # A name is checked before the create waits for room, and again by the
+  # unique index when two creates race for it.
+  defp name_free(_account, nil), do: :ok
+
+  defp name_free(account, name) when is_binary(name) do
+    case Sandboxes.list_sandboxes(account, name: name, limit: 1) do
+      [existing] -> {:error, {:name_taken, name, existing.id}}
+      [] -> :ok
+    end
+  end
+
+  defp name_free(_account, _name), do: :ok
+
+  defp name_taken({:error, %Ecto.Changeset{errors: errors}} = error, account, name) do
+    if match?({_, [{:constraint, :unique} | _]}, errors[:name]) do
+      case name_free(account, name) do
+        {:error, _taken} = taken -> taken
+        :ok -> error
+      end
+    else
+      error
+    end
+  end
+
+  defp name_taken(result, _account, _name), do: result
 
   # The person behind the request: a user, through a session or MCP, or the
   # user who authorized an OAuth account token (as runs are attributed,
@@ -546,6 +577,12 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
+
+  defp describe({:name_taken, name, id}),
+    do:
+      {:conflict, "name_taken",
+       "The account already has a sandbox named `#{name}`: #{id}. Use it, or delete it to reuse the name."}
+
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
   defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
@@ -871,7 +908,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another
@@ -926,11 +963,13 @@ defmodule Tuist.Sandboxes.Query do
       :archive_bytes,
       :lifetime_seconds,
       :expires_at,
+      :name,
       :error_message,
       :inserted_at,
       :updated_at
     ])
     |> Map.put(:status, status(sandbox))
+    |> Map.put(:labels, sandbox.labels || %{})
     |> Map.put(:guaranteed_vcpus, Sandbox.vcpus(Sandbox.guaranteed_cpu_milli(sandbox)))
   end
 
@@ -1112,17 +1151,21 @@ defmodule Tuist.Sandboxes.Query do
   defp filters(params) do
     sort = Map.get(params, "sort_by", "created")
     order = Map.get(params, "sort_order", if(sort == "identifier", do: "asc", else: "desc"))
-    %{"search" => search, "status" => status, "vcpus" => vcpus} = Map.merge(@no_filters, params)
+
+    %{"search" => search, "status" => status, "vcpus" => vcpus, "name" => name, "labels" => labels} =
+      Map.merge(@no_filters, params)
 
     if sort in Schemas.sorts() and order in ["asc", "desc"] and valid_search?(search) and
-         status in [nil | Schemas.statuses()] and valid_vcpus?(vcpus) do
+         status in [nil | Schemas.statuses()] and valid_filters?(vcpus, name, labels) do
       {:ok,
        [
          sort_by: sort_field(sort),
          sort_order: String.to_existing_atom(order),
          search: search,
          status: status && {:==, String.to_existing_atom(status)},
-         vcpus: vcpus && {:==, vcpus}
+         vcpus: vcpus && {:==, vcpus},
+         name: name,
+         labels: labels
        ]}
     else
       {:error, :invalid_parameters}
@@ -1130,6 +1173,12 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   defp valid_search?(search), do: is_nil(search) or (is_binary(search) and String.length(search) in 1..200)
+
+  defp valid_filters?(vcpus, name, labels),
+    do:
+      valid_vcpus?(vcpus) and (is_nil(name) or Sandbox.name_valid?(name)) and
+        (is_nil(labels) or Sandbox.labels_valid?(labels))
+
   defp valid_vcpus?(vcpus), do: is_nil(vcpus) or (is_integer(vcpus) and vcpus > 0)
 
   defp period(params) do

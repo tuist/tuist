@@ -99,6 +99,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     func list(
         options: SandboxOptions.Values,
         search: String?,
+        name: String? = nil,
+        labels: [String: String] = [:],
         status: String?,
         vcpus: Int?,
         sortBy: String?,
@@ -112,6 +114,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 accountHandle: accountHandle,
                 serverURL: serverURL,
                 search: search,
+                name: name,
+                labels: labels,
                 status: status,
                 vcpus: vcpus,
                 sortBy: sortBy,
@@ -130,7 +134,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             return
         }
         try await Noora.current.paginatedTable(
-            headers: ["ID", "Status", "Platform", "vCPUs", "Memory", "Last active", "Expires"],
+            headers: ["ID", "Name", "Status", "Platform", "vCPUs", "Memory", "Last active", "Expires"],
             pageSize: pageSize,
             totalPages: response.pagination_metadata.total_pages,
             startPage: page - 1,
@@ -255,6 +259,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         guaranteedVCPUs: Double? = nil,
         lifetimeMinutes: Int? = nil,
         repository: String? = nil,
+        name: String? = nil,
+        labels: [String: String] = [:],
         waitTimeout: TimeInterval? = nil
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
@@ -271,7 +277,9 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 workspaceGB: workspaceGB,
                 guaranteedVCPUs: guaranteedVCPUs,
                 lifetimeSeconds: lifetimeMinutes.map { $0 * 60 },
-                repository: repository
+                repository: repository,
+                name: name,
+                labels: labels
             )
         }
         // The server waits up to 25 seconds for a host when every one is busy. When they stay busy it answers

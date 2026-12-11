@@ -1,6 +1,6 @@
 defmodule Tuist.Repo.Migrations.CreateRunnerRemoteBuilds do
-  # Idempotent: staging ran this under 20261216100000, a version main's
-  # coverage migration also uses.
+  # Idempotent: staging ran it under 20261216100000 and 20261218100000,
+  # versions other migrations also use.
   use Ecto.Migration
 
   def change do

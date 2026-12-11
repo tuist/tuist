@@ -545,8 +545,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
              )
 
     setup_command = Repo.get!(SandboxCommand, id)
-    assert setup_command.command =~ "'https://github.com/acme/app' '1' 'bin/prebuild' 'bin/boot'"
+    assert setup_command.command =~ "'https://github.com/acme/app' 'bin/prebuild' 'bin/boot'"
     assert setup_command.command =~ ~S|state="$HOME/.tuist-sync/|
+    # It runs the repository's boot itself, so the first command doesn't wait for it.
+    assert setup_command.command =~ "\n__tuist_sandbox_boot\n' 'setup'"
 
     starts =
       for {:exec, %{env: %{"TUIST_COMMAND_ID" => command_id} = env}} <- node_calls(),
@@ -635,7 +637,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
              )
 
     assert %Sandbox{repository: "gitlab.example.com/iOS/App"} = Sandboxes.get_sandbox_by_id(id)
-    assert Repo.get!(SandboxCommand, id).command =~ "'' '0' '' 'bin/boot'"
+    assert Repo.get!(SandboxCommand, id).command =~ "'' '' 'bin/boot'"
+    refute Repo.get!(SandboxCommand, id).command =~ "git clone"
 
     setup_env =
       Enum.find_value(node_calls(), fn

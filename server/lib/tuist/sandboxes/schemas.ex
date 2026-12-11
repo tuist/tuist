@@ -143,6 +143,12 @@ defmodule Tuist.Sandboxes.Schemas do
           description:
             "When the sandbox's lifetime ends: its running commands are then cancelled and it is paused and archived, keeping its files; resuming it starts a new lifetime. Extend it before a command that may outlast it."
         },
+        name: %Schema{
+          type: :string,
+          nullable: true,
+          description: "The name its creator gave it, unique among the account's sandboxes until it is deleted."
+        },
+        labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
         error_message: %Schema{type: :string, nullable: true},
         inserted_at: %Schema{type: :string, format: "date-time"},
         updated_at: %Schema{type: :string, format: "date-time"}
@@ -186,6 +192,16 @@ defmodule Tuist.Sandboxes.Schemas do
 
     shape()
     |> Map.put(:lifetime_seconds, lifetime())
+    |> Map.put(:name, %{
+      name()
+      | description:
+          "A name to find the sandbox by: #{Sandbox.max_name_length()} characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life."
+    })
+    |> Map.put(:labels, %{
+      labels()
+      | description:
+          "Labels to filter the account's sandboxes by, such as `{\"thread\": \"...\"}`: at most #{Sandbox.max_labels()} keys of letters, digits, `.`, `_`, `/` and `-` (#{Sandbox.max_label_key_length()} characters at most, starting and ending with a letter or digit) to strings of at most #{Sandbox.max_label_value_length()} characters. A sandbox keeps its labels for life."
+    })
     |> Map.put(:guaranteed_vcpus, %Schema{
       type: :number,
       minimum: List.first(choices),
@@ -213,6 +229,21 @@ defmodule Tuist.Sandboxes.Schemas do
         "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
     }
   end
+
+  defp name,
+    do: %Schema{
+      type: :string,
+      minLength: 1,
+      maxLength: Sandbox.max_name_length(),
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    }
+
+  defp labels,
+    do: %Schema{
+      type: :object,
+      maxProperties: Sandbox.max_labels(),
+      additionalProperties: %Schema{type: :string, maxLength: Sandbox.max_label_value_length()}
+    }
 
   @doc "A sandbox lifetime in seconds, for create and extend."
   def lifetime do
@@ -591,7 +622,13 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :string,
         minLength: 1,
         maxLength: 200,
-        description: "Text the sandbox ID, Amp Orb ID or Anthropic session ID contains."
+        description: "Text the sandbox ID, name, Amp Orb ID or Anthropic session ID contains."
+      },
+      name: %{name() | description: "Only the sandbox with this exact name."},
+      labels: %{
+        labels()
+        | description:
+            "Only sandboxes with every one of these labels, as `labels[key]=value` query parameters (an object in MCP)."
       },
       status: %Schema{type: :string, enum: @statuses},
       vcpus: %Schema{type: :integer, minimum: 1},
@@ -892,7 +929,9 @@ defmodule Tuist.Sandboxes.Schemas do
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
       location = if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id], do: :path, else: :query
-      {key, [in: location, type: type, required: key in schema.required]}
+      parameter = [in: location, type: type, required: key in schema.required]
+      # An object in the query, such as `labels`, is sent as `labels[key]=value`.
+      if type.type == :object, do: {key, parameter ++ [style: :deepObject, explode: true]}, else: {key, parameter}
     end)
   end
 

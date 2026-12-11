@@ -6,7 +6,8 @@ import TuistServer
 enum SandboxOutput {
     static func row(_ sandbox: SandboxesPage.sandboxesPayloadPayload) -> [String] {
         [
-            sandbox.id, status(sandbox.status, state: sandbox.state.rawValue), platform(sandbox.platform?.rawValue),
+            sandbox.id, sandbox.name ?? "-", status(sandbox.status, state: sandbox.state.rawValue),
+            platform(sandbox.platform?.rawValue),
             String(sandbox.vcpus),
             megabytes(sandbox.memory_mb),
             sandbox.last_active_at.map(Formatters.formatDate) ?? "Never",
@@ -27,6 +28,10 @@ enum SandboxOutput {
             "Last active: \(sandbox.last_active_at.map(Formatters.formatDate) ?? "Never")",
         ]
         if let guaranteed = sandbox.guaranteed_vcpus { lines.insert("Guaranteed: \(guaranteed.formatted()) vCPUs", at: 5) }
+        if let name = sandbox.name { lines.insert("Name: \(name)", at: 2) }
+        if let labels = sandbox.labels?.additionalProperties, !labels.isEmpty {
+            lines.append("Labels: \(SandboxLabels.format(labels))")
+        }
         if let lifetime = sandbox.lifetime_seconds {
             let expiry = sandbox.expires_at.map { ", expires \(Formatters.formatDate($0))" } ?? ""
             lines.append("Lifetime: \(minutes(lifetime))\(expiry)")

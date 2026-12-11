@@ -2601,14 +2601,15 @@ k8s-monitoring:
           }
           // Which CPU takes each receive queue's interrupts, and how much
           // softirq work each CPU does, only on the edges, which route the
-          // WAN, and only for the NICs' lines, which i40e names
-          // i40e-<interface>-TxRx-<n> and igb and bnxt_en <interface>-TxRx-<n>:
+          // WAN, and only for the NICs' lines, whose devices read
+          // "<hwirq>-edge i40e-<interface>-TxRx-<n>" on i40e and
+          // "<hwirq>-edge <interface>-TxRx-<n>" on igc, igb and bnxt_en:
           // per CPU and IRQ line, a runner's interrupts would be thousands of
           // series.
           rule {
             source_labels = ["instance", "__name__", "devices"]
             separator = "@"
-            regex = ".*-edge-[a-z]+@node_interrupts_total@(.*[-,])?(en|eth)[a-z0-9]+-.*"
+            regex = ".*-edge-[a-z]+@node_interrupts_total@(.*[-, ])?(en|eth)[a-z0-9]+-.*"
             target_label = "__tmp_edge_nic"
             replacement = "true"
           }

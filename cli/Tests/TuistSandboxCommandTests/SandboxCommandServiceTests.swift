@@ -239,6 +239,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .value("resolved-account"),
             serverURL: .value(Self.serverURL),
             search: .value("orb"),
+            name: .value("thread-42"),
+            labels: .value(["team": "ios"]),
             status: .value("active"),
             vcpus: .value(4),
             sortBy: .value("last_active"),
@@ -250,6 +252,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         try await subject().list(
             options: Self.values(),
             search: "orb",
+            name: "thread-42",
+            labels: ["team": "ios"],
             status: "active",
             vcpus: 4,
             sortBy: "last_active",
@@ -260,7 +264,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         // The table truncates cells to the terminal width, so check the rendered row instead of the table text.
         #expect(ui().contains("Never"))
-        #expect(Array(SandboxOutput.row(page.sandboxes[0]).prefix(5)) == [Self.id, "Active", "Linux", "4", "8 GB"])
+        #expect(Array(SandboxOutput.row(page.sandboxes[0]).prefix(6)) == [Self.id, "-", "Active", "Linux", "4", "8 GB"])
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -397,7 +401,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         let created = Self.sandbox(status: "starting")
             .replacingOccurrences(
                 of: "\"vcpus\":4",
-                with: "\"vcpus\":16,\"guaranteed_vcpus\":2,\"lifetime_seconds\":1800,\"expires_at\":\"2026-11-01T10:30:00Z\""
+                with: "\"vcpus\":16,\"guaranteed_vcpus\":2,\"lifetime_seconds\":1800,\"expires_at\":\"2026-11-01T10:30:00Z\","
+                    + "\"name\":\"thread-42\",\"labels\":{\"thread\":\"42\",\"team\":\"ios\"}"
             )
         given(sandboxesService).createSandbox(
             accountHandle: .value("resolved-account"),
@@ -411,10 +416,15 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(2),
             lifetimeSeconds: .value(1800),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value("thread-42"),
+            labels: .value(["team": "ios", "thread": "42"])
         ).willReturn(try Self.decode(created))
 
-        let command = try SandboxCreateCommand.parse(["--guaranteed-vcpus", "2", "--lifetime-minutes", "30"])
+        let command = try SandboxCreateCommand.parse([
+            "--guaranteed-vcpus", "2", "--lifetime-minutes", "30",
+            "--name", "thread-42", "--label", "team=ios", "--label", "thread=42",
+        ])
         try await subject().create(
             options: Self.values(),
             platform: command.resolvedPlatform.server,
@@ -425,10 +435,14 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb,
             guaranteedVCPUs: command.guaranteedVCPUs,
-            lifetimeMinutes: command.lifetimeMinutes
+            lifetimeMinutes: command.lifetimeMinutes,
+            name: command.name,
+            labels: try SandboxLabels.parse(command.labels)
         )
 
         #expect(ui().contains("Guaranteed: 2 vCPUs"))
+        #expect(ui().contains("Name: thread-42"))
+        #expect(ui().contains("Labels: team=ios, thread=42"))
         #expect(ui().contains("Lifetime: 30m, expires"))
         // The server takes 5 minutes to a day.
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--lifetime-minutes", "4"]) }
@@ -449,8 +463,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
             vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
-            repository: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _ in
+            repository: .any, name: .any, labels: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -571,7 +585,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:])
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--platform", "macos", "--vcpus", "8", "--memory-gb", "24"])
@@ -606,7 +622,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:])
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "26.1.1"])
@@ -641,7 +659,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value(nil)
+            repository: .value(nil),
+            name: .value(nil),
+            labels: .value([:])
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "27.2", "--os", "macos-27"])
@@ -678,7 +698,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
             lifetimeSeconds: .value(nil),
-            repository: .value("acme/app")
+            repository: .value("acme/app"),
+            name: .value(nil),
+            labels: .value([:])
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--repository", "acme/app"])

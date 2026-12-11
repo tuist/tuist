@@ -856,7 +856,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
              ]
     end
 
-    test "plan as without a run when the run fell back", %{project: project} do
+    test "plan as without a selection when the run fell back, keeping the run", %{project: project} do
       {:ok, %{run: run}} = Runs.create(project, params(%{baseline_sha: nil}))
 
       %{plan: plan} =
@@ -868,8 +868,9 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
         })
 
       assert plan.granularity == "module"
-      assert plan.test_impact_run_id == nil
+      assert plan.test_impact_run_id == run.id
       assert {:ok, shard} = Shards.get_shard(project, project.account, "ref", 0)
+      assert shard.test_impact_run_id == run.id
       refute Map.has_key?(shard, :skipped_tests)
     end
   end

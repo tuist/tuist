@@ -445,6 +445,17 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert has_element?(lv, ~s(#sidebar-sandboxes a[href="/#{account.name}/sandboxes/instances"] [data-selected]))
     end
 
+    test "shows a named sandbox by its name, with its labels", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, name: "thread-42", labels: %{"team" => "ios", "app" => "main"})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+      assert has_element?(lv, "h1", "thread-42")
+      assert has_element?(lv, ~s([data-part="metadata"]), "app=main, team=ios")
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances?search=thread-4")
+      assert has_element?(lv, "#sandbox-#{sandbox.id}", "thread-42")
+    end
+
     test "does not show another account's sandbox", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(amp_orb_id: "orb-of-another-account")
 

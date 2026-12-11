@@ -22,6 +22,7 @@ defmodule Tuist.Sandboxes.Devices do
   agent's context and the synchronous exec caps stdout at 1 MiB.
   """
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Sandbox
 
@@ -438,10 +439,15 @@ defmodule Tuist.Sandboxes.Devices do
   `Tuist.Sandboxes.CommandCredentials`).
   """
   def boot_in_background(%Sandbox{platform: :darwin} = sandbox, created_by) do
-    # It boots the simulator while the repository's setup runs.
+    # It boots the simulator while the repository's setup runs, and links the
+    # Metal toolchain at once, in parallel, so the session's first command
+    # finds the link made (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`).
     Commands.start(sandbox, %{
       command: "/bin/bash",
-      args: ["-c", @background_boot_script],
+      args: [
+        "-c",
+        "{\n#{ClaudeCodeSnapshots.link_metal_toolchain_script()}} > /dev/null 2>&1 &\n" <> @background_boot_script
+      ],
       timeout_ms: to_timeout(minute: 5),
       started_by: {:repository_mac, created_by},
       await_setup: false

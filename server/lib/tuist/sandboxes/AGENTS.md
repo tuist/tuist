@@ -394,6 +394,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   does not, since a pause costs about what they save. Placement logs
   `sandboxes: placed a sandbox with checkout nodes` with the nodes and the
   path it took (`room`, `grown`, `reclaimed`, `none`).
+- Names and labels (`Sandbox.name`, `Sandbox.labels`): chosen only by a
+  create's caller (`Query.run(:create)`: API, MCP, CLI, `ssh tuist.run new
+  --name`), never changed after. A name is unique among the account's
+  sandboxes that are not deleted (partial index
+  `sandboxes_account_id_name_index`), so a delete frees it; `Query` checks it
+  before the create waits for room and maps a losing race on the index to the
+  same `name_taken` (409). Its form leaves out spaces and `/` so it works as an
+  SSH user: `SSH.resolve/2` tries an account handle, then a name (exact case),
+  then an id prefix. List filters by `name` and by label containment
+  (`labels @> ...`, `labels[key]=value` in the query).
 - `Tuist.Sandboxes.Workers.PauseSandboxWorker`: Oban job scheduled by
   `end_residency/1`; `Sandboxes.pause_idle/2` pauses only when the
   sandbox is still running, has no residency and the epoch it was

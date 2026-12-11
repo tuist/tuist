@@ -235,6 +235,9 @@ Regional LVM enrollment alone must not delete legacy claims. Require exactly
 one Node annotated `tuist.dev/kura-lvm-migrate=true`, cordoned, with a prepared
 Ready/schedulable LVM landing node matching the actual StatefulSet selector.
 Only claims pinned to that source may migrate; other legacy replicas stay held.
+The one exception is `tuist.dev/kura-lvm-migrate=in-place`, for sites with one
+storage node: that source stays schedulable and is its own landing node, and it
+needs two or more replicas and its own thin-ready capacity for the reservation.
 Preserve the storage half of the template (claim class and size, `kura`
 container disk resource and request, thin node selector) until one of an
 instance's remaining legacy claims belongs to the selected source; `lvmHeldTemplate`

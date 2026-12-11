@@ -260,10 +260,13 @@ struct CargoReporting {
         payload["coverage_enabled"] = coverage?.enabled ?? false
         guard let coverage, coverage.enabled else { return await submit(payload, kind: "tests") }
         let git = GitController()
+        // The checkout's top level, as selection keys what it sent, so a workspace in a subdirectory doesn't send it again.
+        let repository = (try? await git.topLevelGitDirectory(workingDirectory: directory)) ?? directory
         let history: CollectedGitHistory?
-        if let gitInfo = try? await git.gitInfo(workingDirectory: directory) {
-            history = await GitHistoryService().publish(
-                gitInfo: gitInfo, workingDirectory: directory, fullHandle: handle, serverURL: serverURL, coverage: true
+        if let gitInfo = try? await git.gitInfo(workingDirectory: repository) {
+            // The commits, the branch heads and the commit's files together, unless selection already sent them.
+            history = await GitHistoryService().sync(
+                gitInfo: gitInfo, workingDirectory: repository, fullHandle: handle, serverURL: serverURL, coverage: true
             )
         } else {
             history = nil
@@ -288,20 +291,91 @@ struct CargoReporting {
         }
         if let identifiers = coverage.onlyTestIdentifiers { payload["only_test_identifiers"] = identifiers }
         if let result = coverage.result {
-            if let block = await coverageBlock(result, coverage: coverage, testRunID: payload["id"] as? String ?? "") {
+            let testRunID = payload["id"] as? String ?? ""
+            let threshold = (try? await GetCoverageSettingsService().inlineThresholdBytes(
+                fullHandle: handle,
+                serverURL: serverURL
+            ))
+                ?? 5_000_000
+            if let block = await coverageBlock(result, coverage: coverage, testRunID: testRunID, threshold: threshold) {
                 payload["coverage"] = block
             }
-            if let evidence = result.evidence { payload["coverage_evidence"] = evidence }
+            if let evidence = result.evidence {
+                let inlineCoverage = ((payload["coverage"] as? [String: Any])?["files"]).flatMap {
+                    try? JSONSerialization.data(withJSONObject: $0).count
+                } ?? 0
+                payload["coverage_evidence"] = await evidencePayload(
+                    evidence, testRunID: testRunID, threshold: threshold, budget: Self.reportBodyLimitBytes - inlineCoverage
+                )
+            }
         }
         await submit(payload, kind: "tests")
-        await GitHistoryService().upload(
-            history, workingDirectory: directory, fullHandle: handle, serverURL: serverURL, coverage: true
+        await GitHistoryService().uploadFiles(
+            history, workingDirectory: repository, fullHandle: handle, serverURL: serverURL, coverage: true
         )
     }
 
-    private func coverageBlock(_ result: CargoCoverage.Result, coverage: CargoCoverage.Report, testRunID: String) async
-        -> [String: Any]?
+    /// The server's limit on a test run's body, which it holds a deflated body's inflated size to.
+    static let reportBodyLimitBytes = 50_000_000
+
+    /// The run's evidence inline, or, when its uncompressed size is past the server's inline threshold or past what the
+    /// report's body limit leaves once the coverage is in, uploaded first as DEFLATE-compressed NDJSON (one scope per
+    /// line, files by path) and named by its storage key, with what stays beside the scopes. A server without
+    /// evidence uploads, or a failed upload, keeps it inline.
+    static func evidencePayload(
+        _ evidence: [String: Any], testRunID: String, threshold: Int, budget: Int,
+        createUpload: (String) async throws -> (storageKey: String, uploadURL: URL)?,
+        upload: (URL, URL) async throws -> Void
+    ) async -> [String: Any] {
+        let paths = evidence["paths"] as? [String] ?? []
+        let scopes = evidence["scopes"] as? [[String: Any]] ?? []
+        guard !scopes.isEmpty else { return evidence }
+        let lines = scopes.compactMap { scope -> Data? in
+            var line = scope
+            line["files"] = (scope["files"] as? [Int] ?? []).compactMap { $0 < paths.count ? paths[$0] : nil }
+            return try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys, .withoutEscapingSlashes])
+        }
+        let ndjson = lines.reduce(into: Data()) { $0.append($1); $0.append(UInt8(ascii: "\n")) }
+        guard ndjson.count > min(threshold, budget) else { return evidence }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-evidence-\(UUID().uuidString).deflate")
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            guard let target = try await createUpload(testRunID) else { return evidence }
+            try CargoCoverage.deflate(ndjson).write(to: file)
+            try await upload(file, target.uploadURL)
+            var payload = evidence
+            payload["paths"] = nil
+            payload["scopes"] = nil
+            payload["storage_key"] = target.storageKey
+            return payload
+        } catch {
+            AlertController.current
+                .warning(
+                    .alert(
+                        "The run's coverage evidence could not be uploaded, so it was sent inline: \(error.localizedDescription)"
+                    )
+                )
+            return evidence
+        }
+    }
+
+    private func evidencePayload(_ evidence: [String: Any], testRunID: String, threshold: Int, budget: Int) async
+        -> [String: Any]
     {
+        await Self.evidencePayload(
+            evidence, testRunID: testRunID, threshold: threshold, budget: budget,
+            createUpload: { [handle, serverURL] in
+                try await CreateCoverageUploadService().createEvidenceUpload(
+                    fullHandle: handle, serverURL: serverURL, testRunId: $0
+                )
+            },
+            upload: { try await CoverageFileUploader().upload(file: AbsolutePath(validating: $0.path), to: $1) }
+        )
+    }
+
+    private func coverageBlock(
+        _ result: CargoCoverage.Result, coverage: CargoCoverage.Report, testRunID: String, threshold: Int
+    ) async -> [String: Any]? {
         var block: [String: Any] = [
             "tool": "llvm-cov", "tool_version": coverage.toolVersion, "platform": coverage.platform, "partial": result.partial,
         ]
@@ -316,8 +390,6 @@ struct CargoReporting {
         }
         let lines = files.compactMap { try? JSONSerialization.data(withJSONObject: $0) }
         let ndjson = Data(lines.joined(separator: Data("\n".utf8)))
-        let threshold = (try? await GetCoverageSettingsService().inlineThresholdBytes(fullHandle: handle, serverURL: serverURL))
-            ?? 5_000_000
         // The server holds an inline run to its body limit after inflating it, and coverage compresses tenfold or
         // more, so the inline decision reads the uncompressed size.
         guard ndjson.count > threshold else {

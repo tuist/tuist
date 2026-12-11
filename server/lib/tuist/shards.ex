@@ -153,7 +153,8 @@ defmodule Tuist.Shards do
 
   # A plan for an impact run that selected tests distributes the suites with
   # selected tests, priced by those tests' durations, at suite granularity. An
-  # impact run that fell back plans as without one.
+  # impact run that fell back plans as without one but keeps the run, so its
+  # shards report it.
   #
   # An impact run that can't be read (`Runs.shard_units/2`) fails the plan
   # with a retryable error: planning without it would run every test and
@@ -178,6 +179,7 @@ defmodule Tuist.Shards do
       end
     else
       {:error, :unavailable} -> {:error, :selection_unavailable}
+      {:error, :not_selected} -> project |> default_plan_inputs(params) |> put_elem(4, params.test_impact_run_id)
       _ -> default_plan_inputs(project, params)
     end
   end
@@ -710,11 +712,11 @@ defmodule Tuist.Shards do
     end
   end
 
-  # A shard of a plan for an impact run carries the tests selection skipped
-  # within what the shard runs. The catch-all shard runs every suite the
-  # other shards don't own, so its list also covers those suites.
-  # A plan that distributes it by module gives every shard the run's whole
-  # skip list, and the run, which the shard reports with its tests.
+  # A shard of a plan for an impact run carries the run, which the shard
+  # reports with its tests, and the tests selection skipped within what the
+  # shard runs. The catch-all shard runs every suite the other shards don't
+  # own, so its list also covers those suites. A plan that distributes it by
+  # module gives every shard the run's whole skip list.
   defp put_skipped_tests(shard, _project, %ShardPlan{test_impact_run_id: nil}, _shard_index, _opts), do: shard
 
   defp put_skipped_tests(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
@@ -727,6 +729,7 @@ defmodule Tuist.Shards do
   end
 
   defp put_skipped_tests(shard, project, plan, shard_index, opts) do
+    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
     plan = preload_assignments(plan, [:test_suites, :modules])
     {own, other} = Enum.split_with(plan.test_suites, &(&1.shard_index == shard_index))
     own = MapSet.new(own, &{&1.module_name, &1.test_suite_name})

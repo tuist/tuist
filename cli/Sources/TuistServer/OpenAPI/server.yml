@@ -1139,8 +1139,8 @@ components:
           x-struct:
           x-validate:
       required:
-        - page
         - end_at
+        - page
         - page_size
         - total_count
         - total_pages
@@ -5305,7 +5305,7 @@ components:
           x-struct:
           x-validate:
         test_impact_run_id:
-          description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
+          description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
           format: uuid
           type: string
           x-struct:
@@ -5400,7 +5400,7 @@ components:
           x-struct:
           x-validate:
         test_impact_run_id:
-          description: 'For a plan that distributes a selection by module (Mix): the impact run, which the shard reports with its tests. Absent for other plans.'
+          description: 'For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.'
           format: uuid
           type: string
           x-struct:
@@ -7707,6 +7707,18 @@ components:
       type: object
       x-struct:
       x-validate:
+    ResumeSandbox:
+      properties:
+        wait_for_capacity:
+          default: true
+          description: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+          type: boolean
+          x-struct:
+          x-validate:
+      title: ResumeSandbox
+      type: object
+      x-struct:
+      x-validate:
     SnapshotBuild:
       properties:
         added_count:
@@ -7940,8 +7952,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - end_at
+            - page
             - page_size
             - total_count
             - total_pages
@@ -9269,8 +9281,18 @@ components:
           type: string
           x-struct:
           x-validate:
+        stderr_truncated:
+          description: Whether stderr was cut at 1 MiB.
+          type: boolean
+          x-struct:
+          x-validate:
         stdout:
           type: string
+          x-struct:
+          x-validate:
+        stdout_truncated:
+          description: Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
+          type: boolean
           x-struct:
           x-validate:
       required:
@@ -10516,6 +10538,13 @@ components:
     SandboxAgentEnvironment:
       description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
       properties:
+        account_image_id:
+          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         agent_model:
           type: string
           x-struct:
@@ -10655,6 +10684,7 @@ components:
         - platform
         - template
         - xcode_version
+        - account_image_id
         - vcpus
         - memory_mb
         - workspace_gb
@@ -11956,6 +11986,13 @@ components:
       x-validate:
     CreateSandboxAgentEnvironment:
       properties:
+        account_image_id:
+          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         agent_model:
           description: The model agent sessions run.
           maxLength: 255
@@ -16154,8 +16191,8 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - end_at
+            - page
             - page_size
             - total_count
             - total_pages
@@ -17588,6 +17625,17 @@ components:
           type: number
           x-struct:
           x-validate:
+        labels:
+          additionalProperties:
+            maxLength: 255
+            type: string
+            x-struct:
+            x-validate:
+          description: "Labels to filter the account's sandboxes by, such as `{\"thread\": \"...\"}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life."
+          maxProperties: 32
+          type: object
+          x-struct:
+          x-validate:
         lifetime_seconds:
           description: 'How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.'
           maximum: 86400
@@ -17602,6 +17650,14 @@ components:
             - 16384
             - 24576
           type: integer
+          x-struct:
+          x-validate:
+        name:
+          description: "A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life."
+          maxLength: 128
+          minLength: 1
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
           x-struct:
           x-validate:
         os_version:
@@ -17639,6 +17695,12 @@ components:
             - 4
             - 8
           type: integer
+          x-struct:
+          x-validate:
+        wait_for_capacity:
+          default: true
+          description: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+          type: boolean
           x-struct:
           x-validate:
         workspace_gb:
@@ -19966,6 +20028,17 @@ components:
           type: string
           x-struct:
           x-validate:
+        labels:
+          additionalProperties:
+            maxLength: 255
+            type: string
+            x-struct:
+            x-validate:
+          description: The labels its creator gave it. Empty when it has none.
+          maxProperties: 32
+          type: object
+          x-struct:
+          x-validate:
         last_active_at:
           format: date-time
           nullable: true
@@ -19980,6 +20053,12 @@ components:
           x-validate:
         memory_mb:
           type: integer
+          x-struct:
+          x-validate:
+        name:
+          description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+          nullable: true
+          type: string
           x-struct:
           x-validate:
         node_name:
@@ -20513,45 +20592,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - tool_version
-        - stderr_truncated
-        - output_paths
         - errors
+        - stderr_truncated
         - invocation_id
-        - worker
-        - execution_ms
-        - mnemonic
-        - arguments_truncated
-        - stderr_size_bytes
         - queued_at
-        - duration_ms
-        - output_upload_ms
-        - stderr
         - execution_path
-        - stdout_size_bytes
+        - arguments_truncated
+        - duration_ms
+        - working_directory
+        - output_paths
+        - do_not_cache
+        - action_digest
         - timeout_ms
-        - timestamps
+        - mnemonic
+        - output_count
+        - stdout_size_bytes
+        - stderr_size_bytes
+        - stderr
+        - arguments
+        - worker
+        - tool_version
         - exit_code
+        - execution_ms
+        - status_message
         - target
         - stdout
-        - environment
-        - output_count
-        - status_message
-        - arguments
-        - input_fetch_ms
-        - id
-        - tool_name
-        - platform
-        - cached_result
         - queue_ms
         - sandbox_id
-        - configuration_id
-        - working_directory
-        - do_not_cache
-        - stdout_truncated
         - memory_gb
+        - configuration_id
+        - input_fetch_ms
+        - timestamps
+        - id
+        - output_upload_ms
+        - platform
+        - cached_result
+        - environment
+        - tool_name
         - status_code
-        - action_digest
+        - stdout_truncated
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22225,6 +22304,17 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              labels:
+                additionalProperties:
+                  maxLength: 255
+                  type: string
+                  x-struct:
+                  x-validate:
+                description: The labels its creator gave it. Empty when it has none.
+                maxProperties: 32
+                type: object
+                x-struct:
+                x-validate:
               last_active_at:
                 format: date-time
                 nullable: true
@@ -22239,6 +22329,12 @@ components:
                 x-validate:
               memory_mb:
                 type: integer
+                x-struct:
+                x-validate:
+              name:
+                description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                nullable: true
+                type: string
                 x-struct:
                 x-validate:
               node_name:
@@ -22672,6 +22768,13 @@ components:
       x-validate:
     UpdateSandboxAgentEnvironment:
       properties:
+        account_image_id:
+          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         agent_model:
           description: The model agent sessions run.
           maxLength: 255
@@ -26532,7 +26635,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -26676,7 +26779,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -26771,7 +26874,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -27422,6 +27525,35 @@ paths:
             x-struct:
             x-validate:
         - description: ''
+          explode: true
+          in: query
+          name: labels
+          required: false
+          schema:
+            additionalProperties:
+              maxLength: 255
+              type: string
+              x-struct:
+              x-validate:
+            description: Only sandboxes with every one of these labels, as `labels[key]=value` query parameters (an object in MCP).
+            maxProperties: 32
+            type: object
+            x-struct:
+            x-validate:
+          style: deepObject
+        - description: ''
+          in: query
+          name: name
+          required: false
+          schema:
+            description: Only the sandbox with this exact name.
+            maxLength: 128
+            minLength: 1
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
           in: query
           name: page
           required: false
@@ -27446,7 +27578,7 @@ paths:
           name: search
           required: false
           schema:
-            description: Text the sandbox ID, Amp Orb ID or Anthropic session ID contains.
+            description: Text the sandbox ID, name, Amp Orb ID or Anthropic session ID contains.
             maxLength: 200
             minLength: 1
             type: string
@@ -27609,6 +27741,17 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        labels:
+                          additionalProperties:
+                            maxLength: 255
+                            type: string
+                            x-struct:
+                            x-validate:
+                          description: The labels its creator gave it. Empty when it has none.
+                          maxProperties: 32
+                          type: object
+                          x-struct:
+                          x-validate:
                         last_active_at:
                           format: date-time
                           nullable: true
@@ -27623,6 +27766,12 @@ paths:
                           x-validate:
                         memory_mb:
                           type: integer
+                          x-struct:
+                          x-validate:
+                        name:
+                          description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                          nullable: true
+                          type: string
                           x-struct:
                           x-validate:
                         node_name:
@@ -27735,7 +27884,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -27756,7 +27905,7 @@ paths:
         - Sandboxes
     post:
       callbacks: {}
-      description: Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.
+      description: "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`."
       operationId: createSandbox
       parameters:
         - description: The account handle.
@@ -27779,6 +27928,17 @@ paths:
                   type: number
                   x-struct:
                   x-validate:
+                labels:
+                  additionalProperties:
+                    maxLength: 255
+                    type: string
+                    x-struct:
+                    x-validate:
+                  description: "Labels to filter the account's sandboxes by, such as `{\"thread\": \"...\"}`: at most 32 keys of letters, digits, `.`, `_`, `/` and `-` (63 characters at most, starting and ending with a letter or digit) to strings of at most 255 characters. A sandbox keeps its labels for life."
+                  maxProperties: 32
+                  type: object
+                  x-struct:
+                  x-validate:
                 lifetime_seconds:
                   description: 'How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.'
                   maximum: 86400
@@ -27793,6 +27953,14 @@ paths:
                     - 16384
                     - 24576
                   type: integer
+                  x-struct:
+                  x-validate:
+                name:
+                  description: "A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. List with `name` to find it. A sandbox keeps its name for life."
+                  maxLength: 128
+                  minLength: 1
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
                   x-struct:
                   x-validate:
                 os_version:
@@ -27830,6 +27998,12 @@ paths:
                     - 4
                     - 8
                   type: integer
+                  x-struct:
+                  x-validate:
+                wait_for_capacity:
+                  default: true
+                  description: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+                  type: boolean
                   x-struct:
                   x-validate:
                 workspace_gb:
@@ -27917,6 +28091,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -27931,6 +28116,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -28033,13 +28224,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
+          description: Another sandbox of the account has the name (`name_taken`), or the operation conflicts with the sandbox's state
         '429':
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -28344,7 +28535,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -29089,7 +29280,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -29993,7 +30184,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -32983,7 +33174,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -34086,7 +34277,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -34210,6 +34401,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -34224,6 +34426,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -34326,7 +34534,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -35241,7 +35449,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -35474,7 +35682,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -35902,7 +36110,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -37558,7 +37766,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -40079,7 +40287,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -40661,7 +40869,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -40892,7 +41100,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -41589,7 +41797,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -41629,6 +41837,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume:
     post:
       callbacks: {}
+      description: "At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once."
       operationId: resumeSandbox
       parameters:
         - description: The account handle.
@@ -41647,6 +41856,23 @@ paths:
             type: string
             x-struct:
             x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                wait_for_capacity:
+                  default: true
+                  description: Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+              title: ResumeSandbox
+              type: object
+              x-struct:
+              x-validate:
+        description: Resume params
+        required: false
       responses:
         '200':
           content:
@@ -41714,6 +41940,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -41728,6 +41965,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -41836,7 +42079,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -44020,7 +44263,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -44162,7 +44405,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -45064,8 +45307,8 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - end_at
+                      - page
                       - page_size
                       - total_count
                       - total_pages
@@ -45219,7 +45462,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -45615,7 +45858,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -47771,45 +48014,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - tool_version
-                  - stderr_truncated
-                  - output_paths
                   - errors
+                  - stderr_truncated
                   - invocation_id
-                  - worker
-                  - execution_ms
-                  - mnemonic
-                  - arguments_truncated
-                  - stderr_size_bytes
                   - queued_at
-                  - duration_ms
-                  - output_upload_ms
-                  - stderr
                   - execution_path
-                  - stdout_size_bytes
+                  - arguments_truncated
+                  - duration_ms
+                  - working_directory
+                  - output_paths
+                  - do_not_cache
+                  - action_digest
                   - timeout_ms
-                  - timestamps
+                  - mnemonic
+                  - output_count
+                  - stdout_size_bytes
+                  - stderr_size_bytes
+                  - stderr
+                  - arguments
+                  - worker
+                  - tool_version
                   - exit_code
+                  - execution_ms
+                  - status_message
                   - target
                   - stdout
-                  - environment
-                  - output_count
-                  - status_message
-                  - arguments
-                  - input_fetch_ms
-                  - id
-                  - tool_name
-                  - platform
-                  - cached_result
                   - queue_ms
                   - sandbox_id
-                  - configuration_id
-                  - working_directory
-                  - do_not_cache
-                  - stdout_truncated
                   - memory_gb
+                  - configuration_id
+                  - input_fetch_ms
+                  - timestamps
+                  - id
+                  - output_upload_ms
+                  - platform
+                  - cached_result
+                  - environment
+                  - tool_name
                   - status_code
-                  - action_digest
+                  - stdout_truncated
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -48941,6 +49184,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -48955,6 +49209,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -49069,7 +49329,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -49369,7 +49629,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -50302,7 +50562,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -54037,6 +54297,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -54051,6 +54322,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -54159,7 +54436,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -54635,6 +54912,13 @@ paths:
                     items:
                       description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
                       properties:
+                        account_image_id:
+                          description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+                          format: uuid
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         agent_model:
                           type: string
                           x-struct:
@@ -54774,6 +55058,7 @@ paths:
                         - platform
                         - template
                         - xcode_version
+                        - account_image_id
                         - vcpus
                         - memory_mb
                         - workspace_gb
@@ -54818,7 +55103,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -54855,6 +55140,13 @@ paths:
           application/json:
             schema:
               properties:
+                account_image_id:
+                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+                  format: uuid
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
                 agent_model:
                   description: The model agent sessions run.
                   maxLength: 255
@@ -55007,6 +55299,13 @@ paths:
               schema:
                 description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
                 properties:
+                  account_image_id:
+                    description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   agent_model:
                     type: string
                     x-struct:
@@ -55146,6 +55445,7 @@ paths:
                   - platform
                   - template
                   - xcode_version
+                  - account_image_id
                   - vcpus
                   - memory_mb
                   - workspace_gb
@@ -55188,7 +55488,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -55770,8 +56070,8 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - end_at
+                      - page
                       - page_size
                       - total_count
                       - total_pages
@@ -56112,7 +56412,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -61796,6 +62096,17 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  labels:
+                    additionalProperties:
+                      maxLength: 255
+                      type: string
+                      x-struct:
+                      x-validate:
+                    description: The labels its creator gave it. Empty when it has none.
+                    maxProperties: 32
+                    type: object
+                    x-struct:
+                    x-validate:
                   last_active_at:
                     format: date-time
                     nullable: true
@@ -61810,6 +62121,12 @@ paths:
                     x-validate:
                   memory_mb:
                     type: integer
+                    x-struct:
+                    x-validate:
+                  name:
+                    description: The name its creator gave it, unique among the account's sandboxes until it is deleted.
+                    nullable: true
+                    type: string
                     x-struct:
                     x-validate:
                   node_name:
@@ -61918,7 +62235,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -61997,7 +62314,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -62042,6 +62359,13 @@ paths:
           application/json:
             schema:
               properties:
+                account_image_id:
+                  description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+                  format: uuid
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
                 agent_model:
                   description: The model agent sessions run.
                   maxLength: 255
@@ -62116,6 +62440,13 @@ paths:
               schema:
                 description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
                 properties:
+                  account_image_id:
+                    description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   agent_model:
                     type: string
                     x-struct:
@@ -62255,6 +62586,7 @@ paths:
                   - platform
                   - template
                   - xcode_version
+                  - account_image_id
                   - vcpus
                   - memory_mb
                   - workspace_gb
@@ -62303,7 +62635,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -62789,7 +63121,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -64760,7 +65092,7 @@ paths:
                   x-struct:
                   x-validate:
                 test_impact_run_id:
-                  description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
+                  description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. The plan keeps the run whatever its outcome, and each shard read carries its `test_impact_run_id`. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
                   format: uuid
                   type: string
                   x-struct:
@@ -67526,7 +67858,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -68038,7 +68370,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/exec:
     post:
       callbacks: {}
-      description: Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
+      description: Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.
       operationId: execSandboxCommand
       parameters:
         - description: The account handle.
@@ -68098,8 +68430,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  stderr_truncated:
+                    description: Whether stderr was cut at 1 MiB.
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   stdout:
                     type: string
+                    x-struct:
+                    x-validate:
+                  stdout_truncated:
+                    description: Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it.
+                    type: boolean
                     x-struct:
                     x-validate:
                 required:
@@ -68134,7 +68476,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -69324,7 +69666,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -70669,7 +71011,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -74282,7 +74624,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -74392,7 +74734,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -78257,7 +78599,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
@@ -82720,7 +83062,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
           headers:
             retry-after:
               description: Whole seconds to wait before retrying.
