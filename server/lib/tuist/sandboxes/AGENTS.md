@@ -1414,7 +1414,12 @@ socket, the poller and the caller share a replica:
   it, and `create --wait-timeout` left one per attempt. The account's
   limits are a separate 429 (`account_limit`); API creates and resumes at a
   limit are admitted again every 2 s (`Concurrency.retry_at_limit/2`) before
-  answering it. A create's two waits share one 25 s deadline, holding
+  answering it, with the 503's `retry-after`: without one the CLI's
+  `RetryMiddleware` replayed a refused create four times, about two
+  minutes of waits. An API create or resume with `wait_for_capacity: false`
+  skips both waits and answers `fleet_busy` or `account_limit` at once, for
+  callers that fall back elsewhere (ComputeSDK's router); MCP tools don't
+  offer it, since agents loop on refusals. A create's two waits share one 25 s deadline, holding
   nothing while it waits for the limit. A create refused
   for room records no `created` or `failed` event (its row stays `error`,
   which callers replace and the warm-pool signals count as demand). We

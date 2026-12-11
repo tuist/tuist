@@ -133,7 +133,9 @@ unblocks.
     also reconnect on that; the stream could instead wait for the node.
 12. **Create waits and failed creates** (Sandbank, OpenCore, Claude Agent
     SDK, Deep Agents). An optional wait
-    for room instead of an immediate `fleet_busy`, and refused creates should
+    for room instead of an immediate `fleet_busy` (now the default 25 s wait;
+    `wait_for_capacity: false` on create and resume answers at once, for
+    routers that fall back to another provider), and refused creates should
     not leave `error` rows in the account's sandbox list. On staging, Linux
     creates answered `fleet_busy` for more than five minutes at a time
     (2026-12). Later, creates were accepted and then failed with "no node has

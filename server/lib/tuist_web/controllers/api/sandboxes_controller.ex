@@ -262,12 +262,19 @@ defmodule TuistWeb.API.SandboxesController do
 
   @shape_properties SandboxSchemas.shape()
 
+  @wait_for_capacity %Schema{
+    type: :boolean,
+    default: true,
+    description:
+      "Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider."
+  }
+
   @error_responses %{
     forbidden: {"Forbidden", "application/json", Error},
     too_many_requests: %{
       Responses.authorization_throttled()
       | description:
-          "The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.",
+          "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.",
         content: %{"application/json" => %OpenApiSpex.MediaType{schema: Error}}
     }
   }
@@ -680,12 +687,16 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandboxes"],
     summary: "Create a sandbox.",
     description:
-      "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.",
+      "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.",
     operation_id: "createSandbox",
     parameters: @account_parameters,
     request_body:
       {"Sandbox params", "application/json",
-       %Schema{title: "CreateSandbox", type: :object, properties: SandboxSchemas.create()}},
+       %Schema{
+         title: "CreateSandbox",
+         type: :object,
+         properties: Map.put(SandboxSchemas.create(), :wait_for_capacity, @wait_for_capacity)
+       }},
     responses:
       @error_responses
       |> Map.merge(@node_error_responses)
@@ -1739,8 +1750,13 @@ defmodule TuistWeb.API.SandboxesController do
   operation(:resume,
     tags: ["Sandboxes"],
     summary: "Resume a paused sandbox.",
+    description:
+      "At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once.",
     operation_id: "resumeSandbox",
     parameters: @sandbox_parameters,
+    request_body:
+      {"Resume params", "application/json",
+       %Schema{title: "ResumeSandbox", type: :object, properties: %{wait_for_capacity: @wait_for_capacity}}},
     responses:
       @error_responses
       |> Map.merge(@node_error_responses)
@@ -1751,7 +1767,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def resume(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:resume, account, string_keys(params)))
+    do: respond(conn, Query.run(:resume, account, params |> Map.merge(conn.body_params) |> string_keys()))
 
   operation(:extend,
     tags: ["Sandboxes"],
