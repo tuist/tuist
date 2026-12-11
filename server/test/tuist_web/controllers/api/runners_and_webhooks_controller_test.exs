@@ -56,6 +56,8 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       assert response["job_name"] == "build App"
       assert response["repository"] == "acme/app"
       assert response["platform"] == "macos"
+      # The CLI's generated client rejects fractional seconds.
+      assert response["enqueued_at"] =~ ~r/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 
       shown =
         conn

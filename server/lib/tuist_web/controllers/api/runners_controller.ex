@@ -1269,8 +1269,11 @@ defmodule TuistWeb.API.RunnersController do
     }
   end
 
+  # Whole seconds: generated Swift clients decode `date-time` without
+  # fractional seconds.
   defp serialize_job(job) do
-    Map.take(job, [
+    job
+    |> Map.take([
       :workflow_job_id,
       :repository,
       :workflow_run_id,
@@ -1292,6 +1295,11 @@ defmodule TuistWeb.API.RunnersController do
       :log_archived_at,
       :updated_at
     ])
+    |> Map.new(fn
+      {key, %DateTime{} = value} -> {key, DateTime.truncate(value, :second)}
+      {key, %NaiveDateTime{} = value} -> {key, NaiveDateTime.truncate(value, :second)}
+      entry -> entry
+    end)
   end
 
   defp serialize_workflow(workflow),
