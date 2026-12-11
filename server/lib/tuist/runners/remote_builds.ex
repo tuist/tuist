@@ -17,7 +17,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   `[[remote.macos.caches]]` lists. It reads them and never saves them
   (`CacheVolumes.Identity`), since the patch is unreviewed. It then runs the
   `[remote.macos] prepare` script (`[sandbox.macos] boot` by default),
-  `tuist install` and `tuist generate` for a Tuist project, and
+  `tuist install` and `tuist generate` for a Tuist project (in the directory of
+  the workspace or project the build names), and
   `tuist xcodebuild`. A build whose product is an app is shared as a Preview,
   private and without notifications (`preview_upload/1`).
 
@@ -458,11 +459,8 @@ defmodule Tuist.Runners.RemoteBuilds do
       Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
       @mise_shims,
       prepare(setup),
+      generate(request),
       """
-      if [ -f Tuist.swift ] || [ -f Project.swift ] || [ -f Workspace.swift ] || [ -f Tuist/Config.swift ]; then
-        tuist install
-        tuist generate --no-open
-      fi
       tuist_derived_data="$HOME/Library/Developer/Xcode/DerivedData/tuist-remote-build"
       """,
       if(request.action == "test" and is_nil(request.destination), do: @default_test_device),
@@ -506,6 +504,24 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   defp prepare(%{prepare: path}) when is_binary(path), do: "./#{quote_arg(path)}\n"
   defp prepare(_setup), do: nil
+
+  # A Tuist project generates in the directory of the workspace or project
+  # the build names, which a monorepo keeps below the repository root.
+  defp generate(request) do
+    directory =
+      case request.container do
+        {_flag, path} -> Path.dirname(path)
+        nil -> "."
+      end
+
+    """
+    tuist_project_dir=#{quote_arg(directory)}
+    if [ -f "$tuist_project_dir/Tuist.swift" ] || [ -f "$tuist_project_dir/Project.swift" ] || [ -f "$tuist_project_dir/Workspace.swift" ] || [ -f "$tuist_project_dir/Tuist/Config.swift" ]; then
+      (cd "$tuist_project_dir" && tuist install && tuist generate --no-open)
+    fi
+    unset tuist_project_dir
+    """
+  end
 
   defp xcodebuild(request) do
     container =
