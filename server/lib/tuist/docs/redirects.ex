@@ -161,6 +161,10 @@ defmodule Tuist.Docs.Redirects do
     {:exact, "/guides/features/runners/gitlab-ci", "/guides/features/runners/ci-providers/gitlab-ci"},
     {:exact, "/guides/features/selective-testing/generated-projects",
      "/guides/features/selective-testing/generated-xcode-project"},
+    # Translations outlived these English pages; Xcode projects without generation lost selective testing.
+    {:exact, "/guides/features/selective-testing/generated-project",
+     "/guides/features/selective-testing/generated-xcode-project"},
+    {:exact, "/guides/features/selective-testing/xcode-project", "/guides/features/selective-testing"},
     {:exact, "/guides/features/test-sharding/generated-projects",
      "/guides/features/test-sharding/generated-xcode-project"},
     {:exact, "/guides/features/build-insights/generated-projects",
