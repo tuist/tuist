@@ -21,6 +21,7 @@ defmodule Tuist.Sandboxes.SSH do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.Sandbox
 
   @reachable_states [:creating, :running, :resuming, :paused, :archived]
@@ -126,24 +127,46 @@ defmodule Tuist.Sandboxes.SSH do
   @doc """
   Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes`
   would. Options are `:name` and `:repository` (`owner/name`, a Mac cloned and
-  prepared from it when it is connected to one of the account's projects).
+  prepared from it).
+
+  Unlike the API, a repository no project of the account connects is
+  `{:error, :repository_not_connected}` rather than a Mac without a checkout,
+  and without `account_name` the account is the first of `accounts/1` with a
+  project connected to it.
   """
   def create(key, account_name, platform, opts \\ [])
 
   def create(%UserSSHKey{} = key, account_name, platform, opts) when platform in ["linux", "macos"] do
+    repository = opts[:repository]
+
     params =
-      for {field, value} <- [name: opts[:name], repository: opts[:repository]],
+      for {field, value} <- [name: opts[:name], repository: repository],
           is_binary(value),
           into: %{"platform" => if(platform == "macos", do: "darwin", else: "linux")},
           do: {to_string(field), value}
 
-    with %{} = account <- Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found},
+    with %{} = account <- target_account(key, account_name, repository),
+         :ok <- connected(account, repository),
          {:ok, %{id: id}} <- Query.run(:create, account, params, key.user) do
       {:ok, %{Repo.get!(Sandbox, id) | account: account}}
     end
   end
 
   def create(_key, _account_name, _platform, _opts), do: {:error, :invalid_platform}
+
+  defp target_account(key, account_name, repository) when account_name in [nil, ""] and is_binary(repository) do
+    Enum.find(accounts(key), &Repositories.connected(&1, repository)) || {:error, :repository_not_connected}
+  end
+
+  defp target_account(key, account_name, _repository) do
+    Enum.find(accounts(key), &(&1.name == account_name)) || {:error, :not_found}
+  end
+
+  defp connected(_account, nil), do: :ok
+
+  defp connected(account, repository) do
+    if Repositories.connected(account, repository), do: :ok, else: {:error, :repository_not_connected}
+  end
 
   @doc """
   Opens a terminal in the sandbox `id`, resuming it: a relay to the guest's

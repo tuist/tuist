@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.SSHTest do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.SSH
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   @line "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8"
@@ -154,10 +155,21 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert %{last_active_at: %DateTime{}} = Repo.get!(Sandboxes.Sandbox, linux.id)
   end
 
-  test "create hands the repository to the Mac's create", %{user: user, key: key} do
-    # A repository is checked before any Mac is placed, so a malformed one
-    # fails the create rather than making a bare Mac.
-    assert {:error, :invalid_parameters} =
-             SSH.create(key, user.account.name, "macos", repository: "not a repository")
+  test "a repository picks the account that connects it, and one none connects makes no Mac", %{user: user, key: key} do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    ProjectsFixtures.project_fixture(account: organization.account, vcs_connection: [repository_full_handle: "acme/app"])
+    taken = SandboxesFixtures.sandbox_fixture(account: organization.account, name: "taken")
+
+    # The organization's create runs (and stops at the name its sandbox
+    # holds) though the personal account comes first.
+    assert {:error, {:name_taken, "taken", id}} = SSH.create(key, nil, "macos", repository: "acme/app", name: "taken")
+    assert id == taken.id
+
+    assert {:error, :repository_not_connected} =
+             SSH.create(key, user.account.name, "macos", repository: "acme/app")
+
+    assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "acme/other")
+    assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "not a repository")
   end
 end
