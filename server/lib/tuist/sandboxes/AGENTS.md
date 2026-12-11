@@ -1340,9 +1340,10 @@ socket, the poller and the caller share a replica:
   also killed in the guest, by a watchdog the start script launches in a
   session of its own that runs the same kill script at the deadline; without
   one, its deadline follows `extend/2`, which a guest watchdog would not.
-  The start script waits for the watchdog's `watch_pid`, as it does for the
-  command's `pid`: a macOS guest kills the exec's process group as the exec
-  returns, which took the watchdog with it before it left the group.
+  The start script launches both through `launch.pl`, which returns only
+  once the child has called setsid and exec'd: a macOS guest kills the exec's
+  process group as the exec returns. Don't wait on guest files with timed
+  sleeps on that path; a macOS guest's `sleep 0.05` takes up to 200 ms.
   The kill script leaves `killing` first, so readers beside it see the
   command running, not `lost`, until it is marked.
   The logs endpoint streams ND-JSON by looping `read/3` with 25 s waits,

@@ -62,6 +62,10 @@ defmodule Tuist.Sandboxes.Commands do
   @finished_retention_days 7
   @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
 
+  # How long a start with a wait blocks on the command's exit before the
+  # read's polling takes over.
+  @launch_wait_ms 1_000
+
   @dir ~S|d="$HOME/.cache/tuist/commands/$TUIST_COMMAND_ID"|
 
   @kill_script @dir <>
@@ -90,9 +94,17 @@ defmodule Tuist.Sandboxes.Commands do
 
   # The feeder copies what `write_stdin/4` appends to `stdin` into the
   # command, and ends its stdin once `stdin_closed` exists and everything is
-  # copied (at once when stdin is not attached). The script waits for the
-  # pid file, which the detached shell writes after setsid: until then the
-  # command is still in the starting exec's process group.
+  # copied (at once when stdin is not attached).
+  #
+  # `launch.pl` forks a child that calls setsid and runs the command, and
+  # returns once the child's exec closes a close-on-exec pipe: a macOS guest
+  # kills the exec's process group as the exec returns, so the child must
+  # have left it by then. It writes the child's pid, the session to kill.
+  # With `launch_wait_ms` it then waits for the command's shell to exit, up
+  # to that long: a timed sleep in a macOS guest overshoots by up to 150 ms,
+  # so a short command's exit wakes the start instead of a poll noticing it.
+  # The wait follows the shell, not file descriptors, so a daemon the
+  # command leaves behind does not hold it.
   #
   # The script enters the command's working directory itself: the guest
   # agent refuses to start any process in a missing directory, which would
@@ -133,15 +145,38 @@ defmodule Tuist.Sandboxes.Commands do
                   : "${STRUO_PROGRESS:=$d/struo-progress.jsonl}"
                   : "${ONCE_PROGRESS:=$d/struo-progress.jsonl}"
                   export STRUO_PROGRESS ONCE_PROGRESS
-                  perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
-                    /bin/bash -c 'echo $$ > "$1/pid"; perl "$1/feed.pl" "$1" | /bin/bash -l "$1/command" > "$1/stdout" 2> "$1/stderr"; echo $? > "$1/exit_code.tmp"; mv "$1/exit_code.tmp" "$1/exit_code"' _ "$d" \
-                    < /dev/null > /dev/null 2>&1 &
-                  i=0
-                  while [ ! -s "$d/pid" ]; do
-                    i=$((i + 1))
-                    [ "$i" -le 200 ] || { echo "the command did not start" >&2; exit 1; }
-                    sleep 0.05
-                  done
+                  cat > "$d/launch.pl" <<'LAUNCH'
+                  use POSIX ();
+                  use Time::HiRes ();
+                  my ($pid_file, $wait_ms) = splice(@ARGV, 0, 2);
+                  pipe(my $r, my $w) or die "pipe: $!\n";
+                  defined(my $pid = fork) or die "fork: $!\n";
+                  if (!$pid) {
+                    close $r;
+                    my $fail = sub { syswrite($w, "$_[0]: $!"); POSIX::_exit(127) };
+                    POSIX::setsid() or $fail->("setsid");
+                    open(STDIN, '<', '/dev/null') && open(STDOUT, '>', '/dev/null') && open(STDERR, '>&', \*STDOUT) or $fail->("open");
+                    exec(@ARGV) or $fail->("exec");
+                  }
+                  close $w;
+                  # Close-on-exec closes the pipe once the child runs the program.
+                  if (sysread($r, my $error, 4096)) { waitpid($pid, 0); die "$error\n" }
+                  open(my $out, '>', "$pid_file.tmp") or die "$pid_file: $!\n";
+                  print $out "$pid\n";
+                  close $out or die "$pid_file: $!\n";
+                  rename("$pid_file.tmp", $pid_file) or die "$pid_file: $!\n";
+                  exit 0 unless $wait_ms > 0;
+                  eval {
+                    local $SIG{ALRM} = sub { die "wait\n" };
+                    Time::HiRes::alarm($wait_ms / 1000);
+                    waitpid($pid, 0);
+                    Time::HiRes::alarm(0);
+                  };
+                  exit 0;
+                  LAUNCH
+                  perl "$d/launch.pl" "$d/pid" "${launch_wait_ms:-0}" \
+                    /bin/bash -c 'perl "$1/feed.pl" "$1" | /bin/bash -l "$1/command" > "$1/stdout" 2> "$1/stderr"; echo $? > "$1/exit_code.tmp"; mv "$1/exit_code.tmp" "$1/exit_code"' _ "$d" \
+                    || { echo "the command did not start" >&2; exit 1; }
                   if [ -n "$timeout_ms" ]; then
                   cat > "$d/kill.sh" <<'KILL'
                   """ <>
@@ -152,25 +187,16 @@ defmodule Tuist.Sandboxes.Commands do
                   use Time::HiRes qw(time sleep);
                   my ($d, $ms) = @ARGV;
                   my $end = time + $ms / 1000;
-                  if (open(my $pid, '>', "$d/watch_pid")) { print $pid $$; close $pid }
                   while (!-e "$d/exit_code") {
                     my $left = $end - time;
                     if ($left <= 0) { exec "/bin/bash", "$d/kill.sh" or exit 1 }
                     sleep($left < 1 ? $left : 1);
                   }
                   WATCH
+                  # If the watchdog does not start, the server's watcher still
+                  # kills the command, only later.
                   TUIST_REASON=timeout TUIST_NOTE="$timeout_note" \
-                    perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
-                    perl "$d/watch.pl" "$d" "$timeout_ms" < /dev/null > /dev/null 2>&1 &
-                  # A macOS guest kills the exec's process group once it
-                  # returns, so wait until the watchdog is in its own session.
-                  # If it never starts, the server's watcher still kills the
-                  # command, only later.
-                  i=0
-                  while [ ! -s "$d/watch_pid" ] && [ "$i" -lt 200 ]; do
-                    i=$((i + 1))
-                    sleep 0.05
-                  done
+                    perl "$d/launch.pl" "$d/watch_pid" 0 perl "$d/watch.pl" "$d" "$timeout_ms" || true
                   fi
                   """
 
@@ -528,7 +554,8 @@ defmodule Tuist.Sandboxes.Commands do
   defp guest_script(nil), do: {@start_script, 30_000}
 
   defp guest_script(wait) do
-    {@start_script <>
+    {"launch_wait_ms=#{@launch_wait_ms}\n" <>
+       @start_script <>
        """
        set +eu
        TUIST_WAIT=#{wait} TUIST_STDOUT_OFFSET=0 TUIST_STDERR_OFFSET=0 TUIST_CHUNK=#{@chunk_bytes} TUIST_UNTIL_EXIT=1
