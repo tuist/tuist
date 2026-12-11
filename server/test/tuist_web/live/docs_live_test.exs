@@ -8,6 +8,7 @@ defmodule TuistWeb.DocsLiveTest do
 
   alias Tuist.Accounts
   alias Tuist.Docs.CLI
+  alias Tuist.KeyValueStore
   alias TuistWeb.Helpers.OpenGraph
 
   setup do
@@ -16,6 +17,18 @@ defmodule TuistWeb.DocsLiveTest do
     end)
 
     stub(Accounts, :tuist_operator?, fn _ -> false end)
+
+    # The overview's video list lives under one node-wide cache key, so tests
+    # bypass it rather than see each other's results.
+    stub(KeyValueStore, :get, fn
+      [:docs, :latest_videos] -> nil
+      key -> Mimic.call_original(KeyValueStore, :get, [key])
+    end)
+
+    stub(KeyValueStore, :get_or_update, fn
+      [:docs, :latest_videos], _opts, fetch -> fetch.()
+      key, opts, fetch -> Mimic.call_original(KeyValueStore, :get_or_update, [key, opts, fetch])
+    end)
 
     :ok
   end
@@ -234,11 +247,84 @@ defmodule TuistWeb.DocsLiveTest do
         assert document |> Floki.find("h1") |> Floki.text() == "One platform for faster build toolchains"
         assert length(Floki.find(document, "h1")) == 1
 
-        for anchor <- ["learn-more", "see-tuist-in-action", "open-source-and-community"] do
+        for anchor <- ["learn-more", "open-source-and-community"] do
           assert length(Floki.find(document, "h2##{anchor}")) == 1
           assert Floki.find(document, ~s(a[href="##{anchor}"])) != []
         end
       end
+    end
+
+    test "loads the latest YouTube videos after the page renders, skipping Shorts", %{conn: conn} do
+      test_pid = self()
+
+      entries =
+        Enum.map_join(
+          [
+            {"aaaaaaaaaaa", "Caching &amp; insights", "watch?v=aaaaaaaaaaa"},
+            {"bbbbbbbbbbb", "A Short", "shorts/bbbbbbbbbbb"},
+            {"ccccccccccc", "Selective testing", "watch?v=ccccccccccc"},
+            {"ddddddddddd", "Previews", "watch?v=ddddddddddd"},
+            {"eeeeeeeeeee", "Registry", "watch?v=eeeeeeeeeee"}
+          ],
+          fn {id, title, path} ->
+            ~s(<entry><yt:videoId>#{id}</yt:videoId><title>#{title}</title>) <>
+              ~s(<link rel="alternate" href="https://www.youtube.com/#{path}"/></entry>)
+          end
+        )
+
+      feed = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+        <title>Tuist</title>
+        #{entries}
+      </feed>
+      """
+
+      stub(Req, :get, fn
+        "https://www.youtube.com/feeds/videos.xml" <> _, _opts ->
+          send(test_pid, :fetched_videos)
+          {:ok, %{status: 200, body: feed}}
+
+        _url, _opts ->
+          {:ok, %{status: 404, body: ""}}
+      end)
+
+      initial_html = conn |> get(~p"/en/docs") |> html_response(200)
+      refute_received :fetched_videos
+      refute initial_html =~ ~s(id="see-tuist-in-action")
+
+      {:ok, view, _html} = live(conn, ~p"/en/docs")
+      document = view |> render_async(5000) |> Floki.parse_document!()
+
+      cards = Floki.find(document, ~s([data-part="video-card"]))
+
+      assert Enum.map(cards, &(&1 |> Floki.attribute("href") |> List.first())) == [
+               "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+               "https://www.youtube.com/watch?v=ccccccccccc",
+               "https://www.youtube.com/watch?v=ddddddddddd"
+             ]
+
+      assert document |> Floki.find(~s([data-part="video-card"] img)) |> Floki.attribute("src") |> List.first() ==
+               "https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg"
+
+      assert Floki.find(document, ~s(a[href="#see-tuist-in-action"])) != []
+
+      assert document |> Floki.find(~s([data-part="video-card-info"])) |> List.first() |> Floki.text() =~
+               "Caching & insights"
+
+      assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~
+               "- [Selective testing](https://www.youtube.com/watch?v=ccccccccccc)"
+    end
+
+    test "hides the video section when YouTube is unavailable", %{conn: conn} do
+      stub(Req, :get, fn _url, _opts -> {:error, %Req.TransportError{reason: :timeout}} end)
+
+      {:ok, view, _html} = live(conn, ~p"/en/docs")
+      document = view |> render_async(5000) |> Floki.parse_document!()
+
+      assert Floki.find(document, "#see-tuist-in-action") == []
+      assert Floki.find(document, ~s(a[href="#see-tuist-in-action"])) == []
+      assert Floki.find(document, ~s(a[href="https://www.youtube.com/@tuistdev"])) != []
     end
 
     test "does not repeat the getting-started guide title while retaining child-page context", %{conn: conn} do

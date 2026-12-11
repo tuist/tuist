@@ -31,7 +31,7 @@ Additionally, clicking on any preview link – or scanning a QR code – will op
 <img alt="Download on the App Store" src="/marketing/images/blog/2025/07/22/tuist-ios-app/tuist-ios-app.gif" width="300">
 
 To see the app in action, you can also watch the following video:
-<iframe title="Tuist iOS app" width="560" height="315" src="https://videos.tuist.dev/videos/embed/dYZAKZqx75PGWetFjZj2QA" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Tuist iOS app" width="560" height="315" src="https://www.youtube-nocookie.com/embed/o41cB5zTBJA" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 ## Native developer experiences for native engineers
 
