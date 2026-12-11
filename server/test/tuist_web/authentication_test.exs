@@ -761,6 +761,30 @@ defmodule TuistWeb.AuthenticationTest do
       refute conn.halted
       refute conn.status
     end
+
+    test "redirects if a user is anonymous and the public preview belongs to another project than the URL's",
+         %{conn: conn} do
+      # Given
+      project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Repo.preload(:account)
+      other_project = ProjectsFixtures.project_fixture(visibility: :private)
+      preview = AppBuildsFixtures.preview_fixture(project: other_project, visibility: :public)
+
+      conn = %{
+        conn
+        | path_params: %{
+            "account_handle" => project.account.name,
+            "project_handle" => project.name,
+            "id" => preview.id
+          }
+      }
+
+      # When
+      conn = Authentication.require_authenticated_user_for_previews(conn, [])
+
+      # Then
+      assert conn.halted
+      assert conn.status
+    end
   end
 
   describe "require_sso_authentication/2 with a two-factor requirement" do

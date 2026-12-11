@@ -298,6 +298,26 @@ defmodule TuistWeb.PreviewLiveTest do
     assert {:error, {:redirect, %{to: ^login_path}}} = got
   end
 
+  test "it requires authenticated user when navigating to a public preview under another project's URL", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    # Given
+    conn = conn |> delete(~p"/users/log_out") |> recycle()
+    public_preview = AppBuildsFixtures.preview_fixture(project: project, visibility: :public)
+    private_project = [visibility: :private] |> ProjectsFixtures.project_fixture() |> Tuist.Repo.preload(:account)
+    {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/previews/#{public_preview.id}")
+
+    # When
+    path = ~p"/#{private_project.account.name}/#{private_project.name}/previews/#{public_preview.id}"
+    got = live_redirect(lv, to: path)
+
+    # Then
+    login_path = ~p"/users/log_in?#{%{return_to: path}}"
+    assert {:error, {:redirect, %{to: ^login_path}}} = got
+  end
+
   test "it does not require authenticated user when navigating from a public preview to another project's public preview",
        %{conn: conn, organization: organization, project: project} do
     # Given
