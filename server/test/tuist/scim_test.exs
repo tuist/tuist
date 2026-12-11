@@ -240,11 +240,69 @@ defmodule Tuist.SCIMTest do
       )
     end
 
-    test "provision_user/2 refuses to attach a user another organization provisioned", %{organization: org} do
-      other = organization_fixture()
+    test "provision_user/2 refuses an existing user the organization has no proof of, so its SSO can't lock them out",
+         %{organization: org} do
+      victim = user_fixture(email: "victim-#{System.unique_integer([:positive])}@elsewhere.test")
 
-      {:ok, outsider} =
-        SCIM.provision_user(other, %{user_name: "outsider-#{System.unique_integer([:positive])}@corp.test"})
+      # The victim's domain saved by another organization, but not verified.
+      unverified =
+        organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: "unverified-#{System.unique_integer([:positive])}.okta.test",
+          sso_login_domain: "elsewhere.test",
+          oauth2_client_id: "client",
+          oauth2_client_secret: "secret"
+        )
+
+      for organization <- [org, unverified] do
+        assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: victim.email})
+        assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: victim.email, role: :admin})
+        refute Accounts.belongs_to_organization?(victim, organization)
+      end
+
+      {:ok, _} = unverified |> Ecto.Changeset.change(sso_enforced: true) |> Tuist.Repo.update()
+      assert Accounts.sso_requirement(victim, nil) == :ok
+      refute_enqueued(worker: AttachmentNotifierWorker)
+    end
+
+    test "provision_user/2 re-attaches an account its own SCIM created only until the owner claims it" do
+      org = organization_fixture()
+
+      {:ok, user} =
+        SCIM.provision_user(org, %{user_name: "returning-#{System.unique_integer([:positive])}@elsewhere.test"})
+
+      {:ok, _} = SCIM.deactivate_user(org, user.id)
+      assert {:ok, _} = SCIM.provision_user(org, %{user_name: user.email})
+      assert Accounts.belongs_to_organization?(user, org)
+
+      {:ok, _} = SCIM.deactivate_user(org, user.id)
+
+      {:ok, _} =
+        user |> Accounts.User.password_changeset(%{password: "StrongP@ssword!2034"}) |> Tuist.Repo.update()
+
+      assert {:error, :email_taken} = SCIM.provision_user(org, %{user_name: user.email})
+      refute Accounts.belongs_to_organization?(user, org)
+    end
+
+    test "provision_user/2 attaches an existing user who signed in through the organization's SSO" do
+      domain = "workspace-#{System.unique_integer([:positive])}.test"
+      org = organization_fixture(sso_provider: :google, sso_organization_id: domain)
+      member = user_fixture(email: "contractor-#{System.unique_integer([:positive])}@personal.test")
+      oauth2_identity_fixture(user: member, provider: :google, provider_organization_id: domain)
+
+      assert {:ok, user} = SCIM.provision_user(org, %{user_name: member.email})
+      assert user.id == member.id
+      assert Accounts.belongs_to_organization?(member, org)
+      assert_enqueued(worker: AttachmentNotifierWorker, args: %{user_id: member.id, organization_id: org.id})
+    end
+
+    test "provision_user/2 refuses to attach a user another organization provisioned, even in its own verified domain" do
+      domain = "corp-#{System.unique_integer([:positive])}.test"
+      other = organization_fixture()
+      {:ok, outsider} = SCIM.provision_user(other, %{user_name: "outsider@#{domain}"})
+
+      # Verifies the domain only after the other organization created the account.
+      org = organization_fixture(sso_login_domain: domain, sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z])
 
       assert {:error, :email_taken} = SCIM.provision_user(org, %{user_name: outsider.email})
       refute Accounts.belongs_to_organization?(outsider, org)

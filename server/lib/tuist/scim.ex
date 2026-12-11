@@ -11,8 +11,8 @@ defmodule Tuist.SCIM do
   Users are deduplicated by email. Provisioning creates new users by email,
   updates the organization role for users who are already members of the
   calling organization, and attaches existing Tuist users to the organization
-  when SCIM POSTs an email that already exists globally. Attached users
-  receive an email notification so they can audit/leave if unexpected.
+  when SCIM POSTs their email and the organization has proof they belong to
+  it (see `provision_user/2`). Attached users receive an email notification.
 
   A provisioning request that names a recognized role gets that role, including
   explicit downgrades. Without a recognized role, existing members keep their
@@ -232,15 +232,19 @@ defmodule Tuist.SCIM do
 
   Behavior:
     * Email matches a member of the calling org → role updated only when a recognized role is supplied.
-    * Email matches a Tuist user not yet in the org → attached and notified, unless another org's
-      SCIM provisioned the account, which is refused with `{:error, :email_taken}`.
+    * Email matches a Tuist user not yet in the org → attached and notified when this org's SCIM
+      created the account and nobody claimed it since (`managed_only_by?/2`), the email is in
+      the org's trusted login domain, or the user has signed in through the org's SSO provider.
+      Anyone else is refused with `{:error, :email_taken}`, as is an account another org's SCIM
+      created; the org invites them instead.
     * Email is unknown → a new Tuist user is created and attached.
     * Email is unknown and in a reserved domain (another organization's verified login domain, or the operator email domain on tuist.dev) → refused with `{:error, :reserved_email}`.
     * Email is unknown and in the operator email domain of a self-hosted instance that the org hasn't DNS-verified → refused with an `:email` changeset error.
 
   Attaching pre-existing users keeps SCIM POST idempotent and unblocks IdP-driven
-  rollouts where members predate SSO. The notification email gives attached users
-  visibility to leave if the membership is unexpected.
+  rollouts where members predate SSO. Requiring proof keeps an organization from
+  pulling any user it knows the email of under its SSO enforcement. The
+  notification email tells attached users about the membership.
   """
   def provision_user(%Organization{} = organization, attrs) do
     email = attrs |> Map.fetch!(:user_name) |> String.downcase()
@@ -323,13 +327,12 @@ defmodule Tuist.SCIM do
   defp provisionable_user(email, %Organization{} = organization) do
     case Accounts.get_user_by_email(email) do
       {:ok, %User{} = user} ->
-        # An account another organization's SCIM created stays that
-        # organization's: attaching it would let this organization's provider
-        # sign in to it.
-        if user.provisioned_by_organization_id in [nil, organization.id] or
-             Accounts.belongs_to_organization?(user, organization),
-           do: {:ok, user, :existing},
-           else: {:error, :email_taken}
+        # Knowing someone's email doesn't make them part of an organization:
+        # membership subjects them to its single sign-on and two-factor
+        # policies. Only attach a user the organization has proof of.
+        if Accounts.belongs_to_organization?(user, organization) or vouched_for?(user, organization),
+          do: {:ok, user, :existing},
+          else: {:error, :email_taken}
 
       {:error, :not_found} ->
         cond do
@@ -338,6 +341,18 @@ defmodule Tuist.SCIM do
           true -> create_provisioned_user(email, organization)
         end
     end
+  end
+
+  # The organization's SCIM created the account and nobody claimed it since,
+  # the address is in its trusted login domain, or the user signed in through
+  # its single sign-on provider. An account another organization's SCIM
+  # created stays that organization's: attaching it would let this
+  # organization's provider sign in to it.
+  defp vouched_for?(%User{} = user, %Organization{} = organization) do
+    managed_only_by?(user, organization) or
+      (user.provisioned_by_organization_id in [nil, organization.id] and
+         (SSOLoginDomainTrust.trusted_for_email?(organization, user.email) or
+            Accounts.belongs_to_sso_organization?(user, organization)))
   end
 
   defp create_provisioned_user(email, organization) do

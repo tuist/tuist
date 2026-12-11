@@ -161,6 +161,20 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert Accounts.belongs_to_organization?(existing, org)
     end
 
+    test "returns conflict without the user's details for an existing user outside the verified domain", %{
+      conn: conn,
+      organization: org
+    } do
+      existing = user_fixture(email: "someone-#{System.unique_integer([:positive])}@elsewhere.test")
+
+      conn = post(conn, "/scim/v2/Users", JSON.encode!(%{userName: existing.email, active: true}))
+
+      body = json_response(conn, 409)
+      assert body["scimType"] == "uniqueness"
+      refute Map.has_key?(body, "id")
+      refute Accounts.belongs_to_organization?(existing, org)
+    end
+
     test "returns conflict when active=false targets an existing non-member", %{conn: conn, organization: org} do
       existing = user_fixture(email: "inactive@scimusers-example.com")
       refute Accounts.belongs_to_organization?(existing, org)
@@ -529,12 +543,18 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert json_response(conn, 201)["userName"] == operator_email
     end
 
-    test "still attaches an existing operator-domain user", %{
+    test "still attaches an existing operator-domain user who signed in through the organization's SSO", %{
       conn: conn,
       organization: org,
       operator_email: operator_email
     } do
+      workspace = "scimusers-workspace.example"
+
+      {:ok, org} =
+        org |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: workspace) |> Tuist.Repo.update()
+
       existing = user_fixture(email: operator_email)
+      oauth2_identity_fixture(user: existing, provider: :google, provider_organization_id: workspace)
 
       conn = post(conn, "/scim/v2/Users", JSON.encode!(%{userName: operator_email, active: true}))
 
