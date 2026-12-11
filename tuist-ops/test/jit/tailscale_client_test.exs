@@ -39,9 +39,23 @@ defmodule TuistOps.JIT.TailscaleClientTest do
        %Req.Response{
          status: 200,
          body: %{
-           "users" => [%{"loginName" => "marek@tuist.dev", "role" => role_string}]
+           "users" => [
+             %{
+               "loginName" => "marek@tuist.dev",
+               "role" => role_string,
+               "type" => "member",
+               "status" => "active"
+             }
+           ]
          }
        }}
+    end)
+  end
+
+  defp stub_user_entry(fields) do
+    expect(Req, :get, fn _url, _opts ->
+      user = Map.merge(%{"loginName" => "marek@tuist.dev", "role" => "member"}, fields)
+      {:ok, %Req.Response{status: 200, body: %{"users" => [user]}}}
     end)
   end
 
@@ -115,6 +129,29 @@ defmodule TuistOps.JIT.TailscaleClientTest do
     test "non-binary input → {:error, :not_found}" do
       assert TailscaleClient.user_role(nil) == {:error, :not_found}
       assert TailscaleClient.user_role(123) == {:error, :not_found}
+    end
+  end
+
+  describe "user_role/1 — only active members of this tailnet hold a role" do
+    for status <- ["active", "idle"] do
+      test "member with status #{status} keeps its role" do
+        stub_user_entry(%{"type" => "member", "status" => unquote(status)})
+        assert TailscaleClient.user_role("marek@tuist.dev") == {:ok, :member}
+      end
+    end
+
+    for status <- ["suspended", "needs-approval", "over-billing-limit", nil] do
+      test "member with status #{inspect(status)} is treated as off the tailnet" do
+        stub_user_entry(%{"type" => "member", "status" => unquote(status)})
+        assert TailscaleClient.user_role("marek@tuist.dev") == {:error, :not_found}
+      end
+    end
+
+    for type <- ["shared", nil] do
+      test "user of type #{inspect(type)} is treated as off the tailnet" do
+        stub_user_entry(%{"type" => unquote(type), "status" => "active"})
+        assert TailscaleClient.user_role("marek@tuist.dev") == {:error, :not_found}
+      end
     end
   end
 
