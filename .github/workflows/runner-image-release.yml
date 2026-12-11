@@ -21,6 +21,7 @@ on:
       - infra/certificate-trust/pem-store.sh
       - infra/certificate-trust/controls/**
       - infra/linux-runner-image/cmd/tuist-cache-volume/**
+      - infra/linux-runner-image/job-runner/**
       - .github/actions/build-runner-image-binaries/**
       - .github/scripts/runner-image-release-plan.sh
       - .github/scripts/ghcr-mount-base.sh
