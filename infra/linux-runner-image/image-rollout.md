@@ -13,7 +13,8 @@ in the PR/manual workflow. On 2026-10-27 the GitHub cache usage API reported
 to PR and branch refs. This establishes the missing release cache; it does not
 establish historical eviction or a 10 GB repository limit.
 
-Ubuntu and Temurin are digest-pinned. Renovate routes their updates through the
+Ubuntu, Temurin, the golang builders and the `# syntax=` frontend are
+digest-pinned. Renovate routes their updates through the
 Linux image release component. apt, Docker/CLI tools, and the Android SDK precede
 the runner tarball, compiled clients, and scripts. `RUNNER_VERSION` is declared
 immediately before its download, so bumping it does not invalidate earlier RUN

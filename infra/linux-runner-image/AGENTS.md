@@ -291,6 +291,17 @@ Dockerfile). Renovate keeps it bumped to the latest
 `actions/runner` release; the value flows into `helm` via the
 release-pipeline digest rewrite, same shape as the macOS image.
 
+Every release asset the image fetches directly is checked against a
+SHA-256 pinned in the Dockerfile before it is unpacked or run
+(actions/runner, kubectl, helm, gh, the Android command-line tools, the
+Docker apt key, and the Buildkite and Bitrise agents); apt packages and
+the SDK packages sdkmanager installs are checked by apt's signatures and
+sdkmanager's repository manifest. Renovate does not update those pins, so
+its version bumps are not automerged: update each `*_SHA256*` ARG next
+to the bumped version from the release's published checksums before
+merging. A missing update fails the build at `sha256sum -c`. Base and
+builder images and the `# syntax=` frontend are pinned by digest.
+
 ## CI
 
 The release pipeline mirrors the macOS runner image release

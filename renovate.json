@@ -186,13 +186,19 @@
       "commitMessagePrefix": "fix(linux-runner-image):"
     },
     {
-      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow.",
+      "description": "Builder images in the Linux runner image (golang stages, the dockerfile frontend) only affect the compiled Go helpers, so their digest refreshes do not cut an image release on their own; the next feat/fix release picks them up.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
+      "matchPackageNames": ["golang", "docker/dockerfile"],
+      "commitMessagePrefix": "chore(linux-runner-image):"
+    },
+    {
+      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow. Not automerged: each bump also needs the SHA-256 ARGs next to the version updated from the release's published checksums, or the image build fails the checksum before anything is installed.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
       "matchPackageNames": ["actions/runner", "kubernetes/kubernetes", "helm/helm", "cli/cli"],
       "commitMessagePrefix": "fix(linux-runner-image):",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
       "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change.",
