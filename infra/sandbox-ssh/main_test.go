@@ -375,6 +375,18 @@ func TestLobbyListsSandboxesAsJSON(t *testing.T) {
 	}
 }
 
+// A shell command sent to the lobby, the usual first try, comes back as the
+// command that runs it in a sandbox.
+func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
+	member := newSigner(t)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
+
+	out, code := run(t, dial(t, addr, "", member), "echo hello world", "")
+	if code != 1 || !strings.Contains(out, `Unknown command "echo"`) || !strings.Contains(out, "ssh <id>@tuist.run echo hello world") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
 func TestTargetRunsTheCommandInTheSandboxTerminal(t *testing.T) {
 	member := newSigner(t)
 	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}

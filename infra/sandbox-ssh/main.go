@@ -815,7 +815,15 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			"  ssh <account>@%[1]s            the account's newest sandbox\n", hostName)
 		return 0
 	}
-	fmt.Fprintf(out, "Unknown command %q. Type help.\n", rest[0])
+	// Members try shell commands here first; say where those run instead.
+	if req.command != "" {
+		fmt.Fprintf(out, "Unknown command %q. %[2]s runs sandbox commands, not a shell. To run it in a sandbox:\n"+
+			"  ssh <id>@%[2]s %[3]s\n"+
+			"(ssh %[2]s ls lists your sandboxes.)\n", rest[0], hostName, req.command)
+	} else {
+		fmt.Fprintf(out, "Unknown command %q. This prompt manages your sandboxes; it is not a shell.\n"+
+			"Open a shell in one with: ssh <id> (ls lists them, new creates one, help shows more)\n", rest[0])
+	}
 	return 1
 }
 
