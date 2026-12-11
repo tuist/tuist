@@ -18,11 +18,14 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   accepts. A few kilobytes of gzip inflate to the 50MB the parsers accept,
   which decode to about a gigabyte, so without the check anyone could exhaust
   a node's memory with a handful of tiny requests before authentication.
+  With `large_body_limiter:`, every large body, compressed or not, also waits
+  for room in the node's large-body budget (`TuistWeb.LargeBodyLimiter`).
   """
 
   alias Tuist.Authentication.UnavailableError
   alias Tuist.Environment
   alias TuistWeb.Errors.ServiceUnavailableError
+  alias TuistWeb.LargeBodyLimiter
 
   def read_body(conn, opts, reader_opts \\ []) do
     opts =
@@ -33,13 +36,29 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
         true -> opts
       end
 
-    case Plug.Conn.get_req_header(conn, "content-encoding") do
+    conn
+    |> Plug.Conn.get_req_header("content-encoding")
+    |> case do
       ["deflate"] -> read_deflated_body(conn, opts, reader_opts, -15)
       # OTLP/HTTP receivers must take gzip, and Sentry SDKs send it.
       ["gzip"] -> read_deflated_body(conn, opts, reader_opts, 31)
       _ -> Plug.Conn.read_body(conn, opts)
     end
+    |> admit(reader_opts)
   end
+
+  # With `large_body_limiter:`, a large body waits for room in the node's
+  # budget before it is parsed (`TuistWeb.LargeBodyLimiter`).
+  defp admit({:ok, body, conn} = result, reader_opts) do
+    with {:ok, limiter} <- Keyword.fetch(reader_opts, :large_body_limiter),
+         {:error, :overloaded} <- LargeBodyLimiter.admit(limiter, byte_size(body)) do
+      raise LargeBodyLimiter.OverloadedError, conn: conn
+    else
+      _ -> result
+    end
+  end
+
+  defp admit(result, _reader_opts), do: result
 
   defp network_limit, do: Environment.network_trusted_insights_max_body_bytes()
 

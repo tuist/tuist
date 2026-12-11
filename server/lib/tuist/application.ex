@@ -424,6 +424,7 @@ defmodule Tuist.Application do
         [
           TuistWeb.Draining,
           TuistWeb.TrustedProxies,
+          TuistWeb.LargeBodyLimiter,
           TuistWeb.Endpoint,
           {Oban, Application.fetch_env!(:tuist, Oban)}
         ] ++
