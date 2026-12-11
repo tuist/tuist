@@ -468,6 +468,31 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     @tag :tmp_dir
+    test "the guest stops a command at a timeout shorter than the watcher interval", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      marker = Path.join(home, "late")
+
+      # Runs the real start and read scripts, as the guest would.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        {output, code} =
+          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      {:ok, command} = Commands.start(sandbox, %{command: "echo started; sleep 2; touch #{marker}", timeout_ms: 300})
+
+      # The stub forwards only stdout, so the note is read from the guest's file.
+      assert {:ok, %{status: "timed_out", stdout: "started\n"}} = Commands.collect(sandbox, command.id, 5)
+      assert %SandboxCommand{status: :timed_out} = Repo.get!(SandboxCommand, command.id)
+      stderr = File.read!(Path.join(home, ".cache/tuist/commands/#{command.id}/stderr"))
+      assert stderr =~ "reached its timeout"
+      Process.sleep(2_500)
+      refute File.exists?(marker)
+    end
+
+    @tag :tmp_dir
     test "collect/3 waits in one guest read for a command that printed before it exits", %{tmp_dir: home} do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       command = running_command(sandbox)

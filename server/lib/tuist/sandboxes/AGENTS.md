@@ -1270,7 +1270,13 @@ socket, the poller and the caller share a replica:
   never includes `account:sandboxes:write`. The caller's `env` overrides
   these variables. Keep it out of rows, logs and responses; nothing is cached,
   so any replica verifies it. `CommandWatchWorker`
-  kills each command at its deadline and records commands no client reads.
+  kills each command at its deadline (checking every 15 s) and records
+  commands no client reads. A command started with its own `timeout_ms` is
+  also killed in the guest, by a watchdog the start script launches in a
+  session of its own that runs the same kill script at the deadline; without
+  one, its deadline follows `extend/2`, which a guest watchdog would not.
+  The kill script leaves `killing` first, so readers beside it see the
+  command running, not `lost`, until it is marked.
   The logs endpoint streams ND-JSON by looping `read/3` with 25 s waits,
   under proxy idle timeouts. Starting a command and writing stdin are
   idempotent only when the client sends a start `id` and stdin `offset`:
