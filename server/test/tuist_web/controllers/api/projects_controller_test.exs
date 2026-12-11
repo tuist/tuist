@@ -1024,11 +1024,10 @@ defmodule TuistWeb.API.ProjectsControllerTest do
              }
     end
 
-    test "Returns an unauthenticated error if a user doesn't have a permission to delete the project",
-         %{
-           conn: conn,
-           user: user
-         } do
+    test "Returns a forbidden error that doesn't name another tenant's project", %{
+      conn: conn,
+      user: user
+    } do
       # Given
       conn = Authentication.put_current_user(conn, user)
 
@@ -1042,9 +1041,10 @@ defmodule TuistWeb.API.ProjectsControllerTest do
       # Then
       response = json_response(conn, :forbidden)
 
-      assert response == %{
-               "message" => "You don't have permission to delete the #{account.name}/#{project.name} project."
-             }
+      assert response == %{"message" => "You don't have permission to delete this project."}
+      refute conn.resp_body =~ account.name
+      refute conn.resp_body =~ project.name
+      assert Projects.get_project_by_id(project.id)
     end
   end
 

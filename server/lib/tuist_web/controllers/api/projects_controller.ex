@@ -426,12 +426,12 @@ defmodule TuistWeb.API.ProjectsController do
         |> put_status(:not_found)
         |> json(%Error{message: "Project not found."})
 
+      # The caller names the project only by its sequential id, so the message must not
+      # name it: otherwise iterating ids lists every tenant's private project handles.
       Authorization.authorize(:project_delete, subject, project_account.project) != :ok ->
         conn
         |> put_status(:forbidden)
-        |> json(%Error{
-          message: "You don't have permission to delete the #{project_account.handle} project."
-        })
+        |> json(%Error{message: "You don't have permission to delete this project."})
 
       project_account ->
         Projects.delete_project(project_account.project)
