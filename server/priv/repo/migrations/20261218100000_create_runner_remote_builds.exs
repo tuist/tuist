@@ -1,8 +1,10 @@
 defmodule Tuist.Repo.Migrations.CreateRunnerRemoteBuilds do
+  # Idempotent: staging ran this under 20261216100000, a version main's
+  # coverage migration also uses.
   use Ecto.Migration
 
   def change do
-    create table(:runner_remote_builds, primary_key: false) do
+    create_if_not_exists table(:runner_remote_builds, primary_key: false) do
       add :workflow_job_id,
           references(:runner_api_jobs,
             column: :workflow_job_id,
@@ -23,10 +25,10 @@ defmodule Tuist.Repo.Migrations.CreateRunnerRemoteBuilds do
     end
 
     # excellent_migrations:safety-assured-for-next-line index_not_concurrently
-    create index(:runner_remote_builds, [:project_id])
+    create_if_not_exists index(:runner_remote_builds, [:project_id])
     # excellent_migrations:safety-assured-for-next-line index_not_concurrently
-    create index(:runner_remote_builds, [:account_id])
+    create_if_not_exists index(:runner_remote_builds, [:account_id])
     # excellent_migrations:safety-assured-for-next-line index_not_concurrently
-    create unique_index(:runner_remote_builds, [:token_id])
+    create_if_not_exists unique_index(:runner_remote_builds, [:token_id])
   end
 end
