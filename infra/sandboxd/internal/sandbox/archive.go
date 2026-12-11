@@ -330,8 +330,16 @@ func openMemory(root string) (*archivedMemory, error) {
 // chunks a resume faulted on first gets the guest running sooner. It only
 // holds what the last resume faulted on before it answered, so the fill
 // still follows it.
+//
+// A jail restored from an archive has archiveWorkingSetFile instead, already
+// in archive chunks; once a local resume writes workingSetFile after it,
+// the newer of the two says what the guest touches now.
 func archiveWorkingSet(root string, size int64) []int {
-	set := loadWorkingSet(root, int((size+resumeChunkSize-1)/resumeChunkSize))
+	if newerFile(root, archiveWorkingSetFile, workingSetFile) {
+		set := loadWorkingSet(root, archiveWorkingSetFile, int((size+archive.MemoryChunkSize-1)/archive.MemoryChunkSize))
+		return set[:min(len(set), maxArchiveWorkingSet)]
+	}
+	set := loadWorkingSet(root, workingSetFile, int((size+resumeChunkSize-1)/resumeChunkSize))
 	per := int(archive.MemoryChunkSize / resumeChunkSize)
 	seen := make(map[int]bool, len(set))
 	var chunks []int
@@ -345,6 +353,17 @@ func archiveWorkingSet(root string, size int64) []int {
 		}
 	}
 	return chunks
+}
+
+// newerFile reports whether the jail's file name exists and was written
+// after other, or other does not exist.
+func newerFile(root, name, other string) bool {
+	a, err := os.Lstat(filepath.Join(root, name))
+	if err != nil {
+		return false
+	}
+	b, err := os.Lstat(filepath.Join(root, other))
+	return err != nil || a.ModTime().After(b.ModTime())
 }
 
 func (a *archivedMemory) close() {
@@ -1017,6 +1036,9 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
 		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
 		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed)
+	if err := saveWorkingSet(sb.root, archiveWorkingSetFile, restoreWorkingSet(server, prefetch)); err != nil {
+		log.Warn("saving the restore's memory working set failed", "error", err)
+	}
 	return protocol.CreateResult{BootMs: time.Since(started).Milliseconds(), MemoryPending: true}, nil
 }
 
@@ -1063,6 +1085,27 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 	m.log.Info("sandbox memory loaded from its archive", "sandbox", id, "elapsed", elapsed,
 		"chunks", stats.Chunks, "faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
 	m.restorePartLoaded(sb, true)
+}
+
+// restoreWorkingSet is what a restore from archive leaves for the next
+// archive to fetch first: the chunks the guest faulted on before it
+// answered, in the order it touched them, then the listed chunks it did
+// not fault on, which the prefetch fetched before the guest reached them.
+// Leaving those out would make each archive's list drop the chunks the
+// previous one named. It holds at most 1 GiB, as a local resume's does.
+func restoreWorkingSet(server *uffd.Server, prefetch []int) []int {
+	limit := int((1 << 30) / archive.MemoryChunkSize)
+	set := server.WorkingSet()
+	set = set[:min(len(set), limit)]
+	for _, i := range prefetch {
+		if len(set) == limit {
+			break
+		}
+		if !server.Touched(i) {
+			set = append(set, i)
+		}
+	}
+	return set
 }
 
 // storedWorkingSet keeps the working set's chunks that the archive stores:

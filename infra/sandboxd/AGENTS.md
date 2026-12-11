@@ -273,6 +273,11 @@ memory image until they cold boot.
   entry: the 2 MiB chunks holding the 64 KiB chunks the sandbox's last
   served resume faulted on, `mem.ws`, in touch order, at most 2,048; a
   cold boot deletes `mem.ws`, since it names another image's chunks).
+  A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
+  chunks: what it faulted on before answering, then the listed chunks
+  the prefetch served, at most 1 GiB. An archive carries the newer of the
+  two files. Local resumes never read `mem.archive.ws`; a cold boot
+  deletes it too.
   It is a hint, so the restore then fills the rest in address order. It
   answers
   `memory_pending`, and emits `memory_loaded` once every chunk is
