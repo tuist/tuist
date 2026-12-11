@@ -1119,7 +1119,11 @@ client's reads, do not wait out a pause and a resume, and 10 s after a create
 or resume on either platform, so the client's first call does not either; CI pressure still pauses that idle sandbox at once, though it spares any
 sandbox created, resumed or used in the last 10 s (`Capacity.settled_reclaimable/1`):
 pausing a sandbox between two client calls made the next one wait 5 to 7 s
-for the pause and a resume (staging, December 2026). CI demand never pauses or evicts a running macOS VM: there the grant
+for the pause and a resume (staging, December 2026). A placement that pauses
+idle sandboxes for room spares them too and grows a carve-out instead: one
+paused a sandbox used 0.1 s before and the new create waited 13.5 s for that
+pause (production, December 2026). A resume's admission on its own node still
+pauses any idle sandbox, since its refusal moves the sandbox off. CI demand never pauses or evicts a running macOS VM: there the grant
 gates only creates and resumes. On
 macOS the `Commands` residency itself outlives the last command as the
 session's ten-minute lease (see `Commands` below). Active residencies and

@@ -1518,9 +1518,13 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # Only settled sandboxes, as under CI pressure: a placement that paused one
+  # its client had used 0.1 s before waited 13.5 s for the pause, and that
+  # client's next call would have waited for a resume (production,
+  # 2026-12-11). With nothing settled, the placement grows a carve-out.
   defp place_by_reclaiming(ranked, charge, reserve) do
     with {:ok, node} <- most_reclaimable(ranked, charge),
-         :ok <- reclaim(node, charge),
+         :ok <- reclaim(node, charge, settled_reclaimable(node.name)),
          :ok <- reserve.(node) do
       {:ok, node.name}
     else
@@ -2712,7 +2716,7 @@ defmodule Tuist.Sandboxes.Capacity do
   defp headroom(node) do
     case free_bytes(node) do
       :unbounded -> :infinity
-      free -> free + reclaimable_bytes(node.name)
+      free -> free + (node.name |> settled_reclaimable() |> Enum.map(&charge_bytes/1) |> Enum.sum())
     end
   end
 
@@ -2764,7 +2768,7 @@ defmodule Tuist.Sandboxes.Capacity do
     ])
   end
 
-  defp reclaim(node, charge) do
+  defp reclaim(node, charge, candidates \\ nil) do
     needed =
       case free_bytes(node) do
         :unbounded -> 0
@@ -2772,9 +2776,7 @@ defmodule Tuist.Sandboxes.Capacity do
       end
 
     freed =
-      node.name
-      |> reclaimable()
-      |> Enum.reduce_while(0, fn sandbox, freed ->
+      Enum.reduce_while(candidates || reclaimable(node.name), 0, fn sandbox, freed ->
         if freed >= needed do
           {:halt, freed}
         else

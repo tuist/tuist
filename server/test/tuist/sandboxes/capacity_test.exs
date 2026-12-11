@@ -945,13 +945,42 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
     test "pauses idle sandboxes before it grows", %{template: template} do
       node = connect_elastic(template)
-      idle = sandbox_fixture(template: template, state: :running, node_name: node, memory_mb: 4096)
+
+      idle =
+        sandbox_fixture(
+          template: template,
+          state: :running,
+          node_name: node,
+          memory_mb: 4096,
+          last_active_at: DateTime.add(DateTime.utc_now(), -11, :second)
+        )
+
       idle_id = idle.id
       expect(Nodes, :call, fn ^node, "pause", %{sandbox_id: ^idle_id}, _opts -> {:ok, %{}} end)
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
 
       assert {:ok, ^node} = Capacity.place(new_sandbox(template))
       assert %Sandbox{state: :paused} = Repo.reload!(idle)
+    end
+
+    test "grows instead of pausing a sandbox its client used in the last seconds", %{template: template} do
+      node = connect_elastic(template)
+
+      between_calls =
+        sandbox_fixture(
+          template: template,
+          state: :running,
+          node_name: node,
+          memory_mb: 4096,
+          last_active_at: DateTime.add(DateTime.utc_now(), -2, :second)
+        )
+
+      apply_resizes(node)
+      reject(Nodes, :call, 4)
+
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert %Sandbox{state: :running} = Repo.reload!(between_calls)
+      assert Repo.get(SandboxNode, node).memory_limit_bytes > 8 * @gib
     end
 
     test "refuses without resizing when the ceiling cannot hold the newcomer", %{template: template} do
