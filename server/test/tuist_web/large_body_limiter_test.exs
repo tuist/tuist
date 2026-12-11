@@ -90,7 +90,7 @@ defmodule TuistWeb.LargeBodyLimiterTest do
   test "refuses at once when the bodies already waiting fill the budget", %{name: name} do
     first = holder(name, 5_000_000)
     assert_receive {:admitted, ^first, :ok}
-    waiting = holder(name, 4_000_000)
+    holder(name, 4_000_000)
     wait_until(fn -> :sys.get_state(name).waiting_bytes == 4_000_000 end)
 
     # The wait is 5 seconds; refusing sooner shows it never queued.
