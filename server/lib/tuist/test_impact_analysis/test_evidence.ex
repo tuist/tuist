@@ -42,11 +42,16 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   setup ran (`test_impact_line_sets`), which coverage carry adds for a test
   skipped on it (`Tuist.TestImpactAnalysis.Carry`).
   """
+  import Ecto.Query
+
+  alias Tuist.ClickHouse.Inserts
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
   alias Tuist.Leases
   alias Tuist.Projects.Project
+  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.PendingFailure
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
@@ -66,10 +71,15 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @read_rounds 4
   @match_chunk 20_000
   @retention_days 31
-  @settings [insert_quorum: "auto", insert_quorum_timeout: 10_000, select_sequential_consistency: 1, max_threads: 4]
+  # No quorum and no sequential consistency: both wait on Keeper while
+  # holding a connection. What a replica behind could get wrong is covered
+  # by `PendingFailure` (decisions) and `confirm_numbering!/3` (numbering).
+  @settings [max_threads: 4]
   @write_timeout to_timeout(minute: 5)
-  # Inserts of a line numbering a quorum left unconfirmed, at most.
-  @quorum_attempts 3
+  # How long a writer waits for every replica to hold what it wrote.
+  @confirm_attempts 30
+  @confirm_interval_ms Application.compile_env(:tuist, [__MODULE__, :confirm_interval_ms], 1_000)
+  @pending_retention_seconds 86_400
   # Evidence rows a write reads at once. A run's writes go one part of its
   # suites at a time, so a statement's memory stays bounded however many
   # tests the run holds: its file sets grow with the part, about 155 MiB for
@@ -97,6 +107,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   executed, its working tree's when the checkout had uncommitted changes.
   """
   def record(%Project{} = project, runs) do
+    confirm_pending(project.id)
     for run <- runs, do: record_run(project, run)
 
     :ok
@@ -119,12 +130,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         epoch |> Date.add(7 + @retention_days) |> DateTime.new!(~T[00:00:00], "Etc/UTC") |> DateTime.to_unix()
     }
 
+    pending = open_pending(project.id, params)
     write_paths(project.id, params)
 
     for {low, high} <- parts(params),
         do: record_part(project.id, Map.merge(params, %{part_low: low, part_high: high}))
 
     prune(params)
+    if pending, do: confirm_failures(pending)
   rescue
     error ->
       Logger.warning("Recording the test evidence of run #{run.test_run_id} failed: #{Exception.message(error)}")
@@ -308,18 +321,15 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   # Numbers the rows `select_sql` reads (`columns` of `types`, after the
   # project and epoch) and inserts them, one writer per project at a time.
-  # The next writer numbers from what this one inserted, so the insert's
-  # quorum is confirmed before the lock is released: an insert whose quorum
-  # timed out (UNKNOWN_STATUS_OF_INSERT, 319) is on the replica that took it
-  # alone, and a writer reading another replica would number its rows again.
-  # It's retried as the same rows, the same block, which a replicated table
-  # deduplicates while waiting for the original part's quorum. Running the
-  # numbering again instead could find the rows on the replica that took
-  # them, insert nothing, and release the lock with the quorum unconfirmed.
+  # The next writer numbers from what this one inserted, so the lease is
+  # released only once every replica holds the insert
+  # (`confirm_numbering!/2`): a writer reading a replica without it would
+  # number its rows again. A writer that gives up waiting raises, and its
+  # fold is retried.
   #
   # The writers take turns through the project's lease (`Tuist.Leases`),
   # which holds no transaction or connection over the ClickHouse work and is
-  # renewed while the quorum retries run. A writer waits for it as long as
+  # renewed while it waits for the replicas. A writer waits for it as long as
   # one numbering may take, then fails, and its fold is retried.
   defp numbering(project_id, params, table, columns, types, select_sql) do
     result =
@@ -338,18 +348,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               |> IO.iodata_to_binary()
 
             insert_rows!("INSERT INTO #{table} (project_id, epoch, #{Enum.join(columns, ", ")}, expires_at)", body)
+            confirm_numbering!(table, params)
           end
 
           :ok
         end,
-        wait: (@quorum_attempts + 1) * @write_timeout
+        wait: 2 * @write_timeout
       )
 
     if result == :busy, do: raise("Timed out waiting for the test evidence line numbering of project #{project_id}")
     :ok
   end
 
-  defp insert_rows!(sql, body, attempt \\ 1) do
+  defp insert_rows!(sql, body) do
     IngestRepo.query!("#{sql} FORMAT RowBinary", body,
       settings: @settings,
       timeout: @write_timeout,
@@ -357,16 +368,147 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       encode: false,
       cast_params: []
     )
+  end
+
+  # Waits, still holding the numbering lease, until every replica holds as
+  # many of the project's week's rows of `table` as the others: numbering is
+  # serialized and each insert lands whole on the replica that took it, so
+  # replicas that agree all hold it, and the next writer numbers from it
+  # whichever replica it reads.
+  defp confirm_numbering!(table, params) do
+    sql = """
+    SELECT count() FROM #{Inserts.database()}.#{table}
+    WHERE project_id = {project_id:Int64} AND epoch = {epoch:Date}
+    """
+
+    if not replicas_agree?(sql, Map.take(params, [:project_id, :epoch])) do
+      raise "Not every replica holds the test evidence line numbering of project #{params.project_id} yet"
+    end
+  end
+
+  # Whether every replica answers `sql` alike, polling up to
+  # `@confirm_attempts` times. Always true without replicas.
+  defp replicas_agree?(sql, params, attempt \\ 1) do
+    cond do
+      Inserts.replicas() <= 1 ->
+        true
+
+      agree?(sql, params) ->
+        true
+
+      attempt >= @confirm_attempts ->
+        false
+
+      true ->
+        Process.sleep(@confirm_interval_ms)
+        replicas_agree?(sql, params, attempt + 1)
+    end
+  end
+
+  defp agree?(sql, params) do
+    %{rows: rows} = IngestRepo.query!(Inserts.on_every_replica(sql), params, settings: @settings)
+    answers = rows |> Enum.group_by(&hd/1, &tl/1) |> Map.values()
+    length(answers) == Inserts.replicas() and length(Enum.uniq(answers)) == 1
   rescue
-    error in Ch.Error ->
-      if error.code != 319 or attempt >= @quorum_attempts, do: reraise(error, __STACKTRACE__)
+    # A replica that can't be reached can't be counted on either.
+    error in [Ch.Error, DBConnection.ConnectionError, Mint.TransportError, Mint.HTTPError] ->
+      Logger.warning("Comparing test evidence across replicas failed: #{Exception.message(error)}")
+      false
+  end
 
-      Logger.info(
-        "The replicas didn't confirm a test evidence line numbering in time, inserting it again: " <>
-          Exception.message(error)
+  # Before a run with failures writes its evidence on a replicated cluster,
+  # records the tests it failed (`PendingFailure`): decisions select them
+  # until every replica holds their `failed` confirmations, since a replica
+  # behind would otherwise let an older `passed` one skip them. Nothing to
+  # protect for a run without failures, where a missing confirmation only
+  # makes a test run.
+  defp open_pending(project_id, params) do
+    if Inserts.replicas() > 1 do
+      %{rows: rows} =
+        query!(
+          """
+          SELECT DISTINCT toString(test_case_id) FROM test_case_runs
+          WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
+            AND (status = 'failure' OR is_flaky)
+          """,
+          params
+        )
+
+      if rows != [] do
+        now = DateTime.utc_now()
+
+        row = %{
+          project_id: project_id,
+          test_run_id: params.run_id,
+          scope: Decimal.new(params.scope),
+          failed_test_case_ids: Enum.map(rows, &hd/1),
+          recorded_at: DateTime.from_naive!(params.recorded_at, "Etc/UTC"),
+          confirmed_at: nil,
+          inserted_at: now
+        }
+
+        Repo.insert_all(PendingFailure, [row],
+          on_conflict: {:replace, [:scope, :failed_test_case_ids, :recorded_at, :confirmed_at, :inserted_at]},
+          conflict_target: [:project_id, :test_run_id]
+        )
+
+        row
+      end
+    end
+  end
+
+  # Confirms a pending row once every replica holds, for each of its tests,
+  # either the run's `failed` confirmation or a newer one (which a later
+  # run's own row covers), as many on each.
+  defp confirm_failures(pending) do
+    sql = """
+    SELECT uniqExact(test_case_id) FROM #{Inserts.database()}.test_evidence_confirmations
+    WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND test_case_id IN {ids:Array(UUID)}
+      AND ((test_run_id = {run_id:UUID} AND status = 'failed') OR recorded_at > {recorded_at:DateTime64(6)})
+    """
+
+    params = %{
+      project_id: pending.project_id,
+      scope: Decimal.to_integer(pending.scope),
+      ids: pending.failed_test_case_ids,
+      run_id: pending.test_run_id,
+      recorded_at: DateTime.to_naive(pending.recorded_at)
+    }
+
+    if replicas_agree?(sql, params) do
+      Repo.update_all(
+        from(p in PendingFailure, where: p.project_id == ^pending.project_id and p.test_run_id == ^pending.test_run_id),
+        set: [confirmed_at: DateTime.utc_now()]
       )
+    else
+      Logger.info("Not every replica holds the failed test evidence of run #{pending.test_run_id} yet")
+    end
+  end
 
-      insert_rows!(sql, body, attempt + 1)
+  # Confirms the project's rows a fold left pending, and drops the old ones.
+  defp confirm_pending(project_id) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@pending_retention_seconds, :second)
+    Repo.delete_all(from(p in PendingFailure, where: p.project_id == ^project_id and p.inserted_at < ^cutoff))
+
+    from(p in PendingFailure, where: p.project_id == ^project_id and is_nil(p.confirmed_at))
+    |> Repo.all()
+    |> Enum.each(&confirm_failures/1)
+  end
+
+  @doc """
+  The tests runs failed in the scope whose `failed` confirmations not every
+  replica holds yet, `%{test_case_id => {:failed, test_run_id}}`: a decision
+  selects them whatever the confirmations it read say.
+  """
+  def pending_failures(project_id, scope) do
+    from(p in PendingFailure,
+      where: p.project_id == ^project_id and p.scope == ^Decimal.new(scope) and is_nil(p.confirmed_at),
+      order_by: [asc: p.recorded_at],
+      select: {p.test_run_id, p.failed_test_case_ids}
+    )
+    |> Repo.all()
+    |> Enum.flat_map(fn {run_id, ids} -> Enum.map(ids, &{&1, {:failed, run_id}}) end)
+    |> Map.new()
   end
 
   defp line_paths_sql do
@@ -695,6 +837,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       newest = Enum.max_by(found, & &1.recorded_at, NaiveDateTime)
       {id, {newest.status, newest.test_run_id}}
     end)
+    |> Map.merge(pending_failures(project.id, scope(baseline.scheme, baseline.platform)))
   end
 
   # The confirmations `read.(ids, refused)` returns (each test's confirmations
@@ -978,7 +1121,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         true
 
       true ->
-        case GitHistory.changed_files(baseline.repository_id, sha, baseline.commit_sha, match: matcher.include_pattern) do
+        changed =
+          GitHistory.changed_files(baseline.repository_id, sha, baseline.commit_sha, match: matcher.include_pattern)
+
+        case changed do
           files when is_list(files) -> TrackedFiles.reject_excluded(matcher, files) == []
           _unknown -> false
         end

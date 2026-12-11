@@ -196,8 +196,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           where: r.project_id == ^project_id and r.test_run_id in ^ids,
           distinct: true,
           select: r.test_run_id
-        ),
-        settings: [select_sequential_consistency: 1]
+        )
       )
     end)
     |> MapSet.new()

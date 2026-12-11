@@ -493,8 +493,7 @@ defmodule Tuist.Tests.Coverage.Commits do
           base_branch: fragment("argMax(?, ?)", t.base_branch, t.inserted_at),
           ran_at: min(t.ran_at)
         }
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     )
   end
 
@@ -1023,7 +1022,7 @@ defmodule Tuist.Tests.Coverage.Commits do
     # latest version for the same reason: the row the creation wrote carries
     # no scheme, and `any` could pick it.
     runs
-    |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+    |> ClickHouseRepo.all()
     |> Enum.map(fn run ->
       total = Map.fetch!(totals, run.id)
 
@@ -1101,8 +1100,7 @@ defmodule Tuist.Tests.Coverage.Commits do
         where: ^keyset,
         order_by: ^order,
         limit: ^limit
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     )
   end
 
@@ -1115,8 +1113,7 @@ defmodule Tuist.Tests.Coverage.Commits do
     query = run_page_query(project_id, scope, Keyword.drop(opts, [:search, :scheme, :kind]))
 
     ClickHouseRepo.all(
-      from(r in subquery(query), where: r.scheme != "", distinct: true, select: r.scheme, order_by: r.scheme),
-      settings: [select_sequential_consistency: 1]
+      from(r in subquery(query), where: r.scheme != "", distinct: true, select: r.scheme, order_by: r.scheme)
     )
   end
 
@@ -1271,8 +1268,7 @@ defmodule Tuist.Tests.Coverage.Commits do
           executable_lines: fragment("toUInt64(sum(?))", f.executable_lines),
           measured_files_count: fragment("toUInt32(count(?))", f.path)
         }
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     ) || %{covered_lines: 0, executable_lines: 0, measured_files_count: 0}
   end
 
@@ -1331,18 +1327,15 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   defp report_paths(project_id, run_ids) do
     ClickHouseRepo.all(
-      from(f in Coverage.report_files_for_runs(project_id, run_ids, lines: false), distinct: true, select: f.path),
-      settings: [select_sequential_consistency: 1]
+      from(f in Coverage.report_files_for_runs(project_id, run_ids, lines: false), distinct: true, select: f.path)
     )
   end
 
   @doc "The commit's files with the runs' reports merged, without line data, by path."
   def merged_files(project_id, sha, opts \\ []) do
-    settings = if Keyword.get(opts, :consistent, false), do: [settings: [select_sequential_consistency: 1]], else: []
-
     case run_ids(project_id, sha) do
       [] -> []
-      ids -> ClickHouseRepo.all(from(f in subquery(merged_query(project_id, ids, opts)), order_by: f.path), settings)
+      ids -> ClickHouseRepo.all(from(f in subquery(merged_query(project_id, ids, opts)), order_by: f.path))
     end
   end
 
@@ -1415,8 +1408,10 @@ defmodule Tuist.Tests.Coverage.Commits do
         []
 
       ids ->
+        merged = Coverage.merged_files_query_for_runs(project_id, ids, Coverage.excluded(project_id, opts))
+
         ClickHouseRepo.all(
-          from(f in subquery(Coverage.merged_files_query_for_runs(project_id, ids, Coverage.excluded(project_id, opts))),
+          from(f in subquery(merged),
             group_by: fragment("arrayJoin(?)", f.targets),
             select: %{
               name: fragment("arrayJoin(?)", f.targets),
@@ -1560,12 +1555,10 @@ defmodule Tuist.Tests.Coverage.Commits do
   @doc """
   The commit's files as its pages show them, by path: what its runs measured
   or, when coverage was carried into it (`carried?/1`), with that coverage
-  applied, as `list_files/5` reads them. `consistent: true` reads the runs'
-  rows as of every write so far (`select_sequential_consistency`).
+  applied, as `list_files/5` reads them.
   """
   def final_files(project_id, sha, opts \\ []),
-    do:
-      carried_files(project_id, sha, opts) || merged_files(project_id, sha, Keyword.take(opts, [:excluded, :consistent]))
+    do: carried_files(project_id, sha, opts) || merged_files(project_id, sha, Keyword.take(opts, [:excluded]))
 
   defp measured_changed_files(_project_id, [], _to_ids, _count, _excluded), do: []
   defp measured_changed_files(_project_id, _from_ids, [], _count, _excluded), do: []
@@ -1633,7 +1626,7 @@ defmodule Tuist.Tests.Coverage.Commits do
       # The settled reported coverage holds every file with its targets, so
       # the runs' rows are merged again only when it is not exact.
       Reported.files(project, sha, excluded: excluded) ||
-        merged_files(project_id, sha, excluded: excluded, consistent: Keyword.get(opts, :consistent, false))
+        merged_files(project_id, sha, excluded: excluded)
     else
       _ -> nil
     end

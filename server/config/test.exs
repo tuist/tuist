@@ -130,7 +130,8 @@ config :tuist, Tuist.TestImpactAnalysis.Storage, param_bytes: 2_000
 # part: a lower cap lets a test reach the prune in a few runs, and a few rows
 # per part make every test that records evidence write its run in several
 # parts of its suites, as a large run does.
-config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20
+config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20, confirm_interval_ms: 0
+config :tuist, Tuist.Tests.Coverage.Deltas, confirm_interval_ms: 0
 
 # Keep ClickHouse buffer writes in the calling test process so they share the sandboxed transaction.
 config :tuist, TuistCommon.Ingestion.Bufferable, write_through_repo: true

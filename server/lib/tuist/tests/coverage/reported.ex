@@ -192,8 +192,7 @@ defmodule Tuist.Tests.Coverage.Reported do
           test_impact_run_id: fragment("toString(argMax(?, ?))", t.test_impact_run_id, t.inserted_at),
           git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at)
         }
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     )
   end
 
@@ -538,9 +537,7 @@ defmodule Tuist.Tests.Coverage.Reported do
            WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String} AND commit_version = {version:Int64}
            LIMIT 1
            """
-           |> IngestRepo.query!(%{project_id: project_id, sha: sha, version: version},
-             settings: [select_sequential_consistency: 1]
-           )
+           |> IngestRepo.query!(%{project_id: project_id, sha: sha, version: version})
            |> Map.fetch!(:rows) do
       plan =
         [source_run_ids, sets, filesets]
@@ -600,7 +597,7 @@ defmodule Tuist.Tests.Coverage.Reported do
     """
     SELECT argMin(source_run, rank), arraySort(arrayDistinct(groupArrayArray(lines))) FROM (#{carried}) GROUP BY path
     """
-    |> Storage.query!(params, repo: ClickHouseRepo, settings: [select_sequential_consistency: 1], timeout: @carry_timeout)
+    |> Storage.query!(params, repo: ClickHouseRepo, timeout: @carry_timeout)
     |> Map.fetch!(:rows)
     |> case do
       [[run, lines]] -> {Evidence.line_ranges(lines), if(run == "", do: nil, else: run)}
@@ -614,7 +611,10 @@ defmodule Tuist.Tests.Coverage.Reported do
   # reach is read from the nearest source run that reported it.
   defp unbuilt_source_run_ids(project_id, sha, path, carry, nearest_run) do
     basis_blob = basis_blob(project_id, carry.basis_run_ids, path)
-    listed? = basis_blob && carry.repository_id not in [nil, 0] && GitHistory.listing_complete?(carry.repository_id, sha)
+
+    listed? =
+      basis_blob && carry.repository_id not in [nil, 0] &&
+        GitHistory.listing_complete?(carry.repository_id, sha)
 
     cond do
       listed? ->
@@ -687,7 +687,7 @@ defmodule Tuist.Tests.Coverage.Reported do
            executable_lines: f.executable_lines
          }}
     )
-    |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+    |> ClickHouseRepo.all()
     |> Map.new()
   end
 
@@ -698,7 +698,7 @@ defmodule Tuist.Tests.Coverage.Reported do
       group_by: f.path,
       select: {f.path, fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)}
     )
-    |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+    |> ClickHouseRepo.all()
     |> Map.new()
   end
 
@@ -1055,8 +1055,7 @@ defmodule Tuist.Tests.Coverage.Reported do
               where: m.test_run_id in ^runs and m.name in ^modules and m.test_case_count > 0,
               distinct: true,
               select: {m.test_run_id, m.name}
-            ),
-            settings: [select_sequential_consistency: 1]
+            )
           ),
         do: pair
   end
@@ -1114,8 +1113,7 @@ defmodule Tuist.Tests.Coverage.Reported do
             not is_nil(r.test_case_id),
         distinct: true,
         select: %{test_case_id: r.test_case_id, module_name: r.module_name, suite_name: r.suite_name, name: r.name}
-      ),
-      settings: [select_sequential_consistency: 1]
+      )
     )
   end
 
@@ -1127,7 +1125,7 @@ defmodule Tuist.Tests.Coverage.Reported do
       distinct: true,
       select: r.test_case_id
     )
-    |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+    |> ClickHouseRepo.all()
     |> MapSet.new()
   end
 
@@ -1140,8 +1138,7 @@ defmodule Tuist.Tests.Coverage.Reported do
               where: r.project_id == ^project_id and r.test_run_id in ^run_ids and r.test_case_id in ^ids,
               distinct: true,
               select: r.test_case_id
-            ),
-            settings: [select_sequential_consistency: 1]
+            )
           ),
         into: MapSet.new(),
         do: id
@@ -1205,7 +1202,7 @@ defmodule Tuist.Tests.Coverage.Reported do
     """
     SELECT path, arraySort(arrayDistinct(groupArrayArray(lines))) FROM (#{carried}) GROUP BY path
     """
-    |> Storage.query!(params, repo: ClickHouseRepo, settings: [select_sequential_consistency: 1], timeout: @carry_timeout)
+    |> Storage.query!(params, repo: ClickHouseRepo, timeout: @carry_timeout)
     |> Map.fetch!(:rows)
     |> Map.new(fn [path, lines] -> {path, Evidence.line_ranges(lines)} end)
   end
@@ -1260,7 +1257,6 @@ defmodule Tuist.Tests.Coverage.Reported do
       """
       |> Storage.query!(params,
         repo: ClickHouseRepo,
-        settings: [select_sequential_consistency: 1],
         timeout: @carry_timeout
       )
       |> Map.fetch!(:rows)

@@ -709,6 +709,24 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
     assert Deltas.targets(project.id, "a") == nil
   end
 
+  # Two replicas: the first answers the cross-replica comparison with what
+  # this server holds, the second with `second` applied to those rows.
+  defp two_replicas(second) do
+    stub(Tuist.ClickHouse.Inserts, :replicas, fn -> 2 end)
+
+    stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      # `Inserts.on_every_replica/1` reads the replica count within its module, unstubbed.
+      case Regex.run(~r/\ASELECT toUInt32\(0\), \* FROM \((.*)\)\z/s, sql) do
+        [_, inner] ->
+          %{rows: rows} = result = call_original(Tuist.IngestRepo, :query!, [inner, params, opts])
+          %{result | rows: Enum.map(rows, &[1 | &1]) ++ Enum.map(second.(rows), &[2 | &1])}
+
+        nil ->
+          call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      end
+    end)
+  end
+
   defp marker(project, sha) do
     Repo.one(
       from(c in CoverageCommit,
@@ -744,7 +762,7 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
     assert {[%{path: "Sources/A.swift"}], 1} = Commits.list_files(project.id, "a", 1, 10)
   end
 
-  test "an insert the replicas don't confirm marks nothing and re-queues the commits above, until written again", %{
+  test "a write the replicas don't all hold yet marks nothing and re-queues the commits above, until they do", %{
     project: project,
     account: account
   } do
@@ -759,10 +777,9 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
       inc: [version: 1]
     )
 
-    stub(Tuist.IngestRepo, :query, fn sql, body, opts ->
-      if String.contains?(sql, "INSERT INTO coverage_file_deltas"),
-        do: {:error, %Ch.Error{code: 319, message: "Timeout while waiting for quorum"}},
-        else: call_original(Tuist.IngestRepo, :query, [sql, body, opts])
+    # The second replica hasn't received a's targets yet.
+    two_replicas(fn rows ->
+      Enum.map(rows, fn [kind | _] = row -> if kind == "targets", do: [kind, 0, 0], else: row end)
     end)
 
     assert Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end) == :unconfirmed
@@ -777,42 +794,11 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
     assert DeltaWorker.perform(%{job | attempt: 20}) == :ok
     assert %{deltas_version: ^stale} = marker(project, "a")
 
-    stub(Tuist.IngestRepo, :query, &call_original(Tuist.IngestRepo, :query, [&1, &2, &3]))
+    # Both replicas hold the same rows: the write marks the commit.
+    two_replicas(& &1)
     assert {:ok, _} = Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end)
     assert %{version: ^version, deltas_version: ^version} = marker(project, "a")
     assert Deltas.files(project.id, "a") == raw_files(project, "a")
-  end
-
-  test "a targets insert the replicas don't confirm in time is retried as the same block before the marker", %{
-    project: project,
-    account: account
-  } do
-    linear(account, ~w(a))
-    measure(project, account, "a", [file("Sources/A.swift", [1, 0], targets: ["App", "Kit"])])
-    test_pid = self()
-    attempts = :counters.new(1, [])
-
-    stub(Tuist.IngestRepo, :insert_all, fn schema, rows, opts ->
-      if schema == Tuist.Tests.CoverageCommitTarget do
-        send(test_pid, {:targets, rows})
-        :counters.add(attempts, 1, 1)
-
-        if :counters.get(attempts, 1) < 3,
-          do: raise(Ch.Error, code: 319, message: "Timeout while waiting for quorum"),
-          else: call_original(Tuist.IngestRepo, :insert_all, [schema, rows, opts])
-      else
-        call_original(Tuist.IngestRepo, :insert_all, [schema, rows, opts])
-      end
-    end)
-
-    complete(project, "a")
-    settle()
-
-    assert_received {:targets, first}
-    assert_received {:targets, ^first}
-    assert_received {:targets, ^first}
-    assert %{version: version, deltas_version: version} = marker(project, "a")
-    assert Deltas.targets(project.id, "a") == Commits.targets(project.id, "a", stored: false)
   end
 
   test "the markers of commits written before them are copied from the targets of their published version", %{

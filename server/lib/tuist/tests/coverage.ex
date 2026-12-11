@@ -756,7 +756,7 @@ defmodule Tuist.Tests.Coverage do
           fragment("groupUniqArrayArray(arrayFilter((l, c) -> c > 0, ?, ?))", f.line_numbers, f.execution_counts)
         }
       )
-      |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+      |> ClickHouseRepo.all()
       |> Enum.map(fn
         {path, 0, covered, executable, _lines, _covered_lines} -> {path, {:counts, covered, executable}}
         {path, _, _, _, lines, covered_lines} -> {path, {:lines, MapSet.new(lines), MapSet.new(covered_lines)}}
@@ -773,8 +773,7 @@ defmodule Tuist.Tests.Coverage do
             newest_report_at: max(f.inserted_at),
             reports: fragment("groupUniqArray((?, ?))", f.shard_index, f.inserted_at)
           }
-        ),
-        settings: [select_sequential_consistency: 1]
+        )
       )
 
     %{

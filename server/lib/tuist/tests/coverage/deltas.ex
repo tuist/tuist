@@ -31,9 +31,13 @@ defmodule Tuist.Tests.Coverage.Deltas do
   writes them at the new one.
 
   One project's writes run one at a time (`with_project_lock/2`), so a
-  commit's rows are always computed against what is stored below it. Every
-  insert waits for a quorum of every replica, so whichever replica the next
-  write or a reader hits holds what the write before it left. A write only
+  commit's rows are always computed against what is stored below it.
+  Inserts take no quorum, which would hold a connection while Keeper
+  confirmed them: instead, before it reads back what it wrote or marks the
+  commit, a write waits until every replica holds the same rows at the
+  places it wrote and the same targets (`confirm!/3`, the `FINAL` state's
+  row count and fingerprint read on each replica), so whichever replica the
+  next write or a reader hits holds what the write before it left. A write only
   goes ahead when the files it read add up to the commit's published totals:
   the runs' rows expire, and a write over a partial read would turn every
   missing file into a tombstone.
@@ -41,11 +45,9 @@ defmodule Tuist.Tests.Coverage.Deltas do
   Once its rows and targets are confirmed, the write records where it wrote
   them in the commit's PostgreSQL row (`coverage_commits.deltas_version`,
   `deltas_ref_id`, `deltas_position`), the marker readers find them through.
-  An insert the replicas didn't confirm in time (`UNKNOWN_STATUS_OF_INSERT`)
-  is retried as the same block, which a replicated table deduplicates; an
-  `INSERT … SELECT` is never run again in place, since it could read a
-  replica that already has its rows: the write returns `:unconfirmed`, marks
-  nothing, re-queues the commits above it, and runs again later.
+  When the replicas still disagree after about ten seconds, the write
+  returns `:unconfirmed`, marks nothing, re-queues the commits above it, and
+  runs again later.
 
   Readers fall back to the raw rows while a commit's rows are not current
   (`current/2`): a commit without a ref, one not complete yet, one whose
@@ -77,8 +79,9 @@ defmodule Tuist.Tests.Coverage.Deltas do
   # its commit) must see only the version `FINAL` keeps.
   @final_filter [optimize_move_to_prewhere_if_final: 0]
   @insert_chunk_size 5_000
-  @quorum_timeout_ms 10_000
-  @quorum_attempts 3
+  # How long a write waits for every replica to hold what it wrote.
+  @confirm_attempts 10
+  @confirm_interval_ms Application.compile_env(:tuist, [__MODULE__, :confirm_interval_ms], 1_000)
 
   @doc "Queues the commit's rows to be (re)written, a few seconds from now so close folds are written once."
   def enqueue(project_id, sha), do: DeltaWorker.enqueue(project_id, sha)
@@ -199,6 +202,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
         if written != {:unavailable, false} do
           write_targets(summary, place, source.targets)
+          confirm!(project.id, [place | places_of(moved)], summary.git_commit_sha)
           mark(summary.project_id, summary.git_commit_sha, summary.version, place)
         end
 
@@ -241,7 +245,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
   end
 
   defp carried_source(project, summary) do
-    files = Commits.final_files(project.id, summary.git_commit_sha, consistent: true)
+    files = Commits.final_files(project.id, summary.git_commit_sha)
 
     %{
       files: files,
@@ -373,20 +377,15 @@ defmodule Tuist.Tests.Coverage.Deltas do
     # after `FORMAT RowBinary`.
     sql = if body == %{}, do: sql, else: String.trim_trailing(sql) <> " FORMAT RowBinary"
 
-    opts = [settings: @final_filter ++ [join_use_nulls: 0] ++ quorum(), timeout: to_timeout(minute: 2)]
+    opts = [settings: @final_filter ++ [join_use_nulls: 0], timeout: to_timeout(minute: 2)]
     opts = if body == %{}, do: opts, else: opts ++ [command: :insert, encode: false, cast_params: []]
 
     case IngestRepo.query(sql, body, opts) do
       {:ok, _result} ->
+        confirm!(project_id, [place], summary.git_commit_sha)
         after_write = place_state(project_id, place)
         changed? = {after_write.count, after_write.figures} != {before.count, before.figures}
         {{:ok, %{rows: after_write.count, checkpoint: after_write.checkpoint}}, changed?}
-
-      # Its rows may be on the replica that took them alone; computing them
-      # again here could read that replica and insert nothing.
-      {:error, %Ch.Error{code: 319} = error} ->
-        Logger.info("The replicas didn't confirm the coverage deltas of #{summary.git_commit_sha}: #{error.message}")
-        throw(:unconfirmed)
 
       {:error, %{message: message} = error} ->
         if String.contains?(message, "coverage_rows_unavailable"), do: {:unavailable, false}, else: raise(error)
@@ -464,6 +463,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
       |> Enum.map(&Map.merge(&1, %{ref_id: elem(place, 0), position: elem(place, 1)}))
 
     insert(CoverageCommitTarget, targets)
+    confirm!(summary.project_id, [place | places_of(moved)], summary.git_commit_sha)
 
     # Current only while the copied rows are of the version it publishes.
     case targets do
@@ -531,39 +531,69 @@ defmodule Tuist.Tests.Coverage.Deltas do
   defp insert(_schema, []), do: :ok
 
   defp insert(schema, rows),
-    do: rows |> Enum.chunk_every(@insert_chunk_size) |> Enum.each(&insert_confirmed(schema, &1, 1))
+    do: rows |> Enum.chunk_every(@insert_chunk_size) |> Enum.each(&IngestRepo.insert_all(schema, &1))
 
-  # A block the replicas didn't confirm in time is on the replica that took
-  # it; inserting the same block again waits for its quorum, and the
-  # replicated table's deduplication keeps it from counting twice.
-  defp insert_confirmed(schema, rows, attempt) do
-    IngestRepo.insert_all(schema, rows, settings: quorum())
-  rescue
-    error in Ch.Error ->
-      cond do
-        error.code != 319 ->
-          reraise(error, __STACKTRACE__)
+  # Waits until every replica holds the same rows at `places` and the same
+  # targets of the commit, or throws `:unconfirmed`. Each insert is on the
+  # replica that took it whole, so replicas that agree all hold every insert.
+  # `FINAL` makes the comparison independent of which parts each replica
+  # merged; nothing else writes the project's rows meanwhile (its lock).
+  defp confirm!(project_id, places, sha, attempt \\ 1) do
+    places = places |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
-        attempt < @quorum_attempts ->
-          insert_confirmed(schema, rows, attempt + 1)
+    cond do
+      Inserts.replicas() <= 1 ->
+        :ok
 
-        true ->
-          Logger.info("The replicas didn't confirm a coverage deltas insert: #{error.message}")
-          throw(:unconfirmed)
-      end
-  end
+      replicas_agree?(project_id, places, sha) ->
+        :ok
 
-  # Every replica, so an acknowledged insert is on whichever one a reader
-  # hits. Nothing to wait for without replicas.
-  defp quorum do
-    case Inserts.replicas() do
-      replicas when replicas > 1 -> [insert_quorum: replicas, insert_quorum_timeout: @quorum_timeout_ms]
-      _ -> []
+      attempt >= @confirm_attempts ->
+        Logger.info("The replicas don't hold the same coverage deltas of #{sha} yet")
+        throw(:unconfirmed)
+
+      true ->
+        Process.sleep(@confirm_interval_ms)
+        confirm!(project_id, places, sha, attempt + 1)
     end
   end
 
+  defp replicas_agree?(project_id, places, sha) do
+    db = Inserts.database()
+
+    at_places =
+      case places do
+        [] -> "0"
+        places -> "(ref_id, position) IN (#{Enum.map_join(places, ", ", fn {ref, pos} -> "(#{ref}, #{pos})" end)})"
+      end
+
+    sql = """
+    SELECT 'deltas' AS rows_of, count() AS n,
+      groupBitXor(cityHash64(ref_id, position, path, covered_lines, executable_lines, kind, git_commit_sha, row_version)) AS fingerprint
+    FROM #{db}.coverage_file_deltas FINAL
+    WHERE project_id = {project_id:Int64} AND #{at_places}
+    UNION ALL
+    SELECT 'targets', count(),
+      groupBitXor(cityHash64(target, commit_version, ref_id, position, files_count, covered_lines, executable_lines))
+    FROM #{db}.coverage_commit_targets FINAL
+    WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String}
+    """
+
+    %{rows: rows} =
+      IngestRepo.query!(Inserts.on_every_replica(sql), %{project_id: project_id, sha: sha}, settings: @final_filter)
+
+    states = rows |> Enum.group_by(&hd/1, &tl/1) |> Map.values() |> Enum.map(&Enum.sort/1)
+    length(states) == Inserts.replicas() and length(Enum.uniq(states)) == 1
+  rescue
+    # A replica that can't be reached can't be counted on either.
+    error in [Ch.Error, DBConnection.ConnectionError, Mint.TransportError, Mint.HTTPError] ->
+      Logger.warning("Comparing the coverage deltas of #{sha} across replicas failed: #{Exception.message(error)}")
+      false
+  end
+
   # Records where the commit's rows and targets of `version` were written,
-  # once every replica confirmed them: the marker readers find them through.
+  # once every replica holds them (`confirm!/3`): the marker readers find
+  # them through.
   defp mark(project_id, sha, version, place) do
     {ref_id, position} = place || {0, 0}
 

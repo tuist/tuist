@@ -36,7 +36,7 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.TestImpactAnalysis.TrackedFiles
 
-  @settings [select_sequential_consistency: 1, max_threads: 4]
+  @settings [max_threads: 4]
   @zero_uuid "00000000-0000-0000-0000-000000000000"
 
   @doc """

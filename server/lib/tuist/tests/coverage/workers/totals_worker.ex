@@ -12,15 +12,14 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
   after the ClickHouse row, so a run shows up there only with all of its
   rows on every replica, whichever one a reader hits. `coverage_runs` keeps
-  the analytics copy, inserted with a quorum of every replica so the run
-  lists that still read it agree.
+  the analytics copy, which only the run lists read, inserted without a
+  quorum: waiting on one held a connection while the replicas' Keeper
+  confirmed it.
 
   `publish/4` checks at once, which on a single server always succeeds, and
   otherwise leaves the check to this job, which snoozes until the replicas
-  caught up. A quorum the other replicas don't confirm within its timeout
-  snoozes the same way and inserts again. Past ten minutes it inserts the
-  totals anyway, without the quorum, records them in the ledger, and logs
-  the replica that lagged. A report replaced by a newer
+  caught up. Past ten minutes it inserts the totals anyway, records them in
+  the ledger, and logs that a replica lagged. A report replaced by a newer
   report of the same shard publishes nothing: the newer one's totals rank
   above it.
   """
@@ -39,7 +38,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
 
   @snooze_seconds 5
   @give_up_seconds 600
-  @quorum_timeout_ms 10_000
   @fields CoverageRun.__schema__(:fields)
 
   @doc """
@@ -112,7 +110,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
             "before every replica holds its rows"
         )
 
-        insert(run, quorum: 0)
+        IngestRepo.insert_all(CoverageRun, [run])
         Coverage.record_reports([run])
         :published
 
@@ -122,15 +120,10 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   end
 
   defp publish_synced(run, legacy) do
-    case insert(run, quorum: Inserts.replicas()) do
-      :ok ->
-        Coverage.record_reports([run])
-        Inserts.mark_synced(legacy)
-        :published
-
-      :unconfirmed ->
-        {:snooze, @snooze_seconds}
-    end
+    IngestRepo.insert_all(CoverageRun, [run])
+    Coverage.record_reports([run])
+    Inserts.mark_synced(legacy)
+    :published
   end
 
   # When the report stored its run files and evidence, from its receipt. A
@@ -200,30 +193,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
       counts = Enum.map(by_replica, &Map.get(&1, insert, 0))
       Enum.all?(counts, &(&1 > 0)) and length(Enum.uniq(counts)) == 1
     end)
-  end
-
-  defp insert(run, quorum: replicas) do
-    opts =
-      if replicas > 1,
-        do: [settings: [insert_quorum: replicas, insert_quorum_timeout: @quorum_timeout_ms]],
-        else: []
-
-    IngestRepo.insert_all(CoverageRun, [run], opts)
-    :ok
-  rescue
-    # UNKNOWN_STATUS_OF_INSERT: the replica that took the row has it, but the
-    # others didn't confirm it within the quorum timeout. Try again later: the
-    # same row is the same block, which a replicated table deduplicates and
-    # whose quorum the retry waits for, so it never counts twice.
-    error in Ch.Error ->
-      if error.code != 319, do: reraise(error, __STACKTRACE__)
-
-      Logger.info(
-        "The replicas didn't confirm the coverage totals of test run #{run.test_run_id} in time: " <>
-          Exception.message(error)
-      )
-
-      :unconfirmed
   end
 
   defp run(%{"run" => run}) do
