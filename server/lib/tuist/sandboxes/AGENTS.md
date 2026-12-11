@@ -1149,6 +1149,12 @@ socket, the poller and the caller share a replica:
   offsets while the node reconnects (up to 20 s) instead of ending the
   stream with `node_disconnected`: host agent rollouts drop every Mac's
   connection for about 2 s.
+- A Linux pause whose socket drops (`node_disconnected`: a deploy rolls the
+  server, then upgrades sandboxd in place, which hands over only after its
+  pauses finish) waits up to 120 s for another connection and sends the
+  pause again. sandboxd answers once the first pause is done, naming the
+  sandbox paused, and the server records that pause instead of leaving the
+  row `running` on a paused VM.
 - Commands travel over `Tuist.PubSub`: the socket subscribes to
   `"sandbox_node:<name>"` on `hello`, `Nodes.call/4` broadcasts
   `{:sandbox_command, ref, op, args, from}` there and the socket answers

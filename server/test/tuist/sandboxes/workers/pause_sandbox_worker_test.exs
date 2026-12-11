@@ -105,6 +105,7 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
     sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 7)
     args = %{sandbox_id: sandbox.id, residency_epoch: 7}
 
+    expect(Nodes, :await_reconnect, fn "node-a", _gone, _wait_ms -> {:error, :not_connected} end)
     expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :node_disconnected} end)
     assert {:snooze, 15} = perform_job(PauseSandboxWorker, args)
 

@@ -620,6 +620,36 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running} = Repo.reload!(sandbox)
     end
 
+    test "pause/1 records a pause the node finished after its connection dropped" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+      old_socket = spawn(fn -> :ok end)
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, old_socket, %{name: "node-a"}} end)
+
+      expect(Nodes, :await_reconnect, fn "node-a", ^old_socket, _wait_ms ->
+        {:ok, spawn(fn -> :ok end), %{name: "node-a"}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :paused, paused_at: %DateTime{}} = Repo.reload!(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
+    test "pause/1 leaves the sandbox running when its node does not come back" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      expect(Nodes, :await_reconnect, fn "node-a", _gone, _wait_ms -> {:error, :not_connected} end)
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+
     test "pause/1 refuses a sandbox that is not running" do
       assert {:error, {:invalid_state, :paused}} = Sandboxes.pause(sandbox_fixture(state: :paused))
       assert {:error, {:invalid_state, :error}} = Sandboxes.pause(sandbox_fixture(state: :error))

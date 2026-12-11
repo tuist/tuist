@@ -89,6 +89,10 @@ defmodule Tuist.Sandboxes do
   # How long a node whose connection dropped gets to reconnect. A
   # tart-kubelet restart reconnects its host in about 7 s (2026-11).
   @reconnect_wait_ms 20_000
+  # sandboxd upgrading in place hands over only once its pauses are done, as
+  # long as the pause's own 120 s call (2026-12-11: back 23 s after the drop).
+  @pause_reconnect_wait_ms 120_000
+  @pause_resends 2
   # A rolling deploy can close a node's socket once per replacement replica.
   @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
@@ -2457,59 +2461,112 @@ defmodule Tuist.Sandboxes do
   defp do_pause(sandbox, opts \\ [])
 
   defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
-    case node_call(sandbox, "pause", pause_args(sandbox, opts), []) do
-      {:ok, data} ->
-        Logger.info("sandboxes: sandbox paused",
-          sandbox_id: sandbox.id,
-          node: node_name,
-          snapshot_ms: data["snapshot_ms"],
-          mem_bytes: data["mem_bytes"],
-          disks_synced: data["disks_synced"]
-        )
-
-        # Commit the pause and residency release together. The caller can die
-        # after this write; no follow-up request is needed to make it idle.
-        query =
-          from(s in Sandbox,
-            where:
-              s.id == ^sandbox.id and s.state in [:running, :paused] and s.residency_epoch == ^sandbox.residency_epoch,
-            select: s
-          )
-
-        case Repo.update_all(query,
-               set: [
-                 state: :paused,
-                 paused_at: now(),
-                 running_since: nil,
-                 residency_work_id: nil,
-                 guest_cpu_ms: nil,
-                 metered_cpu_ms: nil,
-                 metered_at: nil,
-                 resident: data["resident"] == true,
-                 updated_at: now()
-               ],
-               inc: [residency_epoch: 1]
-             ) do
-          {1, [paused]} ->
-            Events.record_transition(sandbox, paused)
-            if usage = pause_usage(sandbox, data), do: UsageEvent.Buffer.insert(usage)
-            if Capacity.shared_node?(node_name), do: Capacity.enqueue_reclaim(node_name)
-            {:ok, paused}
-
-          {0, []} ->
-            # The socket may already have recorded this pause from a report.
-            with_fresh(sandbox.id, fn
-              %Sandbox{state: :paused, residency_work_id: nil} = paused -> {:ok, paused}
-              _ -> {:error, :not_running}
-            end)
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+    case pause_call(sandbox, pause_args(sandbox, opts), @pause_resends) do
+      {:ok, data} -> record_pause(sandbox, data)
+      :paused_on_node -> record_node_pause(sandbox)
+      {:error, reason} -> {:error, reason}
     end
   end
 
   defp do_pause(%Sandbox{state: :running}, _opts), do: {:error, :no_node}
+
+  defp record_pause(%Sandbox{node_name: node_name} = sandbox, data) do
+    Logger.info("sandboxes: sandbox paused",
+      sandbox_id: sandbox.id,
+      node: node_name,
+      snapshot_ms: data["snapshot_ms"],
+      mem_bytes: data["mem_bytes"],
+      disks_synced: data["disks_synced"]
+    )
+
+    # Commit the pause and residency release together. The caller can die
+    # after this write; no follow-up request is needed to make it idle.
+    query =
+      from(s in Sandbox,
+        where: s.id == ^sandbox.id and s.state in [:running, :paused] and s.residency_epoch == ^sandbox.residency_epoch,
+        select: s
+      )
+
+    case Repo.update_all(query,
+           set: [
+             state: :paused,
+             paused_at: now(),
+             running_since: nil,
+             residency_work_id: nil,
+             guest_cpu_ms: nil,
+             metered_cpu_ms: nil,
+             metered_at: nil,
+             resident: data["resident"] == true,
+             updated_at: now()
+           ],
+           inc: [residency_epoch: 1]
+         ) do
+      {1, [paused]} ->
+        Events.record_transition(sandbox, paused)
+        if usage = pause_usage(sandbox, data), do: UsageEvent.Buffer.insert(usage)
+        if Capacity.shared_node?(node_name), do: Capacity.enqueue_reclaim(node_name)
+        {:ok, paused}
+
+      {0, []} ->
+        # The socket may already have recorded this pause from a report.
+        with_fresh(sandbox.id, fn
+          %Sandbox{state: :paused, residency_work_id: nil} = paused -> {:ok, paused}
+          _ -> {:error, :not_running}
+        end)
+    end
+  end
+
+  # As in `settle_running/1`, the usage since the last report is not billed:
+  # the node's answer that carried it was lost with the connection.
+  defp record_node_pause(sandbox) do
+    case adopt_node_pause(sandbox) do
+      {:ok, paused} -> {:ok, paused}
+      :error -> {:error, :not_running}
+    end
+  end
+
+  # A deploy drops every Linux node's socket twice, once as the server pods
+  # roll and once as sandboxd upgrades in place, and the node finishes a
+  # pause whose socket dropped. Answering `node_disconnected` left the row
+  # running on a paused VM, so the API's next resume answered `invalid_state`
+  # (2026-12-11: 4 API pauses in the 18:23 and 18:33 deploys). The pause goes
+  # again once the node is back on another connection: sandboxd runs one
+  # pause per sandbox at a time, so it answers once the first is done, and
+  # names the sandbox paused, which the caller then records.
+  defp pause_call(%Sandbox{platform: :linux} = sandbox, args, resends) do
+    sent_on =
+      case Nodes.lookup(sandbox.node_name) do
+        {:ok, pid, _info} -> pid
+        _ -> nil
+      end
+
+    case node_call(sandbox, "pause", args, []) do
+      {:error, :node_disconnected} = error when resends > 0 -> resend_pause(sandbox, args, sent_on, resends, error)
+      result -> result
+    end
+  end
+
+  defp pause_call(sandbox, args, _resends), do: node_call(sandbox, "pause", args, [])
+
+  defp resend_pause(sandbox, args, sent_on, resends, error) do
+    case Nodes.await_reconnect(sandbox.node_name, sent_on, @pause_reconnect_wait_ms) do
+      {:ok, _pid, _info} ->
+        Logger.info("sandboxes: pause lost its node connection, sending it again",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name
+        )
+
+        sandbox |> pause_call(args, resends - 1) |> paused_on_node()
+
+      _ ->
+        error
+    end
+  end
+
+  defp paused_on_node({:error, "sandbox is not running: " <> _ = reason} = result),
+    do: if(interrupted_by_pause?(reason), do: :paused_on_node, else: result)
+
+  defp paused_on_node(result), do: result
 
   defp pause_args(%Sandbox{id: id}, opts) do
     args = %{sandbox_id: id, sync_disks: true}
