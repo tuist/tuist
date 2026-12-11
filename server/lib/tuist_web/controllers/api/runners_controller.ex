@@ -1026,7 +1026,13 @@ defmodule TuistWeb.API.RunnersController do
     with_runner_job(conn, account, workflow_job_id, fn job ->
       limit = params |> Map.get(:limit, 200) |> max(1) |> min(500)
       offset = params |> Map.get(:offset, 0) |> max(0)
-      json(conn, %{lines: JobLogs.list_for_job(job.workflow_job_id, limit: limit, offset: offset)})
+
+      lines =
+        job.workflow_job_id
+        |> JobLogs.list_for_job(limit: limit, offset: offset)
+        |> Enum.map(&whole_seconds/1)
+
+      json(conn, %{lines: lines})
     end)
   end
 
@@ -1269,8 +1275,6 @@ defmodule TuistWeb.API.RunnersController do
     }
   end
 
-  # Whole seconds: generated Swift clients decode `date-time` without
-  # fractional seconds.
   defp serialize_job(job) do
     job
     |> Map.take([
@@ -1295,7 +1299,12 @@ defmodule TuistWeb.API.RunnersController do
       :log_archived_at,
       :updated_at
     ])
-    |> Map.new(fn
+    |> whole_seconds()
+  end
+
+  # Generated Swift clients decode `date-time` without fractional seconds.
+  defp whole_seconds(map) do
+    Map.new(map, fn
       {key, %DateTime{} = value} -> {key, DateTime.truncate(value, :second)}
       {key, %NaiveDateTime{} = value} -> {key, NaiveDateTime.truncate(value, :second)}
       entry -> entry
