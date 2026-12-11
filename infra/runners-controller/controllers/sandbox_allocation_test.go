@@ -614,6 +614,26 @@ func TestSandboxFloorHostsSkipRemoteExecutionHostsForLargeShapes(t *testing.T) {
 	}
 }
 
+// A large-shape floor stays within the labelled group even when it has more
+// seats than the group has hosts: a seat on a shared host kept its small
+// runners and new sandboxes off it (2026-12-11, about 2.3 shared hosts held
+// on average while the 16 vCPU pools ran no jobs).
+func TestSandboxFloorHostsKeepLargeShapeFloorsInTheGroup(t *testing.T) {
+	big := linuxFleetPool("big", 1, 32768, 3, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.LargeShapeHosts = true
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	labelled := riseL("node-a")
+	labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+	nodes := []corev1.Node{labelled, riseL("node-b"), riseL("node-c")}
+
+	avoided, _, _ := sandboxFloorHosts(nodes, nil, nil, map[string]*tuistv1.RunnerPool{big.Name: big}, nil, nil)
+	if len(avoided) != 1 || avoided["node-a"] != big.Name {
+		t.Fatalf("avoided %v, want only the labelled node-a for %s", avoided, big.Name)
+	}
+}
+
 // Two floors never trade a host: one held for another pool's floor ranks
 // after every open host, even one with more sandbox CPU, so a host half
 // emptied for one floor is not handed to the other.

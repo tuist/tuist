@@ -271,7 +271,13 @@ cancellable and leaves the reserve intact. See
     absent, and their floors, reservations and shape caps skip it, since a
     30-CPU runner takes the CPU the worker grows its VMs into. A host
     marked for another floor is picked last, so the 16 vCPU floors do not
-    trade half-emptied hosts. Hosts an operator labels
+    trade half-emptied hosts. While the fleet has large-shape hosts, a
+    `spec.largeShapeHosts` pool's floor seats and its warm spares'
+    reservations stay on them (`warmMayUseNode`); floor seats beyond the
+    group go unprotected instead of keeping small runners and sandboxes off
+    a shared host. Pools are filled in name order, so with more floor seats
+    than labelled hosts the first pool takes them. Queued jobs still reserve
+    any host `poolMayUseNode` allows. Hosts an operator labels
     `tuist.dev/large-shape-host=true` are fixed whole hosts for pools with
     `spec.largeShapeHosts` (both 16 vCPU shapes): those pools prefer them,
     every other Linux pool's Pods require the label absent (a label, not a

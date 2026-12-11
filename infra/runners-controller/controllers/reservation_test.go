@@ -484,6 +484,49 @@ func TestReservation_LargeShapePoolHoldsAHostPerPodToPlace(t *testing.T) {
 	}
 }
 
+// A large-shape pool's warm spare reserves only within the labelled group, so
+// it does not retire small runners on a shared host for a runner no job waits
+// for (2026-12-11 10:34: a 16vcpu-64gb spare reserved xnmp9 and six idle
+// small runners went). A queued job still reserves a shared host.
+func TestReservation_LargeShapeWarmSpareStaysInTheGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		queued int32
+		want   bool
+	}{
+		{name: "warm spare", queued: 0, want: false},
+		{name: "queued job", queued: 1, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxLargePool()
+			pool.Spec.LargeShapeHosts = true
+			labelled := ax162Node("bm-0")
+			labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+			r := reservationReconciler(pool, linuxSmallPool(), labelled, ax162Node("bm-1"), starved,
+				placedPod("other-large-busy", pool.Name+"-images", "bm-0", "acme"),
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: tc.queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+			if got := isReserved(nodeByName(t, r, "bm-1")); got != tc.want {
+				t.Fatalf("shared bm-1 reserved = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A Pod of a pool holding several hosts can land elsewhere. The hosts it
 // no longer needs go back at once, newest first, instead of each waiting
 // out its timeout.

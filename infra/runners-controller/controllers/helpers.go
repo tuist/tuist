@@ -80,6 +80,31 @@ func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
 	return !isLargeShapeHost(node)
 }
 
+// warmMayUseNode narrows poolMayUseNode for a large-shape pool's warm
+// capacity, its protected floor and the warm spares no queued job waits for:
+// while the fleet has large-shape hosts, they hold only those. A floor seat
+// that spilled onto a shared host kept its small runners and new sandboxes
+// off it: from 10:34 to 15:00 on 2026-12-11 the 16 vCPU floors held about
+// 2.3 shared hosts on average while their pools ran no jobs, and 4vcpu-16gb
+// and 8vcpu-32gb waited 153 and 232 s at p90. Queued jobs still reserve any
+// host poolMayUseNode allows.
+func warmMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node, group bool) bool {
+	if !poolMayUseNode(pool, node) {
+		return false
+	}
+	return !pool.Spec.LargeShapeHosts || !group || isLargeShapeHost(node)
+}
+
+// hasLargeShapeHost reports whether any of the nodes is a large-shape host.
+func hasLargeShapeHost(nodes []corev1.Node) bool {
+	for i := range nodes {
+		if isLargeShapeHost(&nodes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod
 // tolerates, such as an operator's `tuist.dev/disk-hold`. Such a host seats
 // no runner, so it is no capacity and no reservation candidate: on

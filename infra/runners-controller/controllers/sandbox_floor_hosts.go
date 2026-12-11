@@ -108,6 +108,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	yielded = map[string]bool{}
 	var chosen []string
 	qualifies := map[string]string{}
+	group := hasLargeShapeHost(nodes)
 	for _, name := range names {
 		pool := pools[name]
 		missing := int(pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault()) - seated[name]
@@ -115,7 +116,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		var candidates []*corev1.Node
 		for i := range nodes {
 			node := &nodes[i]
-			if avoided[node.Name] != "" || nodeFilterReason(node) != "" || !poolMayUseNode(pool, node) {
+			if avoided[node.Name] != "" || nodeFilterReason(node) != "" || !warmMayUseNode(pool, node, group) {
 				continue
 			}
 			if isReserved(node) && !reservedFor(node, name) {

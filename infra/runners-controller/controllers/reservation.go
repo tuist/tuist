@@ -940,13 +940,15 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 
 	candidates := make([]*corev1.Node, 0, len(nodes))
 	excluded := make(map[string]string, len(nodes))
+	// A warm spare of a large-shape pool reserves only within the group.
+	group := !backed && hasLargeShapeHost(nodes)
 	for i := range nodes {
 		node := &nodes[i]
 		if reason := nodeFilterReason(node); reason != "" {
 			excluded[node.Name] = reason
 			continue
 		}
-		if !poolMayUseNode(pool, node) {
+		if !warmMayUseNode(pool, node, group) {
 			excluded[node.Name] = "host_group"
 			continue
 		}
