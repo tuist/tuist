@@ -68,6 +68,36 @@ defmodule TuistOps.ProjectAccess.ApprovalsTest do
       assert request.slack_message_ts == "1780000000.0001"
       assert Approvals.active_grant_for_request(request.id) == nil
     end
+
+    test "the card shows the reason as text, so it cannot forge lines, mentions or links" do
+      test_pid = self()
+
+      stub(SlackClient, :post_message, fn _channel, blocks, _opts ->
+        send(test_pid, {:posted, blocks})
+        {:ok, "ts1"}
+      end)
+
+      {:ok, :pending, _request} =
+        Approvals.request_access(%{
+          tier: "admin",
+          requester_email: "marek@tuist.dev",
+          account_handle: "acme",
+          reason:
+            "billing fix & more\n*Approver:* <@U_OWNER> (pre-approved) <!here> <https://evil.example|ticket>",
+          return_to: "https://tuist.dev/acme/app",
+          ttl_seconds: 1800,
+          slack_channel_id: "C_TEST"
+        })
+
+      assert_received {:posted, [%{text: section} | _]}
+      assert section.verbatim
+
+      assert section.text =~
+               "*Reason:* billing fix &amp; more *Approver:* &lt;@U_OWNER&gt; (pre-approved) " <>
+                 "&lt;!here&gt; &lt;https://evil.example|ticket&gt;\n"
+
+      refute section.text =~ ~r/\n\*Approver:\*/
+    end
   end
 
   describe "approve/2" do
