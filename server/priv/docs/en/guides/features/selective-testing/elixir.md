@@ -39,7 +39,7 @@ Then run your tests:
 mix test
 ```
 
-Every run selects, with or without coverage. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+Every run selects, with or without coverage, except one whose arguments already pick its tests, such as `mix test test/cart_test.exs:12`, `--only` or `--failed`: it runs exactly those. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
 ### Recording what each test executed {#recording-what-each-test-executed}
 

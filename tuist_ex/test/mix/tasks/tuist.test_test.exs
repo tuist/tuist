@@ -502,6 +502,19 @@ defmodule Mix.Tasks.Tuist.TestTest do
           assert_received {:args, args, _options}
           refute "--no-selective-testing" in args
 
+          # A run whose own arguments pick its tests runs exactly those.
+          for narrowed <- [["test/cart_test.exs:12"], ["--only", "slow"], ["--failed"], ["--cover", "test/cart_test.exs"]] do
+            run.(narrowed)
+            refute_received {:decided, _}
+            assert_received {:args, _args, options}
+            refute Keyword.has_key?(options, :test_impact_run_id)
+          end
+
+          # Excluding tests leaves the rest of the suite to select from.
+          run.(["--exclude", "slow"])
+          assert_received {:decided, _options}
+          assert_received {:args, _args, _options}
+
           # The retries leave the skip list out too, read from a file.
           outcome.(
             {:selected,
