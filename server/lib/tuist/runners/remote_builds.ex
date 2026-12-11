@@ -31,6 +31,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.AppBuilds.AppBuild
+  alias Tuist.AppBuilds.Preview
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -258,6 +260,36 @@ defmodule Tuist.Runners.RemoteBuilds do
   end
 
   def preview_upload(_subject), do: nil
+
+  @doc """
+  Points a remote build at the project's Preview that already holds its app,
+  when its upload repeats an existing app build (the same binary ID and build
+  version, as a rebuild of unchanged source makes), and deletes the empty
+  Preview the upload created for it.
+  """
+  def adopt_existing_preview(%RemoteBuild{} = remote_build, %Preview{} = created, binary_id, build_version)
+      when is_binary(binary_id) and is_binary(build_version) do
+    existing =
+      Repo.one(
+        from(b in AppBuild,
+          join: p in assoc(b, :preview),
+          where:
+            b.binary_id == ^binary_id and b.build_version == ^build_version and p.project_id == ^created.project_id and
+              p.id != ^created.id,
+          select: p.id,
+          limit: 1
+        )
+      )
+
+    if existing do
+      {:ok, _remote_build} = put_preview(remote_build, existing)
+      Repo.delete!(created)
+    end
+
+    :ok
+  end
+
+  def adopt_existing_preview(_remote_build, _created, _binary_id, _build_version), do: :ok
 
   @doc "Records the Preview a remote build created."
   def put_preview(%RemoteBuild{} = remote_build, preview_id) do
@@ -524,7 +556,14 @@ defmodule Tuist.Runners.RemoteBuilds do
       tuist_bin=$(mise which tuist 2>/dev/null || command -v tuist)
       tuist_share_dir=$(mktemp -d)
       printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
-      (cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_app")
+      # A rebuild of unchanged source makes the same binary, which the server
+      # refuses as a duplicate and records the earlier build's Preview for.
+      if ! tuist_share_output=$(cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_app" 2>&1); then
+        case "$tuist_share_output" in
+          *"already exists"*) echo "The app is unchanged since an earlier build, whose Preview it keeps." ;;
+          *) echo "$tuist_share_output"; exit 1 ;;
+        esac
+      fi
       rm -rf "$tuist_share_dir"
     else
       echo "The scheme built no app, so there is no Preview."

@@ -200,8 +200,10 @@ defmodule TuistWeb.API.PreviewsController do
       release_notes: Map.get(body_params, :release_notes)
     }
 
+    remote_build = RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))
+
     {:ok, preview, preview_status} =
-      case RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn)) do
+      case remote_build do
         nil -> AppBuilds.find_or_create_preview(preview_attrs)
         remote_build -> remote_build_preview(remote_build, preview_attrs)
       end
@@ -237,6 +239,9 @@ defmodule TuistWeb.API.PreviewsController do
 
       {:error, %Ecto.Changeset{errors: errors}} ->
         if Keyword.has_key?(errors, :binary_id) do
+          if preview_status == :remote_build,
+            do: RemoteBuilds.adopt_existing_preview(remote_build, preview, binary_id, build_version)
+
           conn
           |> put_status(:conflict)
           |> json(%{
