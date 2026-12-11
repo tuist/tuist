@@ -699,8 +699,28 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   # The blob of every repository file the pinned reports of the runs in
   # `{param}` hold, as CTE `name` (`path`, `blob`, `is_test`); the reports'
-  # pins are in `{param}_pins` (`Coverage.report_pins/2`).
-  defp blobs_sql(name, param) do
+  # pins are in `{param}_pins` (`Coverage.report_pins/2`). With `paths`, a
+  # subquery, only those files: a read that compares a few files' blobs
+  # doesn't read the rest.
+  #
+  # Such a read matches the layouts by those files' `(path, layout_id)`
+  # pairs: the table is sorted by path, so it reads only their granules
+  # instead of the week's layouts, every version of every file. A read of
+  # every file doesn't: the runs' files are in nearly every granule, and the
+  # pairs would only be read twice.
+  defp blobs_sql(name, param, paths \\ nil) do
+    {only, only_f} =
+      if paths do
+        {"""
+         AND (path, layout_id) IN (
+           SELECT path, layout_id FROM coverage_run_files
+           WHERE project_id = {project_id:Int64} AND test_run_id IN {#{param}:Array(UUID)} AND path IN (#{paths})
+         )
+         """, "AND f.path IN (#{paths})"}
+      else
+        {"", ""}
+      end
+
     """
     #{name} AS (
       SELECT f.path AS path, any(l.git_blob_id) AS blob, max(f.is_test) AS is_test
@@ -710,10 +730,11 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         WHERE project_id = {project_id:Int64} AND (epoch, layout_id) IN (
           SELECT epoch, layout_id FROM coverage_run_files
           WHERE project_id = {project_id:Int64} AND test_run_id IN {#{param}:Array(UUID)}
-        )
+        ) #{only}
       ) AS l ON l.path = f.path AND l.layout_id = f.layout_id
       WHERE f.project_id = {project_id:Int64} AND f.test_run_id IN {#{param}:Array(UUID)} AND f.in_repository
         AND #{Coverage.pinned_reports_sql(String.replace(param, "_ids", "_pins"), "f")}
+        #{only_f}
       GROUP BY f.path
     )
     """
@@ -752,20 +773,32 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     read = fn ids, refused ->
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", if(ids == :all, do: [], else: ids))
 
+      # A read past refused commits asks about a few tests, so only their
+      # files' blobs are read. The first asks about every test, whose files
+      # are most of the baseline's: restricting it would read the file sets
+      # twice for nothing.
+      base_paths =
+        if ids != :all do
+          """
+          SELECT arrayJoin(paths) FROM test_evidence_filesets FINAL
+          WHERE project_id = {project_id:Int64} AND fileset_id IN (SELECT fileset_id FROM candidates)
+          """
+        end
+
       Enum.map(
         Storage.query!(
           """
-          WITH #{blobs_sql("base", "base_run_ids")},
-          diff AS (
-            SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-            FROM (SELECT arrayJoin(#{diff_sql}) AS f)
-          ),
-          candidates AS (
+          WITH candidates AS (
             SELECT test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
             WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND module_name IN {modules:Array(String)}
               AND ({all:Bool} OR test_case_id IN (SELECT arrayJoin(#{ids_sql})))
             ORDER BY created_at DESC, fileset_id, state_digest
             LIMIT {versions:UInt32} BY test_case_id
+          ),
+          #{blobs_sql("base", "base_run_ids", base_paths)},
+          diff AS (
+            SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
+            FROM (SELECT arrayJoin(#{diff_sql}) AS f)
           ),
           digests AS (
             SELECT fileset_id, #{digest_sql("p", "head")} AS digest, countIf(head = '') AS missing
@@ -1078,7 +1111,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     {paths_sql, paths_params} = Storage.array_param("paths", "Array(String)", paths)
 
     """
-    WITH #{blobs_sql("base", "base_run_ids")},
+    WITH #{blobs_sql("base", "base_run_ids", "SELECT arrayJoin(#{paths_sql})")},
     diff AS (#{diff_sql})
     SELECT p, head FROM (
       SELECT x.p AS p, if(d.path != '', if(d.status = 'D', '', d.blob), b.blob) AS head
