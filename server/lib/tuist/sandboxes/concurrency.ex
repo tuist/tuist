@@ -280,17 +280,29 @@ defmodule Tuist.Sandboxes.Concurrency do
     if Repo.in_transaction?() do
       admit_locked(account_id, requested, reserve)
     else
-      deadline = System.monotonic_time(:millisecond) + busy_wait_ms()
-      account_id |> admit_waiting(requested, reserve, deadline) |> recorded(account_id, requested)
+      fn -> admit_locked(account_id, requested, reserve) end |> retry_busy() |> recorded(account_id, requested)
     end
   end
 
-  defp admit_waiting(account_id, requested, reserve, deadline) do
-    case admit_locked(account_id, requested, reserve) do
+  @doc """
+  Runs `attempt` and, while it answers `:sandbox_account_busy`, runs it
+  again for up to #{@busy_wait_ms} ms, for a caller that admits inside a
+  transaction of its own, such as a resume under its node's lock: each
+  attempt must be a whole transaction, so nothing is held while it waits.
+  Inside a transaction it runs `attempt` once.
+  """
+  def retry_busy(attempt) do
+    if Repo.in_transaction?(),
+      do: attempt.(),
+      else: retry_busy(attempt, System.monotonic_time(:millisecond) + busy_wait_ms())
+  end
+
+  defp retry_busy(attempt, deadline) do
+    case attempt.() do
       {:error, :sandbox_account_busy} = busy ->
         if System.monotonic_time(:millisecond) + @busy_poll_ms < deadline do
           Process.sleep(@busy_poll_ms)
-          admit_waiting(account_id, requested, reserve, deadline)
+          retry_busy(attempt, deadline)
         else
           busy
         end

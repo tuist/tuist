@@ -84,6 +84,9 @@ defmodule TuistWeb.AmpOrbsController do
   # spawn is safe to retry. A disconnect or timeout mid-command stays final.
   defp respond(conn, {:error, :not_connected}), do: respond(conn, {:error, :no_capacity})
 
+  # The server restarted while the Orb's node made room; the Orb stays paused.
+  defp respond(conn, {:error, :server_draining}), do: respond(conn, {:error, :no_capacity})
+
   defp respond(conn, {:error, :no_capacity}) do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
