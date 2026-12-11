@@ -13,6 +13,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.API.Spec
   alias TuistWeb.Authentication
+  alias TuistWeb.RateLimit.Authorization
 
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
@@ -1024,27 +1025,103 @@ defmodule TuistWeb.API.ProjectsControllerTest do
              }
     end
 
-    test "Returns a forbidden error that doesn't name another tenant's project", %{
-      conn: conn,
-      user: user
-    } do
+    test "answers another tenant's project exactly like a missing one", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
 
       organization = AccountsFixtures.organization_fixture()
       account = Accounts.get_account_from_organization(organization)
       project = ProjectsFixtures.project_fixture(account_id: account.id)
+      missing_id = project.id + 1_000_000
 
       # When
-      conn = delete(conn, "/api/projects/#{project.id}")
+      other_tenant_conn = delete(conn, "/api/projects/#{project.id}")
+      missing_conn = delete(conn, "/api/projects/#{missing_id}")
 
       # Then
-      response = json_response(conn, :forbidden)
-
-      assert response == %{"message" => "You don't have permission to delete this project."}
-      refute conn.resp_body =~ account.name
-      refute conn.resp_body =~ project.name
+      assert json_response(other_tenant_conn, :not_found) == %{"message" => "Project not found."}
+      assert other_tenant_conn.resp_body == missing_conn.resp_body
+      assert missing_conn.status == 404
+      refute other_tenant_conn.resp_body =~ account.name
       assert Projects.get_project_by_id(project.id)
+    end
+
+    test "returns a forbidden error to a member who can read but not delete the project", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      organization = AccountsFixtures.organization_fixture()
+      account = Accounts.get_account_from_organization(organization)
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert json_response(conn, :forbidden) == %{"message" => "You don't have permission to delete this project."}
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "throttles a member's forbidden deletes through the authorization rate limiter", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      stub(Authorization, :hit, fn _conn -> {:deny, 30_000} end)
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      project = ProjectsFixtures.project_fixture(account_id: Accounts.get_account_from_organization(organization).id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert json_response(conn, :too_many_requests)
+      assert get_resp_header(conn, "retry-after") == ["30"]
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "throttles denials through the authorization rate limiter, missing ids included", %{
+      conn: conn,
+      user: user
+    } do
+      # Given
+      stub(Authorization, :hit, fn _conn -> {:deny, 30_000} end)
+      conn = Authentication.put_current_user(conn, user)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: AccountsFixtures.organization_fixture(preload: [:account]).account.id
+        )
+
+      # When
+      other_tenant_conn = delete(conn, "/api/projects/#{project.id}")
+      missing_conn = delete(conn, "/api/projects/#{project.id + 1_000_000}")
+
+      # Then
+      for denied_conn <- [other_tenant_conn, missing_conn] do
+        assert json_response(denied_conn, :too_many_requests)
+        assert get_resp_header(denied_conn, "retry-after") == ["30"]
+        assert get_resp_header(denied_conn, "x-tuist-throttle-reason") == ["authorization"]
+      end
+
+      assert other_tenant_conn.resp_body == missing_conn.resp_body
+      assert Projects.get_project_by_id(project.id)
+    end
+
+    test "doesn't count an owner's delete as a denial", %{conn: conn, user: user} do
+      # Given
+      reject(&Authorization.hit/1)
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      # When
+      conn = conn |> Authentication.put_current_user(user) |> delete("/api/projects/#{project.id}")
+
+      # Then
+      assert response(conn, :no_content) == ""
+      refute Projects.get_project_by_id(project.id)
     end
   end
 
@@ -1153,7 +1230,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
     test "cannot delete a project of another account", %{conn: conn, account: account, other_project: other_project} do
       conn = conn |> bearer(account, ["project:admin:write"]) |> delete("/api/projects/#{other_project.id}")
 
-      assert json_response(conn, :forbidden)
+      assert json_response(conn, :not_found) == %{"message" => "Project not found."}
       assert Projects.get_project_by_id(other_project.id)
     end
   end

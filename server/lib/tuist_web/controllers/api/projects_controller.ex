@@ -6,10 +6,12 @@ defmodule TuistWeb.API.ProjectsController do
   alias Tuist.Accounts
   alias Tuist.Authorization
   alias Tuist.Projects
+  alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.Project
   alias TuistWeb.API.Schemas.ProjectBuildSystem
   alias TuistWeb.Authentication
+  alias TuistWeb.RateLimit
   alias TuistWeb.RemoteIp
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -412,31 +414,46 @@ defmodule TuistWeb.API.ProjectsController do
       no_content: "The project was successfully deleted.",
       unauthorized: {"You need to be authenticated to access this resource", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
-      not_found: {"The project was not found", "application/json", Error}
+      not_found: {"The project was not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
     }
   )
 
   def delete(%{path_params: %{"id" => id}} = conn, _params) do
     subject = Authentication.authenticated_subject(conn)
     project_account = Projects.get_project_account_by_project_id(id)
+    project = project_account && project_account.project
 
+    # The caller names the project only by its sequential id. A project the caller can't
+    # read answers exactly like a missing one, and both count as denials, so iterating ids
+    # reveals neither other tenants' handles nor which ids exist.
     cond do
-      is_nil(project_account) ->
-        conn
-        |> put_status(:not_found)
-        |> json(%Error{message: "Project not found."})
+      is_nil(project) or Authorization.authorize(:project_read, subject, project) != :ok ->
+        deny(conn, :not_found, "Project not found.")
 
-      # The caller names the project only by its sequential id, so the message must not
-      # name it: otherwise iterating ids lists every tenant's private project handles.
-      Authorization.authorize(:project_delete, subject, project_account.project) != :ok ->
-        conn
-        |> put_status(:forbidden)
-        |> json(%Error{message: "You don't have permission to delete this project."})
+      Authorization.authorize(:project_delete, subject, project) != :ok ->
+        deny(conn, :forbidden, "You don't have permission to delete this project.")
 
-      project_account ->
-        Projects.delete_project(project_account.project)
+      true ->
+        Projects.delete_project(project)
 
         send_resp(conn, :no_content, "")
+    end
+  end
+
+  defp deny(conn, status, message) do
+    case RateLimit.Authorization.hit(conn) do
+      {:allow, _count} ->
+        conn
+        |> put_status(status)
+        |> json(%Error{message: message})
+
+      {:deny, milliseconds_until_next_window} ->
+        conn
+        |> put_resp_header("retry-after", Integer.to_string(ceil(milliseconds_until_next_window / 1000)))
+        |> put_resp_header("x-tuist-throttle-reason", "authorization")
+        |> put_status(:too_many_requests)
+        |> json(%Error{message: "You have made too many unauthorized requests. Please try again later."})
     end
   end
 end
