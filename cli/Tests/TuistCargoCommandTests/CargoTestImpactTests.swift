@@ -1,3 +1,4 @@
+import Foundation
 import TestCoverageAttribution
 import Testing
 import TuistServer
@@ -107,6 +108,62 @@ struct CargoTestImpactTests {
                 == ["!rust/app/src/generated.rs"]
         )
         #expect(CargoCoveragePaths.resolve([], metadata: metadata, workspace: "/repo/rust", repository: "/repo").isEmpty)
+    }
+
+    @Test func aFallbackNamesUpToFiveDirtyFiles() {
+        #expect(CargoTestImpact.dirtyDetail([]) == nil)
+        #expect(CargoTestImpact.dirtyDetail(["b.rs", "a.rs"]) == "a.rs, b.rs")
+        #expect(
+            CargoTestImpact.dirtyDetail(["g.rs", "f.rs", "e.rs", "d.rs", "c.rs", "b.rs", "a.rs"])
+                == "a.rs, b.rs, c.rs, d.rs, e.rs and 2 more"
+        )
+    }
+
+    @Test func evidencePastTheThresholdOrTheBodyBudgetIsUploadedAndNamedByItsKey() async throws {
+        let evidence: [String: Any] = [
+            "paths": ["src/lib.rs", "src/ops.rs"],
+            "scopes": [[
+                "kind": "test",
+                "module": "calc",
+                "suite": "ops::tests",
+                "name": "adds",
+                "files": [1],
+                "lines": [[3, 9]],
+            ]],
+            "status": "collected",
+            "overlapped_tests": [["module": "calc", "suite": "", "name": "shared"]],
+        ]
+        var uploaded: [URL] = []
+        func payload(threshold: Int, budget: Int, fails: Bool = false) async -> [String: Any] {
+            await CargoReporting.evidencePayload(
+                evidence, testRunID: "run", threshold: threshold, budget: budget,
+                createUpload: { id in
+                    #expect(id == "run")
+                    return (storageKey: "evidence/run", uploadURL: URL(string: "https://storage.test/put")!)
+                },
+                upload: { file, _ in
+                    if fails { throw CargoTestSelectionError(message: "refused") }
+                    #expect(FileManager.default.fileExists(atPath: file.path))
+                    uploaded.append(file)
+                }
+            )
+        }
+
+        let inline = await payload(threshold: 10000, budget: 10000)
+        #expect(inline["scopes"] != nil && inline["storage_key"] == nil)
+        #expect(uploaded.isEmpty)
+
+        for (threshold, budget) in [(10, 10000), (10000, 10)] {
+            let sent = await payload(threshold: threshold, budget: budget)
+            #expect(sent["storage_key"] as? String == "evidence/run")
+            #expect(sent["paths"] == nil && sent["scopes"] == nil)
+            #expect(sent["status"] as? String == "collected")
+            #expect((sent["overlapped_tests"] as? [[String: Any]])?.count == 1)
+        }
+        #expect(uploaded.count == 2)
+
+        let failed = await payload(threshold: 10, budget: 10, fails: true)
+        #expect(failed["scopes"] != nil && failed["storage_key"] == nil)
     }
 
     @Test func coverageScopeFollowsTheServersGlobRules() throws {
