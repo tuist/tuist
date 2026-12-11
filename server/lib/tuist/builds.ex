@@ -188,8 +188,9 @@ defmodule Tuist.Builds do
     id = Ecto.Changeset.get_field(changeset, :id)
     project_id = Ecto.Changeset.get_field(changeset, :project_id)
 
-    holders =
-      ClickHouseRepo.all(from(b in Build, where: b.id == ^id, select: b.project_id, distinct: true))
+    # No DISTINCT: ClickHouse skips the `proj_by_id` projection for it and scans
+    # the whole table, while the plain read prunes to the id's granules.
+    holders = ClickHouseRepo.all(from(b in Build, where: b.id == ^id, select: b.project_id))
 
     if holders != [] and project_id not in holders do
       Ecto.Changeset.add_error(changeset, :id, "belongs to another project")
