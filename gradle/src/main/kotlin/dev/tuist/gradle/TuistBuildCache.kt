@@ -2,6 +2,7 @@ package dev.tuist.gradle
 
 import com.google.gson.JsonParser
 import dev.tuist.gradle.services.CacheFreeTierExhaustedException
+import dev.tuist.gradle.services.GetCacheEndpointsService
 import dev.tuist.gradle.services.GetCacheTokenService
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -147,7 +148,8 @@ class DefaultConfigurationProvider(
     projectDir: java.io.File,
     private val httpClients: TuistHttpClients = TuistHttpClients(),
     tokenProviderFactory: ((URI) -> TokenProvider)? = null,
-    private val getCacheTokenService: GetCacheTokenService = GetCacheTokenService(httpClients)
+    private val getCacheTokenService: GetCacheTokenService = GetCacheTokenService(httpClients),
+    private val getCacheEndpointsService: GetCacheEndpointsService = GetCacheEndpointsService(httpClients)
 ) : ConfigurationProvider {
 
     private val server = ServerConfigurationProvider(project, serverUrl, projectDir, httpClients, tokenProviderFactory)
@@ -184,6 +186,15 @@ class DefaultConfigurationProvider(
             resolveCacheEndpoint(serverConfiguration.accountHandle)
         }
 
+        // The credential outlives the build and reaches every account its owner belongs to, so it
+        // only goes to a cache Tuist operates, to a cache the build names itself in
+        // TUIST_CACHE_ENDPOINT, or to any cache of a self-hosted server, whose operator issued the
+        // credential. A node the server merely lists, such as an account's self-hosted one, gets
+        // only cache tokens: it could otherwise make the fallbacks below happen by answering 401.
+        val mayReceiveCredential = NetworkTrustDiscovery.isTuistHosted(cacheEndpoint) ||
+            !server.tokenProvider.envProvider("TUIST_CACHE_ENDPOINT").isNullOrBlank() ||
+            NetworkTrustDiscovery.isSelfHosted(server.resolvedServerUrl)
+
         val cacheToken = when {
             cacheTokenRejected -> null
             // A forced refresh follows a 401. A node that cannot verify cache tokens and asks the
@@ -191,11 +202,25 @@ class DefaultConfigurationProvider(
             // server does not accept a cache token as a credential, so the build goes on with the
             // credential that node does accept.
             forceRefresh && sentCacheToken -> {
+                if (!mayReceiveCredential) {
+                    throw BuildCacheException(
+                        "Tuist: The cache at $cacheEndpoint refused the cache token. Tuist does not send your " +
+                            "credential to a cache it does not operate; update the cache node so it verifies cache " +
+                            "tokens, or name it in TUIST_CACHE_ENDPOINT if you trust it with your credential."
+                    )
+                }
                 cacheTokenRejected = true
                 logger.info("Tuist: The cache refused the exchanged cache token; using the original credential.")
                 null
             }
             else -> cacheTokenCache.getValue(forceRefresh) { exchangeCacheToken(serverConfiguration) }
+        }
+        if (cacheToken == null && !mayReceiveCredential) {
+            throw BuildCacheException(
+                "Tuist: Could not get a cache token for the cache at $cacheEndpoint, and Tuist does not send " +
+                    "your credential to a cache it does not operate. Name it in TUIST_CACHE_ENDPOINT if you " +
+                    "trust it with your credential."
+            )
         }
         sentCacheToken = cacheToken != null
 
@@ -231,7 +256,9 @@ class DefaultConfigurationProvider(
             serverURL = server.resolvedServerUrl,
             accountHandle = accountHandle,
             tokenProvider = server.tokenProvider,
-            httpClients = httpClients
+            envProvider = server.tokenProvider.envProvider,
+            httpClients = httpClients,
+            getCacheEndpointsService = getCacheEndpointsService
         )
         val expiresAtMs = System.currentTimeMillis() + CACHE_ENDPOINT_TTL_MS
         return Pair(endpoint, expiresAtMs)
