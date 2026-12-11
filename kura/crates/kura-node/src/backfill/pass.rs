@@ -2482,6 +2482,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_listed_version_far_ahead_of_the_clock_is_skipped_without_failing_the_pass() {
+        let peer = test_context(|_| {}).await;
+        seed_segmented(&peer, "seg-a", b"segment-body", 1_000).await;
+        seed_inline(&peer, "inl-b", b"inline-body", 900).await;
+        seed_tombstone(&peer, "dead-ns", 250).await;
+        build_index(&peer);
+        // A hostile or skewed peer lists the tombstone at u64::MAX.
+        let entries = index_entries(&peer)
+            .into_iter()
+            .map(|mut entry| {
+                if entry.record_id == "dead-ns" {
+                    entry.version_ms = u64::MAX;
+                }
+                entry
+            })
+            .collect();
+        let (peer_url, _server) = spawn_server(router(peer.state.clone())).await;
+
+        let local = test_context(|_| {}).await;
+        let mut forward = tuning();
+        forward.source = PassSource::Entries(entries);
+        let (outcome, claim_set) = run_pass(&local, &peer_url, forward).await;
+        let BackfillPassOutcome::Completed { stats, .. } = outcome else {
+            panic!("expected completion, got {outcome:?}");
+        };
+        assert_eq!(stats.bodies_applied, 2, "the honest records still apply");
+        assert!(claim_set.is_empty());
+        assert_eq!(
+            local
+                .state
+                .store
+                .namespace_tombstone_version("dead-ns")
+                .expect("tombstone read"),
+            None,
+            "the far-future tombstone is not stored"
+        );
+    }
+
+    #[tokio::test]
     async fn capacity_completion_stops_segmented_fetches_and_other_kinds_continue() {
         let peer = test_context(|_| {}).await;
         seed_segmented(&peer, "newer", b"newer-body", 1_000).await;

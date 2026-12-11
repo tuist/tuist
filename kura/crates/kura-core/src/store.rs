@@ -42,17 +42,18 @@ use crate::{
         BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
         CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
         DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
-        MAX_PEER_PAGE_ITEMS, MAX_SEGMENT_BYTES, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
-        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
-        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
-        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
-        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
-        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
-        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
-        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
-        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
-        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
-        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
+        MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
+        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
+        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
+        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
+        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
+        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
+        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
+        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
+        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
+        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
+        SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
@@ -63,6 +64,7 @@ use crate::{
     mmap::{map_file_region, mapped_span_bytes},
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
+    request_observability::FailureLogThrottle,
     segment::{
         generation::SegmentGeneration,
         reader::{FileChunk, SegmentReader, read_resident},
@@ -1013,6 +1015,36 @@ impl PersistArtifactSpec<'_> {
             self.version_ms
         }
     }
+
+    fn version_too_far_ahead(&self) -> bool {
+        !self.server_stamped && version_too_far_ahead(self.version_ms)
+    }
+}
+
+/// Whether a peer-supplied version is more than
+/// [`MAX_REPLICATED_VERSION_AHEAD_MS`] ahead of this node's clock. Stored,
+/// it would outrank every later write to its key or namespace, and nothing
+/// ever lowers a stored version, so it is skipped as converged: an error
+/// would make the pull link retry the same record forever.
+fn version_too_far_ahead(version_ms: u64) -> bool {
+    static SKIP_LOG: std::sync::LazyLock<StdMutex<FailureLogThrottle>> =
+        std::sync::LazyLock::new(|| {
+            StdMutex::new(FailureLogThrottle::new(Duration::from_secs(60)))
+        });
+    let too_far = version_ms > now_ms().saturating_add(MAX_REPLICATED_VERSION_AHEAD_MS);
+    if too_far
+        && let Some(suppressed) = SKIP_LOG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_failure()
+    {
+        tracing::warn!(
+            version_ms,
+            suppressed,
+            "skipping a replicated version too far ahead of this node's clock"
+        );
+    }
+    too_far
 }
 
 /// Who stamps a namespace tombstone's version.
@@ -1155,6 +1187,9 @@ pub enum ArtifactApplyOutcome {
     IgnoredEqual,
     IgnoredStale,
     IgnoredTombstone,
+    /// The version is further ahead of this node's clock than
+    /// [`MAX_REPLICATED_VERSION_AHEAD_MS`]; see [`version_too_far_ahead`].
+    IgnoredFuture,
 }
 
 impl ArtifactApplyOutcome {
@@ -1164,6 +1199,7 @@ impl ArtifactApplyOutcome {
             Self::IgnoredEqual => "ignored_equal",
             Self::IgnoredStale => "ignored_stale",
             Self::IgnoredTombstone => "ignored_tombstone",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1176,6 +1212,8 @@ impl ArtifactApplyOutcome {
 pub enum NamespaceDeleteOutcome {
     Applied,
     IgnoredOlder,
+    /// See [`ArtifactApplyOutcome::IgnoredFuture`].
+    IgnoredFuture,
 }
 
 impl NamespaceDeleteOutcome {
@@ -1183,6 +1221,7 @@ impl NamespaceDeleteOutcome {
         match self {
             Self::Applied => "applied",
             Self::IgnoredOlder => "ignored_older",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1221,6 +1260,7 @@ enum PersistArtifactOutcome {
     IgnoredEqual(ArtifactManifest),
     IgnoredStale(ArtifactManifest),
     IgnoredTombstone,
+    IgnoredFuture,
 }
 
 // Result of a client-facing persist. `already_present` reports whether a live
@@ -1289,6 +1329,7 @@ impl PersistArtifactOutcome {
             Self::IgnoredEqual(_) => ArtifactApplyOutcome::IgnoredEqual,
             Self::IgnoredStale(_) => ArtifactApplyOutcome::IgnoredStale,
             Self::IgnoredTombstone => ArtifactApplyOutcome::IgnoredTombstone,
+            Self::IgnoredFuture => ArtifactApplyOutcome::IgnoredFuture,
         }
     }
 
@@ -1311,6 +1352,9 @@ impl PersistArtifactOutcome {
             }),
             Self::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            Self::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -2156,6 +2200,12 @@ impl Store {
             Some(existing) => self.storage_exists(existing).await?,
             None => false,
         };
+        if spec.version_too_far_ahead() {
+            return Ok(SegmentApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+                already_present,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && already_present
@@ -3578,6 +3628,11 @@ impl Store {
         // Widens the read-to-commit window a racing writer would have to hit.
         self.hit_failpoint(FailpointName::AfterInlineManifestReadBeforeCommit)
             .await?;
+        if spec.version_too_far_ahead() {
+            return Ok(InlineApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && existing_manifest.inline
@@ -6888,6 +6943,9 @@ impl Store {
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
             )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
+            )),
         }
     }
 
@@ -6989,6 +7047,9 @@ impl Store {
             | PersistArtifactOutcome::IgnoredStale(manifest) => Ok(manifest),
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -7602,7 +7663,12 @@ impl Store {
             TombstoneVersion::Local => ticket
                 .as_ref()
                 .map_or_else(now_ms, |ticket| ticket.stamp_ms()),
-            TombstoneVersion::At(version_ms) => version_ms,
+            TombstoneVersion::At(version_ms) => {
+                if version_too_far_ahead(version_ms) {
+                    return Ok((NamespaceDeleteOutcome::IgnoredFuture, version_ms));
+                }
+                version_ms
+            }
         };
         let prefix = format!("{namespace_id}\0");
         let mut batch = WriteBatch::default();
@@ -10197,9 +10263,11 @@ impl Store {
         origin_region: &str,
         version_ms: u64,
     ) -> Result<bool, String> {
-        if self
-            .sync_watermark(origin_region)?
-            .is_some_and(|existing| existing >= version_ms)
+        // Every caller passes a peer's value, and a watermark only rises.
+        if version_too_far_ahead(version_ms)
+            || self
+                .sync_watermark(origin_region)?
+                .is_some_and(|existing| existing >= version_ms)
         {
             return Ok(false);
         }
@@ -10830,6 +10898,9 @@ impl Store {
         version_ms: u64,
     ) -> Result<ArtifactApplyOutcome, String> {
         let artifact_id = artifact_storage_id(producer, &self.tenant_id, namespace_id, key);
+        if version_too_far_ahead(version_ms) {
+            return Ok(ArtifactApplyOutcome::IgnoredFuture);
+        }
         if self.namespace_tombstone_blocks(namespace_id, version_ms)? {
             return Ok(ArtifactApplyOutcome::IgnoredTombstone);
         }
@@ -25191,6 +25262,136 @@ mod tests {
                 .expect("artifact fetch should succeed")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn replicated_version_far_ahead_of_the_clock_cannot_block_or_pin_a_namespace() {
+        let (_temp_dir, config, store) = temp_store();
+        let two_hours_ahead = now_ms() + 2 * 60 * 60 * 1000;
+
+        for version_ms in [u64::MAX, two_hours_ahead] {
+            assert_eq!(
+                store
+                    .apply_replicated_namespace_delete("ios", version_ms)
+                    .await
+                    .expect("a far-future delete is skipped, not an error"),
+                NamespaceDeleteOutcome::IgnoredFuture
+            );
+        }
+        assert_eq!(
+            store
+                .apply_replicated_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    two_hours_ahead,
+                )
+                .await
+                .expect("a far-future segment apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned-inline",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    u64::MAX,
+                    None,
+                    None,
+                )
+                .await
+                .expect("a far-future inline apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        // The batched backfill staging paths check on their own.
+        let mut batch = BackfillApplyBatch::new();
+        assert_eq!(
+            stage_deferred_inline(
+                &store,
+                &mut batch,
+                ArtifactProducer::Xcode,
+                "staged-inline",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert_eq!(
+            stage_deferred_segmented(
+                &store,
+                &config,
+                &mut batch,
+                "staged-segmented",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert!(
+            !store
+                .advance_sync_watermark("eu", u64::MAX)
+                .await
+                .expect("watermark advance")
+        );
+        assert_eq!(store.sync_watermark("eu").expect("watermark read"), None);
+
+        // A peer whose clock runs a minute fast is ordinary skew.
+        let minute_ahead = now_ms() + 60_000;
+        assert_eq!(
+            store
+                .apply_replicated_namespace_delete("android", minute_ahead)
+                .await
+                .expect("a delete a minute ahead should apply"),
+            NamespaceDeleteOutcome::Applied
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "macos",
+                    "skewed",
+                    "application/octet-stream",
+                    b"skewed",
+                    minute_ahead,
+                    None,
+                    None,
+                )
+                .await
+                .expect("an artifact a minute ahead should apply"),
+            ArtifactApplyOutcome::Applied
+        );
+
+        for key in ["fresh", "pinned", "pinned-inline"] {
+            store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    key,
+                    "application/octet-stream",
+                    b"legitimate",
+                )
+                .await
+                .expect("a local write after the refused versions should succeed");
+            let manifest = store
+                .fetch_artifact(ArtifactProducer::Xcode, "ios", key)
+                .await
+                .expect("fetch should succeed")
+                .expect("the local write should be served");
+            assert_eq!(
+                store
+                    .read_artifact_bytes(&manifest)
+                    .await
+                    .expect("read should succeed"),
+                b"legitimate"
+            );
+        }
     }
 
     #[tokio::test]

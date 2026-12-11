@@ -14,6 +14,13 @@ pub const MAX_MODULE_PART_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_MODULE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_REPLICATION_BODY_BYTES: u64 = 4 * MAX_SEGMENT_BYTES;
+// How far a replicated `version_ms` may run ahead of this node's clock.
+// Last-writer-wins and namespace tombstones compare versions with no expiry,
+// so a version far in the future outranks every later write until the clock
+// reaches it, and one at u64::MAX never does. Honest peers stamp from
+// NTP-synced clocks and skew alerts fire at 10 minutes (replication design
+// §4.6), so an hour refuses nothing a healthy mesh sends.
+pub const MAX_REPLICATED_VERSION_AHEAD_MS: u64 = 60 * 60 * 1000;
 pub const DEFAULT_TMP_DIR_MAX_BYTES: u64 = 4 * MAX_REPLICATION_BODY_BYTES;
 pub const DESIRED_OLD_SEGMENTS: usize = 1;
 pub const DESIRED_CURRENT_SEGMENTS: usize = 2;

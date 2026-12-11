@@ -22,7 +22,8 @@ use crate::{
         window::{BackfillWindow, compute_window},
     },
     constants::{
-        BACKFILL_INITIAL_CYCLE_FAILURE_BUDGET, MAX_PEER_PAGE_BYTES, SYNC_UNSUPPORTED_REPROBE_MS,
+        BACKFILL_INITIAL_CYCLE_FAILURE_BUDGET, MAX_PEER_PAGE_BYTES,
+        MAX_REPLICATED_VERSION_AHEAD_MS, SYNC_UNSUPPORTED_REPROBE_MS,
     },
     http::BackfillEntriesPage,
     replication::read_bounded_body,
@@ -364,7 +365,14 @@ pub async fn run(
             .cloned()
             .collect();
         let listed = entries.len() as u64;
-        let highest = entries.iter().map(|entry| entry.version_ms).max();
+        // The store skips versions too far ahead of this clock; one of them
+        // must not hold back the watermark the honest rows would advance.
+        let accepted_until = now_ms().saturating_add(MAX_REPLICATED_VERSION_AHEAD_MS);
+        let highest = entries
+            .iter()
+            .map(|entry| entry.version_ms)
+            .filter(|version_ms| *version_ms <= accepted_until)
+            .max();
         if !entries.is_empty() {
             let outcome = tokio::select! {
                 biased;
