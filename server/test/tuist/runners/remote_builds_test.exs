@@ -191,7 +191,14 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert token.id == first_token_id
 
     assert Enum.sort(token.scopes) ==
-             ["project:builds:write", "project:previews:write", "project:runs:write", "project:tests:write"]
+             [
+               "account:cache:read",
+               "project:builds:write",
+               "project:cache:read",
+               "project:previews:write",
+               "project:runs:write",
+               "project:tests:write"
+             ]
 
     assert Enum.map(token.account_token_projects, & &1.project_id) == [project.id]
 

@@ -201,7 +201,16 @@ defmodule Tuist.Runners.RemoteBuilds do
 
     case Accounts.create_account_token(%{
            account: account,
-           scopes: ["project:previews:write", "project:builds:write", "project:runs:write", "project:tests:write"],
+           # Reads Tuist's module and compilation caches, never writes them, as
+           # with CI's cache volumes.
+           scopes: [
+             "project:previews:write",
+             "project:builds:write",
+             "project:runs:write",
+             "project:tests:write",
+             "project:cache:read",
+             "account:cache:read"
+           ],
            name: "rb-#{remote_build.workflow_job_id}-#{Base.encode16(:crypto.strong_rand_bytes(3), case: :lower)}",
            expires_at: DateTime.truncate(expires_at, :second),
            project_ids: [project.id]
