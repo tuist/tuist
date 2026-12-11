@@ -11,6 +11,7 @@ defmodule TuistWeb.DocsLive do
   alias Tuist.Docs.Redirects
   alias Tuist.Docs.ReleaseStatus
   alias Tuist.Docs.Sidebar
+  alias Tuist.KeyValueStore
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Marketing.SocialCards
@@ -890,9 +891,19 @@ defmodule TuistWeb.DocsLive do
 
   defp markdown_link(label, href), do: "[#{label}](#{href})"
 
+  # The overview renders these videos before its first byte, so the list is cached per node and a failing
+  # videos.tuist.dev is neither retried (Req's default backoff added 7 seconds on a 502) nor waited on for long.
+  # Failures cache the empty list too, which hides the section until the next refresh.
   defp fetch_latest_videos do
+    KeyValueStore.get_or_update([:docs, :latest_videos], [ttl: to_timeout(minute: 10)], &request_latest_videos/0)
+  end
+
+  defp request_latest_videos do
     case Req.get("https://videos.tuist.dev/api/v1/videos",
-           params: [count: 3, sort: "-publishedAt"]
+           params: [count: 3, sort: "-publishedAt"],
+           retry: false,
+           connect_options: [timeout: 1_000],
+           receive_timeout: 2_000
          ) do
       {:ok, %{status: 200, body: %{"data" => videos}}} ->
         Enum.map(videos, fn video ->
