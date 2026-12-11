@@ -3935,7 +3935,7 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_organization_members(organization, :user) == []
     end
 
-    test "deletes a user when a user belongs to the SSO organization" do
+    test "removes a member of the SSO organization without deleting their account" do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       domain = unique_sso_domain()
@@ -3954,6 +3954,47 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert Accounts.get_organization_members(organization, :user) == []
+      assert Accounts.get_user_by_id(user.id)
+    end
+
+    test "unlinks the organization's own provider from a removed member's account" do
+      # Given
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      provider_organization_id = unique_sso_domain("okta")
+
+      user =
+        Accounts.find_or_create_user_from_oauth2(
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "user"))
+        )
+
+      {:ok, organization} =
+        Accounts.update_organization(
+          AccountsFixtures.organization_fixture(
+            sso_login_domain: "tuist.dev",
+            sso_login_domain_verification_token: "verification-token",
+            sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z],
+            sso_automatic_enrollment: true
+          ),
+          %{
+            sso_provider: :okta,
+            sso_organization_id: provider_organization_id,
+            oauth2_client_id: "client-id",
+            oauth2_encrypted_client_secret: "client-secret",
+            oauth2_authorize_url: "https://#{provider_organization_id}/oauth2/v1/authorize",
+            oauth2_token_url: "https://#{provider_organization_id}/oauth2/v1/token",
+            oauth2_user_info_url: "https://#{provider_organization_id}/oauth2/v1/userinfo"
+          }
+        )
+
+      assert Accounts.belongs_to_organization?(user, organization)
+
+      # When
+      :ok = Accounts.remove_user_from_organization(user, organization)
+
+      # Then
+      assert Accounts.get_user_by_id(user.id)
+      refute Accounts.belongs_to_organization?(user, organization)
+      assert Accounts.find_oauth2_identity(%{user: user, provider: :okta}) == nil
     end
 
     test "returns :ok if a user does not belong to the organization" do

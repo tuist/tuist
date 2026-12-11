@@ -1759,9 +1759,20 @@ defmodule Tuist.Accounts do
         |> Repo.transaction()
     end
 
-    # If user belongs to SSO organization, delete the user entirely after removing their role
+    # An SSO identity keeps an account a member through automatic enrollment,
+    # so removing the member unlinks the organization's identity, until the
+    # member signs in through it again. The account itself stays: a Google
+    # organization enrols every account with an identity in its Workspace
+    # domain, including accounts that existed before it claimed the domain, so
+    # nothing shows the organization owns them.
     if belongs_to_sso_organization?(user, organization) do
-      delete_user(user)
+      Repo.delete_all(
+        from(i in Oauth2Identity,
+          where:
+            i.user_id == ^user_id and i.provider == ^organization.sso_provider and
+              i.provider_organization_id == ^organization.sso_organization_id
+        )
+      )
     end
 
     :ok
