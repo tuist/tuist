@@ -113,9 +113,10 @@
   its own WebSocket to `GET .../ports/:port/connect`, whose binary frames carry
   that connection. Reverse forwards claim their connections the same way. A
   stream, like a WebSocket, has no half close, so either side's end of stream
-  closes both. It refuses non-macOS sandboxes before
-  listening; the server answers `ports_unsupported` for them and for hosts
-  without a port relay. It runs until interrupted.
+  closes both. It refuses sandboxes other than macOS and
+  Linux before listening (reverse forwards: other than macOS); the server
+  answers `ports_unsupported` for them and for hosts and nodes without a port
+  relay. Linux has no resumable sessions, so its 101 names none. It runs until interrupted.
   `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one
   WebSocket to `.../ports/:port/listen` carries newline-delimited JSON
   (`listening`, then `connection` with an ID per guest connection), and each

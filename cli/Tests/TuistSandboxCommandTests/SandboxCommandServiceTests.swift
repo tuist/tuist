@@ -73,7 +73,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
     func exposesAMembersOnlyURLWithoutStartingAForward(json: Bool) async throws {
         let exposure = ServerSandboxPort(
-            id: Self.id, port: 3200, url: "https://preview.example.net/", visibility: "members"
+            access_token: "token", access_url: "https://preview.example.net/?tuist_port_token=token",
+            id: Self.id, port: 3200, url: "https://preview.example.net/", visibility: .members
         )
         given(sandboxesService).exposeSandboxPort(
             accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL),
@@ -111,7 +112,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     func listsAndRevokesExposedPorts() async throws {
         given(sandboxesService).listSandboxPorts(
             accountHandle: .value("other-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
-        ).willReturn(.init(ports: [.init(id: Self.id, port: 4000, url: "https://preview.example.net/", visibility: "members")]))
+        ).willReturn(.init(ports: [.init(
+            access_token: "token", access_url: "https://preview.example.net/?tuist_port_token=token",
+            id: Self.id, port: 4000, url: "https://preview.example.net/", visibility: .members
+        )]))
         given(sandboxesService).unexposeSandboxPort(
             accountHandle: .value("other-account"), serverURL: .value(Self.serverURL),
             sandboxID: .value(Self.id), port: .value(4000)

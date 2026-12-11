@@ -40,7 +40,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
         case .notMacOS:
             return "Screenshots need a macOS sandbox. Create one with `tuist sandbox create --platform macos`."
         case .portsUnsupported:
-            return "Only macOS sandboxes forward ports today. Create one with `tuist sandbox create --platform macos`."
+            return "macOS and Linux sandboxes forward ports; only macOS sandboxes take reverse forwards (-R)."
         case let .noBootedSimulator(device):
             let boot = device.map { "xcrun simctl boot \"\($0)\"" } ?? "xcrun simctl boot \"<name>\""
             return "\(device.map { "The simulator \($0) is not booted" } ?? "No simulator is booted") in the sandbox. "
@@ -188,7 +188,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             try Noora.current.json(ports)
         } else {
             let text = ports.ports.isEmpty ? "No exposed HTTPS ports.\n" : ports.ports.map {
-                "\($0.port)\t\($0.url)\t\($0.visibility)\n"
+                "\($0.port)\t\($0.url)\t\($0.visibility.rawValue)\n"
             }.joined()
             Noora.current.passthrough("\(text)")
         }
@@ -542,7 +542,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             serverURL: serverURL,
             sandboxID: sandboxID
         )
-        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        if let platform = sandbox.platform, ![.darwin, .linux].contains(platform) { throw SandboxCommandError.portsUnsupported }
         let listener = try SandboxPortForward.listen(port: localPort)
         let authentication = serverAuthenticationController
         var forward = SandboxPortForward(
