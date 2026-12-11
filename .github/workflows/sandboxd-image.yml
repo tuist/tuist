@@ -146,8 +146,9 @@ jobs:
   attest:
     needs: build
     if: needs.build.outputs.digest != ''
-    # While deploys only report missing attestations, a signing failure
-    # must not skip the deploy that waits on this workflow.
+    # A signing failure must not skip the deploy that waits on this
+    # workflow: a reporting deploy proceeds, an enforcing one stops at its
+    # provenance check with the unsigned image named.
     continue-on-error: true
     permissions:
       id-token: write

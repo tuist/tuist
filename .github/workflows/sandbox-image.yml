@@ -352,8 +352,9 @@ jobs:
       needs.build.outputs.template_digest != '' || needs.build.outputs.ci_digest != '' ||
       needs.build.outputs.imagebuild_digest != '' || needs.build.outputs.gateway_digest != '' ||
       needs.build.outputs.provider_digest != '' || needs.build.outputs.claude_code_digest != ''
-    # While deploys only report missing attestations, a signing failure
-    # must not skip the deploy that waits on this workflow.
+    # A signing failure must not skip the deploy that waits on this
+    # workflow: a reporting deploy proceeds, an enforcing one stops at its
+    # provenance check with the unsigned image named.
     continue-on-error: true
     permissions:
       id-token: write

@@ -355,6 +355,8 @@ test('publishers attest every image they push, and deploys verify the images the
     assert.ok(verify >= 0 && (kubeconfig < 0 || verify < kubeconfig), name);
     for (const image of images) assert.match(steps[verify].run, new RegExp(`verify "tuist/${image}`), `${name} ${image}`);
     assert.match(steps[verify].run, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/\$workflow"/);
+    assert.equal(steps[verify].env.ENFORCE,
+      "${{ contains(format(' {0} ', vars.SANDBOX_PROVENANCE_ENFORCE), format(' {0} ', inputs.environment)) }}", name);
   }
 });
 
