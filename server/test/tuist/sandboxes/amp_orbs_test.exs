@@ -451,6 +451,34 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     assert [%{boot_source: "disk_snapshot"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
   end
 
+  # A warm VM of the snapshot's pool already booted it, so the warm learned
+  # floor must count the claim as warm, not as a cold clone.
+  test "a macOS Orb claiming a warm VM of its snapshot boots warm", %{account: account} do
+    snapshot =
+      disk_snapshot_fixture(
+        account: account,
+        amp_snapshot_id: "proj-1",
+        node_name: "mac-a",
+        template: "macos",
+        platform: :darwin
+      )
+
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin}, _filter, [disk_snapshot: _] -> {:ok, "mac-a"} end)
+
+    expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: id}, _opts when id == snapshot.id ->
+      {:ok, %{"boot_ms" => 250, "warm" => true}}
+    end)
+
+    expect(Nodes, :call, fn "mac-a", "hold_residency", _args, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "mac-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+    params =
+      Map.merge(spawn_params(), %{snapshot_id: "proj-1", platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192})
+
+    assert {:ok, %{state: :running}} = AmpOrbs.dispatch(account, "amp-new", params)
+    assert [%{boot_source: "warm"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
+  end
+
   # Waiting for the snapshot's host could take as long as a CI job, so a
   # full host, or a failed clone, of a snapshot with no archive boots the
   # template elsewhere at once.

@@ -262,7 +262,7 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	}
 }
 
-func TestPrefetchInstallsTheLastWorkingSetAndCarriesIt(t *testing.T) {
+func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing.T) {
 	src := newSource()
 	// The fill is held, as while a resume waits for the guest: only the
 	// prefetch may install chunks before the guest looks.
@@ -286,11 +286,11 @@ func TestPrefetchInstallsTheLastWorkingSetAndCarriesIt(t *testing.T) {
 	if s := r.srv.Stats(); s.Prefetched != 3 || s.Faulted != 2 || s.Filled != 0 || src.calls.Load() != 5 {
 		t.Fatalf("stats %+v after %d fetches, expected three prefetched chunks and two faulted", s, src.calls.Load())
 	}
-	// The next resume prefetches the faults in the order the guest touched
-	// them, then the chunks this prefetch installed before the guest got
-	// there, in their earlier order.
-	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2 7 1 3]" {
-		t.Fatalf("working set %s, expected [8 2 7 1 3]", got)
+	// The next resume prefetches only what the guest faulted on, in the
+	// order it touched them; the chunks this prefetch installed first are
+	// not carried over.
+	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2]" {
+		t.Fatalf("working set %s, expected [8 2]", got)
 	}
 }
 

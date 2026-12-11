@@ -63,6 +63,13 @@ defmodule Tuist.Runners.CacheVolumes do
   # make room only from lineages left off their list, so a longer list costs one
   # download per new lineage per Node.
   @recent_limit 64
+  # A Linux host's custom volume lists add up to at most this many bytes of
+  # saved heads. Its 350 GB cache keeps 60 GB free for spare downloads, and on
+  # 2026-12-11 checkout copies, Docker caches and running jobs held about 150 GB
+  # of the rest. Lists of 204 GB, with 61 of 65 lineages placed on all 18 hosts,
+  # left every host about 60 GB free and refused about 4,000 spare downloads a
+  # day. A host evicts what its list leaves out to make room for what it lists.
+  @linux_listed_bytes 140_000_000_000
   @checkout_limit 16
   @checkout_reserved_bytes 8_000_000_000
   @docker_growth_reserved_bytes 20_000_000_000
@@ -1453,8 +1460,12 @@ defmodule Tuist.Runners.CacheVolumes do
   the same Nodes, and the caps apply to that Node's lists. A repository is held
   by half again as many Nodes as its jobs ran on at once over the week
   (`VolumePlacement.replicas/2`), chosen by `weights` (Node name to weight,
-  equal when absent). An account with no job on `node_names` for four days
-  keeps its repositories on the minimum of Nodes.
+  equal when absent), and on Linux by at most half the Nodes. An account with no
+  job on `node_names` for four days keeps its repositories on the minimum of
+  Nodes.
+
+  On Linux, the custom volume lists together hold at most 140 GB of saved
+  heads, in list order.
   """
   def prefetch_heads(platform, node_names, %DateTime{} = now, opts \\ []) when platform in ["macos", "linux"] do
     now = DateTime.truncate(now, :second)
@@ -1485,7 +1496,7 @@ defmodule Tuist.Runners.CacheVolumes do
           weights = Keyword.get_lazy(opts, :weights, fn -> Map.new(node_names, &{&1, 1}) end)
           peaks = peak_concurrency(platform, node_names, since, now)
           active = active_accounts(candidates, DateTime.add(now, -@idle_account_seconds, :second))
-          placed_on(candidates, node, weights, peaks, active)
+          placed_on(candidates, node, weights, peaks, active, max_holders(platform, map_size(weights)))
 
         :error ->
           candidates
@@ -1495,8 +1506,10 @@ defmodule Tuist.Runners.CacheVolumes do
     {prewarm, recent} = prefetch_reasons(custom, idle_since, recent_since)
     {checkout_prewarm, checkout_recent} = prefetch_reasons(checkouts, idle_since, recent_since)
 
-    listed_heads(prewarm, "prewarm", @prewarm_limit) ++
-      listed_heads(recent, "recent", @recent_limit) ++
+    within_listed_bytes(
+      platform,
+      listed_heads(prewarm, "prewarm", @prewarm_limit) ++ listed_heads(recent, "recent", @recent_limit)
+    ) ++
       Enum.take(
         listed_heads(checkout_prewarm, "prewarm", @checkout_limit) ++
           listed_heads(checkout_recent, "recent", @checkout_limit),
@@ -1504,14 +1517,36 @@ defmodule Tuist.Runners.CacheVolumes do
       )
   end
 
-  defp placed_on(candidates, node, weights, peaks, active) do
+  defp placed_on(candidates, node, weights, peaks, active, max_holders) do
     Enum.filter(candidates, fn %{volume: volume} ->
       group = {volume.account_id, volume.repository}
       peak = if MapSet.member?(active, volume.account_id), do: Map.get(peaks, group, 0), else: 0
-      count = VolumePlacement.replicas(peak, map_size(weights))
+      count = peak |> VolumePlacement.replicas(map_size(weights)) |> min(max_holders)
       node in VolumePlacement.holders(placement_key(group), weights, count)
     end)
   end
+
+  # A Linux repository goes to at most half the fleet: placed on every host, the
+  # busiest repositories' copies filled every host's cache alike. macOS keeps
+  # half again its peak.
+  defp max_holders("linux", peer_count), do: max(div(peer_count + 1, 2), 2)
+  defp max_holders(_platform, peer_count), do: peer_count
+
+  # Keeps a Linux host's custom heads, in list order, within @linux_listed_bytes,
+  # skipping a head that does not fit for later ones that do. A head of unknown
+  # size counts at its volume's capacity.
+  defp within_listed_bytes("linux", heads) do
+    heads
+    |> Enum.reduce({[], 0}, fn head, {kept, total} ->
+      bytes = head.head_size_bytes || head.volume_bytes
+
+      if total + bytes <= @linux_listed_bytes, do: {[head | kept], total + bytes}, else: {kept, total}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp within_listed_bytes(_platform, heads), do: heads
 
   defp active_accounts(candidates, active_since) do
     for %{volume: volume, last_used_at: last_used_at} <- candidates,

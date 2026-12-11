@@ -228,18 +228,15 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 }
 
 // WorkingSet answers the Prefetch for the guest's next resume, called once
-// its restore answered: first the chunks it faulted on so far, in the order
-// it first touched them, then the Options.Prefetch chunks the prefetch had
-// installed by now without a fault, in their earlier order. Those may have
-// spared the guest a fault, and leaving them out would drop from the next
-// set exactly the chunks this one served in time. A chunk the prefetch only
-// reaches after the restore answered is not carried, so chunks the guest
-// stopped touching leave the set instead of piling up.
+// its restore answered: the chunks the guest faulted on so far, in the
+// order it first touched them. Chunks an earlier prefetch installed before
+// the guest reached them are not carried over: carrying them grew the set
+// by about 650 chunks a resume in production (2026-12-11), and each resume
+// then read several times the chunks it faulted on.
 func (s *Server) WorkingSet() []int {
 	if s.faultedAt == nil {
 		return nil
 	}
-	limit := int(maxWorkingSetBytes / s.src.ChunkSize())
 	type touch struct {
 		chunk int
 		at    int64
@@ -251,17 +248,11 @@ func (s *Server) WorkingSet() []int {
 		}
 	}
 	slices.SortFunc(faulted, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
-	set := make([]int, 0, min(len(faulted), limit))
-	for _, t := range faulted {
+	set := make([]int, 0, min(len(faulted), int(maxWorkingSetBytes/s.src.ChunkSize())))
+	for _, t := range faulted[:cap(set)] {
 		set = append(set, t.chunk)
 	}
-	reached := min(int(s.prefetchNext.Load()), len(s.opts.Prefetch))
-	for _, i := range s.opts.Prefetch[:reached] {
-		if i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() == 0 && s.state[i].Load() == chunkInstalled {
-			set = append(set, i)
-		}
-	}
-	return set[:min(len(set), limit)]
+	return set
 }
 
 // Stats is a snapshot of what Serve installed so far.

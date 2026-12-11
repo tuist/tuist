@@ -302,6 +302,32 @@ func TestReportsListASandboxWhileItsCreateWaitsForCapacity(t *testing.T) {
 	}
 }
 
+// A create waits for CI outside the gate, so other work on the host, such
+// as a warm claim's residency hold, does not wait the up to 45 s with it
+// (2026-12-11, ber1 b11). Reconcile meanwhile leaves the create alone.
+func TestOtherWorkRunsWhileACreateWaitsForCapacity(t *testing.T) {
+	m, r, c, a := harness(t)
+	ctx := context.Background()
+	c.onReserve = func() {
+		done := make(chan error, 1)
+		go func() { done <- m.Reconcile(ctx) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("reconcile during the reservation wait: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("reconcile waited on the create's reservation")
+		}
+	}
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if r.creates != 1 || len(m.Snapshot()) != 1 || m.Snapshot()[0].State != "running" {
+		t.Fatalf("create after a reconcile during its wait: creates=%d %+v", r.creates, m.Snapshot())
+	}
+}
+
 // The server places a create the host refused for capacity again after a
 // short wait, under the same sandbox id and often on the same host. Once CI
 // frees the slot, that create boots instead of failing as a duplicate.

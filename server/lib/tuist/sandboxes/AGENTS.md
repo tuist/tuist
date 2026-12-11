@@ -1053,7 +1053,8 @@ Shared-node idle pauses (all macOS hosts too) have zero grace and enqueue
 shrink work, except 20 s after the last command ends on Linux (`Commands`
 residency) or after an exec outside a residency (such as a read of an ended
 command's logs), so a command run such as a sync then a build, and its
-client's reads, do not wait out a pause and a resume; CI pressure still pauses that idle sandbox at once, though it spares any
+client's reads, do not wait out a pause and a resume, and 10 s after a create
+or resume on either platform, so the client's first call does not either; CI pressure still pauses that idle sandbox at once, though it spares any
 sandbox created, resumed or used in the last 10 s (`Capacity.settled_reclaimable/1`):
 pausing a sandbox between two client calls made the next one wait 5 to 7 s
 for the pause and a resume (staging, December 2026). CI demand never pauses or evicts a running macOS VM: there the grant
@@ -1282,6 +1283,9 @@ socket, the poller and the caller share a replica:
   also killed in the guest, by a watchdog the start script launches in a
   session of its own that runs the same kill script at the deadline; without
   one, its deadline follows `extend/2`, which a guest watchdog would not.
+  The start script waits for the watchdog's `watch_pid`, as it does for the
+  command's `pid`: a macOS guest kills the exec's process group as the exec
+  returns, which took the watchdog with it before it left the group.
   The kill script leaves `killing` first, so readers beside it see the
   command running, not `lost`, until it is marked.
   The logs endpoint streams ND-JSON by looping `read/3` with 25 s waits,

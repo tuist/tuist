@@ -13,7 +13,7 @@ import { getOrThrow } from '@earendil-works/pi-durable/env';
 import type { TSchema } from 'typebox';
 import { hasTuistCredentials, tuistAccounts, tuistLogin, tuistServerURL, tuistToken } from './auth.js';
 import { createTuistPiSandbox, resumeTuistPiSandbox, type TuistPiSandbox, type TuistPiSandboxCreateOptions, type TuistPiSandboxResumeOptions } from './index.js';
-import { parseSimArgs, showSimulator, simulatorViewUnavailable, type SimulatorViewControl } from './sim-view.js';
+import { parseSimArgs, prefetchServeSim, showSimulator, simulatorViewUnavailable, type SimulatorViewControl } from './sim-view.js';
 import { bootedScript, NotBootedError, registerSimulatorTools, runDeviceScript } from './simulator.js';
 
 const selectionEntry = 'tuist-sandbox';
@@ -128,6 +128,12 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
     if (dismissed.has(udid) || view || !autoOpen || open !== current) return;
     openView(dialogs, connected, udid, undefined, true);
   };
+  // Fetches serve-sim as soon as a macOS sandbox connects, but only where the view can open by
+  // itself: interactive Pi in a Kitty-protocol terminal with auto-open on.
+  let interactive = false;
+  const prepareSimulatorView = (connected: TuistPiSandbox) => {
+    if (interactive && autoOpen && !simulatorViewUnavailable(connected)) prefetchServeSim(connected);
+  };
   const disconnect = async () => {
     const closing = view;
     closeView();
@@ -155,7 +161,10 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
     const connected = await createTuistPiSandbox(scoped<TuistPiSandboxCreateOptions>({ platform: platform as 'darwin' | 'linux' | undefined, cwd, xcodeVersion: process.env.TUIST_SANDBOX_XCODE_VERSION }));
     remember(connected, true);
     return connected;
-  })().catch(error => {
+  })().then(connected => {
+    prepareSimulatorView(connected);
+    return connected;
+  }, error => {
     open = undefined;
     throw error;
   });
@@ -221,6 +230,7 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
 
   pi.on('session_start', async (_event, ctx) => {
     ui = ctx.ui;
+    interactive = ctx.mode === 'tui';
     const flag = pi.getFlag('tuist-sandbox');
     const requested = typeof flag === 'string' ? flag : process.env.TUIST_SANDBOX_PLATFORM;
     platform = requested === 'macos' ? 'darwin' : requested;
@@ -280,6 +290,7 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
           }
           await disconnect().catch(error => ctx.ui.notify(`Could not release the previous sandbox: ${error}`, 'warning'));
           open = Promise.resolve(connected);
+          prepareSimulatorView(connected);
           remember(connected, owned);
           activate();
         }
@@ -302,6 +313,7 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
       if (auto) {
         autoOpen = auto[1] ? auto[1] === 'on' : !autoOpen;
         if (!autoOpen) closeView();
+        else void open?.then(prepareSimulatorView, () => {});
         ctx.ui.notify(`The simulator view ${autoOpen ? 'opens by itself when a simulator boots' : 'opens only with /sim'}.`, 'info');
         return;
       }

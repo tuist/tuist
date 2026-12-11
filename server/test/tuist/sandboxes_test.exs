@@ -1781,6 +1781,35 @@ defmodule Tuist.SandboxesTest do
       assert DateTime.after?(second, first)
     end
 
+    test "on a node shared with CI, a create or resume leaves its client ten seconds before the idle pause" do
+      Repo.insert!(%Tuist.Sandboxes.SandboxNode{
+        name: "node-a",
+        pod_name: "sandboxd-a",
+        memory_limit_bytes: 1_073_741_824
+      })
+
+      node_visible()
+      expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %Sandbox{id: id}} = Sandboxes.create_sandbox(account_fixture(), %{})
+
+      assert [%Oban.Job{args: %{"sandbox_id" => ^id}, scheduled_at: scheduled_at}] =
+               all_enqueued(worker: PauseSandboxWorker)
+
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 8..10
+
+      paused = sandbox_fixture(state: :paused, node_name: "node-a")
+      paused_id = paused.id
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{state: :running}} = Sandboxes.resume(paused)
+
+      assert %Oban.Job{scheduled_at: scheduled_at} =
+               Enum.find(all_enqueued(worker: PauseSandboxWorker), &(&1.args["sandbox_id"] == paused_id))
+
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 8..10
+    end
+
     test "a resume through the API schedules the idle pause" do
       node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", residency_epoch: 3)

@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
@@ -43,6 +44,22 @@ export type SimulatorViewControl = { udid: string; name: string; focus(): void; 
 /** How the view closed: by the user or the caller, or because the stream ended, such as when the simulator shut down. */
 export type SimulatorViewEnd = { udid: string; reason: 'closed' | 'ended'; error?: string };
 
+const prefetches = new WeakMap<TuistPiSandbox, Promise<void>>();
+
+/**
+ * Downloads serve-sim into the sandbox's npm cache in the background, so the first view starts as
+ * fast as later ones. `--version` exits before serve-sim touches a simulator. Failures are left to
+ * the view, which runs the same npx command.
+ */
+export function prefetchServeSim(sandbox: TuistPiSandbox): void {
+  if (prefetches.has(sandbox)) return;
+  prefetches.set(sandbox, sandbox.env.exec(
+    ['/bin/bash', '-c', `export PATH=/opt/homebrew/bin:$PATH; npx -y ${SERVE_SIM} --version`],
+    { timeout: 180 },
+    BACKGROUND_CONTEXT,
+  ).then(() => {}, () => {}));
+}
+
 /** Why this terminal or sandbox cannot show the view, or undefined when it can. */
 export function simulatorViewUnavailable(sandbox: TuistPiSandbox): string | undefined {
   if (getCapabilities().images !== 'kitty') return 'The simulator view draws with the Kitty graphics protocol. Use a terminal that supports it, such as Ghostty, kitty or WezTerm.';
@@ -72,6 +89,9 @@ export async function showSimulator(ui: ExtensionUIContext, sandbox: TuistPiSand
     });
     const udid = booted.slice(0, 36);
     const name = booted.slice(37);
+    // Two npx installs of the same package into one cache can collide.
+    await prefetches.get(sandbox);
+    signal?.throwIfAborted();
     const token = randomBytes(24).toString('hex');
     // The token goes through the environment, never the command line. Without --exit-on-simulator-shutdown
     // a shut-down simulator would leave the server running.

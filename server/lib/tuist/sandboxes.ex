@@ -56,6 +56,7 @@ defmodule Tuist.Sandboxes do
   @default_shape %{vcpus: 2, memory_mb: 4096, workspace_gb: 10}
   @default_pause_grace_seconds 30
   @shared_command_pause_grace_seconds 20
+  @shared_start_pause_grace_seconds 10
   @create_timeout to_timeout(second: 120)
   @install_template_timeout to_timeout(minute: 30)
   # How long an Orb or agent sandbox may run (`pause_long_running/0`): idle,
@@ -1230,6 +1231,8 @@ defmodule Tuist.Sandboxes do
   # A disk snapshot clone that failed fell back to its archive or the template.
   defp boot_source({:archive, _source}, _data), do: "archive"
   defp boot_source(_source, %{"disk_snapshot_archive" => true}), do: "disk_snapshot_archive"
+  # A repository's warm VM already booted its disk snapshot: the claim is warm.
+  defp boot_source(_source, %{"disk_snapshot_id" => id, "warm" => true}) when is_binary(id), do: "warm"
   defp boot_source(_source, %{"disk_snapshot_id" => id}) when is_binary(id), do: "disk_snapshot"
   # The template booted after the disk snapshot (or its archive) could not:
   # its duration includes the failed attempt, so it is not a template boot's.
@@ -2097,7 +2100,7 @@ defmodule Tuist.Sandboxes do
 
           sandbox
           |> update_sandbox(%{state: :running, paused_at: nil, last_active_at: now(), error_message: nil})
-          |> schedule_idle_pause()
+          |> schedule_idle_pause(:start)
 
         {:error, :no_capacity} ->
           # CI can revoke the grant after server admission. The host refused
@@ -2541,7 +2544,7 @@ defmodule Tuist.Sandboxes do
         {:error, :deleted}
 
       result ->
-        schedule_idle_pause(result)
+        schedule_idle_pause(result, :start)
     end
   end
 
@@ -3191,8 +3194,8 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # `after_work` is the residency that just ended, or `:exec` after an exec
-  # outside any residency.
+  # `after_work` is the residency that just ended, `:exec` after an exec
+  # outside any residency, or `:start` after a create or resume.
   defp schedule_pause(%Sandbox{} = sandbox, after_work \\ nil) do
     %{sandbox_id: sandbox.id, residency_epoch: sandbox.residency_epoch}
     |> PauseSandboxWorker.new(
@@ -3208,7 +3211,10 @@ defmodule Tuist.Sandboxes do
   # between them, each an exec. Anything started while its sandbox pauses
   # waits for the pause and a resume, so pausing after every exec turned a
   # client polling an ended command's logs into a pause and resume per read.
-  # CI pressure pauses an idle sandbox before its grace is up. A macOS
+  # A create or resume gets 10 s: its client's first call follows at once,
+  # and pausing in between made it wait 3 to 7 s for a resume (canary,
+  # December 2026). CI pressure pauses an idle sandbox before its grace is
+  # up, though not in those 10 s either. A macOS
   # sandbox's commands residency already outlived its last command by the
   # session lease (`Tuist.Sandboxes.Commands`).
   defp pause_delay_seconds(%Sandbox{} = sandbox, after_work) do
@@ -3218,6 +3224,9 @@ defmodule Tuist.Sandboxes do
 
       after_work in [Commands.residency(), :exec] and sandbox.platform != :darwin ->
         @shared_command_pause_grace_seconds
+
+      after_work == :start ->
+        @shared_start_pause_grace_seconds
 
       true ->
         0
