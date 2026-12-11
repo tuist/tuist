@@ -31,17 +31,32 @@ defmodule TuistWeb.API.SandboxPortsController do
     service_unavailable: {"HTTPS ports are not configured", "application/json", SandboxError}
   }
 
+  @expose_parameters [
+    visibility: [
+      in: :query,
+      type: %Schema{type: :string, enum: ["members", "public"]},
+      description: "`members` (the default for a new exposure) or `public`; omitted keeps the current one."
+    ],
+    rotate_token: [
+      in: :query,
+      type: :boolean,
+      description: "Revoke the exposure's access token and return a new one."
+    ]
+  ]
+
   operation :expose,
     summary: "Expose a port over HTTPS.",
     description:
-      "Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.",
+      "Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.",
     operation_id: "exposeSandboxPort",
-    parameters: @parameters ++ @port_parameter,
+    parameters: @parameters ++ @port_parameter ++ @expose_parameters,
     responses: Map.put(@errors, :ok, {"Exposed port", "application/json", @port_schema})
 
   def expose(conn, _params) do
     with_sandbox(conn, fn sandbox ->
-      case Ports.expose(sandbox, conn.params.port) do
+      opts = [visibility: Map.get(conn.params, :visibility), rotate_token: Map.get(conn.params, :rotate_token, false)]
+
+      case Ports.expose(sandbox, conn.params.port, opts) do
         {:ok, port} -> json(conn, Ports.serialize(port))
         {:error, reason} -> error(conn, reason)
       end
@@ -60,7 +75,7 @@ defmodule TuistWeb.API.SandboxPortsController do
 
   operation :delete,
     summary: "Unexpose a port.",
-    description: "Revokes the port's members-only HTTPS URL and its browser sessions.",
+    description: "Revokes the port's HTTPS URL, its access token and its browser sessions.",
     operation_id: "unexposeSandboxPort",
     parameters: @parameters ++ @port_parameter,
     responses: Map.put(@errors, :no_content, "Revoked; existing streams close within 30 seconds plus authorization time.")

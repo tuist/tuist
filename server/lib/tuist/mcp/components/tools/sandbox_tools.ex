@@ -188,7 +188,7 @@ defmodule Tuist.MCP.Components.Tools.ExposeSandboxPort do
   @impl EMCP.Tool
   def description,
     do:
-      "Create or retrieve a members-only HTTPS URL for an HTTP/WebSocket port in a macOS sandbox. Viewers sign in to Tuist and need guest access; possession of the URL grants none. Does not start the application or resume the sandbox. Returns immediately; no local forwarding process is required. Use unexpose_sandbox_port to revoke it."
+      "Create or retrieve an HTTPS URL for an HTTP/WebSocket port in a macOS or Linux sandbox. A `members` URL admits viewers who sign in to Tuist with guest access, or a program presenting `access_token` (`access_url` carries it; treat it as a secret, `rotate_token` revokes it); `visibility: public` admits anyone with the URL. Does not start the application or resume the sandbox. Returns immediately; no local forwarding process is required. Use unexpose_sandbox_port to revoke it."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:expose_port, conn, args)
 end
@@ -205,7 +205,8 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxPorts do
 
   @impl EMCP.Tool
   def description,
-    do: "List a sandbox's exposed HTTPS ports and members-only URLs. Requires guest access. Does not resume the sandbox."
+    do:
+      "List a sandbox's exposed HTTPS ports with their URLs, visibility and access tokens. Requires guest access. Does not resume the sandbox."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_ports, conn, args)
 end

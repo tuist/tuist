@@ -400,11 +400,16 @@ defmodule TuistWeb.SandboxNodeWebSockTest do
   end
 
   test "a hello's direct exec endpoint reaches the node's presence", %{node_name: node_name, state: state} do
-    hello = hello(node_name, %{"direct_exec_endpoint" => "http://10.0.0.1:7071"})
+    hello =
+      hello(node_name, %{"direct_exec_endpoint" => "http://10.0.0.1:7071", "port_relay_endpoint" => "10.0.0.1:7072"})
+
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello), state)
 
     assert eventually(fn ->
-             match?({:ok, _pid, %{direct_exec_endpoint: "http://10.0.0.1:7071"}}, Nodes.lookup(node_name))
+             match?(
+               {:ok, _pid, %{direct_exec_endpoint: "http://10.0.0.1:7071", port_relay_endpoint: "10.0.0.1:7072"}},
+               Nodes.lookup(node_name)
+             )
            end)
 
     {:ok, state} = SandboxNodeWebSock.handle_in(text(hello(node_name, %{"direct_exec_endpoint" => "file:///etc"})), state)

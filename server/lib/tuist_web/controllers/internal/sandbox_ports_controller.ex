@@ -18,7 +18,7 @@ defmodule TuistWeb.Internal.SandboxPortsController do
   end
 
   def create(conn, %{"id" => id, "operation" => op} = params) when op in ["connect", "validate"] do
-    with {:ok, port} <- Ports.validate(id, params["token"]),
+    with {:ok, port} <- admit(id, params),
          # A link never resumes a paused/expired sandbox or spends compute
          # merely because someone visits it. Resume explicitly through the API.
          :ok <- available(port.sandbox) do
@@ -37,6 +37,11 @@ defmodule TuistWeb.Internal.SandboxPortsController do
   end
 
   def create(conn, _params), do: send_resp(conn, :bad_request, "")
+
+  # A browser grant (`token`), the exposure's access token (`access_token`),
+  # or neither for a public exposure.
+  defp admit(id, %{"token" => token}) when is_binary(token), do: Ports.validate(id, token)
+  defp admit(id, params), do: Ports.validate_access(id, params["access_token"])
 
   # Only a viewer the token admits gets the reason, so the gateway can tell
   # them why the application is gone and how to bring it back.

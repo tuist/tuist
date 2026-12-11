@@ -2713,8 +2713,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert {:error, :ports_unsupported} = Sandboxes.open_port(sandbox, 3200)
     end
 
-    test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do
+    test "a Linux sandbox forwards through the relay its node advertised", %{account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{port_relay_endpoint: "10.0.0.7:7072"}} end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", %{port: 3200, ticket_sha256: hash} = args, _opts ->
+        refute Map.has_key?(args, :session)
+        send(self(), {:hash, hash})
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7072, ticket: ticket, session: nil}} =
+               Sandboxes.open_port(sandbox, 3200, resume: false, session: "new")
+
+      assert_received {:hash, hash}
+      assert hash == Base.encode16(:crypto.hash(:sha256, ticket), case: :lower)
+      # Linux keeps no sessions to resume.
+      assert {:error, :connection_gone} = Sandboxes.open_port(sandbox, 3200, session: String.duplicate("a", 32))
+    end
+
+    test "a Linux node without a port relay forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{}} end)
       reject(&Nodes.call/4)
 
       for action <- ["connect", "tunnel"] do

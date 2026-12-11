@@ -104,7 +104,11 @@ defmodule Tuist.Sandboxes.Query do
 
   def run(:expose_port, account, params) do
     with {:ok, sandbox} <- find(account, params),
-         {:ok, port} <- Ports.expose(sandbox, params["port"]) do
+         {:ok, port} <-
+           Ports.expose(sandbox, params["port"],
+             visibility: params["visibility"],
+             rotate_token: params["rotate_token"] == true
+           ) do
       {:ok, Ports.serialize(port)}
     end
   end
@@ -826,7 +830,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:ports_unsupported),
     do:
       {:bad_request, "ports_unsupported",
-       "This sandbox cannot forward ports: today only macOS sandboxes on hosts with port forwarding enabled do. Linux sandboxes are not supported yet."}
+       "This sandbox cannot forward ports: its host or node has port forwarding off, or it is a reverse forward, which only macOS sandboxes support."}
 
   defp describe(:invalid_port), do: {:bad_request, "invalid_port", "The port must be between 1 and 65535."}
 
@@ -838,7 +842,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:connection_gone),
     do:
       {:not_found, "connection_gone",
-       "The reverse forward's connection is gone: it was already claimed, or it waited too long and the sandbox dropped it."}
+       "The connection is gone: a reverse forward's connection was already claimed or waited too long, or the forwarded connection to resume ended."}
 
   defp describe({:device_not_booted, nil}),
     do:

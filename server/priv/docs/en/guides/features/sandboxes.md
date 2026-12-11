@@ -68,13 +68,13 @@ Tools that can't log in interactively, such as an agent plugin that builds in a 
 
 ### Open an HTTP application in your browser {#https-ports}
 
-On servers with HTTPS sandbox URLs configured, expose an HTTP port in a macOS sandbox:
+On servers with HTTPS sandbox URLs configured, expose an HTTP port in a macOS or Linux sandbox:
 
 ```bash
 tuist sandbox expose <sandbox-id> 3200
 ```
 
-The command prints a stable HTTPS URL and exits. Open it in your browser and sign in to Tuist. Each viewer needs permission to run commands in that sandbox; copying the URL does not grant access. HTTP streaming and WebSockets work through the same URL. Linux sandboxes are not supported yet.
+The command prints a stable HTTPS URL and exits. Open it in your browser and sign in to Tuist. Each viewer needs permission to run commands in that sandbox; copying the URL does not grant access. HTTP streaming and WebSockets work through the same URL.
 
 Start the application separately and keep it running. Exposing a port does not start it, resume a paused sandbox, or extend its lifetime: when the lifetime ends, the sandbox pauses, the application stops, and the URL shows when that happened and how to resume. `tuist sandbox expose` prints when the sandbox expires; run `tuist sandbox extend` to keep it running, or `tuist sandbox port-forward --keep-alive` to extend it for as long as a forward runs. For example, start your installed `serve-sim` in the foreground with `tuist sandbox exec`, using `--wait` if you want the CLI to return while the command stays running. Keep serve-sim's own remote-access authentication enabled: versions that use `--auth-token` require the matching `#token=…` fragment on the HTTPS URL. Tuist preserves that fragment through sign-in and passes the application's authentication headers and cookies through; it does not replace serve-sim's authentication. Do not put application secrets in the URL query string.
 
@@ -85,7 +85,11 @@ tuist sandbox unexpose <sandbox-id> 3200
 
 Revoking a URL leaves the application running, refuses new requests, and closes existing streams within 45 seconds. Exposing that port again produces a different URL. URLs survive pause/resume, but only running, unexpired sandboxes are reachable. Browser authorization lasts at most an hour; reload to sign in again. Logging out of the Tuist session used to open the URL, losing sandbox access, or changes to your organization's SSO/MFA requirements invalidate its authorization too. Streams must reconnect after gateway restarts; this is separate from resumable CLI TCP forwarding.
 
-Use `--json` for structured results. The API provides `PUT` and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Cross-origin API requests and service workers are not supported.
+Programs reach the URL with the exposure's access token instead of signing in. `tuist sandbox ports --json` and the API return it as `access_token`, along with `access_url`, the URL with the token as its `tuist_port_token` query parameter. Send the token as the `X-Tuist-Port-Token` header, or open `access_url`; a browser that opens it keeps the token in a cookie for an hour. Tuist removes the token before the request reaches your application. Anyone with the token or `access_url` can reach the port, so treat them as secrets. Expose the port again with `rotate_token=true` to revoke the old token; unexposing revokes it too.
+
+To share an application with anyone who has the URL, without signing in or a token, expose it with `visibility=public`. Expose it again with `visibility=members` to make it private again. Public URLs are reachable by anyone on the internet, so only make an application public when it has its own authentication or holds nothing private.
+
+Use `--json` for structured results. The API provides `PUT` (with the optional `visibility` and `rotate_token` query parameters) and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Cross-origin API requests and service workers are not supported.
 
 ### Tuist inside the sandbox {#tuist-in-sandbox}
 

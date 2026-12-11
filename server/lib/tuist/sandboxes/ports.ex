@@ -1,9 +1,14 @@
 defmodule Tuist.Sandboxes.Ports do
   @moduledoc """
-  Members-only HTTPS ports. The gateway carries HTTP/WebSocket bytes; this
-  context owns exposure, browser grants, and per-request authorization.
-  Every credential is scoped to one exposure and backed by the viewer's
-  original browser session. Revoking either immediately refuses new requests.
+  HTTPS ports. The gateway carries HTTP/WebSocket bytes; this context owns
+  exposure, browser grants, access tokens and per-request authorization.
+
+  A `members` exposure admits a signed-in browser with guest access (a grant
+  backed by the viewer's original browser session) or a program presenting
+  the exposure's access token, an HMAC of its ID and `token_generation`
+  under a key derived from the server secret. `rotate_token` bumps the
+  generation, which revokes the old token; unexposing revokes everything.
+  A `public` exposure admits anyone with the URL.
   """
   import Ecto.Query
 
@@ -19,24 +24,49 @@ defmodule Tuist.Sandboxes.Ports do
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.PortSession
 
-  def expose(sandbox, port) when is_integer(port) and port in 1..65_535 do
+  @visibilities ~w(members public)
+
+  @doc """
+  Exposes `port`, idempotently. Options: `visibility` (`"members"` or
+  `"public"`, kept when omitted) and `rotate_token: true`, which revokes the
+  previous access token.
+  """
+  def expose(sandbox, port, opts \\ [])
+
+  def expose(sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
+    visibility = Keyword.get(opts, :visibility)
+
     cond do
       is_nil(Environment.sandbox_ports_domain()) ->
         {:error, :ports_unavailable}
 
-      sandbox.platform != :darwin ->
+      sandbox.platform not in [:darwin, :linux] ->
         {:error, :ports_unsupported}
 
+      not is_nil(visibility) and visibility not in @visibilities ->
+        {:error, :invalid_parameters}
+
       true ->
-        Repo.insert(%ExposedPort{sandbox_id: sandbox.id, port: port},
-          on_conflict: {:replace, [:port]},
-          conflict_target: [:sandbox_id, :port],
-          returning: true
-        )
+        upsert(sandbox, port, visibility, Keyword.get(opts, :rotate_token, false))
     end
   end
 
-  def expose(_sandbox, _port), do: {:error, :invalid_port}
+  def expose(_sandbox, _port, _opts), do: {:error, :invalid_port}
+
+  defp upsert(sandbox, port, visibility, rotate_token) do
+    now = DateTime.truncate(Tuist.Time.utc_now(), :second)
+
+    update = [
+      set: [updated_at: now] ++ if(visibility, do: [visibility: visibility], else: []),
+      inc: [token_generation: if(rotate_token, do: 1, else: 0)]
+    ]
+
+    Repo.insert(%ExposedPort{sandbox_id: sandbox.id, port: port, visibility: visibility || "members"},
+      on_conflict: update,
+      conflict_target: [:sandbox_id, :port],
+      returning: true
+    )
+  end
 
   def list(sandbox), do: Repo.all(from p in ExposedPort, where: p.sandbox_id == ^sandbox.id, order_by: p.port)
 
@@ -55,7 +85,52 @@ defmodule Tuist.Sandboxes.Ports do
   end
 
   def url(port), do: "https://#{port.id}.#{Environment.sandbox_ports_domain()}/"
-  def serialize(port), do: %{id: port.id, port: port.port, url: url(port), visibility: "members"}
+
+  def serialize(port) do
+    token = access_token(port)
+
+    %{
+      id: port.id,
+      port: port.port,
+      url: url(port),
+      visibility: port.visibility,
+      access_token: token,
+      access_url: url(port) <> "?tuist_port_token=" <> token
+    }
+  end
+
+  @doc """
+  The exposure's access token, which a program sends as the
+  `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter.
+  """
+  def access_token(%ExposedPort{id: id, token_generation: generation}) do
+    :hmac
+    |> :crypto.mac(:sha256, access_key(), "#{id}:#{generation}")
+    |> Base.url_encode64(padding: false)
+  end
+
+  # A key for this purpose only, not the session-signing secret.
+  defp access_key, do: :crypto.mac(:hmac, :sha256, Environment.secret_key_base(), "tuist sandbox port access")
+
+  @doc """
+  Admits a gateway request without a browser grant: one presenting the
+  exposure's current access token, or any request to a public exposure.
+  The account must still have sandboxes enabled.
+  """
+  def validate_access(id, token) do
+    with domain when is_binary(domain) <- Environment.sandbox_ports_domain(),
+         {:ok, port} <- get(id),
+         true <- FeatureFlags.sandboxes_enabled?(port.sandbox.account),
+         true <- admits?(port, token) do
+      {:ok, port}
+    else
+      _ -> {:error, :unauthorized}
+    end
+  end
+
+  defp admits?(port, token) when is_binary(token), do: Plug.Crypto.secure_compare(token, access_token(port))
+  defp admits?(%ExposedPort{visibility: "public"}, nil), do: true
+  defp admits?(_port, _token), do: false
 
   def authorize(subject, sandbox) do
     account = Repo.preload(sandbox, :account).account

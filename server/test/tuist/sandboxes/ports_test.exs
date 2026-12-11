@@ -109,7 +109,7 @@ defmodule Tuist.Sandboxes.PortsTest do
   test "unsupported platforms and invalid ports fail without exposing anything", %{sandbox: sandbox} do
     assert {:error, :invalid_port} = Ports.expose(sandbox, 0)
     assert {:error, :invalid_port} = Ports.expose(sandbox, 65_536)
-    assert {:error, :ports_unsupported} = Ports.expose(%{sandbox | platform: :linux}, 80)
+    assert {:error, :invalid_parameters} = Ports.expose(sandbox, 80, visibility: "everyone")
     stub(Environment, :sandbox_ports_domain, fn -> nil end)
     assert {:error, :ports_unavailable} = Ports.expose(sandbox, 80)
     assert [] = Ports.list(sandbox)
@@ -126,6 +126,42 @@ defmodule Tuist.Sandboxes.PortsTest do
     |> Repo.update!()
 
     assert {:error, :invalid_state} = Sandboxes.open_port(stale, 3200, resume: false)
+  end
+
+  test "access tokens admit programs until rotated or unexposed; public URLs admit anyone", %{user: user} do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux)
+    assert {:ok, port} = Ports.expose(sandbox, 3000)
+    assert port.visibility == "members"
+    token = Ports.access_token(port)
+    assert %{access_token: ^token, access_url: access_url} = Ports.serialize(port)
+    assert access_url == "https://#{port.id}.ports.example.net/?tuist_port_token=#{token}"
+
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, nil)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token <> "x")
+    # An exposure's token never opens another exposure.
+    {:ok, other} = Ports.expose(sandbox, 3001)
+    assert {:error, :unauthorized} = Ports.validate_access(other.id, token)
+
+    # Exposing again keeps the token; rotating revokes it.
+    assert {:ok, same} = Ports.expose(sandbox, 3000)
+    assert Ports.access_token(same) == token
+    assert {:ok, rotated} = Ports.expose(sandbox, 3000, rotate_token: true)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+    assert {:ok, _} = Ports.validate_access(port.id, Ports.access_token(rotated))
+
+    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000, visibility: "public")
+    assert {:ok, _} = Ports.validate_access(port.id, nil)
+    # Omitting visibility keeps it.
+    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000)
+    assert {:ok, %{visibility: "members"}} = Ports.expose(sandbox, 3000, visibility: "members")
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, nil)
+
+    stub(FeatureFlags, :sandboxes_enabled?, fn _account -> false end)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated))
+    reject(&FeatureFlags.sandboxes_enabled?/1)
+    :ok = Ports.unexpose(sandbox, 3000)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated))
   end
 
   defp challenge(nonce), do: Base.encode16(:crypto.hash(:sha256, nonce), case: :lower)

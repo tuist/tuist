@@ -35,6 +35,13 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     assert %{"ports" => []} = conn |> get(path) |> json_response(200)
     assert conn |> delete(path <> "/3200") |> response(204) == ""
     conn |> put(path <> "/65536") |> json_response(400)
+    public = conn |> put(path <> "/3200?visibility=public") |> json_response(200)
+    assert public["visibility"] == "public"
+    rotated = conn |> put(path <> "/3200?rotate_token=true") |> json_response(200)
+    assert rotated["visibility"] == "public"
+    refute rotated["access_token"] == public["access_token"]
+    assert rotated["access_url"] == rotated["url"] <> "?tuist_port_token=" <> rotated["access_token"]
+    conn |> put(path <> "/3200?visibility=everyone") |> json_response(400)
   end
 
   test "account tokens stay scoped and cannot expose integration guests", %{account: account, sandbox: sandbox} do

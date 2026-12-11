@@ -54,6 +54,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
       execution_deadlines: false,
       execution_slots: 0,
       direct_exec_endpoint: nil,
+      port_relay_endpoint: nil,
       firecracker_version: nil,
       snapshot_compat: nil,
       lazy_disks: false,
@@ -292,6 +293,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
     |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
+    |> maybe_merge(:port_relay_endpoint, frame["port_relay_endpoint"], &port_relay_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
   end
 
@@ -307,6 +309,13 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   defp direct_exec_endpoint("http://" <> _ = endpoint), do: endpoint
   defp direct_exec_endpoint(_endpoint), do: nil
+
+  # `host:port` of a Linux node's port relay (sandboxd's PORT_RELAY_ADDR).
+  defp port_relay_endpoint(endpoint) when is_binary(endpoint) do
+    if endpoint =~ ~r/\A[0-9A-Za-z.\-]+:\d{1,5}\z/, do: endpoint
+  end
+
+  defp port_relay_endpoint(_endpoint), do: nil
 
   defp string(value) when is_binary(value), do: value
   defp string(_value), do: nil

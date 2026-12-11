@@ -71,6 +71,8 @@ adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
   since the system volume is read-only. The Deep Agents backends map Deep
   Agents' artifact roots to `/tmp/deepagents` on macOS for the same reason.
 - Snapshots, Linux ports, PTYs and network policy are declared unsupported.
+  Linux ports and programmatic port URLs now exist (gap 2) but no adapter
+  uses them yet.
 
 ## Gaps in the Sandboxes API
 
@@ -84,12 +86,16 @@ unblocks.
    script through `exec`, which limits a command to about 128 KiB (one bash
    argument) and caps output at 1 MiB per stream, so a large listing spills
    to a temporary file.
-2. **Programmatic port access, and ports on Linux** (all six). Exposed macOS
-   URLs need a signed-in member's browser, so no SDK can call them: a
-   per-exposure bearer header or signed URL would make previews work, and an
-   opt-in public visibility would allow share links. Linux answers
-   `ports_unsupported`, which also blocks bridge-backed AI SDK harnesses
-   (Claude Code, Codex) on Linux.
+2. **Programmatic port access, and ports on Linux** (all six). Built, on
+   staging first: Linux sandboxes forward and expose ports through a port
+   relay on their node (macOS-only: reverse forwards and resumable
+   sessions), and each exposure returns `access_token` and `access_url`. A
+   program sends the token as the `X-Tuist-Port-Token` header or opens
+   `access_url` (the URL with `tuist_port_token`), so ComputeSDK's `getUrl`
+   can return `access_url`. `PUT .../ports/:port?visibility=public` makes a
+   share link anyone can open, and `rotate_token=true` revokes the old token.
+   Adapters still declare these unsupported until they adopt them, and
+   Linux nodes without the relay still answer `ports_unsupported`.
 3. **Snapshots of any sandbox** (six). Create, restore and delete with an
    expiry, and create from a snapshot. Only repository prebuilds exist today.
    Unblocks snapshot capabilities, `from`/template options, AI SDK harness

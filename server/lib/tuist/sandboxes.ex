@@ -2618,13 +2618,15 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
-  Admits one TCP connection to `port` on a macOS sandbox's guest loopback,
+  Admits one TCP connection to `port` on a sandbox's guest loopback,
   resuming the sandbox first. Returns the node's port relay address and a
   single-use `ticket` to send there as `tuist-port-ticket <ticket>\\n`
   within `expires_at`; the node holds only the ticket's hash
-  (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
-  `:ports_unsupported`. With `resume: false`, rereads the sandbox and refuses
-  paused or expired instances without admitting compute (browser URLs).
+  (`infra/tart-kubelet/macos-sandboxes.md`, and sandboxd's port relay on
+  Linux, whose connections carry no sessions). A Linux node without a relay
+  answers `:ports_unsupported`. With `resume: false`, rereads the sandbox and
+  refuses paused or expired instances without admitting compute (browser
+  URLs).
   """
   #
   # `session: "new"` makes the connection resumable: the answer carries the
@@ -2637,8 +2639,48 @@ defmodule Tuist.Sandboxes do
     with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args, opts)
   end
 
-  def open_port(%Sandbox{platform: :darwin}, _port, _opts), do: {:error, :invalid_port}
+  def open_port(%Sandbox{platform: :linux} = sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
+    case Keyword.get(opts, :session) do
+      # Linux nodes keep no sessions, so there is none to resume.
+      session when is_binary(session) and session != "new" -> {:error, :connection_gone}
+      _new_or_none -> admit_linux_port(sandbox, port, opts)
+    end
+  end
+
+  def open_port(%Sandbox{platform: platform}, _port, _opts) when platform in [:darwin, :linux],
+    do: {:error, :invalid_port}
+
   def open_port(%Sandbox{}, _port, _opts), do: {:error, :ports_unsupported}
+
+  # The server dials only the relay the node advertised in its `hello`,
+  # as `open_pty/1` does its direct endpoint.
+  defp admit_linux_port(sandbox, port, opts) do
+    ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
+
+    args = %{
+      sandbox_id: sandbox.id,
+      port: port,
+      ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+      expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+    }
+
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- port_capacity(sandbox, opts),
+         {:ok, _pid, %{port_relay_endpoint: endpoint}} when is_binary(endpoint) <- Nodes.lookup(node_name),
+         %URI{host: host, port: relay_port} when is_binary(host) and is_integer(relay_port) <-
+           URI.parse("tcp://" <> endpoint),
+         {:ok, _answer} <- node_call(running, "open_port", args, []) do
+      record_activity(running)
+      {:ok, %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at, session: nil}}
+    else
+      {:ok, %Sandbox{}} -> {:error, :no_node}
+      {:ok, _pid, _node} -> {:error, :ports_unsupported}
+      {:error, "unknown op" <> _} -> {:error, :ports_unsupported}
+      {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :ports_unsupported}
+    end
+  end
 
   defp put_session(args, opts) do
     case Keyword.get(opts, :session) do

@@ -43,7 +43,7 @@ public protocol APIProtocol: Sendable {
     func createSimulator(_ input: Operations.createSimulator.Input) async throws -> Operations.createSimulator.Output
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. macOS and Linux sandboxes forward ports; Linux has no resumable sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -99,7 +99,7 @@ public protocol APIProtocol: Sendable {
     func getCacheEndpoints(_ input: Operations.getCacheEndpoints.Input) async throws -> Operations.getCacheEndpoints.Output
     /// Connect to a sandbox port.
     ///
-    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
+    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. macOS and Linux sandboxes forward ports; Linux has no resumable sessions. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/get(connectSandboxPort)`.
@@ -278,14 +278,14 @@ public protocol APIProtocol: Sendable {
     func revokeProjectToken(_ input: Operations.revokeProjectToken.Input) async throws -> Operations.revokeProjectToken.Output
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
     func exposeSandboxPort(_ input: Operations.exposeSandboxPort.Input) async throws -> Operations.exposeSandboxPort.Output
     /// Unexpose a port.
     ///
-    /// Revokes the port's members-only HTTPS URL and its browser sessions.
+    /// Revokes the port's HTTPS URL, its access token and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -688,7 +688,7 @@ public protocol APIProtocol: Sendable {
     func getPulseErrorIssue(_ input: Operations.getPulseErrorIssue.Input) async throws -> Operations.getPulseErrorIssue.Output
     /// Listen on a sandbox port.
     ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes listen on ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
@@ -2135,7 +2135,7 @@ extension APIProtocol {
     }
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. macOS and Linux sandboxes forward ports; Linux has no resumable sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -2271,7 +2271,7 @@ extension APIProtocol {
     }
     /// Connect to a sandbox port.
     ///
-    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
+    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. macOS and Linux sandboxes forward ports; Linux has no resumable sessions. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/get(connectSandboxPort)`.
@@ -2692,22 +2692,24 @@ extension APIProtocol {
     }
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
     public func exposeSandboxPort(
         path: Operations.exposeSandboxPort.Input.Path,
+        query: Operations.exposeSandboxPort.Input.Query = .init(),
         headers: Operations.exposeSandboxPort.Input.Headers = .init()
     ) async throws -> Operations.exposeSandboxPort.Output {
         try await exposeSandboxPort(Operations.exposeSandboxPort.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
     /// Unexpose a port.
     ///
-    /// Revokes the port's members-only HTTPS URL and its browser sessions.
+    /// Revokes the port's HTTPS URL, its access token and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -3698,7 +3700,7 @@ extension APIProtocol {
     }
     /// Listen on a sandbox port.
     ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes listen on ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
@@ -29033,35 +29035,58 @@ public enum Components {
         public struct SandboxExposedPorts: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload`.
             public struct portsPayloadPayload: Codable, Hashable, Sendable {
+                /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/access_token`.
+                public var access_token: Swift.String
+                /// `url` with `access_token` as its query parameter.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/access_url`.
+                public var access_url: Swift.String
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/id`.
                 public var id: Swift.String
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/port`.
                 public var port: Swift.Int
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/url`.
                 public var url: Swift.String
-                /// members: viewers sign in with guest access to this sandbox.
+                /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/visibility`.
-                public var visibility: Swift.String
+                @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case members = "members"
+                    case _public = "public"
+                }
+                /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/visibility`.
+                public var visibility: Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload
                 /// Creates a new `portsPayloadPayload`.
                 ///
                 /// - Parameters:
+                ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                ///   - access_url: `url` with `access_token` as its query parameter.
                 ///   - id:
                 ///   - port:
                 ///   - url:
-                ///   - visibility: members: viewers sign in with guest access to this sandbox.
+                ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                 public init(
+                    access_token: Swift.String,
+                    access_url: Swift.String,
                     id: Swift.String,
                     port: Swift.Int,
                     url: Swift.String,
-                    visibility: Swift.String
+                    visibility: Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload
                 ) {
+                    self.access_token = access_token
+                    self.access_url = access_url
                     self.id = id
                     self.port = port
                     self.url = url
                     self.visibility = visibility
                 }
                 public enum CodingKeys: String, CodingKey {
+                    case access_token
+                    case access_url
                     case id
                     case port
                     case url
@@ -29069,6 +29094,14 @@ public enum Components {
                 }
                 public init(from decoder: any Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.access_token = try container.decode(
+                        Swift.String.self,
+                        forKey: .access_token
+                    )
+                    self.access_url = try container.decode(
+                        Swift.String.self,
+                        forKey: .access_url
+                    )
                     self.id = try container.decode(
                         Swift.String.self,
                         forKey: .id
@@ -29082,10 +29115,12 @@ public enum Components {
                         forKey: .url
                     )
                     self.visibility = try container.decode(
-                        Swift.String.self,
+                        Components.Schemas.SandboxExposedPorts.portsPayloadPayload.visibilityPayload.self,
                         forKey: .visibility
                     )
                     try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "access_token",
+                        "access_url",
                         "id",
                         "port",
                         "url",
@@ -36156,35 +36191,58 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SandboxExposedPort`.
         public struct SandboxExposedPort: Codable, Hashable, Sendable {
+            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/access_token`.
+            public var access_token: Swift.String
+            /// `url` with `access_token` as its query parameter.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/access_url`.
+            public var access_url: Swift.String
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/id`.
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/port`.
             public var port: Swift.Int
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/url`.
             public var url: Swift.String
-            /// members: viewers sign in with guest access to this sandbox.
+            /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/visibility`.
-            public var visibility: Swift.String
+            @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case members = "members"
+                case _public = "public"
+            }
+            /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/visibility`.
+            public var visibility: Components.Schemas.SandboxExposedPort.visibilityPayload
             /// Creates a new `SandboxExposedPort`.
             ///
             /// - Parameters:
+            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+            ///   - access_url: `url` with `access_token` as its query parameter.
             ///   - id:
             ///   - port:
             ///   - url:
-            ///   - visibility: members: viewers sign in with guest access to this sandbox.
+            ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
             public init(
+                access_token: Swift.String,
+                access_url: Swift.String,
                 id: Swift.String,
                 port: Swift.Int,
                 url: Swift.String,
-                visibility: Swift.String
+                visibility: Components.Schemas.SandboxExposedPort.visibilityPayload
             ) {
+                self.access_token = access_token
+                self.access_url = access_url
                 self.id = id
                 self.port = port
                 self.url = url
                 self.visibility = visibility
             }
             public enum CodingKeys: String, CodingKey {
+                case access_token
+                case access_url
                 case id
                 case port
                 case url
@@ -36192,6 +36250,14 @@ public enum Components {
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.access_token = try container.decode(
+                    Swift.String.self,
+                    forKey: .access_token
+                )
+                self.access_url = try container.decode(
+                    Swift.String.self,
+                    forKey: .access_url
+                )
                 self.id = try container.decode(
                     Swift.String.self,
                     forKey: .id
@@ -36205,10 +36271,12 @@ public enum Components {
                     forKey: .url
                 )
                 self.visibility = try container.decode(
-                    Swift.String.self,
+                    Components.Schemas.SandboxExposedPort.visibilityPayload.self,
                     forKey: .visibility
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "access_token",
+                    "access_url",
                     "id",
                     "port",
                     "url",
@@ -48814,7 +48882,7 @@ public enum Operations {
     }
     /// Open a tunnel to a sandbox port.
     ///
-    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. macOS and Linux sandboxes forward ports; Linux has no resumable sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
@@ -53551,7 +53619,7 @@ public enum Operations {
     }
     /// Connect to a sandbox port.
     ///
-    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
+    /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. macOS and Linux sandboxes forward ports; Linux has no resumable sessions. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/get(connectSandboxPort)`.
@@ -68389,7 +68457,7 @@ public enum Operations {
     }
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
@@ -68427,6 +68495,35 @@ public enum Operations {
                 }
             }
             public var path: Operations.exposeSandboxPort.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query`.
+            public struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/visibility`.
+                @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case members = "members"
+                    case _public = "public"
+                }
+                /// `members` (the default for a new exposure) or `public`; omitted keeps the current one.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/visibility`.
+                public var visibility: Operations.exposeSandboxPort.Input.Query.visibilityPayload?
+                /// Revoke the exposure's access token and return a new one.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/rotate_token`.
+                public var rotate_token: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - visibility: `members` (the default for a new exposure) or `public`; omitted keeps the current one.
+                ///   - rotate_token: Revoke the exposure's access token and return a new one.
+                public init(
+                    visibility: Operations.exposeSandboxPort.Input.Query.visibilityPayload? = nil,
+                    rotate_token: Swift.Bool? = nil
+                ) {
+                    self.visibility = visibility
+                    self.rotate_token = rotate_token
+                }
+            }
+            public var query: Operations.exposeSandboxPort.Input.Query
             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/header`.
             public struct Headers: Sendable, Hashable {
                 public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.exposeSandboxPort.AcceptableContentType>]
@@ -68443,12 +68540,15 @@ public enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             public init(
                 path: Operations.exposeSandboxPort.Input.Path,
+                query: Operations.exposeSandboxPort.Input.Query = .init(),
                 headers: Operations.exposeSandboxPort.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }
@@ -68458,35 +68558,58 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/access_token`.
+                        public var access_token: Swift.String
+                        /// `url` with `access_token` as its query parameter.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/access_url`.
+                        public var access_url: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/id`.
                         public var id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/port`.
                         public var port: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/url`.
                         public var url: Swift.String
-                        /// members: viewers sign in with guest access to this sandbox.
+                        /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/visibility`.
-                        public var visibility: Swift.String
+                        @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                            case members = "members"
+                            case _public = "public"
+                        }
+                        /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/visibility`.
+                        public var visibility: Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                        ///   - access_url: `url` with `access_token` as its query parameter.
                         ///   - id:
                         ///   - port:
                         ///   - url:
-                        ///   - visibility: members: viewers sign in with guest access to this sandbox.
+                        ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                         public init(
+                            access_token: Swift.String,
+                            access_url: Swift.String,
                             id: Swift.String,
                             port: Swift.Int,
                             url: Swift.String,
-                            visibility: Swift.String
+                            visibility: Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload
                         ) {
+                            self.access_token = access_token
+                            self.access_url = access_url
                             self.id = id
                             self.port = port
                             self.url = url
                             self.visibility = visibility
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case access_token
+                            case access_url
                             case id
                             case port
                             case url
@@ -68494,6 +68617,14 @@ public enum Operations {
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.access_token = try container.decode(
+                                Swift.String.self,
+                                forKey: .access_token
+                            )
+                            self.access_url = try container.decode(
+                                Swift.String.self,
+                                forKey: .access_url
+                            )
                             self.id = try container.decode(
                                 Swift.String.self,
                                 forKey: .id
@@ -68507,10 +68638,12 @@ public enum Operations {
                                 forKey: .url
                             )
                             self.visibility = try container.decode(
-                                Swift.String.self,
+                                Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload.visibilityPayload.self,
                                 forKey: .visibility
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "access_token",
+                                "access_url",
                                 "id",
                                 "port",
                                 "url",
@@ -68803,7 +68936,7 @@ public enum Operations {
     }
     /// Unexpose a port.
     ///
-    /// Revokes the port's members-only HTTPS URL and its browser sessions.
+    /// Revokes the port's HTTPS URL, its access token and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -104317,7 +104450,7 @@ public enum Operations {
     }
     /// Listen on a sandbox port.
     ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes listen on ports today; others answer `ports_unsupported`.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
@@ -212837,35 +212970,58 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload`.
                         public struct portsPayloadPayload: Codable, Hashable, Sendable {
+                            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/access_token`.
+                            public var access_token: Swift.String
+                            /// `url` with `access_token` as its query parameter.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/access_url`.
+                            public var access_url: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/id`.
                             public var id: Swift.String
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/port`.
                             public var port: Swift.Int
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/url`.
                             public var url: Swift.String
-                            /// members: viewers sign in with guest access to this sandbox.
+                            /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/visibility`.
-                            public var visibility: Swift.String
+                            @frozen public enum visibilityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                                case members = "members"
+                                case _public = "public"
+                            }
+                            /// members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/visibility`.
+                            public var visibility: Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload
                             /// Creates a new `portsPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                            ///   - access_url: `url` with `access_token` as its query parameter.
                             ///   - id:
                             ///   - port:
                             ///   - url:
-                            ///   - visibility: members: viewers sign in with guest access to this sandbox.
+                            ///   - visibility: members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL.
                             public init(
+                                access_token: Swift.String,
+                                access_url: Swift.String,
                                 id: Swift.String,
                                 port: Swift.Int,
                                 url: Swift.String,
-                                visibility: Swift.String
+                                visibility: Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload
                             ) {
+                                self.access_token = access_token
+                                self.access_url = access_url
                                 self.id = id
                                 self.port = port
                                 self.url = url
                                 self.visibility = visibility
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case access_token
+                                case access_url
                                 case id
                                 case port
                                 case url
@@ -212873,6 +213029,14 @@ public enum Operations {
                             }
                             public init(from decoder: any Decoder) throws {
                                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.access_token = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .access_token
+                                )
+                                self.access_url = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .access_url
+                                )
                                 self.id = try container.decode(
                                     Swift.String.self,
                                     forKey: .id
@@ -212886,10 +213050,12 @@ public enum Operations {
                                     forKey: .url
                                 )
                                 self.visibility = try container.decode(
-                                    Swift.String.self,
+                                    Operations.listSandboxPorts.Output.Ok.Body.jsonPayload.portsPayloadPayload.visibilityPayload.self,
                                     forKey: .visibility
                                 )
                                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "access_token",
+                                    "access_url",
                                     "id",
                                     "port",
                                     "url",

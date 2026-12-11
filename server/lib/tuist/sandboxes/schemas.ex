@@ -25,7 +25,18 @@ defmodule Tuist.Sandboxes.Schemas do
       id: uuid(),
       port: %Schema{type: :integer, minimum: 1, maximum: 65_535},
       url: %Schema{type: :string},
-      visibility: %Schema{type: :string, description: "members: viewers sign in with guest access to this sandbox."}
+      visibility: %Schema{
+        type: :string,
+        enum: ["members", "public"],
+        description:
+          "members: viewers sign in with guest access to this sandbox, or present `access_token`. public: anyone with the URL."
+      },
+      access_token: %Schema{
+        type: :string,
+        description:
+          "Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it."
+      },
+      access_url: %Schema{type: :string, description: "`url` with `access_token` as its query parameter."}
     })
   end
 
@@ -892,7 +903,18 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  defp fields(action) when action in [:expose_port, :unexpose_port] do
+  defp fields(:expose_port) do
+    Map.merge(fields(:unexpose_port), %{
+      visibility: %Schema{
+        type: :string,
+        enum: ["members", "public"],
+        description: "`members` (the default for a new exposure) or `public`; omitted keeps the current one."
+      },
+      rotate_token: %Schema{type: :boolean, description: "Revoke the exposure's access token and return a new one."}
+    })
+  end
+
+  defp fields(:unexpose_port) do
     %{sandbox_id: uuid(), port: %Schema{type: :integer, minimum: 1, maximum: 65_535}}
   end
 
