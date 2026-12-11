@@ -15,7 +15,8 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   runs, runs `prebuild` there and records the clone as a snapshot build
   does, so the first `tuist sandbox sync` sends only what differs from its
   commit. `prebuild` is the same script a snapshot build runs, without
-  `TUIST_SANDBOX_SNAPSHOT`.
+  `TUIST_SANDBOX_SNAPSHOT`. The setup command then runs `boot`, as below,
+  so it usually ends before the session's first command.
   Only a github.com repository is cloned that way: a GitLab project's
   credential is the account's long-lived API token, which never enters a
   member's Mac (`Repositories.member_clone?/1`), so such a Mac starts with
@@ -26,12 +27,13 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   answers only once a command's directory holds its pid, so a command
   started after the create always finds the setup command's. It waits for
   that command, with its output on the command's stderr, then runs `boot`
-  once per guest boot (`kern.boottime`), in the command's environment, so as
-  the person running it, for at most two minutes. Its output goes to the
-  command's stderr once it ends, so a process it leaves running holds no
-  pipe of the command open. A paused Mac keeps its memory, so only a cold
-  boot, such as a restore from an archive, runs `boot` again. A Mac without
-  a setup command skips all of it.
+  if no command has run it since the guest booted (`kern.boottime`), in the
+  command's environment, for at most two minutes. The first command after a
+  run shows its output on stderr, read from a file once `boot` ends, so a
+  process it leaves running holds no pipe of the command open. A paused Mac
+  keeps its memory, so only a cold boot, such as a restore from an archive,
+  runs `boot` again, on its first command. A Mac without a setup command
+  skips all of it.
   """
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
@@ -46,7 +48,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   @setup_script """
   set -eu
   exec 2>&1
-  path=$1 url=$2 clone=$3 prebuild=$4 boot=$5
+  path=$1 url=$2 prebuild=$3 boot=$4
   dir="$HOME/.tuist-sandbox"
   mkdir -p "$dir"
   if [ -n "$boot" ]; then
@@ -54,7 +56,14 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
     printf '%s' "$path" > "$dir/checkout"
     mv "$dir/boot.tmp" "$dir/boot"
   fi
-  [ "$clone" = 1 ] || exit 0
+  unset GIT_TERMINAL_PROMPT
+  """
+
+  # A Mac that booted without the repository's snapshot clones the default
+  # branch and runs `prebuild` in it, then records the clone
+  # (`ClaudeCodeSnapshots.record_clone_script/0`).
+  @clone_script """
+  echo "No ready snapshot was available, so this Mac clones the repository and runs its prebuild."
   if [ ! -e "$path" ]; then
     mkdir -p "$(dirname "$path")"
     # GitHub resets the odd clone mid-transfer (curl 56 on production,
@@ -68,11 +77,44 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
     done
     mv "$path.sbx-clone" "$path"
   fi
-  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
   cd "$path"
   # The command's login shell already set the environment; another login would
   # reorder PATH (`ClaudeCodeSnapshots`' macOS build script explains why).
   if [ -n "$prebuild" ]; then /bin/bash -c 'exec ./"$1"' prebuild "$prebuild"; fi
+  """
+
+  # Runs `boot` once per guest boot (`kern.boottime`), under a lock, with its
+  # output in `boot.log`, for at most #{@boot_timeout_seconds} seconds. The
+  # setup command runs it as soon as the Mac is created, so the session's
+  # first command rarely waits for it: on a tuist/tuist Mac its `mise install`
+  # runs `tuist setup`, the first `tuist` since the boot, which made the first
+  # command take 5-8 s instead of under 1 s (production, 2026-12-11). A
+  # command runs it when no setup did, such as after a later cold boot.
+  @run_boot_function """
+  __tuist_sandbox_boot() {
+    local dir="$HOME/.tuist-sandbox" booted holder code i=0
+    [ -f "$dir/boot" ] || return 0
+    # No checkout yet (a failed clone, before the client syncs one): try
+    # again on a later command rather than spend this boot's run.
+    [ -d "$(cat "$dir/checkout" 2> /dev/null)" ] || return 0
+    booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
+    [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ] || return 0
+    until mkdir "$dir/boot.lock" 2> /dev/null; do
+      holder=$(cat "$dir/boot.lock/pid" 2> /dev/null) || holder=
+      if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then rm -rf "$dir/boot.lock"; continue; fi
+      i=$((i + 1)); [ "$i" -le #{@boot_timeout_seconds + 10} ] || return 0
+      sleep 1
+    done
+    echo $$ > "$dir/boot.lock/pid"
+    if [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ]; then
+      code=0
+      perl -e 'alarm shift; exec @ARGV or die "exec: $!"' #{@boot_timeout_seconds} /bin/bash -l "$dir/boot" < /dev/null > "$dir/boot.log" 2>&1 || code=$?
+      [ "$code" = 0 ] || echo "The repository's boot script failed (exit $code); its output is in $dir/boot.log." >> "$dir/boot.log"
+      printf '%s' "$booted" > "$dir/booted"
+    fi
+    rm -rf "$dir/boot.lock"
+  }
   """
 
   @doc """
@@ -86,46 +128,34 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   end
 
   defp wait_setup_script(id) do
-    """
-    __tuist_sandbox_setup() {
-      local d="$HOME/.cache/tuist/commands/#{id}" dir="$HOME/.tuist-sandbox" pid tail code booted holder i=0
-      [ -d "$d" ] || return 0
-      pid=$(cat "$d/pid" 2> /dev/null) || pid=
-      if [ ! -e "$d/exit_code" ] && [ -n "$pid" ] && ps -p "$pid" -o args= 2> /dev/null | grep -qF "$d"; then
-        echo "Waiting for this Mac's setup, which runs the repository's prebuild because no ready snapshot was available:" >&2
-        tail -n +1 -f "$d/stdout" >&2 &
-        tail=$!
-        while [ ! -e "$d/exit_code" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
-        sleep 1; kill "$tail" 2> /dev/null; wait "$tail" 2> /dev/null
-      fi
-      code=$(cat "$d/exit_code" 2> /dev/null) || code=
-      [ -z "$code" ] || [ "$code" = 0 ] || echo "This Mac's setup failed (exit $code); its output is in $d/stdout." >&2
-      [ -f "$dir/boot" ] || return 0
-      # No checkout yet (a failed clone, before the client syncs one): try
-      # again on a later command rather than spend this boot's run.
-      [ -d "$(cat "$dir/checkout" 2> /dev/null)" ] || return 0
-      booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
-      [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ] || return 0
-      until mkdir "$dir/boot.lock" 2> /dev/null; do
-        holder=$(cat "$dir/boot.lock/pid" 2> /dev/null) || holder=
-        if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then rm -rf "$dir/boot.lock"; continue; fi
-        i=$((i + 1)); [ "$i" -le #{@boot_timeout_seconds + 10} ] || return 0
-        sleep 1
-      done
-      echo $$ > "$dir/boot.lock/pid"
-      if [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ]; then
-        echo "Running the repository's boot script:" >&2
-        perl -e 'alarm shift; exec @ARGV or die "exec: $!"' #{@boot_timeout_seconds} /bin/bash -l "$dir/boot" < /dev/null > "$dir/boot.log" 2>&1
-        code=$?
-        cat "$dir/boot.log" >&2
-        [ "$code" = 0 ] || echo "The repository's boot script failed (exit $code); its output is in $dir/boot.log." >&2
-        printf '%s' "$booted" > "$dir/booted"
-      fi
-      rm -rf "$dir/boot.lock"
-    }
-    __tuist_sandbox_setup
-    unset -f __tuist_sandbox_setup
-    """
+    @run_boot_function <>
+      """
+      __tuist_sandbox_setup() {
+        local d="$HOME/.cache/tuist/commands/#{id}" dir="$HOME/.tuist-sandbox" pid tail code booted
+        [ -d "$d" ] || return 0
+        pid=$(cat "$d/pid" 2> /dev/null) || pid=
+        if [ ! -e "$d/exit_code" ] && [ -n "$pid" ] && ps -p "$pid" -o args= 2> /dev/null | grep -qF "$d"; then
+          echo "Waiting for this Mac's setup:" >&2
+          tail -n +1 -f "$d/stdout" >&2 &
+          tail=$!
+          while [ ! -e "$d/exit_code" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          sleep 1; kill "$tail" 2> /dev/null; wait "$tail" 2> /dev/null
+        fi
+        code=$(cat "$d/exit_code" 2> /dev/null) || code=
+        [ -z "$code" ] || [ "$code" = 0 ] || echo "This Mac's setup failed (exit $code); its output is in $d/stdout." >&2
+        __tuist_sandbox_boot
+        # The first command after the boot ran shows its output, whichever
+        # command ran it.
+        booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
+        if [ "$(cat "$dir/booted" 2> /dev/null)" = "$booted" ] && [ "$(cat "$dir/boot.shown" 2> /dev/null)" != "$booted" ]; then
+          printf '%s' "$booted" > "$dir/boot.shown"
+          echo "The repository's boot script ran:" >&2
+          cat "$dir/boot.log" >&2
+        fi
+      }
+      __tuist_sandbox_setup
+      unset -f __tuist_sandbox_setup __tuist_sandbox_boot
+      """
   end
 
   @doc """
@@ -162,19 +192,19 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
         {"", %{}}
       end
 
-    {record, flag, prebuild} =
-      if clone?, do: {ClaudeCodeSnapshots.record_clone_script(), "1", config.prebuild}, else: {"", "0", nil}
+    {clone, prebuild} =
+      if clone?, do: {@clone_script <> ClaudeCodeSnapshots.record_clone_script(), config.prebuild}, else: {"", nil}
 
     %{
       id: sandbox.id,
       command: "/bin/bash",
       args: [
         "-c",
-        ClaudeCodeSnapshots.link_metal_toolchain_script() <> @setup_script <> record,
+        ClaudeCodeSnapshots.link_metal_toolchain_script() <>
+          @setup_script <> clone <> @run_boot_function <> "__tuist_sandbox_boot\n",
         "setup",
         Path.join(Sandboxes.workspace(sandbox), repository |> String.split("/") |> List.last()),
         url,
-        flag,
         prebuild || "",
         config.boot || ""
       ],
