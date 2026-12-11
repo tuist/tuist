@@ -497,9 +497,9 @@
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-weight-semibold) var(--noora-font-heading-xlarge);
     letter-spacing: 0.15em;
+    direction: ltr;
     text-align: center;
     white-space: nowrap;
-    direction: ltr;
   }
 
   /* Eight boxes, grouped four and four like the `WDJB-MJHT` the terminal
