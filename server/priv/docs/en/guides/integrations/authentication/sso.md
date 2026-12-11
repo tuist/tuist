@@ -25,6 +25,8 @@ Provider identity, login discovery, and organization enrollment are separate con
 - **Enrollment policy:** Determines whether a user from the trusted domain needs an invitation or may join automatically.
 - **Provisioning:** Creates and manages organization membership independently of the login flow.
 
+When an organization saves an issuer other than the one it currently has saved, including when it re-enables one it used before, Tuist removes the identities linked under that issuer unless their email is on the organization's trusted login email domain. The next time a member whose identity was removed signs in through the provider, Tuist asks them to sign in to their account and confirm the link, unless the organization's SCIM manages the account. Members who only ever signed in through single sign-on reset their password first.
+
 The provider issuer and login email domain are often different. For example, a company may use `example.com` for employee email while its provider issuer is `https://login.vendor.example.net`. New Okta and custom-provider configurations store these values separately.
 
 ### Verify a login email domain {#verify-a-login-email-domain}

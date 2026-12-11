@@ -1626,6 +1626,119 @@ defmodule TuistWeb.AuthControllerTest do
     end
   end
 
+  describe "a released SSO issuer" do
+    @tag :sso_boundary
+    test "does not sign another organization in as the users linked through it" do
+      released = "https://idp.authctl-previous.example"
+      victim = AccountsFixtures.user_fixture(email: "employee@authctl-previous.example")
+      previous = custom_provider_organization(creator: victim, sso_organization_id: released)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(victim, %{
+          provider: :oauth2,
+          id_in_provider: "employee-42",
+          provider_organization_id: released
+        })
+
+      stub_sso_userinfo("employee-42", victim.email)
+      assert get_session(sso_callback(build_conn(), previous), :user_token)
+
+      {:ok, _} =
+        Accounts.update_organization(previous, %{
+          sso_organization_id: "https://idp.authctl-next.example",
+          oauth2_authorize_url: "https://idp.authctl-next.example/authorize",
+          oauth2_token_url: "https://idp.authctl-next.example/token",
+          oauth2_user_info_url: "https://idp.authctl-next.example/userinfo"
+        })
+
+      attacker = AccountsFixtures.user_fixture(email: "mallory@authctl-attacker.example")
+      claimant = custom_provider_organization(creator: attacker, sso_organization_id: "https://authctl-attacker.example")
+
+      {:ok, claimant} =
+        Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+          sso_organization_id: released,
+          oauth2_authorize_url: "https://authctl-attacker.example/authorize",
+          oauth2_token_url: "https://authctl-attacker.example/token",
+          oauth2_user_info_url: "https://authctl-attacker.example/userinfo"
+        })
+
+      assert claimant.sso_organization_id == released
+
+      # Membership lets a linked identity keep signing in, but it never let the
+      # claimant's provider link the account: that takes a trusted domain or the
+      # signed-in user's confirmation, so the member is asked to sign in first.
+      Accounts.add_user_to_organization(victim, claimant, role: :viewer)
+
+      stub_sso_userinfo("employee-42", victim.email)
+      conn = sso_callback(build_conn(), claimant)
+      refute get_session(conn, :user_token)
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-42", released)
+    end
+
+    test "keeps the identities the claiming organization could link by email" do
+      released = "https://idp.authctl-shared.example"
+      creator = AccountsFixtures.user_fixture(email: "creator@authctl-claimant.example")
+
+      claimant =
+        custom_provider_organization(
+          creator: creator,
+          sso_organization_id: "https://authctl-claimant.example",
+          sso_login_domain: "authctl-claimant.example",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
+      [on_domain, off_domain] =
+        for {email, sub} <- [{"on@authctl-claimant.example", "on-sub"}, {"off@authctl-elsewhere.example", "off-sub"}] do
+          user = AccountsFixtures.user_fixture(email: email)
+
+          {:ok, _} =
+            Accounts.link_oauth_identity_to_user(user, %{
+              provider: :oauth2,
+              id_in_provider: sub,
+              provider_organization_id: released
+            })
+
+          user
+        end
+
+      {:ok, _} =
+        Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+          sso_organization_id: released,
+          oauth2_authorize_url: "https://authctl-claimant.example/authorize",
+          oauth2_token_url: "https://authctl-claimant.example/token",
+          oauth2_user_info_url: "https://authctl-claimant.example/userinfo"
+        })
+
+      assert {:ok, %{user_id: on_domain_id}} = Accounts.get_oauth2_identity(:oauth2, "on-sub", released)
+      assert on_domain_id == on_domain.id
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "off-sub", released)
+      assert Accounts.get_user_by_id(off_domain.id)
+    end
+
+    test "keeps linked identities while the organization keeps its issuer" do
+      issuer = "https://idp.authctl-steady.example"
+      member = AccountsFixtures.user_fixture(email: "member@authctl-steady.example")
+      organization = custom_provider_organization(creator: member, sso_organization_id: issuer)
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_to_user(member, %{
+          provider: :oauth2,
+          id_in_provider: "steady-member",
+          provider_organization_id: issuer
+        })
+
+      {:ok, organization} =
+        Accounts.update_organization(organization, %{sso_organization_id: issuer, sso_default_role: "viewer"})
+
+      {:ok, organization} =
+        Accounts.update_sso_configuration(organization.id, :oauth2, %{oauth2_client_id: "rotated-client"})
+
+      stub_sso_userinfo("steady-member", member.email)
+      conn = sso_callback(build_conn(), organization)
+      assert Accounts.get_user_by_session_token(get_session(conn, :user_token)).id == member.id
+    end
+  end
+
   describe "linking an existing account through a custom provider" do
     test "keeps linked members signing in after compatibility mode is retired", %{conn: conn} do
       member = AccountsFixtures.user_fixture(email: "linked@authctl-customer.example")

@@ -625,12 +625,55 @@ defmodule Tuist.Accounts do
             :oauth2_encrypted_client_secret
           )
 
-        organization
-        |> sso_configuration_changeset(sso_attrs)
-        |> Repo.update()
+        Multi.new()
+        |> Multi.update(:organization, sso_configuration_changeset(organization, sso_attrs))
+        |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: updated_organization} ->
+          unlink_identities_of_claimed_issuer(organization, updated_organization)
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{organization: updated_organization}} -> {:ok, updated_organization}
+          {:error, :organization, changeset, _changes} -> {:error, changeset}
+        end
 
       {:error, :not_found} = error ->
         error
+    end
+  end
+
+  # Okta and custom OAuth2 identities are keyed on the issuer label the
+  # organization chose, which names no endpoint it must control. The unique
+  # index keeps one organization on a label at a time, but once an organization
+  # moves to another label, turns SSO off or is deleted, any organization can
+  # save the label with its own endpoints, and every identity linked under it
+  # would sign in through that organization's provider for its members.
+  #
+  # So when an organization takes a label, the identities under it that it
+  # could not have linked itself are removed. It keeps those whose email is on
+  # its trusted domain, which it could link by email anyway: that is what
+  # enrolls users who signed in through the issuer before it was configured.
+  # Members whose identity is removed link again through the confirmation a
+  # signed-in member gives, and accounts its SCIM manages relink on sign-in.
+  defp unlink_identities_of_claimed_issuer(%Organization{} = before, %Organization{} = organization) do
+    provider = organization.sso_provider
+    issuer = organization.sso_organization_id
+
+    if provider in [:okta, :oauth2] and is_binary(issuer) and
+         {before.sso_provider, before.sso_organization_id} != {provider, issuer} do
+      untrusted_ids =
+        from(i in Oauth2Identity,
+          join: u in assoc(i, :user),
+          where: i.provider == ^provider and i.provider_organization_id == ^issuer,
+          select: {i.id, u.email}
+        )
+        |> Repo.all()
+        |> Enum.reject(fn {_id, email} -> sso_identity_linking_allowed?(organization, email) end)
+        |> Enum.map(&elem(&1, 0))
+
+      {count, _} = Repo.delete_all(from(i in Oauth2Identity, where: i.id in ^untrusted_ids))
+      {:ok, count}
+    else
+      {:ok, 0}
     end
   end
 
@@ -773,6 +816,9 @@ defmodule Tuist.Accounts do
 
     Multi.new()
     |> Multi.update(:organization, sso_configuration_changeset(organization, attrs))
+    |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: updated_organization} ->
+      unlink_identities_of_claimed_issuer(organization, updated_organization)
+    end)
     |> Multi.run(:assign_sso_users, fn _repo, %{organization: updated_organization} ->
       if sso_newly_enabled?(
            organization.sso_provider,
@@ -865,6 +911,9 @@ defmodule Tuist.Accounts do
         created_at: created_at
       })
     )
+    |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: organization} ->
+      unlink_identities_of_claimed_issuer(%Organization{}, organization)
+    end)
     |> Multi.run(:account, fn repo, %{organization: %{id: organization_id}} ->
       repo.insert(
         Account.create_changeset(%Account{}, %{
