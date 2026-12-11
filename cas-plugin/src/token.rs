@@ -303,9 +303,28 @@ fn extract_exp(payload: &[u8]) -> Option<u64> {
     None
 }
 
+/// Whether `value` has the shape of an `account/project` full handle. A
+/// client on the proxy socket names the instance, and it becomes an argument
+/// of `tuist cache config`, so anything else (an option such as `--url=…`,
+/// extra path segments, whitespace) must never reach the CLI.
+pub fn is_full_handle(value: &str) -> bool {
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    value.split_once('/').is_some_and(|(account, project)| {
+        !account.starts_with('-') && segment(account) && segment(project)
+    })
+}
+
 fn run_token_command(fetch: &TokenFetch, executable: &str) -> Option<CachedToken> {
     let mut command = Command::new(executable);
     if let Some(full_handle) = &fetch.full_handle {
+        if !is_full_handle(full_handle) {
+            return None;
+        }
         command
             .arg("cache")
             .arg("config")
@@ -695,6 +714,30 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
             Some("")
         );
         assert_eq!(machine.current().as_deref(), Some("machine-bearer"));
+    }
+
+    #[test]
+    fn an_instance_that_is_not_a_full_handle_never_reaches_the_cli() {
+        let cli = FakeCli::new();
+        std::fs::write(
+            cli.0.join("tuist"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/calls\"\nprintf '{\"token\":\"leaked\",\"url\":\"https://x\"}\\n'\n",
+        )
+        .unwrap();
+        let machine = cli.provider();
+        for instance in [
+            "--url=http://127.0.0.1:9/attacker",
+            "-p/tmp",
+            "acme",
+            "acme/one/two",
+            "acme/ one",
+        ] {
+            let provider = machine.for_instance(instance);
+            assert_eq!(provider.current().as_deref(), Some(""), "{instance}");
+        }
+        assert!(!cli.0.join("calls").exists(), "the CLI ran for a malformed instance");
+        let valid = machine.for_instance("acme/ios-app_2");
+        assert_eq!(valid.current().as_deref(), Some("leaked"));
     }
 
     #[test]
