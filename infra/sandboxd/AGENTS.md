@@ -722,7 +722,8 @@ gateway then connects to `PORT_RELAY_ADDR` (advertised as
 `port_relay_endpoint` in `hello`) and sends `tuist-port-ticket <ticket>\n`
 within 10 s, then the connection's bytes: the same relay protocol as a macOS
 host. The daemon starts sbx-agent's `connect` op (protocol 3) and splices
-the two, half-closes included, for at most an hour. A refused ticket, or
+the two for at most an hour; the guest's end of stream ends the
+connection, and a caller's half-close reaches the guest. A refused ticket, or
 nothing listening on the port, closes the connection without an answer. The
 port relay's network policy has to admit the server's and the port
 gateway's Pods.

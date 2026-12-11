@@ -31,24 +31,18 @@ func (h *Handler) connect(ctx context.Context, req *protocol.Request, conn io.Re
 	if err := w.Send(protocol.Started(req.ID, "")); err != nil {
 		return nil
 	}
-	done := make(chan struct{}, 2)
+	// A caller that half-closes its side still reads the whole answer: its
+	// end of stream reaches the guest's port as a half-close.
 	go func() {
 		_, _ = io.Copy(guest, conn)
 		if half, ok := guest.(*net.TCPConn); ok {
 			_ = half.CloseWrite()
 		}
-		done <- struct{}{}
 	}()
-	go func() {
-		_, _ = io.Copy(conn, guest)
-		if half, ok := conn.(interface{ CloseWrite() error }); ok {
-			_ = half.CloseWrite()
-		}
-		done <- struct{}{}
-	}()
-	// Both directions end before the vsock connection closes, so a client
-	// that half-closes its side still reads the whole answer.
-	<-done
-	<-done
+	// The guest's end of stream ends the whole connection. Firecracker does
+	// not pass a guest's vsock half-close on to the host, so a half-close
+	// here would leave the host waiting, and the caller's WebSocket open,
+	// until the caller gave up.
+	_, _ = io.Copy(conn, guest)
 	return nil
 }
