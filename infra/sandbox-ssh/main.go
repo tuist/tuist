@@ -476,7 +476,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		Sandbox sandbox `json:"sandbox"`
 		Account string  `json:"account"`
 	}
-	if err := g.control(ctx, "resolve", key, map[string]string{"target": conn.User()}, &resolved); err != nil {
+	if err := g.control(ctx, "resolve", key, map[string]string{"target": targetOf(conn.User())}, &resolved); err != nil {
 		fmt.Fprintf(out, "%v\n", err)
 		return 1
 	}
@@ -685,7 +685,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 			}
 			// Take the form `new` and `ls` print for the shell too: <id>@host.
 			target, _, _ := strings.Cut(args[1], "@")
-			if err := g.control(ctx, "resolve", key, map[string]string{"target": target}, &resolved); err != nil || resolved.Result != "sandbox" {
+			if err := g.control(ctx, "resolve", key, map[string]string{"target": targetOf(target)}, &resolved); err != nil || resolved.Result != "sandbox" {
 				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
 				continue
 			}
@@ -693,6 +693,14 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 		}
 		code = g.lobbyCommand(ctx, conn, key, args, channel, req, out)
 	}
+}
+
+// targetOf is the sandbox an SSH user names. A `~/.ssh/config` rule
+// (`tuist sandbox ssh-config`) sends `ssh <name>.tuist.run` as the user
+// `<name>.tuist.run`, since SSH doesn't tell the server the hostname the
+// client typed.
+func targetOf(user string) string {
+	return strings.TrimSuffix(user, "."+hostName)
 }
 
 // target is what members type to reach the sandbox: its name, else its id prefix.

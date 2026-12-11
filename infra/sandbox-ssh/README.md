@@ -7,6 +7,7 @@ the public keys on their Tuist profile, without the Tuist CLI.
 ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami, ssh-key (add --json)
 ssh tuist.run ls --json       # one lobby command, then exit
 ssh <account>@tuist.run       # the account's newest running, else paused, sandbox
+ssh <name>@tuist.run          # the sandbox with that name, such as brisk-otter
 ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
 ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
 ssh tuist.run ssh-key add < ~/.ssh/other.pub   # added at once
@@ -19,6 +20,11 @@ opens it, signs in with a session that meets their organizations' SSO and
 two-factor rules, checks the code, fingerprint and connecting address, and
 confirms; the same SSH session then continues into the lobby. Keys can also
 be added and removed under Settings > Authentication > SSH keys.
+
+`ssh <name>.tuist.run` works too with the rule `tuist sandbox ssh-config`
+prints (`Host *.tuist.run`, `HostName tuist.run`, `User %n`, OpenSSH 10.0 or
+later): SSH doesn't send the hostname the client typed, so the rule sends it
+as the user, and the gateway drops the `.tuist.run` suffix (`SSH_HOST`).
 
 OpenSSH always sends a username, the local one by default, so a user that is
 neither an account the member reaches nor an id prefix opens the lobby.

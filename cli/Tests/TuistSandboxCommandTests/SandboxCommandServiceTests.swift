@@ -853,6 +853,18 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(throws: (any Error).self) { try SandboxExtendCommand.parse([Self.id, "--lifetime-minutes", "0"]) }
     }
 
+    @Test
+    func sshConfigNeedsOpenSSHThatExpandsTokensInUser() throws {
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("OpenSSH_10.0p2, LibreSSL 3.3.6") == 10)
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("OpenSSH_9.9p2, LibreSSL 3.3.6") == 9)
+        #expect(SandboxSSHConfigCommand.openSSHMajorVersion("ssh: command not found") == nil)
+        #expect(
+            SandboxSSHConfigCommand.rule(host: "staging.tuist.run").contains(
+                "Host *.staging.tuist.run\n  HostName staging.tuist.run\n  User %n\n"
+            )
+        )
+    }
+
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func failsWithoutAnAccount() async throws {
         await #expect(throws: SandboxCommandError.missingAccount) {

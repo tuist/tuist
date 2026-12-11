@@ -171,3 +171,8 @@
   the paths go first, and each shard's URL goes on stdin as soon as it is
   uploaded, so the sandbox streams it into `tar` while the others are still
   being compressed or uploaded.
+- `ssh-config` only prints a `~/.ssh/config` rule (`Host *.<host>`, `HostName
+  <host>`, `User %n`) and needs no server: `%n` in `User` needs OpenSSH 10.0,
+  so it refuses an older local `ssh` instead of printing a rule that sends a
+  literal `%n`. The gateway (`infra/sandbox-ssh`, `targetOf`) strips
+  `.<host>` from the user.

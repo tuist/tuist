@@ -592,6 +592,18 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 	}
 }
 
+func TestHostnameFormReachesTheSandbox(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}
+	addr := startGateway(t, control, time.Minute)
+
+	// What `tuist sandbox ssh-config` makes of `ssh abcd.tuist.run exit 3`.
+	out, code := run(t, dial(t, addr, "abcd.tuist.run", member), "exit 3", "")
+	if code != 3 || !strings.Contains(out, "cmd=exit 3") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
 func TestLobbySSHTakesTheIDAndHostForm(t *testing.T) {
 	member := newSigner(t)
 	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}

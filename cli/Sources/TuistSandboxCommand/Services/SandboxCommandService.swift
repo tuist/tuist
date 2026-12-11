@@ -21,6 +21,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case portsUnsupported
     case prebuildFailed(String, String?)
     case invalidPreviewURL(String)
+    case openSSHTooOld(Int, host: String)
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +52,9 @@ enum SandboxCommandError: LocalizedError, Equatable {
                 + "`tuist sandbox prebuilds show \(id)` prints its output."
         case let .invalidPreviewURL(url):
             return "\(url) is not a Preview link. Pass a Preview's ID or a link like https://tuist.dev/<account>/<project>/previews/<id>."
+        case let .openSSHTooOld(major, host):
+            return "The rule needs OpenSSH 10.0 or later, the first to expand tokens in User, and this machine's ssh is "
+                + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <name>@\(host)."
         }
     }
 }
