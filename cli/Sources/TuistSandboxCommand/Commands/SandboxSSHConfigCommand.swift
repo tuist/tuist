@@ -11,8 +11,9 @@ public struct SandboxSSHConfigCommand: ParsableCommand {
         discussion: """
         SSH doesn't tell the server which hostname the client typed, so `ssh <name>@tuist.run` names the sandbox \
         in the user. This rule turns `ssh <name>.tuist.run` into that for any sandbox, including ones created \
-        later, which also helps tools that take only a hostname, such as VS Code Remote-SSH. Add it once, above \
-        any `Host *` block that sets a User:
+        later. It opens a shell or runs a command; tuist.run doesn't carry scp, sftp or port forwarding yet, so \
+        tools that need them, such as VS Code Remote-SSH, don't work through it. Add it once, above any \
+        `Host *` block that sets a User:
 
             tuist sandbox ssh-config >> ~/.ssh/config
 
