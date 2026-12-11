@@ -11,7 +11,6 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
 
   use TuistWeb, :controller
 
-  alias Tuist.Environment
   alias Tuist.Ops.Database
 
   @doc """
@@ -28,7 +27,7 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
         _ -> []
       end
 
-    with {:ok, login_opts} <- login_opts(),
+    with {:ok, login_opts} <- Database.readonly_login_opts(),
          {:ok, result} <- Database.execute(sql, login_opts ++ limit_opts) do
       json(conn, Database.to_json_map(result))
     else
@@ -45,16 +44,6 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
 
   def query(conn, _params) do
     conn |> put_status(:bad_request) |> json(%{error: "missing query"})
-  end
-
-  # A role without its password must not fall back to the application pool,
-  # which reads every credential.
-  defp login_opts do
-    case {Environment.atlas_db_readonly_role(), Environment.atlas_db_readonly_password()} do
-      {nil, _} -> {:ok, []}
-      {_role, nil} -> {:error, :login_not_configured}
-      {role, password} -> {:ok, [login: {role, password}]}
-    end
   end
 
   @doc "List app-owned tables with size + estimated-row stats."

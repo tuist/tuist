@@ -596,6 +596,23 @@ defmodule Tuist.Ops.Database do
   end
 
   @doc """
+  The `execute/2` options that run operator-supplied SQL as the read-only
+  role `Tuist.Release` grants every column but credentials
+  (`TUIST_ATLAS_DB_READONLY_ROLE`), which both the Atlas endpoint and `/ops/db`
+  use. `{:ok, []}` where no role is configured (dev, test, self-hosted), so the
+  statement runs on the application pool. A role without its password is
+  `{:error, :login_not_configured}`: falling back to the application pool
+  would read every credential.
+  """
+  def readonly_login_opts do
+    case {Environment.atlas_db_readonly_role(), Environment.atlas_db_readonly_password()} do
+      {nil, _} -> {:ok, []}
+      {_role, nil} -> {:error, :login_not_configured}
+      {role, password} -> {:ok, [login: {role, password}]}
+    end
+  end
+
+  @doc """
   Run an operator-supplied SQL statement and return the result rows.
 
   Two layers of read-only enforcement:

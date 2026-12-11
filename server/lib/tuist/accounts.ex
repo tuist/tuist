@@ -2270,6 +2270,22 @@ defmodule Tuist.Accounts do
   def tuist_operator?(_), do: false
 
   @doc """
+  Whether a `tuist_operator?/1` user's browser `session` may open the internal
+  `/ops` panel. On Tuist-hosted it must itself have been signed in through the
+  operator domain's Google Workspace (the hosted-domain claim of that sign-in):
+  the account having a Workspace identity proves only that some earlier session
+  did, so a password, passkey or other provider session does not qualify.
+  """
+  def operator_session?(session) do
+    Environment.dev?() or not Environment.tuist_hosted?() or google_workspace_session?(session)
+  end
+
+  defp google_workspace_session?(%UserToken{auth_provider: "google", auth_provider_organization_id: domain})
+       when is_binary(domain), do: domain == Environment.operator_email_domain()
+
+  defp google_workspace_session?(_session), do: false
+
+  @doc """
   Whether `email` belongs to the operator email domain. Holding such an address
   is one of the conditions of `tuist_operator?/1`, so code that lets a third
   party set a user's email must not assign one.

@@ -479,7 +479,7 @@ defmodule TuistWeb.Router do
   end
 
   pipeline :ops_api do
-    plug TuistWeb.Authorization, [:current_user, :read, :ops]
+    plug TuistWeb.Authorization, [:current_user, :read, :ops_api]
   end
 
   pipeline :scim_api do

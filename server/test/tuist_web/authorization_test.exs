@@ -3,6 +3,8 @@ defmodule TuistWeb.AuthorizationTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Phoenix.LiveViewTest
+
   alias Phoenix.LiveView.Socket
   alias Tuist.Accounts
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -32,7 +34,7 @@ defmodule TuistWeb.AuthorizationTest do
       user: user
     } do
       # Given
-      conn = Authentication.put_current_user(conn, user)
+      conn = conn |> Authentication.put_current_user(user) |> assign(:current_user_session, workspace_session(user))
       expect(Tuist.Authorization, :authorize, fn :ops_read, ^user, :ops -> :ok end)
 
       # When
@@ -139,7 +141,10 @@ defmodule TuistWeb.AuthorizationTest do
     test "continues the socket connection if the user is authorized to read the ops page",
          %{user: user} do
       # Given
-      socket = %Socket{assigns: Authentication.put_current_user(%{}, user)}
+      socket = %Socket{
+        assigns: %{} |> Authentication.put_current_user(user) |> Map.put(:current_user_session, workspace_session(user))
+      }
+
       expect(Tuist.Authorization, :authorize, fn :ops_read, ^user, :ops -> :ok end)
 
       # When/Then
@@ -162,6 +167,96 @@ defmodule TuistWeb.AuthorizationTest do
                    fn ->
                      Authorization.on_mount([:current_user, :read, :ops], %{}, %{}, socket)
                    end
+    end
+  end
+
+  describe "/ops on Tuist-hosted" do
+    # An operator account: an operator-domain address and the Google identity
+    # an earlier Workspace sign-in left on it. What differs between the tests
+    # is how the session presenting it was signed in.
+    setup %{conn: conn} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(TuistWeb.RateLimit.Auth, :hit, fn _ -> {:allow, 1000} end)
+
+      operator =
+        AccountsFixtures.user_fixture(email: "ops-#{System.unique_integer([:positive])}@tuist.dev", preload: [:account])
+
+      AccountsFixtures.oauth2_identity_fixture(user: operator, provider: :google, provider_organization_id: "tuist.dev")
+      assert Accounts.tuist_operator?(operator)
+
+      %{conn: conn, operator: operator}
+    end
+
+    test "a password sign-in of an operator account cannot open /ops", %{conn: conn, operator: operator} do
+      conn =
+        post(conn, ~p"/users/log_in", %{
+          "user" => %{"email" => operator.email, "password" => AccountsFixtures.valid_user_password()}
+        })
+
+      assert get_session(conn, :auth_method) == :password
+
+      assert_raise UnauthorizedError,
+                   gettext("Sign in with your Tuist Google Workspace account to access this page."),
+                   fn -> conn |> recycle() |> get(~p"/ops/db?section=query") end
+    end
+
+    test "passkey and outside-Workspace Google sessions cannot open /ops", %{conn: conn, operator: operator} do
+      for auth <- [
+            %{auth_method: :passkey},
+            %{auth_method: :github},
+            %{auth_method: :google, provider_organization_id: "gmail.com"},
+            %{auth_method: :google, provider_organization_id: nil}
+          ] do
+        assert_raise UnauthorizedError,
+                     gettext("Sign in with your Tuist Google Workspace account to access this page."),
+                     fn -> conn |> log_in_user(operator, auth) |> get(~p"/ops/db") end
+      end
+    end
+
+    test "a Workspace Google sign-in opens /ops and runs a query", %{conn: conn, operator: operator} do
+      conn = log_in_operator(conn, operator)
+
+      {:ok, view, _html} = live(conn, ~p"/ops/db?section=query")
+      html = view |> element("form[phx-submit=run_query]") |> render_submit(%{"query" => "select 42 as answer"})
+
+      assert html =~ "answer"
+      assert html =~ "42"
+    end
+
+    test "/ops/db runs queries as the read-only login, never the application pool", %{
+      conn: conn,
+      operator: operator
+    } do
+      conn = log_in_operator(conn, operator)
+      {:ok, view, _html} = live(conn, ~p"/ops/db?section=query")
+      submit = fn -> view |> element("form[phx-submit=run_query]") |> render_submit(%{"query" => "select 42"}) end
+
+      stub(Tuist.Environment, :atlas_db_readonly_role, fn -> "tuist_ops_ro_missing" end)
+      stub(Tuist.Environment, :atlas_db_readonly_password, fn -> nil end)
+      assert submit.() =~ "read-only database login is not configured"
+
+      stub(Tuist.Environment, :atlas_db_readonly_password, fn -> "wrong" end)
+      assert submit.() =~ "read-only database login failed"
+    end
+
+    test "a LiveView join checks the session, not only the HTTP pipeline", %{operator: operator} do
+      password_session =
+        operator |> Accounts.generate_user_session_token(%{auth_method: :password}) |> Accounts.get_user_session()
+
+      google_session =
+        operator
+        |> Accounts.generate_user_session_token(%{auth_method: :google, provider_organization_id: "tuist.dev"})
+        |> Accounts.get_user_session()
+
+      socket = fn session ->
+        %Socket{assigns: %{__changed__: %{}, current_user: operator, current_user_session: session}}
+      end
+
+      assert_raise UnauthorizedError, fn ->
+        Authorization.on_mount([:current_user, :read, :ops], %{}, %{}, socket.(password_session))
+      end
+
+      assert {:cont, _} = Authorization.on_mount([:current_user, :read, :ops], %{}, %{}, socket.(google_session))
     end
   end
 
@@ -258,5 +353,11 @@ defmodule TuistWeb.AuthorizationTest do
         })
       end
     end
+  end
+
+  defp workspace_session(user) do
+    user
+    |> Accounts.generate_user_session_token(%{auth_method: :google, provider_organization_id: "tuist.dev"})
+    |> Accounts.get_user_session()
   end
 end
