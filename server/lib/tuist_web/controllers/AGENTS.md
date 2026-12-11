@@ -83,4 +83,4 @@
   lists custom volume HEADs only. Workflow tokens and body-supplied node fields
   cannot authorize it.
 
-- Custom SSO callbacks must ignore the retired compatibility flag: membership alone cannot authorize linking by provider-reported email. Preserve linked identities, signed-in member confirmation, and the SCIM provenance exception; providers without DNS or instance-policy domain trust cannot create accounts even through invitations.
+- Custom SSO callbacks must ignore the retired compatibility flag: membership alone cannot authorize linking by provider-reported email. Preserve signed-in member confirmation; providers without DNS or instance-policy domain trust cannot create accounts even through invitations. The SCIM provenance exception covers only an account the organization still manages alone (`SCIM.managed_only_by?/2`): once someone claimed it another way (password, another sign-in identity, agent claim, another organization), the organization's provider may neither link it nor keep signing in through an identity linked earlier, unless the account is a member or on the organization's trusted domain.

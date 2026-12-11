@@ -503,12 +503,15 @@ defmodule Tuist.SCIM do
          ))
   end
 
-  # The organization created the account, and nobody has claimed it outside the
-  # organization since: no password, no sign-in identity other than the
-  # organization's own provider, no agent registration, and no other
-  # organization. Someone who proved the address some other way owns the
-  # account even if the organization created it first.
-  defp managed_only_by?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
+  @doc """
+  Whether `organization` created `user` and nobody has claimed it outside the
+  organization since: no password, no sign-in identity other than the
+  organization's own provider, no agent registration, and no other
+  organization. Someone who proved the address some other way owns the
+  account even if the organization created it first, so the organization may
+  then neither rename it nor link its provider to it.
+  """
+  def managed_only_by?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
     organization_identity = {organization.sso_provider, organization.sso_organization_id}
 
     user.provisioned_by_organization_id == organization_id and not User.password_set?(user) and
