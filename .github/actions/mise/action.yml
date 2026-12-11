@@ -104,29 +104,39 @@ runs:
             exit 1
             ;;
         esac
-        # mise-action verifies its own Windows download with this hash, and
-        # checks a binary restored from its cache too, though only after
-        # running it once for its version.
+        # mise-action checks the binary with this hash again, including one
+        # restored from its cache, though only after running it once for its
+        # version.
         echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
-        if [ "$os" = windows ]; then
-          exit 0
-        fi
         sha256_of() {
           if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
         }
         # The directory mise-action installs into and checks for an existing mise.
-        bin="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/bin/mise"
+        if [ "$os" = windows ]; then
+          # mise-action unpacks its own Windows download with `unzip`, which
+          # windows-2022 images from 20261207 no longer put on its PATH, so
+          # install mise.exe here and unpack it with PowerShell.
+          data="${MISE_DATA_DIR:-${XDG_DATA_HOME:+$XDG_DATA_HOME/mise}}"
+          bin="$(cygpath -u "${data:-$LOCALAPPDATA/mise}")/bin/mise.exe"
+          archive="mise-v$version-$target.zip"
+          unpack() { powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$(cygpath -w "$1")' -DestinationPath '$(cygpath -w "$2")' -Force"; }
+          unpacked=mise/bin/mise.exe
+        else
+          bin="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/bin/mise"
+          archive="mise-v$version-$target.tar.gz"
+          unpack() { tar -xzf "$1" -C "$2"; }
+          unpacked=mise/bin/mise
+        fi
         if [ -x "$bin" ] && [ "$(sha256_of "$bin")" = "$sha256" ]; then
           exit 0
         fi
-        archive="mise-v$version-$target.tar.gz"
         tmp="$(mktemp -d)"
         for url in "https://mise.jdx.dev/v$version/$archive" "https://github.com/jdx/mise/releases/download/v$version/$archive"; do
           if curl -fsSL --connect-timeout 10 --max-time 300 --retry 5 --retry-delay 10 --retry-all-errors -o "$tmp/$archive" "$url" \
-            && tar -xzf "$tmp/$archive" -C "$tmp"; then
-            if [ "$(sha256_of "$tmp/mise/bin/mise")" = "$sha256" ]; then
+            && unpack "$tmp/$archive" "$tmp"; then
+            if [ "$(sha256_of "$tmp/$unpacked")" = "$sha256" ]; then
               mkdir -p "$(dirname "$bin")"
-              mv "$tmp/mise/bin/mise" "$bin"
+              mv "$tmp/$unpacked" "$bin"
               rm -rf "$tmp"
               exit 0
             fi
