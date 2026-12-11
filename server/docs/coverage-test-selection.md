@@ -284,7 +284,7 @@ Both endpoints are in `TuistWeb.API.SelectiveTestingCoverageController`, under `
 | `POST …/tests/git-history/files/missing` (`findMissingCommitFiles`) | `repository_url`, `shas` (at most 100), `parent_shas` (of a commit the graph may not have yet) | `missing [{sha, bases, storage_key, upload_url}]`, `pending` (uploaded, still being written) |
 | `POST …/tests/git-history/files` (`uploadCommitFiles`) | `repository_url`, `sha`, `storage_key`, `base_sha` (absent for a whole tree) | `status`: `written`, `queued` or `rejected`; 422 for a key that isn't the project's or an upload that doesn't parse |
 | `POST …/tests/shards` (`createShardPlan`) | gains optional `test_impact_run_id` | unchanged |
-| `GET …/tests/shards/{reference}/{index}` (`getShard`) | unchanged | gains `skipped_tests [SkippedTest]` for a plan that points to an impact run, and `test_impact_run_id` for one that distributes it by module (Mix) |
+| `GET …/tests/shards/{reference}/{index}` (`getShard`) | unchanged | gains `skipped_tests [SkippedTest]` and `test_impact_run_id` for a plan that points to an impact run, whatever its outcome |
 | `POST …/tests` (`createTest`) | gains optional `test_impact_run_id` | unchanged |
 
 `SkippedTest` is `{module, suite?, name?}`, named the same way for every build system. Both responses call the list `skipped_tests`, since a shard read doesn't depend on which selection produced it; the shard read's existing `skip` (the catch-all's identifiers as strings) is unchanged. The runs response includes `skipped_tests` on every `selected` outcome; sharded clients ignore it and read their shard's list.
