@@ -186,7 +186,7 @@ struct RemoteXcodeBuildService {
         )
 
         print("")
-        if let previewURL = finished.preview_url, let previewID = finished.preview_id {
+        if conclusion == "success", let previewURL = finished.preview_url, let previewID = finished.preview_id {
             print("Preview    \(previewURL)")
             print("Dashboard  \(finished.job_url)")
             print("\nNext: tuist simulator install <simulator> --preview \(previewID)")
