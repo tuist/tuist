@@ -201,7 +201,7 @@ defmodule Tuist.Runners.RemoteBuilds do
 
     case Accounts.create_account_token(%{
            account: account,
-           scopes: ["project:previews:write"],
+           scopes: ["project:previews:write", "project:builds:write", "project:runs:write", "project:tests:write"],
            name: "rb-#{remote_build.workflow_job_id}-#{Base.encode16(:crypto.strong_rand_bytes(3), case: :lower)}",
            expires_at: DateTime.truncate(expires_at, :second),
            project_ids: [project.id]
@@ -510,9 +510,12 @@ defmodule Tuist.Runners.RemoteBuilds do
       echo "Sharing $(basename "$tuist_app") as a Preview"
       # Shared from a directory whose tuist.toml names the project the build
       # was queued for, whatever handle the repository's own config names.
+      # mise resolves tuist from the checkout's pins, so the binary is
+      # resolved here, before leaving the checkout.
+      tuist_bin=$(mise which tuist 2>/dev/null || command -v tuist)
       tuist_share_dir=$(mktemp -d)
       printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
-      (cd "$tuist_share_dir" && tuist share "$tuist_app")
+      (cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_app")
       rm -rf "$tuist_share_dir"
     else
       echo "The scheme built no app, so there is no Preview."

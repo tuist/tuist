@@ -84,7 +84,7 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
     # Checked out where GitHub's macOS runners check the repository out.
     assert payload["script"] =~ ~S(tuist_checkout="$HOME/work/"'app'/'app')
-    assert payload["script"] =~ "tuist share \"$tuist_app\""
+    assert payload["script"] =~ ~s("$tuist_bin" share "$tuist_app")
 
     assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
              Profile.prefix() <> "b-new"
@@ -189,7 +189,10 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     first_token_id = RemoteBuilds.get(account.id, job.workflow_job_id).token_id
     {:ok, token} = Tuist.Accounts.account_token(first["secrets"]["TUIST_TOKEN"])
     assert token.id == first_token_id
-    assert token.scopes == ["project:previews:write"]
+
+    assert Enum.sort(token.scopes) ==
+             ["project:builds:write", "project:previews:write", "project:runs:write", "project:tests:write"]
+
     assert Enum.map(token.account_token_projects, & &1.project_id) == [project.id]
 
     assert {:ok, second} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
