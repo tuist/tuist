@@ -247,14 +247,14 @@ defmodule Tuist.Runners.ImageRolloutsTest do
 
     test "a line with enough jobs to compare is promoted as judged", %{tuist: tuist} do
       rollout = 3 |> running_wave() |> set(wave_healthy_since: ago(5 * 60))
-      for _ <- 1..10, do: outcome(tuist, @candidate_pool, "success")
+      for _ <- 1..3, do: outcome(tuist, @candidate_pool, "success")
       for _ <- 1..30, do: outcome(tuist, @line_pool, "success")
 
       ImageRollouts.sync()
 
       assert reload(rollout).status == :completed
 
-      assert %{"gate" => "judged", "candidate" => %{"jobs" => 10}, "control" => %{"jobs" => 30}} =
+      assert %{"gate" => "judged", "candidate" => %{"jobs" => 3}, "control" => %{"jobs" => 30}} =
                promoted_metadata(rollout)
     end
 
@@ -402,21 +402,26 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert {:regressed, _} = ImageRollouts.judge(outcomes(100, 20, 100, 5))
     end
 
-    test "a significant rate with fewer than 5 excess failures is not a regression" do
-      # 4/30 against 0/100: significant, but only 4 failures above the control's rate.
-      assert ImageRollouts.judge(outcomes(30, 4, 100, 0)) == :healthy
+    test "three failures in a rollout's few candidate jobs are a regression against a low control rate" do
+      # 0.86.4's bundle-26: 9 failures in 451 control jobs.
+      assert {:regressed, _} = ImageRollouts.judge(outcomes(4, 3, 451, 9))
+      assert ImageRollouts.judge(outcomes(4, 2, 451, 9)) == :healthy
     end
 
-    test "10 candidate jobs are enough against a week of control jobs" do
-      # 6/10 against 5/100: the five excess failures are the binding floor.
-      assert {:regressed, _} = ImageRollouts.judge(outcomes(10, 6, 100, 5))
-      assert ImageRollouts.judge(outcomes(10, 5, 100, 5)) == :healthy
+    test "the test is exact: three failures that a 5% control rate explains are healthy" do
+      # 3/10 at 5% is ~1.8% likely, 4/10 ~0.2%.
+      assert ImageRollouts.judge(outcomes(10, 3, 100, 5)) == :healthy
+      assert {:regressed, _} = ImageRollouts.judge(outcomes(10, 4, 100, 5))
     end
 
-    test "too few jobs to compare is healthy unless the candidate already failed 5" do
-      assert ImageRollouts.judge(outcomes(9, 4, 200, 0)) == :healthy
-      assert ImageRollouts.judge(outcomes(9, 5, 200, 0)) == {:unhealthy, :too_few_jobs_with_failures}
-      assert ImageRollouts.judge(outcomes(100, 5, 29, 0)) == {:unhealthy, :too_few_jobs_with_failures}
+    test "a control without failures does not make three failures in many jobs a regression" do
+      assert ImageRollouts.judge(outcomes(100, 3, 100, 0)) == :healthy
+    end
+
+    test "too few jobs to compare is healthy unless the candidate already failed 3" do
+      assert ImageRollouts.judge(outcomes(2, 2, 200, 0)) == :healthy
+      assert ImageRollouts.judge(outcomes(100, 2, 29, 0)) == :healthy
+      assert ImageRollouts.judge(outcomes(100, 3, 29, 0)) == {:unhealthy, :too_few_jobs_with_failures}
     end
   end
 

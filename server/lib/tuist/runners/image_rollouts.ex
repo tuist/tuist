@@ -21,10 +21,12 @@ defmodule Tuist.Runners.ImageRollouts do
 
   The gate compares each line's candidate against its control: the routed
   accounts' jobs on the line's own runners over the week before staging and
-  since (`ImageCandidates.outcomes/2`): a one-sided z of 2.33, with at
-  least 10 candidate jobs, 30 control jobs and five excess failures. A line
-  with fewer jobs passes on its soak alone unless its candidate already
-  failed five, and its `line_promoted` event says so (`gate: soak_only`).
+  since (`ImageCandidates.outcomes/2`). A line regresses when its candidate
+  failed at least three jobs and an exact binomial test at the control's
+  rate puts that many failures under 1% likely. A line with fewer than
+  three candidate jobs or 30 control jobs passes on its soak alone unless
+  its candidate already failed three, and its `line_promoted` event says so
+  (`gate: soak_only`).
 
   `:expedited` rollouts (everything outside production, and any rollout an
   operator expedites) skip the waves and promote once every line is staged.
@@ -56,12 +58,12 @@ defmodule Tuist.Runners.ImageRollouts do
 
   @usage_window_days 7
 
-  # A rollout routes a line ~1-15 jobs (0.86.3); the control reaches back a
-  # week, so it can hold out for more than the candidate.
-  @min_candidate_jobs 10
+  # A rollout's candidate runners run a line 2-4 jobs (0.86.3, 0.86.4), so
+  # the candidate is tested exactly against the control's rate rather than
+  # by a normal approximation; the control reaches back a week.
+  @min_failures 3
   @min_control_jobs 30
-  @min_excess_failures 5
-  @z 2.33
+  @significance 0.01
 
   @system_actor "system"
 
@@ -609,7 +611,7 @@ defmodule Tuist.Runners.ImageRollouts do
 
     cond do
       not comparable?(outcomes) ->
-        if cf >= @min_excess_failures, do: {:unhealthy, :too_few_jobs_with_failures}, else: :healthy
+        if cf >= @min_failures, do: {:unhealthy, :too_few_jobs_with_failures}, else: :healthy
 
       regressed?(cj, cf, kj, kf) ->
         {:regressed, seen}
@@ -619,16 +621,21 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
-  defp comparable?(%{candidate: %{jobs: cj}, control: %{jobs: kj}}),
-    do: cj >= @min_candidate_jobs and kj >= @min_control_jobs
+  # Fewer candidate jobs than the failure floor cannot regress.
+  defp comparable?(%{candidate: %{jobs: cj}, control: %{jobs: kj}}), do: cj >= @min_failures and kj >= @min_control_jobs
 
-  defp regressed?(cj, cf, kj, kf) do
-    control_rate = kf / kj
-    pooled = (cf + kf) / (cj + kj)
-    standard_error = :math.sqrt(max(pooled * (1 - pooled) * (1 / cj + 1 / kj), 0))
-    excess = cf - cj * control_rate
+  defp regressed?(cj, cf, kj, kf), do: cf >= @min_failures and binomial_tail(cj, cf, (kf + 1) / (kj + 2)) < @significance
 
-    cf / cj - control_rate > @z * standard_error and excess >= @min_excess_failures
+  # P(X >= f) for X ~ Binomial(n, p): one minus the terms below f, each from
+  # the one before. The control's rate is smoothed (`(kf + 1) / (kj + 2)`)
+  # so a control without failures does not make any failure significant.
+  defp binomial_tail(n, f, p) do
+    {below, _term} =
+      Enum.reduce(0..(f - 1)//1, {0.0, :math.pow(1 - p, n)}, fn k, {sum, term} ->
+        {sum + term, term * (n - k) / (k + 1) * p / (1 - p)}
+      end)
+
+    1 - below
   end
 
   ## Operator verbs
