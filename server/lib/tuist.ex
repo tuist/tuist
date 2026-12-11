@@ -101,6 +101,7 @@ defmodule Tuist do
       Kura.PlacementProposals,
       Kura.PlacerRegions,
       Kura.PodMetrics,
+      Kura.ManagedCredentials,
       Kura.Provisioner,
       Kura.Provisioner.KubernetesController,
       Kura.Regions,

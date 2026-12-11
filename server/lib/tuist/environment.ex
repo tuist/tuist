@@ -2614,6 +2614,21 @@ defmodule Tuist.Environment do
       kura_control_plane_client_secret(secrets) != nil
   end
 
+  @doc """
+  Whether the Kura endpoints still accept the deployment-wide control-plane
+  credential from a caller. Every managed pod held it, and it speaks for every
+  account, so it is turned off (`TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED=false`)
+  once the kura-controller hands each pod its tenant-bound credential
+  (`Tuist.Kura.ManagedCredentials`). On until then, so pods still on the
+  deployment credential keep working.
+  """
+  def kura_fleet_credential_accepted? do
+    case System.get_env("TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED") do
+      value when value in [nil, ""] -> true
+      value -> truthy?(value)
+    end
+  end
+
   def kura_introspection_client_id(secrets \\ secrets()), do: kura_control_plane_client_id(secrets)
 
   def kura_introspection_client_secret(secrets \\ secrets()), do: kura_control_plane_client_secret(secrets)

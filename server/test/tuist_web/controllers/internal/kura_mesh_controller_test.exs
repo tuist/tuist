@@ -6,6 +6,7 @@ defmodule TuistWeb.Internal.KuraMeshControllerTest do
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura
   alias Tuist.Kura.Identity
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.Registrations
   alias Tuist.Kura.SelfHostedClients
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -707,5 +708,114 @@ defmodule TuistWeb.Internal.KuraMeshControllerTest do
       |> get(~p"/_internal/kura/mesh/peers")
 
     assert json_response(conn, 401)
+  end
+
+  describe "managed pod credentials (TUIST-X10-01)" do
+    setup do
+      stub(Tuist.Environment, :kura_control_plane_configured?, fn -> true end)
+      stub(Tuist.Environment, :kura_control_plane_client_id, fn -> "static-kura-client" end)
+      stub(Tuist.Environment, :kura_control_plane_client_secret, fn -> "static-kura-secret" end)
+      stub(Tuist.Environment, :kura_fleet_credential_accepted?, fn -> false end)
+      victim = AccountsFixtures.organization_fixture().account
+      %{victim: victim}
+    end
+
+    test "a pod's credential registers, reads peers and cache policy for its own tenant", %{
+      conn: conn,
+      account: account
+    } do
+      tenant = Identity.tenant_id(account)
+      id = ManagedCredentials.client_id(tenant)
+      secret = ManagedCredentials.secret(tenant)
+
+      conn
+      |> basic_auth(id, secret)
+      |> post(~p"/_internal/kura/mesh/registrations", %{
+        node_id: "kura-0",
+        tenant_id: tenant,
+        advertised_http_url: "https://cache.acme.internal",
+        ready: true
+      })
+      |> json_response(200)
+
+      assert Registrations.active_advertised_urls(account) == ["https://cache.acme.internal"]
+
+      assert %{"account_handle" => _} =
+               build_conn()
+               |> basic_auth(id, secret)
+               |> get(~p"/_internal/kura/mesh/peers?tenant_id=#{tenant}")
+               |> json_response(200)
+
+      stub(Tuist.License, :get_license, fn -> {:ok, %{valid: true}} end)
+
+      assert %{"tenant_id" => ^tenant} =
+               build_conn()
+               |> basic_auth(id, secret)
+               |> get(~p"/_internal/kura/cache-policy?tenant_id=#{tenant}")
+               |> json_response(200)
+    end
+
+    test "a pod's credential cannot act for another account", %{conn: conn, account: account, victim: victim} do
+      tenant = Identity.tenant_id(account)
+      id = ManagedCredentials.client_id(tenant)
+      secret = ManagedCredentials.secret(tenant)
+
+      conn
+      |> basic_auth(id, secret)
+      |> post(~p"/_internal/kura/mesh/registrations", %{
+        node_id: "x",
+        tenant_id: victim.name,
+        advertised_http_url: "https://cache.attacker.example",
+        ready: true
+      })
+      |> json_response(409)
+
+      assert Registrations.active_advertised_urls(victim) == []
+
+      assert %{"account_handle" => handle} =
+               build_conn()
+               |> basic_auth(id, secret)
+               |> get(~p"/_internal/kura/mesh/peers?tenant_id=#{victim.name}")
+               |> json_response(200)
+
+      assert handle == account.name
+
+      build_conn()
+      |> basic_auth(id, secret)
+      |> get(~p"/_internal/kura/cache-policy?tenant_id=#{victim.name}")
+      |> json_response(401)
+
+      # Naming the victim as the tenant needs the victim's own derived secret.
+      build_conn()
+      |> basic_auth(ManagedCredentials.client_id(Identity.tenant_id(victim)), secret)
+      |> post(~p"/_internal/kura/mesh/registrations", %{
+        node_id: "x",
+        tenant_id: victim.name,
+        advertised_http_url: "https://cache.attacker.example"
+      })
+      |> json_response(401)
+    end
+
+    test "the deployment-wide credential stops speaking for any account once it is no longer accepted", %{
+      conn: conn,
+      victim: victim
+    } do
+      conn
+      |> basic_auth("static-kura-client", "static-kura-secret")
+      |> post(~p"/_internal/kura/mesh/registrations", %{
+        node_id: "x",
+        tenant_id: victim.name,
+        advertised_http_url: "https://cache.attacker.example",
+        ready: true
+      })
+      |> json_response(401)
+
+      build_conn()
+      |> basic_auth("static-kura-client", "static-kura-secret")
+      |> get(~p"/_internal/kura/mesh/peers?tenant_id=#{victim.name}")
+      |> json_response(401)
+
+      assert Registrations.active_advertised_urls(victim) == []
+    end
   end
 end

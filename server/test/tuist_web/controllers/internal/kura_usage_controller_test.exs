@@ -11,6 +11,7 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
   alias Tuist.IngestRepo
   alias Tuist.KeyValueStore.LoadLimiter
   alias Tuist.Kura.EvictionEvent
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.SelfHostedClients
   alias Tuist.Kura.StorageSnapshot
   alias Tuist.Kura.Usage
@@ -110,6 +111,52 @@ defmodule TuistWeb.Internal.KuraUsageControllerTest do
 
     assert account_id == account.id
     assert project_id == project.id
+  end
+
+  describe "managed pod credentials (TUIST-X10-01)" do
+    setup do
+      stub(Environment, :kura_fleet_credential_accepted?, fn -> false end)
+      :ok
+    end
+
+    test "ingests a managed pod's usage for its own account, storage telemetry and origins included", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(name: "acme").account
+      id = ManagedCredentials.client_id("acme")
+      secret = ManagedCredentials.secret("acme")
+
+      conn = post_events(conn, [build_event(%{"origin" => "eu-west"})], authorization: authorization_header(id, secret))
+
+      assert %{"accepted" => 1} = json_response(conn, 202)
+      assert [%UsageEvent{account_id: account_id}] = ClickHouseRepo.all(UsageEvent)
+      assert account_id == account.id
+    end
+
+    test "rejects a managed pod's batch naming another account", %{conn: conn} do
+      AccountsFixtures.organization_fixture(name: "acme")
+      AccountsFixtures.organization_fixture(name: "victim")
+      id = ManagedCredentials.client_id("acme")
+      secret = ManagedCredentials.secret("acme")
+
+      conn =
+        post_events(conn, [build_event(), build_event(%{"event_id" => "forged", "tenant_id" => "victim"})],
+          authorization: authorization_header(id, secret)
+        )
+
+      assert %{"error" => "tenant_mismatch"} = json_response(conn, 403)
+      assert ClickHouseRepo.all(UsageEvent) == []
+    end
+
+    test "rejects the deployment-wide credential once it is no longer accepted", %{conn: conn, kura_client: client} do
+      AccountsFixtures.organization_fixture(name: "victim")
+
+      conn =
+        post_events(conn, [build_event(%{"tenant_id" => "victim"})],
+          authorization: authorization_header(client.id, client.secret)
+        )
+
+      assert %{"error" => "unauthorized"} = json_response(conn, 401)
+      assert ClickHouseRepo.all(UsageEvent) == []
+    end
   end
 
   test "rejects missing credentials", %{conn: conn} do
