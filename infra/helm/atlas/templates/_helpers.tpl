@@ -45,6 +45,18 @@ app.kubernetes.io/component: web
 {{ include "atlas.postgresClusterName" . }}-app
 {{- end -}}
 
+{{- /*
+"true" when Atlas connects to the chart's CNPG cluster over TLS. It then checks
+the server certificate against the CA CNPG generates (`<cluster>-ca`), mounting
+only its `ca.crt`, never `ca.key`. The app Secret's host, `<cluster>-rw`, is one
+of the certificate's names.
+*/ -}}
+{{- define "atlas.postgresVerifiesCA" -}}
+{{- if and .Values.postgres.enabled (has (toString .Values.env.DATABASE_SSL) (list "true" "1")) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "atlas.postgresCAMountPath" -}}/var/run/secrets/postgresql-ca{{- end -}}
+
 {{- define "atlas.vectorName" -}}
 {{ include "atlas.fullname" . }}-vector
 {{- end -}}

@@ -995,11 +995,25 @@ if config_env() == :prod do
 
   host = System.get_env("PHX_HOST") || "example.com"
 
+  # With DATABASE_SSL_CA_CERT_FILE, TLS is on and the server's certificate must
+  # chain to that CA and name the host in DATABASE_URL (Postgrex's defaults).
+  # DATABASE_SSL alone encrypts without authenticating the server, so anyone on
+  # the path can complete the handshake and read the password.
+  database_ca_cert_file = System.get_env("DATABASE_SSL_CA_CERT_FILE", "")
+
   database_ssl_opts =
-    if System.get_env("DATABASE_SSL") in ~w(true 1) do
-      [ssl: true, ssl_opts: [verify: :verify_none]]
-    else
-      []
+    cond do
+      database_ca_cert_file != "" ->
+        File.regular?(database_ca_cert_file) ||
+          raise "DATABASE_SSL_CA_CERT_FILE must point to an existing PEM file with CA certificates, got: #{inspect(database_ca_cert_file)}"
+
+        [ssl: [cacertfile: database_ca_cert_file]]
+
+      System.get_env("DATABASE_SSL") in ~w(true 1) ->
+        [ssl: [verify: :verify_none]]
+
+      true ->
+        []
     end
 
   config :atlas, Atlas.Guardian,

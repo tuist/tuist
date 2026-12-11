@@ -87,7 +87,7 @@ ingress:
 
 Provision the certificate Secret before installing. If you use [cert-manager](https://cert-manager.io/docs/) to issue certificates, you can set `ingress.clusterIssuer` to an existing issuer instead. The chart doesn't install an ingress controller for you.
 
-The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. Atlas currently does not verify the database server's certificate; keep database access restricted to trusted networks as well.
+The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. `DATABASE_SSL` alone encrypts the connection without checking who answers it, so anyone on the network path could read the database password. To verify the server, also set `DATABASE_SSL_CA_CERT_FILE` to a PEM file in the container with the CA that signed the database's certificate. Atlas then requires that certificate to chain to that CA and to name the host in `DATABASE_URL`, and it refuses to start when the file is missing. The chart doesn't mount a CA file for an external database, so build it into your image or mount it yourself, and keep database access restricted to trusted networks until you do.
 
 With both files ready, create the namespace and application Secret, then install your chosen release:
 
