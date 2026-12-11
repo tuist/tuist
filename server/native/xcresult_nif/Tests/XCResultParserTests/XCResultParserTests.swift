@@ -5,22 +5,16 @@ import Path
 import Testing
 @testable import XCResultParser
 
-/// Stands in for `xcresulttool`. `loadTestOutput` shells out with a redirect to
-/// a temp file and reads it back, so the stub writes the canned test-results
-/// JSON to that redirect target — the real decoding and node classification then
-/// run unchanged through the public parsing API.
+/// Stands in for `xcresulttool`. `loadTestOutput` reads the tool's standard
+/// output, so the stub returns the canned test-results JSON there — the real
+/// decoding and node classification then run unchanged through the public
+/// parsing API.
 private struct XCResultToolStub {
     let testResultsJSON: String
 
     func callAsFunction(_ arguments: [String]) async throws -> XCResultToolOutput {
-        let command = arguments.last ?? ""
-        if let redirect = command.range(of: "> '") {
-            let tail = command[redirect.upperBound...]
-            if let close = tail.firstIndex(of: "'") {
-                try? testResultsJSON.write(toFile: String(tail[..<close]), atomically: true, encoding: .utf8)
-            }
-        }
-        return XCResultToolOutput(standardOutput: "", standardError: "", succeeded: true)
+        let payload = arguments.contains("test-results") ? testResultsJSON : ""
+        return XCResultToolOutput(standardOutput: payload, standardError: "", succeeded: true)
     }
 }
 
@@ -32,41 +26,27 @@ private struct RoutingXCResultToolStub {
     let actionLogJSON: String
 
     func callAsFunction(_ arguments: [String]) async throws -> XCResultToolOutput {
-        let command = arguments.last ?? ""
         let payload =
-            if command.contains("get log --type action") {
+            if arguments.contains("log") {
                 actionLogJSON
-            } else if command.contains("test-results tests") {
+            } else if arguments.contains("test-results") {
                 testResultsJSON
             } else {
                 ""
             }
-
-        if let redirect = command.range(of: "> '") {
-            let tail = command[redirect.upperBound...]
-            if let close = tail.firstIndex(of: "'") {
-                try? payload.write(toFile: String(tail[..<close]), atomically: true, encoding: .utf8)
-            }
-        }
-        return XCResultToolOutput(standardOutput: "", standardError: "", succeeded: true)
+        return XCResultToolOutput(standardOutput: payload, standardError: "", succeeded: true)
     }
 }
 
-/// Records the shell payload of every command the parser issues.
+/// Records the arguments of every command the parser issues.
 private struct RecordingXCResultToolStub {
     let testResultsJSON: String
-    let commands = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let commands = OSAllocatedUnfairLock<[[String]]>(initialState: [])
 
     func callAsFunction(_ arguments: [String]) async throws -> XCResultToolOutput {
-        let command = arguments.last ?? ""
-        commands.withLock { $0.append(command) }
-        if let redirect = command.range(of: "> '") {
-            let tail = command[redirect.upperBound...]
-            if let close = tail.firstIndex(of: "'") {
-                try? testResultsJSON.write(toFile: String(tail[..<close]), atomically: true, encoding: .utf8)
-            }
-        }
-        return XCResultToolOutput(standardOutput: "", standardError: "", succeeded: true)
+        commands.withLock { $0.append(arguments) }
+        let payload = arguments.contains("test-results") ? testResultsJSON : ""
+        return XCResultToolOutput(standardOutput: payload, standardError: "", succeeded: true)
     }
 }
 
@@ -100,6 +80,46 @@ struct XCResultParserTests {
         #expect(destinations[0].name == "iPhone Air")
         #expect(destinations[0].platform == "iOS Simulator")
         #expect(destinations[0].osVersion == "26.4")
+    }
+
+    /// The bundle's directory name comes from an uploaded archive, so it can
+    /// hold quotes and command substitutions. Xcode tools must receive it as a
+    /// plain argument: nothing in the name may run, and the bundle must still
+    /// parse.
+    @Test
+    func parse_doesNotRunCommandsFromTheBundleName() async throws {
+        let zipPath = try fixtureZipPath("test-with-arguments.xcresult")
+        let marker = "xcresult-bundle-name-\(UUID().uuidString)"
+        let markerPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(marker).path
+        defer { try? FileManager.default.removeItem(atPath: markerPath) }
+
+        let summary = try await fileSystem.runInTemporaryDirectory(prefix: "xcresult-parser-tests") { workDir in
+            try await fileSystem.unzip(zipPath, to: workDir)
+            let xcresult = workDir.appending(component: "x'$(touch \(marker))'`touch \(marker)`.xcresult")
+            try await fileSystem.move(from: workDir.appending(component: "test-with-arguments.xcresult"), to: xcresult)
+            let attachmentsDirectory = workDir.appending(component: "attachments")
+            try await fileSystem.makeDirectory(at: attachmentsDirectory)
+
+            let summary: Result<TestSummary?, any Error>
+            do {
+                summary = .success(
+                    try await parser.parse(path: xcresult, rootDirectory: workDir, attachmentsDirectory: attachmentsDirectory)
+                )
+            } catch {
+                summary = .failure(error)
+            }
+            #expect(!FileManager.default.fileExists(atPath: markerPath), "the bundle name ran as a shell command")
+            #expect(
+                try await fileSystem.exists(
+                    attachmentsDirectory.appending(components: "xcresult-attachments", "manifest.json")
+                ),
+                "attachments were not exported"
+            )
+            return try #require(try summary.get())
+        }
+
+        #expect(!summary.testCases.isEmpty)
+        #expect(summary.runDestinations.count == 1)
     }
 
     @Test
@@ -811,22 +831,25 @@ struct XCResultParserTests {
         #expect(statuses.testCases.map(\.status) == [.skipped, .passed])
     }
 
-    /// The parser shells out through `/bin/sh -c`. Without `exec` the shell
-    /// forks the tool and waits, so `Process.terminate()` on cancellation
-    /// signals the shell only and the tool keeps running, reparented, holding
-    /// its process-limiter permit and writing into a temp directory the caller
-    /// is about to delete.
+    /// Cancellation signals only the direct child, so the parser must start
+    /// Xcode tools directly: through a shell it would signal the shell and
+    /// leave the tool running. The bundle path must also reach the tool as its
+    /// own argument, never inside a command string.
     @Test
-    func shellCommandsExecTheToolSoTheyStayCancellable() async throws {
-        let runner = RecordingXCResultToolStub(testResultsJSON: "{}")
+    func toolsRunWithoutAShellAndGetTheBundlePathAsAnArgument() async throws {
+        let runner = RecordingXCResultToolStub(testResultsJSON: #"{"testNodes": []}"#)
         let parser = XCResultParser(execute: runner.callAsFunction)
+        let path = try AbsolutePath(validating: "/tmp/a 'b' $(c).xcresult")
 
-        _ = try? await parser.parse(path: try AbsolutePath(validating: "/tmp/app.xcresult"), rootDirectory: nil)
+        _ = try? await parser.parse(path: path, rootDirectory: nil)
 
-        let commands = runner.commands.withLock { $0 }
-        #expect(!commands.isEmpty)
-        for command in commands where command.contains("xcresulttool") {
-            #expect(command.hasPrefix("exec "), "not cancellable, shell would fork and wait: \(command)")
+        let commands = runner.commands.withLock { $0 }.filter { $0.contains("xcresulttool") }
+        // test results, action log and attachments export
+        #expect(commands.count == 3)
+        for command in commands {
+            #expect(command.first == "/usr/bin/xcrun", "not started directly: \(command)")
+            let pathIndex = try #require(command.firstIndex(of: "--path"), "no --path in \(command)")
+            #expect(command[command.index(after: pathIndex)] == path.pathString)
         }
     }
 
