@@ -50,6 +50,8 @@ struct CacheClientAuthenticationMiddleware: ClientMiddleware {
            )
         {
             value = cacheToken
+        } else if !CacheTokenStore.mayReceiveCredential(cacheURL: baseURL, authenticationURL: authenticationURL) {
+            throw CacheCredentialError.untrustedCacheNode(baseURL)
         }
 
         request.headerFields.append(

@@ -3,8 +3,10 @@ import HTTPTypes
 import Mockable
 import OpenAPIRuntime
 import Testing
+import TuistEnvironment
 import TuistHTTP
 import TuistServer
+import TuistTesting
 
 import TestCoverageAttribution
 @testable import TuistCache
@@ -199,5 +201,78 @@ struct CacheClientAuthenticationMiddlewareTests {
 
         // Then
         #expect(capturedRequest.headerFields[.authorization] == "Bearer opaque-token")
+    }
+
+    private func intercept(
+        authenticationURL: String,
+        cacheURL: String,
+        fullHandle: String? = "acme/ios"
+    ) async throws -> String? {
+        given(mockServerAuthenticationController)
+            .authenticationToken(serverURL: .any)
+            .willReturn(.project("opaque-token"))
+        given(mockCacheTokenStore)
+            .cacheToken(authenticationURL: .any, fullHandle: .any)
+            .willReturn(nil)
+        let subject = CacheClientAuthenticationMiddleware(
+            authenticationURL: URL(string: authenticationURL)!,
+            serverAuthenticationController: mockServerAuthenticationController,
+            cacheTokenStore: mockCacheTokenStore,
+            fullHandle: fullHandle
+        )
+        var authorization: String?
+        _ = try await subject.intercept(
+            HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/"),
+            body: nil,
+            baseURL: URL(string: cacheURL)!,
+            operationID: "test"
+        ) { request, body, _ in
+            authorization = request.headerFields[.authorization]
+            return (HTTPResponse(status: 200), body)
+        }
+        return authorization
+    }
+
+    /// A node a Tuist-hosted server lists for an account, such as the account's own Kura, is run
+    /// by that account's admin, and the credential works for every organization of its owner.
+    @Test(.withMockedEnvironment(), arguments: [
+        ("acme/ios" as String?, "https://kura.acme.example"),
+        (nil, "https://kura.acme.example"),
+        ("acme/ios", "http://acme.cache.tuist.dev"),
+        ("acme/ios", "https://acme.cache.tuist.dev.attacker.example"),
+    ])
+    func intercept_never_sends_the_credential_to_a_cache_tuist_does_not_operate(
+        fullHandle: String?,
+        cacheURL: String
+    ) async throws {
+        await #expect(throws: CacheCredentialError.untrustedCacheNode(URL(string: cacheURL)!)) {
+            try await intercept(authenticationURL: "https://tuist.dev", cacheURL: cacheURL, fullHandle: fullHandle)
+        }
+    }
+
+    @Test(.withMockedEnvironment(), arguments: [
+        ("https://tuist.dev", "https://acme.cache.tuist.dev"),
+        ("https://canary.tuist.dev", "https://ACME-canary.cache.tuist.dev."),
+        ("https://tuist.acme.example", "https://cache.acme.example"),
+        ("http://localhost:8080", "http://localhost:8081"),
+    ])
+    func intercept_sends_the_credential_to_tuist_and_self_hosted_caches(
+        authenticationURL: String,
+        cacheURL: String
+    ) async throws {
+        let authorization = try await intercept(authenticationURL: authenticationURL, cacheURL: cacheURL)
+        #expect(authorization == "Bearer opaque-token")
+    }
+
+    @Test(.withMockedEnvironment())
+    func intercept_sends_the_credential_to_the_cache_the_build_names() async throws {
+        Environment.mocked?.variables["TUIST_CACHE_ENDPOINT"] = "http://kura.svc.cluster.local:4000"
+
+        let authorization = try await intercept(
+            authenticationURL: "https://tuist.dev",
+            cacheURL: "http://kura.svc.cluster.local:4000"
+        )
+
+        #expect(authorization == "Bearer opaque-token")
     }
 }

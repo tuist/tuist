@@ -4,6 +4,7 @@
 - `OpenAPI/cache.yml`, `Types.swift` and `Client.swift` are generated from Kura's HTTP API definition (`kura/openapi/cache.yml`) with `mise run generate-cli-client` from `kura/`. Change the definition there, not these files.
 
 ## Invariants
+- `CacheClientAuthenticationMiddleware` sends the account credential as a cache bearer (no project handle, or no cache token) only where `CacheTokenStore.mayReceiveCredential` allows: an HTTPS `*.tuist.dev`/`*.tuist.io` cache, a cache named in `TUIST_CACHE_ENDPOINT`, or any cache of a self-hosted server. Elsewhere it throws `CacheCredentialError`, so a node an account operates never receives a credential that reaches its owner's other organizations (the Gradle plugin applies the same rule).
 - Only cacheable products are hashed (frameworks, static frameworks, static libraries, dynamic libraries, bundles, macros).
 - Test bundles are excluded from binary cache hashing, but test-support frameworks and libraries that link XCTest or Swift Testing can be hashed.
 - Explicit cache warm target selection scopes transitive cache candidates from non-test roots only.
