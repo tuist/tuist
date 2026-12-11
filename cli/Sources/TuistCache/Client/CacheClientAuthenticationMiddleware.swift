@@ -51,7 +51,8 @@ struct CacheClientAuthenticationMiddleware: ClientMiddleware {
         {
             value = cacheToken
         } else if !CacheTokenStore.mayReceiveCredential(cacheURL: baseURL, authenticationURL: authenticationURL) {
-            throw CacheCredentialError.untrustedCacheNode(baseURL)
+            // Wrapped so the retry middleware does not replay a request that would be refused the same way.
+            throw CredentialAcquisitionError(underlyingError: CacheCredentialError.untrustedCacheNode(baseURL))
         }
 
         request.headerFields.append(

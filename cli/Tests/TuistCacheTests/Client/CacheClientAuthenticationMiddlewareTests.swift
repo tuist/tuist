@@ -4,9 +4,9 @@ import Mockable
 import OpenAPIRuntime
 import Testing
 import TuistEnvironment
+import TuistEnvironmentTesting
 import TuistHTTP
 import TuistServer
-import TuistTesting
 
 import TestCoverageAttribution
 @testable import TuistCache
@@ -240,14 +240,23 @@ struct CacheClientAuthenticationMiddlewareTests {
         (nil, "https://kura.acme.example"),
         ("acme/ios", "http://acme.cache.tuist.dev"),
         ("acme/ios", "https://acme.cache.tuist.dev.attacker.example"),
+        ("acme/ios", "https://user@acme.cache.tuist.dev"),
+        ("acme/ios", "https://evil.example%00.tuist.dev"),
     ])
     func intercept_never_sends_the_credential_to_a_cache_tuist_does_not_operate(
         fullHandle: String?,
         cacheURL: String
     ) async throws {
-        await #expect(throws: CacheCredentialError.untrustedCacheNode(URL(string: cacheURL)!)) {
-            try await intercept(authenticationURL: "https://tuist.dev", cacheURL: cacheURL, fullHandle: fullHandle)
+        // An empty override names no cache.
+        Environment.mocked?.variables["TUIST_CACHE_ENDPOINT"] = ""
+        var sent: String?
+        do {
+            sent = try await intercept(authenticationURL: "https://tuist.dev", cacheURL: cacheURL, fullHandle: fullHandle)
+            Issue.record("The request went out with \(sent ?? "no authorization")")
+        } catch let error as CredentialAcquisitionError {
+            #expect(error.underlyingError as? CacheCredentialError == .untrustedCacheNode(URL(string: cacheURL)!))
         }
+        #expect(sent == nil)
     }
 
     @Test(.withMockedEnvironment(), arguments: [

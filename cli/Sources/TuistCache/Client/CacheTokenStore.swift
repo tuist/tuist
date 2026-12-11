@@ -23,17 +23,6 @@ public protocol CacheTokenStoring: Sendable {
 /// check without asking the server about it, and that question costs a
 /// round-trip on every authorization that misses the node's own cache. A cache
 /// token carries its grants instead, so the node answers from the token alone.
-public enum CacheCredentialError: LocalizedError, Equatable {
-    case untrustedCacheNode(URL)
-
-    public var errorDescription: String? {
-        switch self {
-        case let .untrustedCacheNode(url):
-            return "Could not get a cache token for the cache at \(url.absoluteString), and Tuist does not send your credential to a cache it does not operate. Set TUIST_CACHE_ENDPOINT to it if you trust it with your credential."
-        }
-    }
-}
-
 public actor CacheTokenStore: CacheTokenStoring {
     /// Whether the credential itself may go to the cache at `cacheURL` when no cache token is
     /// available. The credential outlives the build and reaches every account its owner belongs
@@ -42,22 +31,32 @@ public actor CacheTokenStore: CacheTokenStoring {
     /// the credential. A node a Tuist-hosted server lists for an account, such as that account's
     /// own Kura, gets cache tokens only.
     public static func mayReceiveCredential(cacheURL: URL, authenticationURL: URL) -> Bool {
-        if cacheURL.host != nil, isTuistHosted(cacheURL), cacheURL.scheme?.lowercased() == "https", cacheURL.user == nil {
+        if cacheURL.scheme?.lowercased() == "https", cacheURL.user == nil,
+           let host = normalizedHost(cacheURL), isTuistHost(host)
+        {
             return true
         }
         if let endpoint = Environment.current.variables["TUIST_CACHE_ENDPOINT"], !endpoint.isEmpty {
             return true
         }
-        return !isTuistHosted(authenticationURL)
+        guard let host = normalizedHost(authenticationURL) else { return false }
+        return !isTuistHost(host)
     }
 
-    /// A URL without a host counts as Tuist's, so it is never treated as a self-hosted server.
-    private static func isTuistHosted(_ url: URL) -> Bool {
-        guard var host = url.host?.lowercased() else { return true }
+    /// The URL's host, lowercased and without trailing dots. Nil when there is none, or when it holds
+    /// characters a host name or IP literal cannot, such as a percent-decoded one.
+    private static func normalizedHost(_ url: URL) -> String? {
+        guard var host = url.host?.lowercased() else { return nil }
         while host.hasSuffix(".") {
             host.removeLast()
         }
-        return ["tuist.dev", "tuist.io"].contains(host) || host.hasSuffix(".tuist.dev") || host.hasSuffix(".tuist.io")
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789.-:")
+        guard !host.isEmpty, host.allSatisfy(allowed.contains) else { return nil }
+        return host
+    }
+
+    private static func isTuistHost(_ host: String) -> Bool {
+        ["tuist.dev", "tuist.io"].contains(host) || host.hasSuffix(".tuist.dev") || host.hasSuffix(".tuist.io")
     }
 
     /// Refresh ahead of expiry so a token does not lapse mid-request.
@@ -163,6 +162,17 @@ public actor CacheTokenStore: CacheTokenStoring {
 
             unavailableUntil[key] = now().addingTimeInterval(Self.unavailabilityLifetime)
             return nil
+        }
+    }
+}
+
+public enum CacheCredentialError: LocalizedError, Equatable {
+    case untrustedCacheNode(URL)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .untrustedCacheNode(url):
+            return "No cache token is available for the cache at \(url.absoluteString), and Tuist does not send your credential to a cache it does not operate. Set TUIST_CACHE_ENDPOINT to it if you trust it with your credential."
         }
     }
 }
