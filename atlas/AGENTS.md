@@ -91,6 +91,10 @@ Do not add README entries for internal operational details such as env var names
 - Standalone deployment support is documented in [deploy/AGENTS.md](deploy/AGENTS.md) and lives in `compose.yaml` and the public `/docs/self-hosting` guide. The chart defaults require only an external database and application Secret; Tuist cluster integrations live in an excluded managed values overlay. Releases publish the chart and image with matching versions and attach a Compose bundle.
 - The monorepo release workflow is `.github/workflows/atlas-release.yml`, chart `infra/helm/atlas`, namespace `atlas-production` on the separate Atlas workload cluster. The Tuist production context does not target this deployment.
 
+## Tuist database tools
+
+- `query_tuist_postgres`, `query_tuist_clickhouse` and their list/describe tools, plus `get_tuist_kura_rollout`, `get_tuist_acquisition_funnel`, `get_tuist_activation_timeline`, `get_web_traffic` and `get_web_journeys`, read production Tuist data through Atlas's service identity, so the Tuist server cannot tell which person asked and its SQL runner does not redact credentials. The MCP user must hold `engineering:read`, including over personal connections, where no tool group applies; restricted sessions also need the `observability` group. A first Google sign-in creates a user with no roles, so it gets none of these tools. The Slack conversation agent checks its configured MCP user, not the person in the channel.
+
 ## Tuist feature flag control
 
 - `Atlas.TuistFeatureFlags` owns authorization, strict input validation and Atlas request-outcome audits for `list_tuist_feature_flags`, `get_tuist_feature_flag`, `evaluate_tuist_feature_flags` and `update_tuist_feature_flag`. They use `Atlas.TuistServer` and its existing rotating workload identity against `/api/internal/atlas/flags`; the `tuist` upstream MCP remains read-only. Tuist owns flag-name validation (any `\w` name; writes create uncataloged flags), scope/actor validation, deterministic actor rollout, revision checks, idempotency and atomic rule/audit persistence.

@@ -422,6 +422,55 @@ defmodule Atlas.MCP.ServerTest do
     end
   end
 
+  @tuist_database_tool_names ~w(query_tuist_postgres list_tuist_postgres_tables describe_tuist_postgres_table
+                                query_tuist_clickhouse list_tuist_clickhouse_tables describe_tuist_clickhouse_table
+                                get_tuist_kura_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
+                                get_web_traffic get_web_journeys)
+
+  test "Tuist production database tools require engineering:read, including over a personal MCP connection" do
+    owner = Sandbox.start_owner!(Atlas.Repo, shared: false)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
+    stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
+    stub(Atlas.TuistServer, :query, fn _sql, _opts -> {:error, "stubbed"} end)
+    stub(Atlas.TuistServer, :clickhouse_query, fn _sql, _opts -> {:error, "stubbed"} end)
+
+    for {granted, claims, allowed?} <- [
+          # A personal connection carries no tool groups, so only the scope gates it.
+          {[], %{}, false},
+          {["accounts:read", "support:read"], %{}, false},
+          {[], %{"mcp_tool_groups" => ["observability"]}, false},
+          {["engineering:read"], %{"mcp_tool_groups" => []}, false},
+          {["engineering:read"], %{}, true},
+          {["engineering:read"], %{"mcp_tool_groups" => ["observability"]}, true}
+        ] do
+      stub(Users, :has_scope?, fn %User{}, scope -> Atlas.Authorization.granted?(granted, scope) end)
+      conn = %{assigns: %{current_user: %User{}, mcp_claims: claims}}
+      response = Server.handle_message(conn, %{"jsonrpc" => "2.0", "id" => 1, "method" => "tools/list"})
+      names = Enum.map(response["result"]["tools"], & &1["name"])
+
+      for name <- @tuist_database_tool_names do
+        assert name in names == allowed?, "#{name} listed=#{!allowed?} for #{inspect({granted, claims})}"
+        assert Server.workflow_tool_allowed?(%User{}, name) == "engineering:read" in granted
+
+        response =
+          Server.handle_message(conn, %{
+            "jsonrpc" => "2.0",
+            "id" => 2,
+            "method" => "tools/call",
+            "params" => %{"name" => name, "arguments" => %{"query" => "SELECT sub, value FROM oauth_tokens"}}
+          })
+
+        if allowed? do
+          # Dispatched to the tool, which answers with its own result.
+          refute response["error"], "#{name} refused: #{inspect(response)}"
+          assert response["result"]
+        else
+          assert response["error"]["message"] =~ "not available"
+        end
+      end
+    end
+  end
+
   test "shared Slack contexts cannot discover or dispatch flag tools even with every scope" do
     stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
     stub(Users, :has_scope?, fn %User{}, _scope -> true end)

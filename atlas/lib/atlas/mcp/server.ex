@@ -622,6 +622,24 @@ defmodule Atlas.MCP.Server do
     ListAccountLetters,
     CheckLetterDelivery
   ]
+  # Reads of production Tuist data through Atlas's service identity, which the
+  # Tuist server cannot attribute to a person. Raw SQL rows can include
+  # credentials, so these need a role scope even on a personal MCP connection,
+  # where no tool group applies.
+  @tuist_database_tools [
+    QueryTuistPostgres,
+    ListTuistPostgresTables,
+    DescribeTuistPostgresTable,
+    QueryTuistClickhouse,
+    ListTuistClickhouseTables,
+    DescribeTuistClickhouseTable,
+    GetTuistKuraRollout,
+    GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
+    GetWebTraffic,
+    GetWebJourneys
+  ]
+  @engineering_read_tools [GetErrorEventContexts | @tuist_database_tools]
   @tuist_server_tools [
     QueryTuistPostgres,
     ListTuistPostgresTables,
@@ -1068,7 +1086,7 @@ defmodule Atlas.MCP.Server do
       module in @feature_flag_read_tools -> ["feature_flags:read"]
       module in @error_alert_read_tools -> ["engineering:read"]
       module in @error_alert_write_tools -> ["engineering:write"]
-      module == GetErrorEventContexts -> ["engineering:read"]
+      module in @engineering_read_tools -> ["engineering:read"]
       true -> []
     end
   end
@@ -1272,7 +1290,7 @@ defmodule Atlas.MCP.Server do
   defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
-  defp error_context_tool_allowed?(conn, GetErrorEventContexts),
+  defp error_context_tool_allowed?(conn, tool_module) when tool_module in @engineering_read_tools,
     do: Atlas.Users.has_scope?(Tool.current_user(conn), "engineering:read")
 
   defp error_context_tool_allowed?(_conn, _tool_module), do: true
