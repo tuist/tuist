@@ -926,7 +926,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   drops them (`Archives.drop_cached/2`, oldest first, by the excess) before
   queueing any upload; a CI reclaim drops them all first, then uploads the
   rest; a refused resume, a request and the `archiveAfterHours` threshold
-  drop one too. A drop makes the row `archived` with no node in one
+  drop one too. A refused resume drops its cached jail itself, under the
+  sandbox lock it already holds, and restores the sandbox in the same call
+  (`Archives.drop_cached_locked/1`): queueing the drop and waiting for the
+  caller's retry added 8 to 135 s to such resumes in production
+  (2026-12-11). A drop makes the row `archived` with no node in one
   conditional update and deletes the jail, with no upload. A node that
   loses, errors or leaves with a cached sandbox makes it `archived`
   (`Archives.release_cached/1`), never `error`, since the archive holds
@@ -945,7 +949,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   whatever its pause age, one upload from the node at a time, each
   allocation observation queuing the next, and rechecks the reclaim before
   uploading. A resume the node refuses for room (`:no_capacity`, not quota)
-  queues that sandbox's archive too (`Archives.move_off/1`). CI waits on none
+  queues that sandbox's archive too (`Archives.move_off/1`), unless its jail
+  is cached, which restores it at once (above). CI waits on none
   of it. A resume the node admits during an upload cancels it and resumes
   warm; one still refused keeps answering `:no_capacity` until the archive
   completes, after which it restores on any node and cold boots (files kept,

@@ -766,7 +766,13 @@ defmodule Tuist.Sandboxes.Archives do
     end
   end
 
-  defp drop_cached_locked(id) do
+  @doc """
+  Drops the jail of a cached sandbox (`cached?/1`) for a caller that holds
+  its lock: the row becomes `archived` with no node, and its archive is the
+  sandbox's copy. Answers `{:ok, %Sandbox{state: :archived}}`, or
+  `{:ok, :skipped}` when the sandbox is not cached.
+  """
+  def drop_cached_locked(id) do
     with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(id),
          true <- cached?(sandbox),
          1 <- uncache(sandbox) do

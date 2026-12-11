@@ -2075,9 +2075,19 @@ defmodule Tuist.Sandboxes do
       # that, so a later resume restores it on any node with room. A resume
       # the node admits before the upload ends cancels it. A macOS VM still
       # resident on its host is not archived (`Archives.archivable?/1`).
+      # A cached jail's archive is already current, so the sandbox restores
+      # on another node in this same call: dropping it in a job and waiting
+      # for the caller's retry added 8 to 135 s to such resumes in
+      # production (2026-12-11), on top of the restore.
       {:error, reason} = error when reason == :no_capacity or (is_tuple(reason) and elem(reason, 0) == :host_busy) ->
-        Archives.move_off(sandbox)
-        error
+        case Archives.drop_cached_locked(sandbox.id) do
+          {:ok, %Sandbox{state: :archived} = archived} ->
+            running_or_resume(archived)
+
+          {:ok, :skipped} ->
+            Archives.move_off(sandbox)
+            error
+        end
 
       result ->
         result

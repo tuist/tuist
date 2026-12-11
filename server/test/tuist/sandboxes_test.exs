@@ -720,6 +720,35 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
     end
 
+    test "resume/1 restores a cached sandbox on another node when its own node has no room" do
+      sandbox =
+        sandbox_fixture(
+          state: :paused,
+          node_name: "node-a",
+          paused_at: DateTime.add(DateTime.utc_now(), -30, :minute),
+          residency_epoch: 2,
+          archive_cached_epoch: 2,
+          archive_key: "sandbox-archives/cached.sbxa",
+          archive_bytes: 1024,
+          archive_sha256: "abc123",
+          archived_at: DateTime.add(DateTime.utc_now(), -10, :minute)
+        )
+
+      expect(Capacity, :admit, fn %Sandbox{state: :paused}, _opts -> {:error, :no_capacity} end)
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts when id == sandbox.id -> {:ok, %{}} end)
+      expect(Storage, :generate_download_url, fn "sandbox-archives/cached.sbxa", _account, _opts -> "https://s3/get" end)
+      expect(Capacity, :place, fn %Sandbox{state: :creating} -> {:ok, "node-b"} end)
+
+      expect(Nodes, :call, fn "node-b", "create", %{from_archive: %{url: "https://s3/get"}}, _opts ->
+        {:ok, %{"boot_ms" => 900}}
+      end)
+
+      expect(Storage, :delete_object, fn "sandbox-archives/cached.sbxa", _account -> :ok end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} = Sandboxes.resume(sandbox)
+      refute_enqueued(worker: ArchiveSandboxesWorker, args: %{sandbox_id: sandbox.id})
+    end
+
     test "ensure_running/1 resumes only when paused" do
       node_visible()
       running = sandbox_fixture(state: :running)
