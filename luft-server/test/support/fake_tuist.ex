@@ -146,6 +146,29 @@ defmodule LuftServer.FakeTuist do
     Req.Test.json(conn, organization)
   end
 
+  # Organizations named in `:luft_disabled` answer as Tuist does without the flag.
+  defp handle(
+         %Plug.Conn{path_info: ["api", "accounts", handle, "luft-context"]} = conn,
+         _key,
+         state,
+         opts,
+         _pid
+       ) do
+    organization = Agent.get(state, &Enum.find(&1.organizations, fn o -> o["name"] == handle end))
+
+    if organization && handle not in Keyword.get(opts, :luft_disabled, []) do
+      Req.Test.json(conn, %{
+        "user_id" => 42,
+        "account_id" => organization["id"] + 1000,
+        "organization_id" => organization["id"],
+        "can_create_threads" => true,
+        "people" => [%{"id" => 42, "handle" => "person", "active" => true}]
+      })
+    else
+      conn |> put_status(404) |> Req.Test.json(%{"message" => "Not found."})
+    end
+  end
+
   defp tokens(key, nonce, opts) do
     now = System.system_time(:second)
 
