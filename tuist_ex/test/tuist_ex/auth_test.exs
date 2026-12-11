@@ -37,6 +37,7 @@ defmodule TuistEx.AuthTest do
          "device_code" => "secret-device-code",
          "user_code" => "WDJB-MJHT",
          "verification_uri" => "https://tuist.example/auth/device",
+         "verification_uri_complete" => "https://tuist.example/auth/device?code=WDJB-MJHT",
          "expires_in" => 300,
          "interval" => 2,
          "future_field" => true
@@ -63,15 +64,49 @@ defmodule TuistEx.AuthTest do
                environment: context.environment,
                device_code: fn -> flunk("the link flow must not run") end,
                open_browser: fn url ->
-                 assert url == "https://tuist.example/auth/device"
+                 assert url == "https://tuist.example/auth/device?code=WDJB-MJHT"
                  :ok
                end,
                sleep: fn 2_000 -> :ok end
              )
 
     assert_received {:mix_shell, :info, [message]}
-    assert message =~ "WDJB-MJHT"
+    assert "    WDJB-MJHT" in String.split(message, "\n")
     assert credentials(context.directory)["refreshToken"] == "refresh"
+  end
+
+  test "opens only a page on the Tuist server, whatever address the server returns", context do
+    expect(HTTP, :request, fn :post, _url, %{} ->
+      {:ok, 200,
+       %{
+         "device_code" => "secret-device-code",
+         "user_code" => "WDJB-MJHT",
+         "verification_uri" => "file:///etc/passwd",
+         "verification_uri_complete" =>
+           "https://attacker.example\\@tuist.example/auth/device?code=WDJB-MJHT",
+         "expires_in" => 2,
+         "interval" => 2
+       }}
+    end)
+
+    expect(HTTP, :request, fn :get, _url ->
+      {:ok, 200, %{"access_token" => "access", "refresh_token" => "refresh"}}
+    end)
+
+    Mix.shell(Mix.Shell.Process)
+    on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
+
+    assert :ok =
+             Auth.login(
+               url: "https://tuist.example",
+               environment: context.environment,
+               open_browser: fn url ->
+                 send(self(), {:opened, url})
+                 :ok
+               end
+             )
+
+    assert_received {:opened, "https://tuist.example/auth/device"}
   end
 
   test "stops polling a user code when it expires", context do
