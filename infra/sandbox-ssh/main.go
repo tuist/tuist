@@ -637,6 +637,7 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name strin
 		return sandbox{}, err
 	}
 	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
+	fmt.Fprintf(out, "Or ssh %s.%s, once ~/.ssh/config has the rule `%s` prints (OpenSSH 10+).\n", target(created.Sandbox), hostName, sshConfigCommand())
 	return created.Sandbox, nil
 }
 
@@ -693,6 +694,14 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 		}
 		code = g.lobbyCommand(ctx, conn, key, args, channel, req, out)
 	}
+}
+
+// sshConfigCommand prints the ~/.ssh/config rule behind `ssh <name>.<host>`.
+func sshConfigCommand() string {
+	if hostName == "tuist.run" {
+		return "tuist sandbox ssh-config"
+	}
+	return "tuist sandbox ssh-config --host " + hostName
 }
 
 // targetOf is the sandbox an SSH user names. A `~/.ssh/config` rule
@@ -820,7 +829,9 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
 			"  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
-			"  ssh <account>@%[1]s            the account's newest sandbox\n", hostName)
+			"  ssh <account>@%[1]s            the account's newest sandbox\n"+
+			"  ssh <name or id prefix>.%[1]s  that sandbox, once ~/.ssh/config has the rule\n"+
+			"%[3]s`%[2]s` prints (OpenSSH 10+)\n", hostName, sshConfigCommand(), strings.Repeat(" ", len("  ssh <name or id prefix>.  ")+len(hostName)))
 		return 0
 	}
 	// Members try shell commands here first; say where those run instead.

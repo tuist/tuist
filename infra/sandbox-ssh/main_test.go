@@ -105,6 +105,7 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"authenticate": map[string]any{"handle": "marek", "accounts": []string{"marek", "tuist"}},
 		"list":         map[string]any{"sandboxes": []sandbox{linux}},
 		"resolve":      map[string]any{"result": "sandbox", "sandbox": linux},
+		"create":       map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "marek", Platform: "linux", State: "running"}},
 		"keys":         map[string]any{"keys": []map[string]any{{"name": "laptop", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "current": true}}},
 		"add_key":      map[string]string{"name": "desk", "fingerprint": "SHA256:new"},
 		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
@@ -377,6 +378,20 @@ func TestLobbyListsSandboxesAsJSON(t *testing.T) {
 
 // A shell command sent to the lobby, the usual first try, comes back as the
 // command that runs it in a sandbox.
+func TestHelpAndNewShowTheHostnameForm(t *testing.T) {
+	member := newSigner(t)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
+
+	out, code := run(t, dial(t, addr, "", member), "help", "")
+	if code != 0 || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	out, code = run(t, dial(t, addr, "", member), "new", "")
+	if code != 0 || !strings.Contains(out, "Next time: ssh brisk-otter@tuist.run") || !strings.Contains(out, "Or ssh brisk-otter.tuist.run, once ~/.ssh/config has the rule `tuist sandbox ssh-config` prints") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
 func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
 	member := newSigner(t)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
