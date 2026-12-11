@@ -18,7 +18,6 @@ defmodule TuistWeb.RunnerPodsController do
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.Workers.OrphanedRunnersWorker
-  alias Tuist.Runners.WorkflowJobs
   alias TuistWeb.RunnerControllerAuth
 
   require Logger
@@ -109,12 +108,7 @@ defmodule TuistWeb.RunnerPodsController do
   # its claim until here on purpose, since that report cannot prove the VM
   # stopped. A claim whose job already completed is that, not a stranding.
   defp release_stranded_claim(pod_name) do
-    released = Claims.release_by_pod_name(pod_name)
-    ids = Enum.filter(released, &is_integer/1)
-    completed = WorkflowJobs.terminal_completions(ids)
-    reported = WorkflowJobs.reported_lane_ids(ids)
-
-    case Enum.reject(released, &(Map.has_key?(completed, &1) and MapSet.member?(reported, &1))) do
+    case pod_name |> Claims.release_by_pod_name() |> Claims.stranded() do
       [] ->
         :ok
 

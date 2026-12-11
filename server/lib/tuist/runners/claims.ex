@@ -746,6 +746,20 @@ defmodule Tuist.Runners.Claims do
   def release_by_pod_name(_pod_name), do: []
 
   @doc """
+  The jobs among those `release_by_pod_name/1` returned whose claim was
+  stranded rather than settled. A lane whose job reports its own finish
+  from inside the VM keeps its claim until the Pod stops on purpose, so a
+  completed job there is not a stranding.
+  """
+  def stranded(released) when is_list(released) do
+    ids = Enum.filter(released, &is_integer/1)
+    completed = WorkflowJobs.terminal_completions(ids)
+    reported = WorkflowJobs.reported_lane_ids(ids)
+
+    Enum.reject(released, &(Map.has_key?(completed, &1) and MapSet.member?(reported, &1)))
+  end
+
+  @doc """
   Counts active claims per fleet **across all accounts**. Returns
   `%{fleet_name => count}`. Powers the autoscaler's view of "how
   many Pods are currently busy" for a given pool — combined with
