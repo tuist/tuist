@@ -297,7 +297,7 @@ FROM debian-${DEBIAN_SUITE} AS runner-base
 ARG APT_CACHE_BUST=0
 # Trixie no longer packages libncurses5; OTP links ncurses 6 (libtinfo6).
 ARG DEBIAN_SUITE
-RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=3" \
+RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=4" \
   && if [ "$DEBIAN_SUITE" = bookworm ]; then ncurses=libncurses5; else ncurses=libncurses6; fi \
   && apt-get update -y && \
   apt-get upgrade -y && \
