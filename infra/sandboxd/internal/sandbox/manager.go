@@ -938,9 +938,23 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	// a fault worker and reading the image, so a slow resume says which.
 	stats := server.Stats()
 	workingSet := server.WorkingSet()
+	// How well the last resume's faults predicted this one's: a fault on a
+	// listed chunk means the prefetch had not reached it yet, one on an
+	// unlisted chunk that the list missed it.
+	listed := make(map[int]bool, len(prefetch))
+	for _, i := range prefetch {
+		listed[i] = true
+	}
+	faultedListed := 0
+	for _, i := range workingSet {
+		if listed[i] {
+			faultedListed++
+		}
+	}
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
-		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet))
+		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
 	if err := saveWorkingSet(sb.root, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}
