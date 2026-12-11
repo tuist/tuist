@@ -59,6 +59,7 @@ defmodule TuistWeb.RateLimit.AgentAuth do
   defp subject_key(subject) when is_binary(subject) do
     digest =
       subject
+      |> String.trim()
       |> String.downcase()
       |> then(&:crypto.hash(:sha256, &1))
       |> Base.encode16(case: :lower)

@@ -6804,8 +6804,71 @@ defmodule Tuist.AccountsTest do
 
       assert metadata == %{
                "claim_attempt_id" => result.registration.claim_attempt_id,
-               "otp_attempt_count" => 1
+               "otp_attempt_count" => 1,
+               "email" => email
              }
+    end
+
+    test "caps failed OTP guesses per email across resends and new registrations" do
+      email = AccountsFixtures.unique_user_email()
+      claim_view_url = &"https://tuist.dev/agent/auth/claim/view?token=#{&1}"
+
+      register = fn ->
+        {:ok, result} =
+          Accounts.create_agent_registration(%{
+            email: email,
+            requested_credential_type: :api_key,
+            claim_view_url: claim_view_url,
+            registration_ip: "127.0.0.1"
+          })
+
+        result
+      end
+
+      wrong_guess = fn otp -> otp |> String.to_integer() |> Kernel.+(1) |> rem(1_000_000) |> Integer.to_string() end
+
+      current_otp = fn delivery ->
+        {:ok, %{otp: otp}} =
+          delivery.html_body |> extract_claim_view_token() |> Accounts.get_agent_registration_claim_view()
+
+        otp
+      end
+
+      first = register.()
+      otp = current_otp.(first.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      {:ok, resent} =
+        Accounts.resend_agent_registration_claim(%{
+          claim_token: first.claim_token,
+          email: "  #{email}  ",
+          claim_view_url: claim_view_url
+        })
+
+      otp = current_otp.(resent.email_delivery)
+
+      for _ <- 1..4 do
+        assert {:error, :otp_invalid} =
+                 Accounts.complete_agent_registration_claim(%{claim_token: first.claim_token, otp: wrong_guess.(otp)})
+      end
+
+      second = register.()
+      otp = current_otp.(second.email_delivery)
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :otp_invalid} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: wrong_guess.(otp)})
+
+      assert {:error, :rate_limited} =
+               Accounts.complete_agent_registration_claim(%{claim_token: second.claim_token, otp: otp})
+
+      assert %AgentRegistration{status: :pending} = Repo.get!(AgentRegistration, second.registration.id)
     end
 
     test "creates an anonymous API key and later claims it for a real user" do

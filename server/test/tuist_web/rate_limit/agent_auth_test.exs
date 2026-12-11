@@ -31,6 +31,17 @@ defmodule TuistWeb.RateLimit.AgentAuthTest do
 
       assert AgentAuth.hit(conn, subject) == {:allow, 1}
     end
+
+    test "counts an email padded with whitespace against the same subject", %{conn: conn} do
+      subject_digest = :sha256 |> :crypto.hash("user@example.com") |> Base.encode16(case: :lower)
+      subject_key = "agent_auth:subject:#{subject_digest}"
+
+      stub(TuistWeb.RemoteIp, :get, fn ^conn -> "127.0.0.1" end)
+      expect(RateLimit, :hit, fn "agent_auth:ip:127.0.0.1", _opts -> {:allow, 1} end)
+      expect(RateLimit, :hit, fn ^subject_key, _opts -> {:deny, 20} end)
+
+      assert AgentAuth.hit(conn, " user@example.com  ") == {:deny, 20}
+    end
   end
 
   describe "hit_registration/2" do
