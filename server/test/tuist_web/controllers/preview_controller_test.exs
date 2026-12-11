@@ -335,6 +335,39 @@ defmodule TuistWeb.PreviewControllerTest do
       refute plist_response =~ "/app.ipa</string>"
     end
 
+    test "escapes uploader-controlled fields so they cannot inject markup or script", %{conn: conn, user: user} do
+      # Given
+      payload =
+        ~s(x</string><script xmlns="http://www.w3.org/1999/xhtml" src="https://cdn.jsdelivr.net/gh/a/b/p.js"></script><string>y)
+
+      preview =
+        [
+          project: ProjectsFixtures.project_fixture(account_id: user.account.id),
+          type: :ipa,
+          display_name: "App",
+          version: "1.0 & <b>2</b>",
+          bundle_identifier: payload
+        ]
+        |> AppBuildsFixtures.preview_fixture()
+        |> Tuist.Repo.preload(project: :account)
+
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :ipa)
+      stub(Storage, :object_exists?, fn _object_key, _actor -> true end)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://storage.tuist.dev/build.ipa" end)
+
+      # When
+      conn =
+        get(conn, ~p"/#{preview.project.account.name}/#{preview.project.name}/previews/#{preview.id}/manifest.plist")
+
+      # Then
+      plist_response = response(conn, 200)
+
+      refute plist_response =~ "<script"
+      assert plist_response =~ "<string>x&lt;/string&gt;&lt;script xmlns=&quot;"
+      assert plist_response =~ "<string>1.0 &amp; &lt;b&gt;2&lt;/b&gt;</string>"
+      assert get_resp_header(conn, "content-security-policy") == ["default-src 'none'; sandbox"]
+    end
+
     test "raises not found error when the preview does not exist", %{conn: conn, user: user} do
       # Given
       # Create a project so we have a valid account/project path
