@@ -475,8 +475,6 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.sandbox())
 
-  alias Tuist.Sandboxes.Xcode
-
   @impl EMCP.Tool
   def description,
     do: """
@@ -497,19 +495,13 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
 
   # The served Xcodes are this server's, so the agent sees what it can pick.
   defp xcode_guidance do
-    case Xcode.versions() do
+    case Tuist.Sandboxes.Xcode.versions() do
       [] ->
         "macOS sandboxes boot one Xcode; `xcode_version` is not available on this server."
 
-      [default | _] ->
-        "For a macOS sandbox, first read the `tuist.toml` at the repository's root: when its `[sandbox.macos]` table pins `xcode` or `os`, pass `repository` and omit `xcode_version` and `os_version`, and the sandbox boots that Xcode and macOS, the pair its ready snapshot was built on. Otherwise find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served, by macOS release: #{served_releases()}. Only when the repository names no Xcode, omit it and the sandbox boots #{default} on #{Xcode.default_os_version()}, the runner default. A version not served is refused; then pick the nearest served one and tell the user which you used and why. Pass `os_version` (such as `macos-26`) only when the repository or the user names a macOS release; without it a sandbox runs the default release when that serves its Xcode. A pair not served is refused with the served ones. A sandbox keeps its Xcode and macOS; another one needs a new sandbox."
+      [default | _] = versions ->
+        "For a macOS sandbox, first read the `tuist.toml` at the repository's root: when its `[sandbox.macos]` table pins `xcode` or `os`, pass `repository` and omit `xcode_version` and `os_version`, and the sandbox boots that Xcode and macOS, the pair its ready snapshot was built on. Otherwise find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served: #{Enum.join(versions, ", ")}. Only when the repository names no Xcode, omit it and the sandbox boots #{default}. A version not served is refused; then pick the nearest served one and tell the user which you used and why. Pass `os_version` (such as `macos-27`) only when the repository or the user names a macOS release; a pair not served is refused with the served ones. A sandbox keeps its Xcode and macOS; another one needs a new sandbox."
     end
-  end
-
-  defp served_releases do
-    Enum.map_join(Xcode.os_versions(), "; ", fn %{os_version: os_version, xcode_versions: xcodes} ->
-      "#{os_version}: #{Enum.join(xcodes, ", ")}"
-    end)
   end
 end
 

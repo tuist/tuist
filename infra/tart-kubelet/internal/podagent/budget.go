@@ -40,7 +40,7 @@ import (
 const goldenBudgetsLabel = "tuist.dev/runner-golden-budgets"
 
 // sandboxTemplateLabel marks the catalog pools whose Xcode macOS sandboxes
-// serve. The chart sets it from `tuist.macosSandboxImageKeys`.
+// serve. The chart sets it from `sandboxes.macos.xcodeVersions`.
 const sandboxTemplateLabel = "tuist.dev/macos-sandbox-template"
 
 // demandBucket is the granularity of a pool's recent demand in the ranking.

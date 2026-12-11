@@ -318,9 +318,13 @@ A Linux sandbox's shape is the memory it's guaranteed. When a process needs more
 
 ### Choose an Xcode {#xcode}
 
-Each macOS sandbox runs one Xcode on one macOS release, which you choose when it's created. Sandboxes offer the same images as <.localized_link href="/guides/features/runners/images#macos">Tuist Runners</.localized_link>, with the same defaults, and a sandbox boots the image a runner profile with that Xcode and release runs, so an agent builds with the same toolchain and simulators as your CI:
+Each macOS sandbox runs one Xcode, which you choose when it's created. It boots the same image as the <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> profile for that Xcode, so an agent builds with the same toolchain and simulators as your CI. On tuist.dev, macOS sandboxes currently offer:
 
-{{runner_macos_releases_table}}
+- `26.6` (default)
+- `26.1.1`
+- `27.0`
+- `27.1`
+- `27.2`
 
 Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version, as runner profiles do:
 
@@ -332,7 +336,7 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 | Amp orbs | The orb type `macos-xcode-26-1-1` (see <.localized_link href="/guides/features/sandboxes/amp#xcode">Amp</.localized_link>) |
 | Claude Code and Claude Managed Agents | `xcode_version` on the environment, or per Managed Agents session (see <.localized_link href="/guides/features/sandboxes/claude#xcode">Claude</.localized_link>) |
 
-- **Without a version**, a Mac gets the default Xcode on the default release, as a runner profile does, or the Xcode its repository [pins](#repository-toolchain) when it's created for one.
+- **Without a version**, a Mac gets the default, or the Xcode its repository [pins](#repository-toolchain) when it's created for one.
 - **A version Tuist doesn't offer is refused**, and the error lists the versions you can choose, so you know what is available right now.
 - **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version, or the repository pins it in its [`tuist.toml`](#repository-toolchain). The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
 - **A sandbox keeps its Xcode for life.** To build with another Xcode, create a new sandbox. `xcodebuild -version` shows which Xcode a Mac runs.
@@ -347,8 +351,8 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 | API and MCP `create_sandbox` | `"xcode_version": "27.2", "os_version": "macos-26"` |
 | A repository's Macs and prebuilds | `os` in its [`tuist.toml`](#repository-toolchain) |
 
-- **Without a release**, a Mac runs the default release when it offers the Xcode, and otherwise the one release that does.
-- **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs, as the [table above](#xcode) does.
+- **Without a release**, a Mac runs the macOS its Xcode's image is on.
+- **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs. On tuist.dev, macOS sandboxes currently run `macos-26`.
 - **A sandbox keeps its macOS for life.** `sw_vers` shows which one a Mac runs.
 
 ## Snapshots {#snapshots}

@@ -48,8 +48,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         name: .long,
         help: """
         macOS: the macOS release to run, such as macos-26, next to --xcode: an Xcode can be served on more than one. \
-        Implies --platform macos. Defaults to the default release, as runner profiles do, when it serves the Xcode, else macos-26. \
-        A sandbox keeps its macOS.
+        Implies --platform macos. Defaults to the release the Xcode's image runs. A sandbox keeps its macOS.
         """
     )
     var os: String?

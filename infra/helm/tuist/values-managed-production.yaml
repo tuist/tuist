@@ -2869,11 +2869,12 @@ sandboxes:
     archiveStoreEgress: true
     rustfsNamespace: rustfs-production
   macos:
-    # Sandboxes serve every runner image (`runnersFleet` in
-    # values-managed-common.yaml): the default, Xcode 27.2 on macOS 27, boots
-    # bundle-27-macos-27, and every other Xcode the template of its bundle
-    # on the release asked for. The four images rank first in the golden
-    # budget, so every rack host keeps them for sandboxes and CI alike.
+    # Every Xcode is served from a bundle: the default 26.6 boots bundle-26,
+    # whose default it is, and the other Xcode 26 and 27 minors boot their
+    # bundle's templates. Both images rank first in the golden budget, so
+    # every rack host keeps them for sandboxes and CI alike.
+    xcodeVersions: []
+    bundles: ["bundle-27", "bundle-26"]
     # The runners-controller converts the rack hosts to the encrypted
     # sandbox store one at a time, emptiest first, without a cordon.
     encryptedStore:
@@ -2885,20 +2886,18 @@ sandboxes:
     # of the 14 to 19 s clone and boot. Each holds one of a rack host's two
     # 8 vCPU slots and gives it up to CI like an idle warm runner.
     #
-    # One pool per image (the default's, bundle-27-macos-27, and bundle-26,
-    # the default until the runner catalog's became the sandboxes') and
-    # shape. Each pool learns its floor from its own boots: their burst (at
-    # most 2) while used in the last hour, one while used in the last day,
-    # none after a quiet day. The default's pools keep one VM each while the
-    # creates that named no Xcode, which booted bundle-26 until then, teach
-    # them a floor of their own.
+    # One pool per image (bundle-26, the default's, and bundle-27) and shape.
+    # On 2026-12-08 the one 8 GiB bundle-26 VM served 89 of the 14 days'
+    # 333 8 GiB template boots: every Xcode 27 create boots bundle-27, and 71
+    # 16 and 24 GiB boots had no pool. Each pool now learns its floor from its
+    # own boots: their burst (at most 2) while used in the last hour, one
+    # while used in the last day, none after a quiet day.
     warm:
       enabled: true
       fleetSelector: tuist-tuist-rack-fleet
-      bundles: ["bundle-26"]
+      bundles: ["bundle-27"]
       memoryMB: [8192, 16384, 24576]
       minWarmPoolFloor: 0
-      defaultMinWarmPoolFloor: 1
       maxLearnedWarmPoolFloor: 2
       maxReplicas: 2
 

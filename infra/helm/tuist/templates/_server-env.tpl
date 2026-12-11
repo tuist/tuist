@@ -276,15 +276,13 @@ environment.
               value: {{ .Values.ampOrbProvider.nodeSelector | toJson | quote }}
             {{- end }}
             {{- if .Values.sandboxes.macos.enabled }}
-            # The Xcodes macOS sandboxes serve with an image of their own,
-            # the runner catalog's default first, which `xcode_version` is
-            # validated against with the bundles' (Tuist.Sandboxes.Xcode).
+            # The Xcodes macOS sandboxes serve, the default first, which
+            # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
             {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
-            # The runner bundles macOS sandboxes serve. A create for one of
-            # their Xcodes boots the bundle holding it on the release asked
-            # for (Tuist.Sandboxes.Xcode).
+            # The Xcode bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}

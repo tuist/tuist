@@ -321,19 +321,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
   snapshot and the default `macos` keep their template. An Xcode does not
   imply a macOS: bundles of several releases can hold the same Xcode
-  (`bundle.os_version`; an Xcode's own image runs `macos-26`, `macos` the
-  default release, `Xcode.default_os_version/0`).
+  (`bundle.os_version`; an Xcode's own image and `macos` run `macos-26`).
   `Query.run(:create)`, `create_sandbox` and prebuilds take `os_version`
   (`macos-27`, the runner profiles' values; virtual on `Sandbox` like
   `xcode_version`), and `Xcode.template_for/3` picks the template of the pair:
   a ready bundle of that release first, then the Xcode's own image, then a
   bundle no host has ready yet; `macos` stays on its release. A pair no image
   holds is `{:unserved_macos_version, xcode, os}` (400 `invalid_request`,
-  with `Xcode.os_versions/0` in the message). Without `os_version` a create
-  runs on the runner catalog's default release (`Xcode.default_os_version/0`)
-  when that serves its Xcode, else as before on Tahoe. Sandboxes serve every
-  runner image with the runners' defaults; the chart renders both lists from
-  `runnersFleet`. See
+  with `Xcode.os_versions/0` in the message). Without `os_version` nothing
+  changes. Sandboxes serve a release only once `sandboxes.macos.bundles`
+  names one of its bundles. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step

@@ -28,8 +28,8 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   created for the repository without naming an Xcode, a macOS or a template
   boots that pair, and so does a prebuild started without one
   (`ClaudeCodeSnapshots.mac_source/3`). Either can be left out: a missing
-  `xcode` is the default Xcode, a missing `os` the default release when that
-  serves the Xcode, else `macos-26` (`Xcode.template_for/3`). A pair the server does not serve refuses those creates and
+  `xcode` is the default Xcode, a missing `os` whichever release the Xcode's
+  image runs. A pair the server does not serve refuses those creates and
   prebuilds with the served ones, rather than booting another toolchain.
 
   The file holds the scripts and the toolchain only. How often the snapshot is rebuilt on its

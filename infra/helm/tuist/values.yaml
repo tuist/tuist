@@ -3223,40 +3223,41 @@ sandboxes:
       # tart-kubelet to convert the store in place. Needs enabled.
       rollout:
         enabled: false
-    # Sandboxes serve the images runners run, with the same defaults: the
-    # `templateName` template, and so a create without `xcode_version` or
-    # `os_version`, boots the runner catalog's default Xcode
-    # (`runnersFleet.xcodeVersions`) on its default macOS release
-    # (`runnersFleet.macosVersions`). Every other catalog image and every
-    # `runnersFleet.bundles` image is a template too (`tuist.macosSandboxDefault`
-    # and the helpers after it); there is no list of their own. Their images
-    # rank first in `rackFleet.runners.goldenBudget`, which, when set, must
-    # hold them all.
+    # The default Xcode, which `templateName` boots.
+    xcodeVersion: "26.6"
+    # More Xcodes sandboxes can be created with (`xcode_version`), each from
+    # `runnersFleet.xcodeVersions`. Only the rack serves them: their images
+    # rank first in `rackFleet.runners.goldenBudget`, which must hold the
+    # default and all of these, so a template never costs disk of its own.
+    xcodeVersions: []
+    # Xcode bundles (`runnersFleet.bundles`) sandboxes serve on a stacked
+    # rack. Each of a bundle's Xcodes is a template cloned from the bundle's
+    # image, which a create for that Xcode boots. An Xcode a bundle holds has
+    # no image of its own, so it cannot be listed above. The bundle counts against
+    # `rackFleet.runners.goldenBudget` with the Xcodes above.
+    bundles: []
     # Empty follows the same released, digest-pinned image as the CI pool.
     image: ""
     # Pre-booted 8 vCPU sandbox VMs that a create of the same image and shape
     # claims instead of cold-booting. Each image and entry of `memoryMB`
     # (8192, 16384 or 24576) is a RunnerPool on `fleetSelector` (default: the
     # macOS runner fleet) sharing its warm-pool budget with CI. The images are
-    # the default's and those of the `bundles` listed, which must be
-    # `runnersFleet.bundles` keys (`bundle-26`, `bundle-27-macos-27`) other
-    # than the default's. Bundle pools render only on a rack running stacked
-    # images, the one fleet with bundle templates.
+    # the default Xcode's and those of the `bundles` listed, which must be
+    # `sandboxes.macos.bundles` other than the default Xcode's. Bundle pools
+    # render only on a rack running stacked images, the one fleet with bundle
+    # templates.
     #
     # Each pool keeps `minWarmPoolFloor` VMs, or more when it learns a floor:
     # the server reports the burst its image and shape's template boots
     # arrive in, and the controller keeps that many (at most
     # `maxLearnedWarmPoolFloor`) while the pool had a boot in the last hour
     # and one while it had one in the last day. 0 turns learning off.
-    # `defaultMinWarmPoolFloor` overrides the floor of the default image's
-    # pools, such as to keep a new default warm before it has learned one.
     warm:
       enabled: false
       fleetSelector: ""
       bundles: []
       memoryMB: [8192]
       minWarmPoolFloor: 0
-      defaultMinWarmPoolFloor: ~
       maxLearnedWarmPoolFloor: 0
       maxReplicas: 1
   namespace: tuist-sandboxes
