@@ -1307,7 +1307,7 @@ msgstr ""
 msgid "Vietnam"
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:325
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:329
 #, elixir-autogen, elixir-format
 msgid "Could not complete the GitHub App registration."
 msgstr ""
@@ -1346,22 +1346,22 @@ msgstr ""
 msgid "This account already has a GitHub app installation. Uninstall it before registering a new one."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:311
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:315
 #, elixir-autogen, elixir-format
 msgid "%{url} resolves to a non-public IP address, so Tuist refuses to connect to it. Either expose the GitHub Enterprise Server API on a public address (allowlisting Tuist's egress IPs is enough), or self-host Tuist inside your network."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:378
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:397
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server rejected the manifest with HTTP %{status}. The registration code is no longer usable — start the flow again from the integrations page."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:372
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:391
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server returned 404 when converting the manifest. The temporary registration code may have expired (it's valid for one hour) — start the flow again from the integrations page."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:385
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:404
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server returned HTTP %{status} when converting the manifest. Check the server logs for the request body and retry."
 msgstr ""
@@ -2797,12 +2797,12 @@ msgstr ""
 msgid "%{page} for %{project} on Tuist. Explore the project's build, test, and cache insights."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:347
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:351
 #, elixir-autogen, elixir-format
 msgid "Tuist could not reach %{url}. Confirm the GitHub Enterprise API URL is reachable from Tuist, or self-host Tuist if it's internal-only."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:318
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:322
 #, elixir-autogen, elixir-format
 msgid "Tuist could not resolve %{url}. Double-check the GitHub Enterprise API URL is correct and publicly resolvable."
 msgstr ""
@@ -3583,4 +3583,9 @@ msgstr ""
 #: lib/tuist_web/live/pulse_symptoms_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:367
+#, elixir-autogen, elixir-format
+msgid "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
 msgstr ""

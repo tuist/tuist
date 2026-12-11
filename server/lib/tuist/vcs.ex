@@ -262,8 +262,9 @@ defmodule Tuist.VCS do
   @doc """
   Returns the GitHub App credentials Tuist should use to act on behalf of
   a given installation: an installation that has its own credentials (via
-  the App manifest flow on GHES) wins, otherwise we fall back to the
-  globally-configured env vars (which target github.com).
+  the App manifest flow on GHES) wins, otherwise github.com installations
+  fall back to the globally-configured env vars. Installations on any
+  other host never get the global App's credentials.
 
   Returns `%{app_name, client_id, client_secret, private_key, webhook_secret, app_id}`
   or `nil` if neither source has usable credentials.
@@ -289,8 +290,12 @@ defmodule Tuist.VCS do
     }
   end
 
-  def github_app_credentials(_) do
-    if Environment.github_app_configured?() do
+  def github_app_credentials(installation) do
+    # Tuist's own App exists only on github.com. An installation on another
+    # host without a complete App of its own has no credentials: falling back
+    # would send a JWT signed with Tuist's key to that host.
+    if Environment.github_app_configured?() and
+         (is_nil(installation) or installation_api_url(installation) == api_url(:github, nil)) do
       %{
         app_name: Environment.github_app_name(),
         # github.com uses the app's client_id as the JWT issuer
