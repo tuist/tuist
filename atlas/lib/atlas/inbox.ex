@@ -18,6 +18,7 @@ defmodule Atlas.Inbox do
   alias Atlas.Repo
   alias Atlas.Search
   alias Atlas.Support
+  alias Atlas.Users.User
 
   require Logger
 
@@ -59,10 +60,29 @@ defmodule Atlas.Inbox do
   and have the agent file forged timeline events, documents, and contacts on
   that customer's account.
   """
-  def authorized_sender?(email) do
-    case sender_address(email) do
-      nil -> false
-      address -> address_authorized?(address, Dkim.verified_domains(Map.get(email, :raw)))
+  def authorized_sender?(email), do: sender_check(email) == :ok
+
+  @doc """
+  Like `authorized_sender?/1`, but says why a sender is refused:
+  `"no_single_from"`, `"no_aligned_signature"` or `"unknown_sender"` (signed,
+  but neither internal nor matching an account). Staff see the reason on the
+  Unverified inbox mail page.
+  """
+  def sender_check(email) do
+    with {:from, address} when is_binary(address) <- {:from, sender_address(email)},
+         domain when is_binary(domain) and domain != "" <- EmailParser.email_domain(address),
+         {:aligned, [_ | _] = aligned} <-
+           {:aligned, email |> Map.get(:raw) |> Dkim.verified_domains() |> Enum.filter(&domains_aligned?(domain, &1))} do
+      allowed = allowed_sender_domains()
+
+      if Enum.any?(aligned, &(&1 in allowed)) or match?(%{}, EventRouting.find_account([address])) do
+        :ok
+      else
+        {:error, "unknown_sender"}
+      end
+    else
+      {:aligned, _} -> {:error, "no_aligned_signature"}
+      _ -> {:error, "no_single_from"}
     end
   end
 
@@ -213,22 +233,120 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp do_process_inbound(%InboxEmail{} = inbox_email) do
-    envelope =
-      %{"from" => inbox_email.envelope_from, "to" => inbox_email.envelope_to}
-      |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-      |> Map.new()
-
-    email = EmailParser.parse(inbox_email.raw_email, envelope)
-
-    result =
-      if Support.support_address?(email) do
-        Support.ingest_inbound(email, inbox_email.id)
-      else
-        ingest_parsed_email(email)
+  @doc """
+  Lists inbox emails ignored because their sender could not be verified and
+  that no one has accepted yet, newest first, with the sender, subject and
+  recipients parsed from the stored message for staff review.
+  """
+  def list_unverified_emails(params \\ %{}) do
+    page =
+      case Integer.parse(to_string(Map.get(params, "page", "1"))) do
+        {page, ""} when page > 0 -> page
+        _ -> 1
       end
 
-    record_outcome(inbox_email, result)
+    {rows, meta} =
+      unverified_query()
+      |> order_by([e], desc: e.received_at, desc: e.id)
+      |> Flop.run(%Flop{page: page, page_size: 25})
+
+    {Enum.map(rows, &unverified_summary/1), meta}
+  end
+
+  defp unverified_query do
+    where(
+      InboxEmail,
+      [e],
+      e.status == "ignored" and is_nil(e.sender_accepted_at) and
+        fragment("?->>'reason' = 'unauthorized_sender'", e.outcome)
+    )
+  end
+
+  # `participants` lists every address accepting would trust (From, To, Cc,
+  # Reply-To, parsed with the same envelope as processing), so staff see
+  # exactly what may become a contact.
+  defp unverified_summary(%InboxEmail{} = inbox_email) do
+    email = EmailParser.parse(inbox_email.raw_email, envelope(inbox_email))
+    sender = email.from |> List.wrap() |> Enum.map_join(", ", & &1.email)
+
+    %{
+      id: inbox_email.id,
+      received_at: inbox_email.received_at,
+      sender: if(sender == "", do: inbox_email.envelope_from, else: sender),
+      subject: email.subject,
+      participants:
+        email
+        |> EmailParser.participant_emails()
+        |> Enum.map(&normalize_address/1)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq(),
+      reason: (inbox_email.outcome || %{})["sender_check"],
+      account:
+        email.from |> List.wrap() |> Enum.map(& &1.email) |> EventRouting.find_account() |> then(&(&1 && &1.account))
+    }
+  end
+
+  @doc """
+  Accepts an inbox email whose sender could not be verified, on `user`'s say,
+  and queues it for processing as if its sender had been verified: the email
+  agent may then file it on an account and add its participants as contacts.
+
+  Only staff with `accounts:write` may accept. This is deliberately not an MCP
+  or agent tool: an unverified message must not reach the agent without a
+  person deciding so.
+  """
+  def accept_unverified_email(id, %User{} = user) do
+    if Atlas.Users.has_scope?(user, "accounts:write") do
+      Repo.transaction(fn ->
+        with {:ok, id} <- Atlas.UUIDv7.cast(id),
+             %InboxEmail{} = inbox_email <-
+               unverified_query() |> where([e], e.id == ^id) |> lock("FOR UPDATE") |> Repo.one(),
+             {:ok, accepted} <- inbox_email |> InboxEmail.accept_sender_changeset(user.id) |> Repo.update(),
+             {:ok, _job} <- IngestEmail.enqueue(accepted.id) do
+          Audit.record(
+            "inbox_email.sender_accepted",
+            %{
+              target_type: "inbox_email",
+              target_id: accepted.id,
+              target_label: "Inbound email",
+              metadata: %{"sender_check" => (inbox_email.outcome || %{})["sender_check"]}
+            },
+            interface: "dashboard",
+            actor_id: user.id,
+            actor_email: user.email
+          )
+
+          accepted
+        else
+          {:error, reason} -> Repo.rollback(reason)
+          _ -> Repo.rollback(:not_found)
+        end
+      end)
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  defp envelope(%InboxEmail{} = inbox_email) do
+    %{"from" => inbox_email.envelope_from, "to" => inbox_email.envelope_to}
+    |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
+    |> Map.new()
+  end
+
+  defp do_process_inbound(%InboxEmail{} = inbox_email) do
+    email = EmailParser.parse(inbox_email.raw_email, envelope(inbox_email))
+
+    {result, check} =
+      if Support.support_address?(email) do
+        {Support.ingest_inbound(email, inbox_email.id), :ok}
+      else
+        # A staff member accepted this sender on the Unverified inbox mail
+        # page; that decision stands in for the DKIM check.
+        check = if inbox_email.sender_accepted_at, do: :accepted, else: sender_check(email)
+        {ingest_parsed_email(email, check), check}
+      end
+
+    record_outcome(inbox_email, result, check)
     result
   end
 
@@ -236,12 +354,12 @@ defmodule Atlas.Inbox do
     envelope = Keyword.get(opts, :envelope, %{})
     email = EmailParser.parse(raw_email, envelope)
 
-    ingest_parsed_email(email)
+    ingest_parsed_email(email, sender_check(email))
   end
 
-  defp ingest_parsed_email(email) do
+  defp ingest_parsed_email(email, check) do
     cond do
-      not authorized_sender?(email) ->
+      match?({:error, _reason}, check) ->
         Logger.info("Ignoring inbound inbox email: unauthorized sender")
         {:ignored, :unauthorized_sender}
 
@@ -253,7 +371,7 @@ defmodule Atlas.Inbox do
         ingest_ignored_email(email, %{"status" => "ignored", "reason" => "internal_email"})
 
       true ->
-        ingest_authorized_email(email)
+        ingest_authorized_email(email, check)
     end
   end
 
@@ -271,8 +389,12 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp record_outcome(%InboxEmail{} = inbox_email, result) do
-    attrs = outcome_attrs(result)
+  defp record_outcome(%InboxEmail{} = inbox_email, result, check) do
+    attrs =
+      case {outcome_attrs(result), check} do
+        {%{outcome: outcome} = attrs, {:error, reason}} -> %{attrs | outcome: Map.put(outcome, "sender_check", reason)}
+        {attrs, _check} -> attrs
+      end
 
     result =
       inbox_email
@@ -341,8 +463,16 @@ defmodule Atlas.Inbox do
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
-  defp ingest_authorized_email(email) do
-    case EmailEventAgent.run(Map.put(email, :trusted_addresses, trusted_addresses(email))) do
+  # Mail a person accepted is processed as before the sender check existed:
+  # every participant may route it and become a contact. The review page
+  # lists those same participants before anyone accepts.
+  defp ingest_authorized_email(email, check) do
+    trusted =
+      if check == :accepted,
+        do: email |> EmailParser.participant_emails() |> Enum.map(&normalize_address/1) |> Enum.reject(&is_nil/1),
+        else: trusted_addresses(email)
+
+    case EmailEventAgent.run(Map.put(email, :trusted_addresses, trusted)) do
       {:ok, %{status: "captured"} = result} ->
         with {:ok, event} <- fetch_captured_event(email, result),
              {:ok, documents} <- store_pdf_attachments(email, event) do
@@ -785,20 +915,6 @@ defmodule Atlas.Inbox do
   end
 
   defp normalize_address(_address), do: nil
-
-  # Every path requires a verified DKIM signature aligned with the address's
-  # domain: the From header and envelope sender are attacker-chosen, so an
-  # unsigned `cto@customer.example` proves nothing about who sent it.
-  defp address_authorized?(address, verified_domains) do
-    with domain when is_binary(domain) and domain != "" <- EmailParser.email_domain(address),
-         [_ | _] = aligned <- Enum.filter(verified_domains, &domains_aligned?(domain, &1)) do
-      allowed = allowed_sender_domains()
-
-      Enum.any?(aligned, &(&1 in allowed)) or match?(%{}, EventRouting.find_account([address]))
-    else
-      _ -> false
-    end
-  end
 
   @doc """
   Whether a DKIM `signing_domain` may authenticate a `domain` sender.

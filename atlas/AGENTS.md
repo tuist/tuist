@@ -211,6 +211,10 @@ Reviewable server inference and replay-safe native/MCP saves are documented in [
 - Note previews and read-only notes use `AtlasWeb.Markdown.content/1` so they share MDEx sanitization, Noora typography, tables, and alerts. The editor uses Noora cards and a monospace source textarea; keep note-specific layout in `assets/css/routes/notes.css` rather than adding a separate Markdown renderer.
 - `AtlasWeb.Markdown.content/1` renders fenced `mermaid` blocks through the `MermaidDiagram` hook (`assets/js/hooks/mermaid_diagram.js`), which loads a pinned Mermaid build from jsDelivr only on pages that contain a diagram. Invalid diagrams fall back to their source.
 
+## Inbox sender verification
+
+- `Atlas.Inbox.sender_check/1` authorizes inbox mail only by the single `From` address with a DKIM signature aligned with its domain; the envelope sender never counts. The email agent routes by and creates contacts only from `Inbox.trusted_addresses/1`. Unverified mail is listed at `/commercial/sales/unverified-mail`; only a person with `accounts:write` accepting it there (`Inbox.accept_unverified_email/2`) sends it to the agent. Do not add an MCP, Slack or agent tool that accepts unverified mail: the point is that a person decides.
+
 ## Proof-of-concept dashboard
 
 - The sales evaluation list, form, and detail pages live under `lib/atlas_web/live/poc_live/`; the account page lists records for its account. Their rendering tests cover empty/populated lists, create/edit forms, unpublished/published details with access requests, and account filtering.

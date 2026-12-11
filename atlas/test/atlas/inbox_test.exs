@@ -15,6 +15,7 @@ defmodule Atlas.InboxTest do
   alias Atlas.Inbox.InboxEmail
   alias Atlas.Inbox.Workers.IngestEmail
   alias Atlas.Repo
+  alias Atlas.Users.User
 
   describe "verify_signature/4" do
     test "accepts a timestamp-prefixed HMAC signature" do
@@ -792,6 +793,84 @@ defmodule Atlas.InboxTest do
   # rows are re-enqueued; `pending` rows can already have an in-flight Oban
   # job, and terminal rows (`processed`, `ignored`) short-circuit inside
   # process_inbound/1 anyway.
+  describe "unverified inbox mail" do
+    setup do
+      account = insert_account!(%{primary_domain: "acme.example"})
+
+      raw = """
+      Message-ID: <unverified-#{System.unique_integer([:positive])}@acme.example>
+      From: "Maya" <maya@acme.example>
+      To: inbox@atlas.tuist.dev
+      Cc: mallory@evil.example
+      Reply-To: billing@attacker.example
+      Subject: Renewal
+
+      Hello.
+      """
+
+      {:ok, inbox_email} = Inbox.persist_inbound(raw)
+      stub(Dkim, :verified_domains, fn _raw -> [] end)
+
+      %{account: account, inbox_email: inbox_email}
+    end
+
+    test "is ignored with its reason and listed without reaching the agent", %{account: account, inbox_email: row} do
+      reject(&EmailEventAgent.run/1)
+
+      assert {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+      assert %{"sender_check" => "no_aligned_signature"} = Repo.get!(InboxEmail, row.id).outcome
+      assert Inbox.list_account_contacts(account.id) == []
+
+      {entries, _meta} = Inbox.list_unverified_emails()
+      entry = Enum.find(entries, &(&1.id == row.id))
+      assert entry.sender == "maya@acme.example"
+      assert entry.subject == "Renewal"
+      assert entry.reason == "no_aligned_signature"
+      assert entry.account.id == account.id
+      assert "mallory@evil.example" in entry.participants
+      assert "billing@attacker.example" in entry.participants
+    end
+
+    test "staff with accounts:write can accept one, which processes it as before", %{inbox_email: row} do
+      {:ignored, :unauthorized_sender} = Inbox.process_inbound(row.id)
+      {entries, _meta} = Inbox.list_unverified_emails()
+      entry_participants = Enum.find(entries, &(&1.id == row.id)).participants
+      reader = insert_user!([:"accounts:read"])
+      writer = insert_user!([:"accounts:write"])
+
+      assert {:error, :unauthorized} = Inbox.accept_unverified_email(row.id, reader)
+      assert {:ok, accepted} = Inbox.accept_unverified_email(row.id, writer)
+      assert accepted.sender_accepted_by_id == writer.id
+      assert_enqueued(worker: IngestEmail, args: %{"inbox_email_id" => row.id})
+      assert {:error, :not_found} = Inbox.accept_unverified_email(row.id, writer)
+
+      test_pid = self()
+
+      stub(EmailEventAgent, :run, fn email ->
+        send(test_pid, {:trusted, email.trusted_addresses})
+        {:ok, %{status: "ignored", reason: "not_account"}}
+      end)
+
+      assert {:ignored, :not_account} = Inbox.process_inbound(row.id)
+      assert_received {:trusted, trusted}
+      assert "maya@acme.example" in trusted
+      # Acceptance trusts exactly the participants the review page listed.
+      assert Enum.sort(trusted) == Enum.sort(entry_participants)
+      {entries, _meta} = Inbox.list_unverified_emails()
+      refute Enum.any?(entries, &(&1.id == row.id))
+    end
+
+    test "verified mail is never listed and accepting it is refused", %{inbox_email: row} do
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
+      stub(EmailEventAgent, :run, fn _email -> {:ok, %{status: "ignored", reason: "not_account"}} end)
+
+      assert {:ignored, :not_account} = Inbox.process_inbound(row.id)
+      {entries, _meta} = Inbox.list_unverified_emails()
+      refute Enum.any?(entries, &(&1.id == row.id))
+      assert {:error, :not_found} = Inbox.accept_unverified_email(row.id, insert_user!([:"accounts:write"]))
+    end
+  end
+
   describe "reenqueue_failed/0" do
     test "enqueues IngestEmail for every failed row and skips the rest" do
       failed_one = insert_inbox_email!(%{status: "failed", last_error: ":no_result_submitted"})
@@ -822,6 +901,16 @@ defmodule Atlas.InboxTest do
   defp sign(body, timestamp, secret) do
     "sha256=" <>
       (:crypto.mac(:hmac, :sha256, secret, [timestamp, ".", body]) |> Base.encode16(case: :lower))
+  end
+
+  defp insert_user!(scopes) do
+    user =
+      %User{}
+      |> User.changeset(%{email: "staff-#{System.unique_integer([:positive])}@tuist.dev", name: "Staff"})
+      |> Repo.insert!()
+
+    AtlasWeb.ConnCase.assign_role_or_scopes(user, nil, scopes)
+    user
   end
 
   defp insert_account!(attrs) do
