@@ -718,6 +718,7 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		}
 	}
 	m.observePhase("guest_configure", started)
+	m.useKVMClock(ctx, agent, meta.ID)
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
