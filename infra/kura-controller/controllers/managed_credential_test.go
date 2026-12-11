@@ -17,6 +17,11 @@ import (
 // computed independently with Python's hmac module.
 const managedCredentialVector = "iYcWrdsCz-L-ocTis0UtmEKhz5obfBMgGNRAbskcHyA"
 
+// HMAC-SHA256("fleet-analytics", "tuist.kura.analytics-signing-key.v1:acme"),
+// also computed with Python's hmac module and asserted by the server's
+// KuraAnalyticsSigningTest.
+const analyticsSigningKeyVector = "623G7QGjTFN3z_qAzSMaaNX6ZfZlbRuh3DQs34oFCsI"
+
 func TestManagedCredentialReplacesTheFleetCredentialInThePod(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
@@ -32,7 +37,7 @@ func TestManagedCredentialReplacesTheFleetCredentialInThePod(t *testing.T) {
 	}
 	shared := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: sharedSecretsName, Namespace: "kura"},
-		Data:       map[string][]byte{controlPlaneClientIDKey: []byte("fleet-client"), controlPlaneClientSecretKey: []byte("fleet-secret"), "KURA_AUTH_JWT_PUBLIC_KEY": []byte("public-pem")},
+		Data:       map[string][]byte{controlPlaneClientIDKey: []byte("fleet-client"), controlPlaneClientSecretKey: []byte("fleet-secret"), analyticsSigningKey: []byte("fleet-analytics"), "KURA_AUTH_JWT_PUBLIC_KEY": []byte("public-pem")},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance, shared).Build()
 	r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
@@ -51,11 +56,14 @@ func TestManagedCredentialReplacesTheFleetCredentialInThePod(t *testing.T) {
 	if got := string(secret.Data[controlPlaneClientSecretKey]); got != managedCredentialVector {
 		t.Fatalf("client secret = %q", got)
 	}
+	if got := string(secret.Data[analyticsSigningKey]); got != analyticsSigningKeyVector {
+		t.Fatalf("analytics signing key = %q", got)
+	}
 	if got := string(secret.Data["KURA_AUTH_JWT_PUBLIC_KEY"]); got != "public-pem" {
 		t.Fatalf("shared key not carried over: %q", got)
 	}
 	for key, value := range secret.Data {
-		if string(value) == "fleet-secret" {
+		if string(value) == "fleet-secret" || string(value) == "fleet-analytics" {
 			t.Fatalf("instance Secret holds the fleet root under %s", key)
 		}
 	}

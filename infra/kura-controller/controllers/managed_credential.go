@@ -25,6 +25,13 @@ const (
 	controlPlaneClientSecretKey = "KURA_CONTROL_PLANE_CLIENT_SECRET"
 	managedCredentialPrefix     = "managed_"
 	managedCredentialContext    = "tuist.kura.managed-credential.v1:"
+
+	// The fleet analytics signing key signs webhook events into every
+	// account's projects (TUIST-X10-06), so the pod gets one bound to its tenant
+	// instead. The server derives the same value
+	// (server/lib/tuist/kura/analytics_signing.ex).
+	analyticsSigningKey        = "KURA_ANALYTICS_SIGNING_KEY"
+	analyticsSigningKeyContext = "tuist.kura.analytics-signing-key.v1:"
 )
 
 func managedCredentialsSecretName(instance *kurav1alpha1.KuraInstance) string {
@@ -37,6 +44,13 @@ func managedCredentialsSecretName(instance *kurav1alpha1.KuraInstance) string {
 // root on any Kura node would otherwise derive every account's credential.
 var rootKeys = map[string]bool{
 	controlPlaneClientSecretKey: true,
+	analyticsSigningKey:         true,
+}
+
+func tenantBound(root []byte, context, tenant string) []byte {
+	mac := hmac.New(sha256.New, root)
+	mac.Write([]byte(context + tenant))
+	return []byte(base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
 }
 
 // managedCredentialData is what an instance's pods read instead of
@@ -53,10 +67,11 @@ func managedCredentialData(shared map[string][]byte, instance *kurav1alpha1.Kura
 		}
 	}
 	if fleetSecret := shared[controlPlaneClientSecretKey]; len(fleetSecret) > 0 {
-		mac := hmac.New(sha256.New, fleetSecret)
-		mac.Write([]byte(managedCredentialContext + instance.Spec.TenantID))
 		data[controlPlaneClientIDKey] = []byte(managedCredentialPrefix + instance.Spec.TenantID)
-		data[controlPlaneClientSecretKey] = []byte(base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
+		data[controlPlaneClientSecretKey] = tenantBound(fleetSecret, managedCredentialContext, instance.Spec.TenantID)
+	}
+	if fleetKey := shared[analyticsSigningKey]; len(fleetKey) > 0 {
+		data[analyticsSigningKey] = tenantBound(fleetKey, analyticsSigningKeyContext, instance.Spec.TenantID)
 	}
 	return data
 }
