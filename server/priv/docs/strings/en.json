@@ -8,6 +8,8 @@
       "other-features": { "text": "Other features" }
     },
     "items": {
+      "agent-frameworks": { "text": "Agent frameworks" },
+      "agent-platforms": { "text": "Agent platforms" },
       "agentic-coding": { "text": "Agentic coding" },
       "amp": { "text": "Amp" },
       "api": { "text": "API" },
@@ -42,6 +44,7 @@
       "once-cache": { "text": "Struo cache" },
       "once-project": { "text": "Struo project" },
       "once-remote-execution": { "text": "Struo remote execution" },
+      "orca": { "text": "Orca" },
       "origin": { "text": "Origin" },
       "pi": { "text": "Pi" },
       "profiles": { "text": "Profiles" },
@@ -59,6 +62,7 @@
       "single-sign-on": { "text": "Single Sign-On" },
       "smolagents": { "text": "smolagents" },
       "supported-types": { "text": "Supported types" },
+      "testing": { "text": "Testing" },
       "vercel-ai-sdk": { "text": "Vercel AI SDK" },
       "langchain-deep-agents": { "text": "LangChain Deep Agents" },
       "webhooks": { "text": "Webhooks" },
