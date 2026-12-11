@@ -633,6 +633,10 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       bundle = BundlesFixtures.bundle_fixture(project: project)
       conn = conn |> put_req_header("x-github-event", "check_run") |> Plug.Conn.assign(:github_installation, signer)
 
+      # A github.com account whose numeric id happens to equal the GHES sender's.
+      github_com_user = AccountsFixtures.user_fixture()
+      AccountsFixtures.oauth2_identity_fixture(user: github_com_user, provider: :github, id_in_provider: "999")
+
       expect(VCS, :update_check_run, fn params ->
         assert params.conclusion == "success"
         {:ok, %{"id" => 42}}
@@ -643,7 +647,100 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       # Then
       assert result.status == 200
+      approval = Bundles.get_bundle_size_approval(bundle.id)
+      assert approval.approved_by_handle == "octocat"
+      assert is_nil(approval.approved_by_user_id)
+    end
+
+    test "attributes a github.com accept to the Tuist user who signed in with that GitHub account", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup()
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      user = AccountsFixtures.user_fixture()
+      AccountsFixtures.oauth2_identity_fixture(user: user, provider: :github, id_in_provider: "999")
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+      expect(VCS, :update_check_run, fn _params -> {:ok, %{"id" => 42}} end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert Bundles.get_bundle_size_approval(bundle.id).approved_by_user_id == user.id
+    end
+
+    test "records nothing for a bundle whose project is connected to another repository", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup(repository_full_handle: "org/other-repo")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "action_required"
+        assert params.output.summary =~ "not the one this project is connected to"
+        assert hd(params.actions).identifier == "accept_bundle_size"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      result = GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      assert result.status == 200
+      assert is_nil(Bundles.get_bundle_size_approval(bundle.id))
+    end
+
+    test "matches the repository regardless of letter case", %{conn: conn} do
+      # Given
+      %{project: project} = bundle_size_check_run_setup(repository_full_handle: "Org/Repo")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = put_req_header(conn, "x-github-event", "check_run")
+
+      expect(VCS, :get_github_app_installation_by_installation_id, fn _ -> {:ok, %{installation_id: "12345"}} end)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "success"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
       assert Bundles.get_bundle_size_approval(bundle.id).approved_by_handle == "octocat"
+    end
+
+    test "a GHES approver on a selected-approvers project is matched by that server's user id", %{conn: conn} do
+      # Given
+      account = AccountsFixtures.organization_fixture().account
+      signer = ghes_bundle_installation_fixture(account)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "org/repo", provider: :github]
+        )
+
+      {:ok, project} = Projects.update_project(project, %{bundle_size_approval_policy: :selected})
+      BundlesFixtures.bundle_size_approver_fixture(project: project, github_handle: "octocat", github_id: "999")
+      bundle = BundlesFixtures.bundle_fixture(project: project)
+      conn = conn |> put_req_header("x-github-event", "check_run") |> Plug.Conn.assign(:github_installation, signer)
+
+      expect(VCS, :update_check_run, fn params ->
+        assert params.conclusion == "success"
+        {:ok, %{"id" => 42}}
+      end)
+
+      # When
+      GitHubController.handle(conn, check_run_params(bundle.id))
+
+      # Then
+      approval = Bundles.get_bundle_size_approval(bundle.id)
+      assert approval.approved_by_handle == "octocat"
+      assert is_nil(approval.approved_by_user_id)
     end
 
     test "does not accept when a stamped check run cannot be matched to its bundle", %{conn: conn} do

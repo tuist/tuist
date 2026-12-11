@@ -501,6 +501,18 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
   defp signed_by_installation?(_conn, _installation), do: false
 
+  # The approval is attributed to a Tuist user through the sender's GitHub
+  # sign-in identity, which is a github.com account. A GitHub Enterprise
+  # Server press (signed by its own installation row) carries that server's
+  # numeric user id, which says nothing about github.com accounts, so it
+  # keeps only the handle.
+  defp attributable_sender(conn, sender) do
+    case conn.assigns[:github_installation] do
+      nil -> sender
+      _ghes -> %{sender | id: nil}
+    end
+  end
+
   defp sender_from_params(%{"sender" => %{"id" => id, "login" => login}}), do: %{id: to_string(id), handle: login}
   defp sender_from_params(_params), do: %{id: nil, handle: nil}
 
@@ -529,19 +541,24 @@ defmodule TuistWeb.Webhooks.GitHubController do
   defp resolve_bundle_size_approval(conn, check_run, check_run_params, sender, repository_full_name) do
     case check_run["external_id"] do
       bundle_id when is_binary(bundle_id) and bundle_id != "" ->
-        authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender)
+        authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender, repository_full_name)
 
       _ ->
         authorize_unstamped_check_run(check_run, check_run_params, sender, repository_full_name)
     end
   end
 
-  defp authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender) do
-    case project_for_bundle(conn, bundle_id) do
+  defp authorize_stamped_check_run(conn, bundle_id, check_run, check_run_params, sender, repository_full_name) do
+    case project_for_bundle(conn, bundle_id, repository_full_name) do
       {:ok, project} ->
         case Bundles.authorize_bundle_size_approval(project, sender) do
           :ok ->
-            Bundles.record_bundle_size_approval(%{bundle_id: bundle_id, project_id: project.id, sender: sender})
+            Bundles.record_bundle_size_approval(%{
+              bundle_id: bundle_id,
+              project_id: project.id,
+              sender: attributable_sender(conn, sender)
+            })
+
             accept_bundle_size(check_run_params, sender)
 
           {:error, reason} ->
@@ -550,6 +567,9 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
       {:error, :not_found} ->
         reject_bundle_size(check_run_params, check_run, sender, :bundle_not_found)
+
+      {:error, :repository_mismatch} ->
+        reject_bundle_size(check_run_params, check_run, sender, :repository_mismatch)
     end
   end
 
@@ -569,19 +589,27 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
   # The `external_id` is the sender's word, like the rest of a GitHub
   # Enterprise Server body, so a bundle counts only when its project is
-  # connected through the installation that signed the press. Any other
+  # connected through the installation that signed the press and to the
+  # repository the press comes from, as for snapshot reviews. Any other
   # bundle is treated as unmatched: nothing is recorded for it.
-  defp project_for_bundle(conn, bundle_id) do
+  defp project_for_bundle(conn, bundle_id, repository_full_name) do
     with project_id when is_integer(project_id) <- Bundles.get_bundle_project_id(bundle_id),
          %Project{} = project <- Projects.get_project_by_id(project_id),
          project = Repo.preload(project, vcs_connection: :github_app_installation),
          %{github_app_installation: installation} <- project.vcs_connection,
          true <- signed_by_installation?(conn, installation) do
-      {:ok, project}
+      if same_repository?(project.vcs_connection.repository_full_handle, repository_full_name),
+        do: {:ok, project},
+        else: {:error, :repository_mismatch}
     else
       _ -> {:error, :not_found}
     end
   end
+
+  defp same_repository?(handle, full_name) when is_binary(full_name),
+    do: String.downcase(handle) == String.downcase(full_name)
+
+  defp same_repository?(_handle, _full_name), do: false
 
   defp accept_bundle_size(check_run_params, sender) do
     VCS.update_check_run(
@@ -640,6 +668,13 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
   defp rejected_summary(_sender, :bundle_not_found) do
     "This check run could not be matched to its bundle, so who may accept could not be checked. Press Accept again in a moment."
+  end
+
+  # A repository renamed or transferred on GitHub keeps its check runs, which
+  # then arrive under the new name while the project still names the old one.
+  # Pressing again can't help, so say what to change instead.
+  defp rejected_summary(_sender, :repository_mismatch) do
+    "This check run's repository is not the one this project is connected to in Tuist. If the repository was renamed or transferred, reconnect it to the project under Settings > Integrations in Tuist, then press Accept again."
   end
 
   defp rejected_summary(_sender, :check_run_predates_policy) do

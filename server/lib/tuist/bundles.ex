@@ -953,6 +953,8 @@ defmodule Tuist.Bundles do
   The GitHub handle is always stored; the Tuist user is resolved on a
   best-effort basis and stays `nil` for a sender who never linked GitHub.
   Resolution here never gates the acceptance, so it runs under every policy.
+  It looks the sender's id up as a github.com sign-in, so callers pass a nil
+  id for a sender from another GitHub host (GitHub Enterprise Server).
   """
   def record_bundle_size_approval(%{bundle_id: bundle_id, project_id: project_id, sender: sender}) do
     attrs = %{
