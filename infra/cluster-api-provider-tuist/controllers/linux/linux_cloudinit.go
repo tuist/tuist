@@ -351,7 +351,13 @@ cpuManagerPolicyOptions:
   full-pcpus-only: "true"
 `
 	if podLevelResourceManagers {
-		block += `topologyManagerPolicy: best-effort
+		// A Ryzen 9900X/9950X has two L3 caches, one per half of its cores.
+		// Packed allocation hands a runner cores from both halves once the
+		// first fills, and on staging those runners ran PostHog lint and the
+		// Redis build 10-16% slower than runners within one half. GA in v1.36,
+		// best-effort: a Pod that cannot fit one L3 is still admitted packed.
+		block += `  prefer-align-cpus-by-uncorecache: "true"
+topologyManagerPolicy: best-effort
 topologyManagerScope: pod
 `
 	}
