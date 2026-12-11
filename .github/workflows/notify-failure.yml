@@ -85,6 +85,9 @@ jobs:
         run: |
           SHORT_SHA="${SHA:0:7}"
           COMMIT_URL="${REPO_URL}/commit/${SHA}"
+          # Squash merges make a contributor's PR title the commit message; escape it
+          # so Slack shows it as text instead of parsing mentions or labelled links.
+          COMMIT_MESSAGE=$(jq -rn --arg m "$COMMIT_MESSAGE" '$m | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')
           case "$CONCLUSION" in
             cancelled) OUTCOME="was cancelled" ;;
             timed_out) OUTCOME="timed out" ;;
