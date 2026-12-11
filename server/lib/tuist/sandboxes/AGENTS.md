@@ -1087,7 +1087,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   warm restore whose lazy disks still load, which can outlast the job's
   retries, so its `memory_loaded` event schedules the idle pause again.
   A node also refuses while an exec runs, so the job snoozes 15 s on that
-  refusal instead of spending its retries. The server waits for an exec
+  refusal instead of spending its retries. A node with no connected daemon
+  (`:not_connected`, a daemon Pod being replaced) snoozes it a minute at a
+  time for up to 30 minutes from the job's insertion, then fails it. The server waits for an exec
   20 s past its `timeout_ms`, longer than the node keeps it (sandboxd's
   10 s deadline slack plus up to 5 s to kill the guest process; 5 s on
   macOS): when the server gave up first, an Orb's timed-out

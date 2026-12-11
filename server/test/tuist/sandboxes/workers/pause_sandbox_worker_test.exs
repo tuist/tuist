@@ -115,6 +115,29 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
     assert :ok = perform_job(PauseSandboxWorker, args)
   end
 
+  test "snoozes while its node is away, then pauses once the node is back" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 8)
+    args = %{sandbox_id: sandbox.id, residency_epoch: 8}
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :not_connected} end)
+    assert {:snooze, 60} = perform_job(PauseSandboxWorker, args)
+    assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+    assert :ok = perform_job(PauseSandboxWorker, args)
+    assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
+  end
+
+  test "fails once its node has been away for half an hour" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 8)
+    inserted_at = DateTime.add(DateTime.utc_now(), -31, :minute)
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :not_connected} end)
+
+    assert {:error, :not_connected} =
+             perform_job(PauseSandboxWorker, %{sandbox_id: sandbox.id, residency_epoch: 8}, inserted_at: inserted_at)
+  end
+
   test "snoozes while a restore's disks still load, then pauses once they are whole" do
     sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 2)
     args = %{sandbox_id: sandbox.id, residency_epoch: 2}
