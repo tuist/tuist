@@ -52,6 +52,10 @@ type rackConvergeOptions struct {
 	// site to go out through, which keeps it on its first uplink as its
 	// install's netplan put it there (rackinstall.EdgeNetwork).
 	FirstEdgeWAN *infrav1.RackLinuxHostEdgeWAN
+	// NetdevBudget doubles an edge's softirq budget (rackEdgeFiles). It is on
+	// for the edges of the sites --rack-edge-netdev-budget-site lists, so a
+	// site rolls it while its runners are cordoned.
+	NetdevBudget bool
 	NodeIP       string
 	ProviderID   string
 	// KubeletVersion is the exact kubelet release to run, without the `v`.
@@ -476,10 +480,29 @@ ConfigureWithoutCarrier=yes
 // routes to the ToRs are multipath over both uplinks. No interface takes
 // router advertisements by default, so wan0, which the pod creates, never
 // takes one from upstream.
+//
+// The edge forwards the whole rack's internet traffic through one uplink's
+// receive queues, whose rings are already at the X710's 4096 maximum. At the
+// kernel's default softirq budget (300 packets or 2 ms per poll) ber1-edge-a
+// ran out of budget before emptying them (node_softnet_times_squeezed_total)
+// and the NIC dropped what no longer fit (rx_missed_errors), which stalled
+// the runners' downloads. Twice the budget lets one poll drain more of a ring.
+// It is on per site (NetdevBudget): changing the file changes the edge's
+// configuration hash, which restarts networkd, resolved, containerd and the
+// kubelet on it, so a site takes it while its runners are cordoned.
 func rackEdgeFiles(o rackConvergeOptions) (files, absent []infrav1.RackNodeFile) {
 	var uplinks []string
 	if o.Edge != nil {
 		uplinks = o.Edge.Uplinks
+	}
+	sysctl := `net.ipv4.conf.all.ignore_routes_with_linkdown = 1
+net.ipv6.conf.all.accept_ra = 0
+net.ipv6.conf.default.accept_ra = 0
+`
+	if o.NetdevBudget {
+		sysctl += `net.core.netdev_budget = 600
+net.core.netdev_budget_usecs = 4000
+`
 	}
 	all := []infrav1.RackNodeFile{
 		{Path: rackEdgeUplinksNetworkPath, Group: "network", Content: "[Match]\nDriver=i40e\n\n" + rackEdgeUplinkNetwork},
@@ -488,10 +511,7 @@ ManageForeignRoutes=no
 ManageForeignRoutingPolicyRules=no
 `},
 		{Path: rackinstall.EdgeResolvedPath, Group: "resolved", Content: rackinstall.EdgeResolvedConf},
-		{Path: rackEdgeSysctlPath, Group: "sysctl", Content: `net.ipv4.conf.all.ignore_routes_with_linkdown = 1
-net.ipv6.conf.all.accept_ra = 0
-net.ipv6.conf.default.accept_ra = 0
-`},
+		{Path: rackEdgeSysctlPath, Group: "sysctl", Content: sysctl},
 	}
 	for n := 1; n <= rackEdgeMaxUplinks; n++ {
 		f := infrav1.RackNodeFile{Path: rackEdgeUplinkNetworkPath(n), Group: "network"}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -106,6 +107,10 @@ type RackLinuxMachineReconciler struct {
 	// AMTProducts are the hardware models, by SMBIOS vendor and product, whose
 	// boot NIC is shared with Intel AMT (--rack-linux-amt-products).
 	AMTProducts []string
+
+	// EdgeNetdevBudgetSites are the sites whose edges run the doubled softirq
+	// budget (--rack-edge-netdev-budget-site, rackEdgeFiles).
+	EdgeNetdevBudgetSites []string
 
 	ConvergeInterval time.Duration
 
@@ -463,6 +468,7 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		Role:           host.Spec.Role,
 		Edge:           host.Spec.Edge,
 		FirstEdgeWAN:   firstEdgeWAN,
+		NetdevBudget:   slices.Contains(r.EdgeNetdevBudgetSites, host.Spec.Location.Site),
 		NodeIP:         nodeIP,
 		ClusterNetwork: host.Spec.ClusterNetwork,
 		Forwards:       forwards,

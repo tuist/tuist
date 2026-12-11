@@ -383,6 +383,14 @@ func main() {
 			rackLinuxAMTProducts = append(rackLinuxAMTProducts, v)
 			return nil
 		})
+	var rackEdgeNetdevBudgetSites []string
+	flag.Func("rack-edge-netdev-budget-site",
+		"A rack site whose edges run twice the kernel's softirq budget (net.core.netdev_budget 600, netdev_budget_usecs 4000). "+
+			"Repeatable. Adding a site restarts networkd, resolved, containerd and the kubelet on its edges.",
+		func(v string) error {
+			rackEdgeNetdevBudgetSites = append(rackEdgeNetdevBudgetSites, v)
+			return nil
+		})
 	var rackLinuxAMTAddressRange, rackLinuxAMTGateway string
 	flag.StringVar(&rackLinuxAMTAddressRange, "rack-linux-amt-address-range", "",
 		"The CIDR the RackLinuxHost controller gives activated AMT static addresses from, for hosts without spec.amt.address. "+
@@ -1157,21 +1165,22 @@ func main() {
 	}
 
 	if err := (&linux.RackLinuxMachineReconciler{
-		Client:              mgr.GetClient(),
-		APIReader:           mgr.GetAPIReader(),
-		Scheme:              mgr.GetScheme(),
-		Recorder:            mgr.GetEventRecorderFor("racklinuxmachine-controller"),
-		CredentialsManager:  credsManager,
-		FleetName:           rackLinuxFleetName,
-		APIServerURL:        apiServerURL,
-		KubernetesMinor:     "v1.34",
-		ControlPlaneVersion: controlPlaneVersion(restConfig),
-		TailscaleVersion:    rackLinuxTailscaleVersion,
-		EgressNamespace:     egressNamespace,
-		EgressProxyGroup:    egressProxyGroup,
-		EgressProxyTags:     egressProxyTags,
-		AMTProducts:         rackLinuxAMTProducts,
-		NodeBinary:          rackNodeBinary,
+		Client:                mgr.GetClient(),
+		APIReader:             mgr.GetAPIReader(),
+		Scheme:                mgr.GetScheme(),
+		Recorder:              mgr.GetEventRecorderFor("racklinuxmachine-controller"),
+		CredentialsManager:    credsManager,
+		FleetName:             rackLinuxFleetName,
+		APIServerURL:          apiServerURL,
+		KubernetesMinor:       "v1.34",
+		ControlPlaneVersion:   controlPlaneVersion(restConfig),
+		TailscaleVersion:      rackLinuxTailscaleVersion,
+		EgressNamespace:       egressNamespace,
+		EgressProxyGroup:      egressProxyGroup,
+		EgressProxyTags:       egressProxyTags,
+		AMTProducts:           rackLinuxAMTProducts,
+		EdgeNetdevBudgetSites: rackEdgeNetdevBudgetSites,
+		NodeBinary:            rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")
 		os.Exit(1)

@@ -2286,6 +2286,9 @@ rackFleet:
 rackLinuxFleet:
   enabled: true
   site: ber1
+  # ber1 first, while alder's runners are cordoned; larch once ber1's edges
+  # took it without a WAN interruption.
+  edgeNetdevBudgetSites: [ber1]
   sshExternalSecret:
     enabled: true
     item: BER1_FLEET_SSH
