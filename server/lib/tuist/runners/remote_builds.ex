@@ -400,6 +400,14 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   defp repository_name(repository), do: repository |> String.split("/") |> List.last()
 
+  # The prepare script installs the checkout's mise tools in its own process;
+  # the shims make them, `tuist` among them, available to the commands after it.
+  @mise_shims """
+  if command -v mise >/dev/null 2>&1; then
+    eval "$(mise activate bash --shims)"
+  fi
+  """
+
   @doc false
   def script(request, setup, repository) do
     [
@@ -407,6 +415,7 @@ defmodule Tuist.Runners.RemoteBuilds do
       @apply_source,
       @runner_caches,
       Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
+      @mise_shims,
       prepare(setup),
       """
       if [ -f Tuist.swift ] || [ -f Project.swift ] || [ -f Workspace.swift ] || [ -f Tuist/Config.swift ]; then
