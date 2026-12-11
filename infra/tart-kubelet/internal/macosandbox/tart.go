@@ -528,6 +528,15 @@ func (t *TartRuntime) Resume(ctx context.Context, r *Record) error {
 // second, so a probe gets a budget that does not kill and restart it.
 // The returned trace lists each probe's step, outcome and duration.
 func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.RunHandle) ([]string, error) {
+	// Every boot and restore passes here once. The VM's Tart log stays on the
+	// host, so record how its process ended in this log, which reaches Pulse:
+	// a VM that dies on its own otherwise shows only as failing commands until
+	// the next pause finds it lost (d1819763 on alder-b17, 2026-12-11).
+	go func() {
+		<-h.Done()
+		err, _ := h.Exited()
+		slog.Info("macOS sandbox VM process exited", "vm", h.Name, "error", err, "tart_log", h.LogTail(20))
+	}()
 	var trace []string
 	err := h.WaitReady(ctx, 5*time.Second, func(ctx context.Context) error {
 		start := time.Now()
