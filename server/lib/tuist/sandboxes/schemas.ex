@@ -157,7 +157,8 @@ defmodule Tuist.Sandboxes.Schemas do
         name: %Schema{
           type: :string,
           nullable: true,
-          description: "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
+          description:
+            "The name its creator gave it, or a generated one such as `brisk-otter`, unique among the account's sandboxes until it is deleted."
         },
         labels: %{labels() | description: "The labels its creator gave it. Empty when it has none."},
         error_message: %Schema{type: :string, nullable: true},
