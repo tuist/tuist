@@ -201,6 +201,21 @@ defmodule Tuist.Kura.PromExPlugin do
             tags: [:signal, :attributed, :reason]
           )
         ]
+      ),
+      Event.build(
+        :tuist_kura_analytics_webhook_event_metrics,
+        [
+          counter(
+            [:tuist, :kura, :analytics_webhooks, :verified, :count],
+            # Emitted by TuistWeb.Plugs.WebhookPlug for every labelled secret;
+            # only the Kura analytics webhooks label theirs.
+            event_name: [:tuist, :webhooks, :signature_verified],
+            description:
+              "Kura analytics webhooks verified, by whether a tenant key or a fleet key signed them. " <>
+                "Fleet signatures must stop before TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY is set.",
+            tags: [:webhook, :key]
+          )
+        ]
       )
     ]
   end

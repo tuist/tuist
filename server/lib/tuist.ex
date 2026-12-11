@@ -86,6 +86,7 @@ defmodule Tuist do
       Kubernetes.Client,
       Kura,
       Kura.Activation,
+      Kura.AnalyticsSigning,
       Kura.Deployment,
       Kura.Rollout,
       Kura.RolloutEvent,

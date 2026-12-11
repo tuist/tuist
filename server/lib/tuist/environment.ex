@@ -1909,6 +1909,18 @@ defmodule Tuist.Environment do
     Enum.reject([cache_api_key(secrets) | kura_keys], &(&1 in [nil, ""]))
   end
 
+  @doc """
+  Whether the Kura analytics webhooks refuse the fleet keys of
+  `cache_webhook_secrets/1` and accept only a signature with the tenant key of
+  the account a body names (`Tuist.Kura.AnalyticsSigning`).
+  """
+  def kura_analytics_tenant_keys_only?(secrets \\ secrets()) do
+    case get([:kura_analytics, :tenant_keys_only], secrets) do
+      value when is_binary(value) -> (value |> String.trim() |> String.downcase()) in ["1", "true", "yes", "on"]
+      value -> value == true
+    end
+  end
+
   def delegate_process_build? do
     truthy?(System.get_env("TUIST_DELEGATE_PROCESS_BUILD", "0"))
   end
