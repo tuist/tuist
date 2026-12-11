@@ -592,12 +592,26 @@ k8s-monitoring:
       # added above are trimmed to the same devices.
       # extraMetricProcessingRules runs after the allow-list keep, so it trims
       # within the kept set.
+      # A rack edge keeps its irq and softirq time, about 200 series in all:
+      # its WAN uplink drops packets when a CPU stops polling a receive ring
+      # for a few milliseconds, which shows there and nowhere else.
       extraMetricProcessingRules: |
         rule {
-          source_labels = ["__name__", "mode"]
+          source_labels = ["__name__", "mode", "instance"]
           separator = ";"
-          regex = "node_cpu_seconds_total;(guest|guest_nice|irq|softirq)"
+          regex = "node_cpu_seconds_total;(irq|softirq);.*-edge-[a-z]+"
+          target_label = "__tmp_keep_cpu_mode"
+          replacement = "true"
+        }
+        rule {
+          source_labels = ["__name__", "mode", "__tmp_keep_cpu_mode"]
+          separator = ";"
+          regex = "node_cpu_seconds_total;(guest|guest_nice|irq|softirq);"
           action = "drop"
+        }
+        rule {
+          regex = "__tmp_keep_cpu_mode"
+          action = "labeldrop"
         }
         rule {
           source_labels = ["__name__", "device"]
