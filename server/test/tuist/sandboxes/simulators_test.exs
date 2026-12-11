@@ -18,7 +18,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     # Every Mac `create_sandbox/3` boots is a fixture of the caller's account.
     stub(Sandboxes, :create_sandbox, fn account, attrs, _opts ->
       # Pinned to the tested image, not the sandbox default.
-      assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "26.6"} = attrs
+      assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-26"} = attrs
       {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
     end)
 

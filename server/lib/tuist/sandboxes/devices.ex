@@ -40,6 +40,7 @@ defmodule Tuist.Sandboxes.Devices do
   @background_boot_defer_seconds 120
   @background_boot_wait_seconds 60
   @create_wait_seconds 60
+  @axe_warm_seconds 30
 
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
   # device set, so agent sessions sharing a Mac neither list nor drive each
@@ -164,6 +165,17 @@ defmodule Tuist.Sandboxes.Devices do
                    waiter=$!
                    for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
                    kill "$waiter" 2>/dev/null
+                   # AXe's first read of a new device sets up its automation
+                   # session: on a Mac a minute after boot it took 26 s, or
+                   # timed out after 15 s, and the next read answered in under
+                   # a second (iOS 27.2, production, 2026-12-11). So create
+                   # pays it instead of the caller's first describe-ui.
+                   if [ -x /opt/axe/axe ]; then
+                     env ${set_dir:+AXE_DEVICE_SET_PATH="$set_dir"} /opt/axe/axe describe-ui --udid "$udid" >/dev/null 2>&1 &
+                     warmer=$!
+                     for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
+                     kill "$warmer" 2>/dev/null
+                   fi
                    printf '%s\\n' "$udid"
                    sim list devices available -j
                    """
@@ -383,7 +395,7 @@ defmodule Tuist.Sandboxes.Devices do
   def create(%Sandbox{} = sandbox, device, session \\ nil) do
     env = with_session(%{"TUIST_DEVICE" => device}, session)
 
-    with {:ok, stdout} <- run(sandbox, @create_script, env, @create_wait_seconds + 30, device),
+    with {:ok, stdout} <- run(sandbox, @create_script, env, @create_wait_seconds + @axe_warm_seconds + 30, device),
          [udid, json] <- String.split(stdout, "\n", parts: 2),
          {:ok, devices} <- devices(json),
          %{} = found <- Enum.find(devices, &(&1.id == udid)) do
