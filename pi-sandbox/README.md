@@ -33,7 +33,7 @@ In a terminal with the Kitty graphics protocol, such as Ghostty, kitty, or WezTe
 - `/sim close` closes the view. It stays closed for that simulator until it shuts down or you run `/sim`.
 - `/sim auto off` and `/sim auto on` turn opening by itself off and on for this Pi session. `TUIST_SIM_AUTO_OPEN=0` starts with it off.
 
-The view runs [serve-sim](https://www.npmjs.com/package/serve-sim) in the sandbox through `npx` (about 3 seconds the first time) and reaches it through a loopback port on your machine that the Tuist API forwards to the sandbox. A random token guards the stream and input. Pi converts each frame to PNG for the terminal, which takes about 100 ms of CPU per frame at the view's size, so the view shows about 20 to 30 frames per second while the screen moves. Keyboard input works headless on Xcode 26; on Xcode 27, serve-sim needs Device Hub in front, which a headless sandbox does not have.
+The view runs [serve-sim](https://www.npmjs.com/package/serve-sim) in the sandbox through `npx`. When opening by itself is on, Pi downloads it in the background as soon as it connects to a macOS sandbox, so the first view doesn't wait the 3 seconds that takes. Pi reaches serve-sim through a loopback port on your machine that the Tuist API forwards to the sandbox. A random token guards the stream and input. Pi converts each frame to PNG for the terminal, which takes about 100 ms of CPU per frame at the view's size, so the view shows about 20 to 30 frames per second while the screen moves. Keyboard input works headless on Xcode 26; on Xcode 27, serve-sim needs Device Hub in front, which a headless sandbox does not have.
 
 ## Pi Durable
 
