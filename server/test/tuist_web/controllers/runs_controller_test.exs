@@ -103,4 +103,37 @@ defmodule TuistWeb.RunsControllerTest do
       end
     end
   end
+
+  describe "download_session/2" do
+    test "redirects a member to the session archive", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id, visibility: :public)
+      command_event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
+      session_key = "#{user.account.name}/#{project.name}/runs/#{command_event.id}/session.zip"
+      expect(Storage, :generate_download_url, fn ^session_key, _actor -> "https://tuist.io/session" end)
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/#{user.account.name}/#{project.name}/runs/#{command_event.id}/download_session")
+
+      assert redirected_to(conn) == "https://tuist.io/session"
+    end
+
+    # Archives uploaded before the CLI redacted bodies hold tokens and passwords.
+    test "doesn't hand a public project's session archive to anonymous visitors or other users", %{conn: conn} do
+      owner = AccountsFixtures.user_fixture()
+      project = ProjectsFixtures.project_fixture(account_id: owner.account.id, visibility: :public)
+      command_event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
+      path = ~p"/#{owner.account.name}/#{project.name}/runs/#{command_event.id}/download_session"
+      reject(&Storage.generate_download_url/3)
+      reject(&Storage.generate_download_url/2)
+
+      for conn <- [conn, log_in_user(build_conn(), AccountsFixtures.user_fixture())] do
+        conn = get(conn, path)
+        assert conn.status == 403
+        assert get_resp_header(conn, "location") == []
+      end
+    end
+  end
 end

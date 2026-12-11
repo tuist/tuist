@@ -17,6 +17,7 @@ defmodule TuistWeb.TestRunLive do
   import TuistWeb.Runs.SelectiveTestingTab
 
   alias Noora.Filter
+  alias Tuist.Authorization
   alias Tuist.Bazel
   alias Tuist.ClickHouseRepo
   alias Tuist.CommandEvents
@@ -176,6 +177,9 @@ defmodule TuistWeb.TestRunLive do
 
     binary_cache_event = binary_cache_command_event(run, command_event)
 
+    can_download_session? =
+      Authorization.authorize(:run_read_session, socket.assigns[:current_user], project) == :ok
+
     socket =
       socket
       |> assign(:selected_project, project)
@@ -223,7 +227,10 @@ defmodule TuistWeb.TestRunLive do
         {:ok, %{has_result_bundle: resolve_result_bundle_run_id(command_event, run, project)}}
       end)
       |> assign_async(:has_session, fn ->
-        {:ok, %{has_session: (command_event && CommandEvents.has_session?(command_event)) || false}}
+        {:ok,
+         %{
+           has_session: (can_download_session? && command_event && CommandEvents.has_session?(command_event)) || false
+         }}
       end)
 
     if connected?(socket) and transient?(run.status) do

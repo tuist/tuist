@@ -337,6 +337,63 @@ defmodule Tuist.MCP.Components.Tools.GenerationAndCacheToolsTest do
     end
   end
 
+  describe "session_url for callers who can read the run but aren't project members" do
+    for {tool, event_name, id_param} <- [
+          {GetRun, "build", "run_id"},
+          {GetGeneration, "generate", "generation_id"},
+          {GetCacheRun, "cache", "cache_run_id"}
+        ] do
+      test "#{inspect(tool)} returns null" do
+        stub(CommandEvents, :get_command_event_by_id, fn "event-1" ->
+          {:ok,
+           %{
+             id: "event-1",
+             name: unquote(event_name),
+             subcommand: nil,
+             project_id: 1,
+             duration: 3000,
+             status: 0,
+             tuist_version: "4.0.0",
+             swift_version: "5.10",
+             macos_version: "14.0",
+             is_ci: true,
+             git_branch: "main",
+             git_commit_sha: "def456",
+             git_ref: nil,
+             command_arguments: nil,
+             cacheable_targets: [],
+             local_cache_target_hits: [],
+             remote_cache_target_hits: [],
+             test_run_id: nil,
+             build_run_id: nil,
+             created_at: ~N[2025-01-01 12:00:00]
+           }}
+        end)
+
+        stub(Projects, :get_project_by_id, fn 1 ->
+          %{id: 1, account: %{name: "acme"}, name: "app"}
+        end)
+
+        stub(Tuist.Authorization, :authorize, fn
+          :run_read_session, _subject, _project -> {:error, :forbidden}
+          _action, _subject, _project -> :ok
+        end)
+
+        reject(&Storage.generate_download_url/3)
+
+        conn = %Plug.Conn{assigns: %{}}
+
+        assert %{"content" => [%{"text" => json}]} =
+                 unquote(tool).call(conn, %{unquote(id_param) => "event-1"})
+
+        data = JSON.decode!(json)
+        assert data["id"] == "event-1"
+        assert Map.has_key?(data, "session_url")
+        assert data["session_url"] == nil
+      end
+    end
+  end
+
   describe "list_xcode_module_cache_targets" do
     test "returns module cache targets with subhashes" do
       stub(CommandEvents, :get_command_event_by_id, fn "gen-1" ->

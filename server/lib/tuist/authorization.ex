@@ -47,6 +47,27 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
     end
 
+    # The session archive holds the CLI's logs and HTTP traffic for the run, and archives
+    # uploaded by CLIs before body redaction contain credentials. Unlike `:read`, it is
+    # never granted by a project being public, nor by an operator grant.
+    action :read_session do
+      desc("Allows users of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :user])
+
+      desc("Allows the admin of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows read-only viewers of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :viewer])
+
+      desc("Allows the authenticated project to download the session archives of its own runs.")
+      allow([:authenticated_as_project, :projects_match])
+
+      desc("Allows an account token with project:runs:read or project:runs:write scope to download session archives.")
+      allow([:authenticated_as_account, scopes_permit: "project:runs:read"])
+      allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
+    end
+
     action :update do
       desc("Allows users of a project to update a run.")
       allow([:authenticated_as_user, user_role: :user])
