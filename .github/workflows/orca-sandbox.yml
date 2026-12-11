@@ -1,0 +1,80 @@
+name: Orca Sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - orca-sandbox/**
+      - .github/workflows/orca-sandbox*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - orca-sandbox/**
+      - .github/workflows/orca-sandbox*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orca-sandbox-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Test, typecheck and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: orca-sandbox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Restore Aube Cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.local/share/aube
+            ~/.cache/aube
+          key: aube-${{ hashFiles('orca-sandbox/aube-lock.yaml') }}
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube"
+          working-directory: orca-sandbox
+      - run: aube install --frozen-lockfile
+      - run: aube run typecheck
+      - run: aube run test
+      # Packs the published tarball and runs its binary from a clean project, as
+      # an orca.yaml recipe does with npx, so a missing file fails here rather
+      # than on npm.
+      - name: Pack and run
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination "$RUNNER_TEMP"
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/tuist-orca-sandbox-*.tgz
+          npx --no-install @tuist/orca-sandbox --help | grep -q 'Usage: tuist-orca-sandbox'
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { create, suspend, resume, destroy } from '@tuist/orca-sandbox';
+          for (const entry of [create, suspend, resume, destroy]) {
+            assert.equal(typeof entry, 'function');
+          }
+          JS

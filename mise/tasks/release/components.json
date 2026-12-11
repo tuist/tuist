@@ -333,6 +333,14 @@
       "cliff_config": "pi-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["pi-sandbox/**/*"]
+    },
+    {
+      "name": "orca-sandbox",
+      "tag_prefix": "orca-sandbox@",
+      "tag_regex": "^orca-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "orca-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["orca-sandbox/**/*"]
     }
   ]
 }
