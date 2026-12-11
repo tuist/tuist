@@ -4,6 +4,14 @@ defmodule Tuist.EnvironmentTest do
 
   alias Tuist.Environment
 
+  test "accepts no Linux sandbox node service account unless configured" do
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> "" end)
+    assert Environment.linux_sandbox_node_service_accounts() == []
+
+    stub(System, :get_env, fn "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS", "" -> " tuist-sandboxd, ,workers " end)
+    assert Environment.linux_sandbox_node_service_accounts() == ["tuist-sandboxd", "workers"]
+  end
+
   test "handle policies exempt app only for projects and preserve migration reservations" do
     account_handles = Environment.blocked_account_handles()
 

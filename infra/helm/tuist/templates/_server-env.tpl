@@ -328,6 +328,12 @@ environment.
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            # The only ServiceAccounts in that namespace the server accepts as
+            # a Linux sandbox node: sandboxd and the remote execution workers.
+            # Any other, such as the `default` one a macOS host may mint
+            # tokens for, is refused.
+            - name: TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS
+              value: {{ printf "%s,%s" (include "tuist.componentName" (dict "root" . "component" "sandboxd")) (required "sandboxes.remoteExecutionServiceAccount is required" .Values.sandboxes.remoteExecutionServiceAccount) | quote }}
             {{- if .Values.sandboxes.encryptedData.enabled }}
             # The only identity POST /_internal/sandboxes/node-key releases
             # node keys to (Tuist.Sandboxes.NodeKeys).

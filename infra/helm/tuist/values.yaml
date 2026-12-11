@@ -3206,6 +3206,10 @@ sandboxes:
   # remoteExecutionFloorSlots during a batch of builds and gives it back
   # after. 0 ignores the learned floor.
   remoteExecutionMaxLearnedFloorSlots: 0
+  # The ServiceAccount of the remote execution workers (the
+  # infra/helm/remote-execution release's `<release>-workers`). With sandboxd's
+  # own, it is the only one the server accepts as a Linux sandbox node.
+  remoteExecutionServiceAccount: remote-execution-workers
   macos:
     enabled: false
     templateName: macos

@@ -74,7 +74,33 @@ defmodule TuistWeb.SandboxNodesControllerTest do
     assert json_response(conn, 401)["error"] == "node name does not match the token"
   end
 
+  test "accepts only the Linux daemons' service accounts as Linux nodes", %{conn: conn} do
+    stub(Tuist.Environment, :linux_sandbox_node_service_accounts, fn -> ["tuist-sandboxd", "workers"] end)
+    reject(&K8sClient.get_node/1)
+    reject(&K8sClient.get_pod/2)
+
+    connect = fn service_account, node ->
+      expect(K8sClient, :create_sandbox_node_token_review, fn "token" ->
+        {:ok, %{namespace: "tuist-sandboxes", name: service_account, uid: "1", node_name: node}}
+      end)
+
+      connect_node(conn, [{"authorization", "Bearer token"}, {"x-tuist-node-name", node}])
+    end
+
+    # The `default` ServiceAccount, which a macOS host can mint a token for
+    # bound to a Pod it created on its own Node, is not a Linux node.
+    for service_account <- ["default", "tuist-sandboxd-other", "tuist-sandboxd,workers"] do
+      assert json_response(connect.(service_account, "mac-1"), 401)["error"] ==
+               "not a sandbox node service account"
+    end
+
+    # Authenticated, it reaches the WebSocket upgrade, which a test request cannot complete.
+    assert_raise WebSockAdapter.UpgradeError, fn -> connect.("tuist-sandboxd", "node-a") end
+  end
+
   test "lets a remote execution worker connect beside its node's agent daemon, not another node's", %{conn: conn} do
+    stub(Tuist.Environment, :linux_sandbox_node_service_accounts, fn -> ["tuist-sandboxd", "workers"] end)
+
     stub(K8sClient, :create_sandbox_node_token_review, fn "token" ->
       {:ok, %{namespace: "tuist-sandboxes", name: "workers", uid: "1", node_name: "node-a"}}
     end)

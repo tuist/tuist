@@ -5,9 +5,12 @@ defmodule TuistWeb.SandboxNodesController do
   TokenReview scoped to the `tuist-sandboxes` audience and requires the
   sandboxes namespace. The node name comes from `X-Tuist-Node-Name` and
   must be the node the token's pod is bound to, so a pod on one node
-  cannot speak for another. A remote execution worker sharing a host with
-  the agent sandbox daemon connects as `<node>.remote-execution`, so the
-  two daemons on one node have separate connections and carve-outs.
+  cannot speak for another. Only sandboxd's and the remote execution
+  workers' ServiceAccounts connect as Linux nodes, and only
+  `tuist-macos-sandboxd` as a macOS one. A remote execution worker sharing
+  a host with the agent sandbox daemon connects as
+  `<node>.remote-execution`, so the two daemons on one node have separate
+  connections and carve-outs.
   """
   use TuistWeb, :controller
 
@@ -66,7 +69,13 @@ defmodule TuistWeb.SandboxNodesController do
   end
 
   defp identity(%{name: "tuist-macos-sandboxd"}, _node), do: {:error, :node_mismatch}
-  defp identity(_principal, _node), do: {:ok, %{platform: "linux"}}
+  # Any other ServiceAccount in the namespace, such as the `default` one a
+  # macOS host may mint Pod-bound tokens for, is not a Linux node.
+  defp identity(%{name: name}, _node) do
+    if name in Environment.linux_sandbox_node_service_accounts(),
+      do: {:ok, %{platform: "linux"}},
+      else: {:error, :unknown_service_account}
+  end
 
   defp bearer_token(conn) do
     case get_req_header(conn, "authorization") do
@@ -117,6 +126,11 @@ defmodule TuistWeb.SandboxNodesController do
   defp error_response(conn, :node_mismatch) do
     Logger.warning("sandboxes: node name does not match the node the token is bound to")
     conn |> put_status(:unauthorized) |> json(%{error: "node name does not match the token"})
+  end
+
+  defp error_response(conn, :unknown_service_account) do
+    Logger.warning("sandboxes: service account is not a sandbox node daemon")
+    conn |> put_status(:unauthorized) |> json(%{error: "not a sandbox node service account"})
   end
 
   defp error_response(conn, :wrong_namespace) do

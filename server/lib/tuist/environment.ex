@@ -3031,6 +3031,19 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  The ServiceAccounts in the sandboxes namespace that may connect as a Linux
+  sandbox node (`TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS`, comma-separated):
+  sandboxd and the remote execution workers. Unset accepts none.
+  """
+  def linux_sandbox_node_service_accounts do
+    "TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS"
+    |> System.get_env("")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
   def sandbox_ports_domain, do: Application.get_env(:tuist, :sandbox_ports_domain)
 
   def sandbox_ports_service_account_username, do: Application.get_env(:tuist, :sandbox_ports_service_account_username)
