@@ -337,7 +337,7 @@ struct XcodeCacheSettingsProjectMapperTests {
         // it reaches every frontend, including Xcode ⌘B builds.
         #expect(
             baseSettings["OTHER_SWIFT_FLAGS"]
-                == .array(["$(inherited)", "-cas-plugin-option", "tuist-instance=test-org/test-project"])
+                == .array(["-cas-plugin-option", "tuist-instance=test-org/test-project", "$(inherited)"])
         )
 
         #expect(mappedProject.settings.configurations == project.settings.configurations)
@@ -409,11 +409,11 @@ struct XcodeCacheSettingsProjectMapperTests {
         #expect(
             mappedProject.settings.base["OTHER_SWIFT_FLAGS"]
                 == .array([
-                    "$(inherited)",
                     "-cas-plugin-option",
                     "tuist-instance=test-org/test-project",
                     "-cas-plugin-option",
                     "tuist-upload=false",
+                    "$(inherited)",
                 ])
         )
     }
@@ -569,7 +569,7 @@ struct XcodeCacheSettingsProjectMapperTests {
         // don't shadow.
         #expect(
             mappedProject.settings.base["OTHER_SWIFT_FLAGS"]
-                == .array(["$(inherited)", "-cas-plugin-option", "tuist-instance=test-org/test-project"])
+                == .array(["-cas-plugin-option", "tuist-instance=test-org/test-project", "$(inherited)"])
         )
 
         // Then: the shadowing target's `OTHER_SWIFT_FLAGS` now also carries the CAS
