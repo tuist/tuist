@@ -242,6 +242,25 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	return err
 }
 
+// Touched reports, by chunk, whether the guest faulted on it before it was
+// installed. Chunks a prefetch or the fill installed first are not
+// touched, since the guest never faulted on them.
+func (s *Server) Touched(i int) bool {
+	return i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() != 0
+}
+
+// TouchedCount is how many chunks the guest faulted on before they were
+// installed.
+func (s *Server) TouchedCount() int {
+	n := 0
+	for i := range s.faultedAt {
+		if s.faultedAt[i].Load() != 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // WorkingSet answers the Prefetch for the guest's next resume, called once
 // its restore answered: the chunks the guest faulted on so far, in the
 // order it first touched them. Chunks an earlier prefetch installed before

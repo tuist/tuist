@@ -1004,9 +1004,19 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	_ = os.Remove(filepath.Join(sb.root, archive.MemoryIndexName))
 	m.refreshGauges()
 	stats := server.Stats()
+	// How well the archived working set predicted this restore: of the
+	// chunks the guest faulted on before it answered, those the list named
+	// (it was right but not yet fetched) and the rest (it missed them).
+	listed := 0
+	for _, i := range prefetch {
+		if server.Touched(i) {
+			listed++
+		}
+	}
+	touched := server.TouchedCount()
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
 		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
-		"prefetch", len(prefetch), "prefetched", stats.Prefetched)
+		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed)
 	return protocol.CreateResult{BootMs: time.Since(started).Milliseconds(), MemoryPending: true}, nil
 }
 
