@@ -1174,6 +1174,12 @@ jobs:
     timeout-minutes: 150
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
+      # Helm leaves client-go at its default 5 requests/s. The tuist release
+      # has ~425 objects and helm applies the ~210 custom resources after the
+      # Deployments, so the upgrade kept applying for ~55-95 s after the
+      # server finished rolling out.
+      HELM_QPS: "50"
+      HELM_BURST_LIMIT: "300"
       NAMESPACE: ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
       IMAGE_TAG: ${{ inputs.image_tag != '' && inputs.image_tag || needs.build.outputs.image_tag }}
       SERVER_IMAGE_TAG_INPUT: ${{ inputs.image_tag }}
