@@ -99,8 +99,16 @@
 - The processor must always be able to delete an extraction. The NIF drops the
   archive's flags, modes, ACLs and extended attributes (an immutable entry or a
   mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path
-  that appears twice as `duplicate_entry`, also `:bundle_invalid`; any other
-  entry it fails to create fails the extraction as a retryable error.
+  that appears twice, compared case-insensitively as APFS does, as
+  `duplicate_entry`, also `:bundle_invalid`; any other entry it fails to
+  create fails the extraction as a retryable error. It applies the zip
+  extractor's byte and entry limits before writing each entry and reports
+  `archive_too_large`, which fails once like the zip path.
+- `Processor.XCResultTempDirs` creates extraction directories, with their
+  creation time in the name, and sweeps those older than 30 minutes (longer
+  than `ProcessXcresultWorker`'s job timeout) at start and every 10 minutes,
+  wherever the `process_xcresult` queue runs. A job Oban kills at its timeout
+  never runs its own cleanup.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to

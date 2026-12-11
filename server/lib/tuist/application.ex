@@ -429,7 +429,11 @@ defmodule Tuist.Application do
           {Oban, Application.fetch_env!(:tuist, Oban)}
         ] ++
         once_events_grpc_children() ++
-        RuntimeChildren.readiness_server(Environment.mode())
+        RuntimeChildren.readiness_server(Environment.mode()) ++
+        if(Environment.test?(),
+          do: [],
+          else: RuntimeChildren.xcresult_temp_dirs(Environment.mode(), Environment.delegate_process_xcresult?())
+        )
 
     children
     |> Kernel.++(

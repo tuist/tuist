@@ -18,6 +18,7 @@ defmodule Tuist.Processor.XCResultProcessor do
   """
 
   alias Tuist.Processor.XCResultNIF
+  alias Tuist.Processor.XCResultTempDirs
   alias Tuist.Processor.ZipExtractor
   alias Tuist.Storage
 
@@ -181,15 +182,24 @@ defmodule Tuist.Processor.XCResultProcessor do
     {:error, :bundle_invalid}
   end
 
+  # Bundles with screenshots and screen recordings reach a few GiB, and a large
+  # suite writes tens of thousands of objects into the bundle's database.
+  # These limits sit well above that, so only an archive built to exhaust the
+  # processor's disk is rejected.
+  @max_extracted_bytes 16 * 1024 * 1024 * 1024
+  @max_extracted_entries 500_000
+
   # The NIF refuses any AppleArchive entry other than a directory or a regular
   # file (a symbolic link would let later reads leave the extraction
   # directory) and reports it as `unsupported_entry`, and a path that appears
-  # twice as `duplicate_entry`. Other failures, including an entry it could
-  # not create, stay opaque and retryable.
+  # twice as `duplicate_entry`. It checks the zip limits before writing each
+  # entry and reports `archive_too_large`. Other failures, including an entry
+  # it could not create, stay opaque and retryable.
   defp decompress_archive(archive_path, temp_dir) do
-    case XCResultNIF.decompress_archive(archive_path, temp_dir) do
+    case XCResultNIF.decompress_archive(archive_path, temp_dir, @max_extracted_bytes, @max_extracted_entries) do
       {:error, failure} = error when is_binary(failure) ->
         case JSON.decode(failure) do
+          {:ok, %{"code" => "archive_too_large"}} -> {:error, :archive_too_large}
           {:ok, %{"code" => "unsupported_entry", "path" => path}} -> refuse_entry(path, "is not a file or directory")
           {:ok, %{"code" => "duplicate_entry", "path" => path}} -> refuse_entry(path, "appears more than once")
           _ -> error
@@ -205,13 +215,6 @@ defmodule Tuist.Processor.XCResultProcessor do
   # magic bytes and dispatch: Erlang's `:zip` for PKZIP, the Swift NIF
   # (AppleArchive framework) for everything else.
   @pkzip_magic <<0x50, 0x4B>>
-
-  # Bundles with screenshots and screen recordings reach a few GiB, and a large
-  # suite writes tens of thousands of objects into the bundle's database.
-  # These limits sit well above that, so only an archive built to exhaust the
-  # processor's disk is rejected.
-  @max_extracted_bytes 16 * 1024 * 1024 * 1024
-  @max_extracted_entries 500_000
 
   defp extract_archive(archive_path, temp_dir) do
     case File.open(archive_path, [:read, :binary], fn file -> IO.binread(file, 2) end) do
@@ -533,13 +536,7 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
-  defp make_temp_dir do
-    temp_dir =
-      Path.join(System.tmp_dir!(), "tuist_xcresult_processor_#{:erlang.unique_integer([:positive])}")
-
-    File.mkdir_p!(temp_dir)
-    temp_dir
-  end
+  defp make_temp_dir, do: XCResultTempDirs.create!()
 
   defp find_xcresult(temp_dir) do
     # Three shapes to accept, in the order they appear in practice:
@@ -590,11 +587,12 @@ defmodule Tuist.Processor.XCResultProcessor do
   end
 
   # Runs in an `after` block, so raising here would replace the run's result
-  # and have the worker retry it into a new directory.
+  # and have the worker retry it into a new directory. `XCResultTempDirs` sweeps a
+  # directory left behind.
   defp cleanup_temp(temp_dir) do
-    case File.rm_rf(temp_dir) do
-      {:ok, _} -> :ok
-      {:error, reason, path} -> Logger.warning("could not remove #{inspect(path)} after processing: #{inspect(reason)}")
+    case XCResultTempDirs.remove(temp_dir) do
+      :ok -> :ok
+      {:error, reason, path} -> Logger.error("could not remove #{inspect(path)} after processing: #{inspect(reason)}")
     end
   end
 end

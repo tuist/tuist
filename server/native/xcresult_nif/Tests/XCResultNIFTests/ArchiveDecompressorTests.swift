@@ -64,12 +64,28 @@ struct ArchiveDecompressorTests {
         }.map(\.lastPathComponent)
     }
 
-    private func entryPointError(archive archiveURL: URL, into destination: URL) throws -> [String: String] {
+    /// The processor's limits: 16 GiB of file data and 500,000 entries.
+    static let maxBytes: UInt64 = 16 * 1024 * 1024 * 1024
+    static let maxEntries: UInt64 = 500_000
+
+    private func decompress(
+        _ archiveURL: URL, into destination: URL,
+        maxBytes: UInt64 = maxBytes, maxEntries: UInt64 = maxEntries
+    ) throws {
+        try ArchiveDecompressor.decompress(
+            archive: archiveURL.path, into: destination.path, maxBytes: maxBytes, maxEntries: maxEntries
+        )
+    }
+
+    private func entryPointError(
+        archive archiveURL: URL, into destination: URL,
+        maxBytes: UInt64 = maxBytes, maxEntries: UInt64 = maxEntries
+    ) throws -> [String: String] {
         var errorPointer: UnsafeMutablePointer<CChar>?
         var errorLength: Int32 = 0
         let status = archiveURL.path.withCString { source in
             destination.path.withCString { target in
-                decompressArchiveNIF(source, target, &errorPointer, &errorLength)
+                decompressArchiveNIF(source, target, maxBytes, maxEntries, &errorPointer, &errorLength)
             }
         }
         defer { errorPointer?.deallocate() }
@@ -94,7 +110,7 @@ struct ArchiveDecompressorTests {
                 .file("b.xcresult/Data/data.0~abc", "object"),
             ], at: archiveURL)
 
-            try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+            try decompress(archiveURL, into: destination)
 
             #expect(try String(contentsOf: destination.appendingPathComponent("b.xcresult/Data/data.0~abc"), encoding: .utf8) == "object")
         }
@@ -116,7 +132,7 @@ struct ArchiveDecompressorTests {
             ], at: archiveURL)
 
             #expect {
-                try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+                try decompress(archiveURL, into: destination)
             } throws: { error in
                 guard case let ArchiveDecompressorError.unsupportedEntry(path, _) = error else { return false }
                 return path == "b.xcresult/link"
@@ -137,7 +153,7 @@ struct ArchiveDecompressorTests {
             try archive([.link("b.xcresult", target: directory.path)], at: archiveURL)
 
             #expect {
-                try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+                try decompress(archiveURL, into: destination)
             } throws: { error in
                 guard case let ArchiveDecompressorError.unsupportedEntry(path, _) = error else { return false }
                 return path == "b.xcresult"
@@ -179,7 +195,7 @@ struct ArchiveDecompressorTests {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try archive(entries, at: archiveURL)
 
-            try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+            try decompress(archiveURL, into: destination)
 
             for case let .file(path, content, _) in entries {
                 #expect(try String(contentsOf: destination.appendingPathComponent(path), encoding: .utf8) == content)
@@ -223,7 +239,7 @@ struct ArchiveDecompressorTests {
             let destination = directory.appendingPathComponent("out")
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 
-            try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+            try decompress(archiveURL, into: destination)
 
             #expect(try String(contentsOf: destination.appendingPathComponent("b.xcresult/Info.plist"), encoding: .utf8) == "plist")
             try FileManager.default.removeItem(at: destination)
@@ -267,7 +283,67 @@ struct ArchiveDecompressorTests {
 
             let json = try entryPointError(archive: archiveURL, into: destination)
             #expect(json["code"] == nil)
-            #expect(json["error"]?.contains("b.xcresult/f/x") == true)
+            // AppleArchive reports the failure on the file or on the entry below it, depending on
+            // which of its threads gets there first.
+            #expect(json["error"]?.contains("b.xcresult/f") == true)
+        }
+    }
+
+    /// The processor's volume treats paths that differ only in case or Unicode normalization as
+    /// one file, so AppleArchive would merge or fail them the same way as an exact repeat.
+    @Test(arguments: [
+        [.directory("b.xcresult"), .directory("b.xcresult/Data"), .file("b.xcresult/DATA", "clash")],
+        [.directory("b.xcresult"), .file("b.xcresult/caf\u{E9}", "nfc"), .file("b.xcresult/cafe\u{301}", "nfd")],
+    ] as [[Entry]])
+    func refusesAPathThatDiffersOnlyInCaseOrNormalization(entries: [Entry]) throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive(entries, at: archiveURL)
+
+            let json = try entryPointError(archive: archiveURL, into: destination)
+            #expect(json["code"] == "duplicate_entry")
+        }
+    }
+
+    /// The limits are checked before each entry is written, so an archive built to fill the disk
+    /// stops at the limit instead of after it.
+    @Test(arguments: [
+        (maxBytes: 9, maxEntries: 100, written: ["a"]),
+        (maxBytes: 100, maxEntries: 2, written: ["a"]),
+    ] as [(maxBytes: UInt64, maxEntries: UInt64, written: [String])])
+    func stopsBeforeAnEntryPastTheLimits(maxBytes: UInt64, maxEntries: UInt64, written: [String]) throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive([
+                .directory("b.xcresult"),
+                .file("b.xcresult/a", "12345"),
+                .file("b.xcresult/b", "67890"),
+                .file("b.xcresult/c", "x"),
+            ], at: archiveURL)
+
+            let json = try entryPointError(archive: archiveURL, into: destination, maxBytes: maxBytes, maxEntries: maxEntries)
+            #expect(json["code"] == "archive_too_large")
+            let extracted = try FileManager.default.contentsOfDirectory(atPath: destination.appendingPathComponent("b.xcresult").path)
+            #expect(extracted.sorted() == written)
+        }
+    }
+
+    /// An archive exactly at the limits still extracts.
+    @Test
+    func extractsAnArchiveExactlyAtTheLimits() throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive([.directory("b.xcresult"), .file("b.xcresult/a", "12345"), .file("b.xcresult/b", "67890")], at: archiveURL)
+
+            try decompress(archiveURL, into: destination, maxBytes: 10, maxEntries: 3)
+
+            #expect(try String(contentsOf: destination.appendingPathComponent("b.xcresult/b"), encoding: .utf8) == "67890")
         }
     }
 }

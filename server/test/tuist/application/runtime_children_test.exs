@@ -4,6 +4,7 @@ defmodule Tuist.Application.RuntimeChildrenTest do
   alias Cluster.Strategy.Kubernetes.DNS
   alias Tuist.Application.RuntimeChildren
   alias Tuist.Environment
+  alias Tuist.Processor.XCResultTempDirs
 
   describe "cluster/1" do
     test "starts discovery whenever a topology is configured" do
@@ -94,6 +95,18 @@ defmodule Tuist.Application.RuntimeChildrenTest do
       for mode <- Environment.modes(), mode != :xcresult_processor do
         assert RuntimeChildren.readiness_server(mode) == [],
                "expected no readiness listener for #{inspect(mode)}; only the xcresult processor is probed through it"
+      end
+    end
+  end
+
+  describe "xcresult_temp_dirs/2" do
+    test "sweeps wherever the process_xcresult queue runs" do
+      assert RuntimeChildren.xcresult_temp_dirs(:xcresult_processor, true) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, false) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, true) == []
+
+      for mode <- Environment.modes(), mode not in [:xcresult_processor, :web] do
+        assert RuntimeChildren.xcresult_temp_dirs(mode, false) == []
       end
     end
   end
