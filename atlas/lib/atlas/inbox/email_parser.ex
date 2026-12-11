@@ -414,7 +414,7 @@ defmodule Atlas.Inbox.EmailParser do
   rescue
     _ ->
       raw_email
-      |> String.replace(~r/(?:^|\r?\n)date:[^\r\n]+/i, "")
+      |> String.replace(~r/^date:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n)?/im, "")
       |> normalize_crlf()
       |> Mail.parse()
   end

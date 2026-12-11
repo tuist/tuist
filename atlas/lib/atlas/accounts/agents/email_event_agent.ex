@@ -25,9 +25,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
   def run(email) do
     with {:ok, llm} <- Runner.fetch_config() do
       tools = [
-        find_account_tool(),
+        find_account_tool(email),
         list_contacts_tool(),
-        upsert_contact_tool(),
+        upsert_contact_tool(email),
         store_event_tool(email)
       ]
 
@@ -45,7 +45,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
     end
   end
 
-  defp find_account_tool do
+  defp find_account_tool(email) do
     Condukt.tool(
       name: "find_account",
       description: """
@@ -68,6 +68,8 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         required: ["emails"]
       },
       call: fn %{"emails" => emails}, ctx ->
+        emails = trusted(email, emails)
+
         case Inbox.find_non_account(emails) do
           %{account: account, matched_on: matched_on} ->
             {:ok,
@@ -130,7 +132,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
     )
   end
 
-  defp upsert_contact_tool do
+  defp upsert_contact_tool(email) do
     Condukt.tool(
       name: "upsert_contact",
       description: """
@@ -158,14 +160,22 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         required: ["account_id", "email", "full_name"]
       },
       call: fn %{"account_id" => account_id} = params, ctx ->
-        if ctx.assigns[:blocked_non_account] do
-          {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
-        else
-          case Inbox.upsert_contact(account_id, params) do
-            {:ok, :skipped} -> {:ok, %{skipped: true}}
-            {:ok, contact} -> {:ok, %{contact_id: contact.id}}
-            {:error, reason} -> {:error, inspect(reason)}
-          end
+        cond do
+          ctx.assigns[:blocked_non_account] ->
+            {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
+
+          account_id != ctx.assigns[:found_account_id] ->
+            {:error, "account_id mismatch - use the account_id returned by find_account"}
+
+          trusted(email, [params["email"]]) == [] ->
+            {:ok, %{skipped: true, reason: "address is not in a signed header of this email"}}
+
+          true ->
+            case Inbox.upsert_contact(account_id, params) do
+              {:ok, :skipped} -> {:ok, %{skipped: true}}
+              {:ok, contact} -> {:ok, %{contact_id: contact.id}}
+              {:error, reason} -> {:error, inspect(reason)}
+            end
         end
       end
     )
@@ -210,7 +220,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           ctx.assigns[:blocked_non_account] ->
             {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
 
-          found_account_id && params["account_id"] != found_account_id ->
+          is_nil(found_account_id) or params["account_id"] != found_account_id ->
             {:error, "account_id mismatch - use the account_id returned by find_account"}
 
           true ->
@@ -268,6 +278,18 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
 
     #{StyleGuide.prose_rules()}
     """
+  end
+
+  # Only addresses the email's DKIM signatures vouch for (see
+  # `Inbox.trusted_addresses/1`) may route the email or become contacts. A
+  # replayed signed message can carry an unsigned `Cc: attacker@...`, and a
+  # contact created from it would authorize the attacker's later mail.
+  defp trusted(email, addresses) do
+    allowed = Map.get(email, :trusted_addresses, [])
+
+    addresses
+    |> List.wrap()
+    |> Enum.filter(&(is_binary(&1) and String.downcase(String.trim(&1)) in allowed))
   end
 
   defp output_schema do

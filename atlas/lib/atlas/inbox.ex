@@ -44,24 +44,59 @@ defmodule Atlas.Inbox do
   Authorizes an inbound email by its sender.
 
   The Cloudflare worker only proves the message came through our relay (HMAC),
-  not who sent it, so authenticity is decided here. The visible `From` and the
-  SMTP envelope sender are both considered, and a sender is authorized when
-  either:
+  not who sent it, so authenticity is decided here. The SMTP envelope sender
+  is ignored: only the single address in the single
+  `From` header field counts. It is authorized only when a DKIM signature that
+  covers `From` cryptographically verifies with a signing domain aligned with
+  the address's domain (see `domains_aligned?/2`), and then either:
 
-    * a DKIM signature cryptographically verifies and its signing domain is in
-      `allowed_sender_domains/0` and aligned with the sender domain. This is
-      the spoof-proof path for internal/allowlisted domains, since a forged
-      `From: x@tuist.dev` carries no valid tuist.dev signature; or
-    * the sender domain matches an existing account. Customer mail is routed by
-      account, and account matching already excludes internal domains, so this
-      path can never authorize an allowlisted/internal domain on its own.
+    * the signing domain is in `allowed_sender_domains/0` (internal mail); or
+    * the address matches an existing account by contact, handle, or primary
+      domain. Account matching excludes internal domains, so this path can
+      never authorize an allowlisted/internal domain on its own.
+
+  Without the DKIM requirement anyone could write `From: cto@customer.example`
+  and have the agent file forged timeline events, documents, and contacts on
+  that customer's account.
   """
   def authorized_sender?(email) do
-    verified_domains = Dkim.verified_domains(Map.get(email, :raw))
+    case sender_address(email) do
+      nil -> false
+      address -> address_authorized?(address, Dkim.verified_domains(Map.get(email, :raw)))
+    end
+  end
 
-    email
-    |> sender_addresses()
-    |> Enum.any?(&address_authorized?(&1, verified_domains))
+  @doc """
+  The participant addresses an authorized email vouches for: its sender plus
+  the To, Cc and Reply-To addresses that a DKIM signature aligned with the
+  sender covers.
+
+  Unsigned headers can be added to a replayed, genuinely signed message, so
+  the email agent only routes by and creates contacts from these addresses.
+  """
+  def trusted_addresses(email) do
+    case sender_address(email) do
+      nil ->
+        []
+
+      sender ->
+        domain = EmailParser.email_domain(sender)
+
+        signed =
+          email
+          |> Map.get(:raw)
+          |> Dkim.verified_signatures()
+          |> Enum.filter(&domains_aligned?(domain, &1.domain))
+          |> Enum.flat_map(& &1.signed_headers)
+
+        [to: "to", cc: "cc", reply_to: "reply-to"]
+        |> Enum.filter(fn {_field, header} -> header in signed end)
+        |> Enum.flat_map(fn {field, _header} -> email |> Map.get(field) |> List.wrap() |> Enum.map(& &1.email) end)
+        |> Enum.map(&normalize_address/1)
+        |> then(&[sender | &1])
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+    end
   end
 
   def verify_timestamp(nil), do: {:error, :stale_timestamp}
@@ -307,7 +342,7 @@ defmodule Atlas.Inbox do
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
   defp ingest_authorized_email(email) do
-    case EmailEventAgent.run(email) do
+    case EmailEventAgent.run(Map.put(email, :trusted_addresses, trusted_addresses(email))) do
       {:ok, %{status: "captured"} = result} ->
         with {:ok, event} <- fetch_captured_event(email, result),
              {:ok, documents} <- store_pdf_attachments(email, event) do
@@ -685,32 +720,84 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp sender_addresses(email) do
-    from = email.from |> List.wrap() |> Enum.map(& &1.email)
-    envelope_from = email.envelope |> Kernel.||(%{}) |> Map.get("from")
-
-    [envelope_from | from]
-    |> Enum.reject(&(is_nil(&1) or &1 == ""))
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.uniq()
+  # The sender is the one address in the single From header field. The SMTP
+  # envelope sender is never mixed in: it is chosen independently of the
+  # signed header, so pairing it with someone else's valid signature would
+  # authorize an address that signature never vouched for. Header-name
+  # differences between the DKIM verifier and the MIME parser (`From :` versus
+  # `From:`, a second From field) could make them read different senders, so
+  # anything but exactly one plainly written From field is refused.
+  defp sender_address(email) do
+    with raw when is_binary(raw) <- Map.get(email, :raw),
+         true <- single_plain_from_field?(raw),
+         # The parser fills `from` from the envelope when it reads no From
+         # header (a leading blank line hides every header from it), so the
+         # parsed headers must hold the From the raw check saw.
+         true <- Map.has_key?(Map.get(email, :headers) || %{}, "from"),
+         [%{email: address}] <- List.wrap(email.from),
+         address when is_binary(address) <- normalize_address(address) do
+      address
+    else
+      _ -> nil
+    end
   end
 
-  defp address_authorized?(address, verified_domains) do
-    case EmailParser.email_domain(address) do
-      domain when is_binary(domain) and domain != "" ->
-        dkim_allowed?(domain, verified_domains) or match?(%{}, EventRouting.find_account([address]))
+  # The MIME parser keeps only the first address of `From: a, b`, so the raw
+  # field must hold exactly one address too: one `@` outside quoted strings
+  # and comments, so `"john@acme.example" <john@acme.example>` still counts.
+  defp single_plain_from_field?(raw) do
+    fields =
+      raw
+      |> String.split(~r/\r?\n\r?\n/, parts: 2)
+      |> hd()
+      |> String.split(~r/\r?\n(?![ \t])/)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(&(&1 |> String.split(":", parts: 2) |> List.to_tuple()))
+
+    names = Enum.map(fields, &elem(&1, 0))
+
+    case Enum.filter(fields, &(String.downcase(elem(&1, 0)) == "from")) do
+      [{_name, value}] ->
+        Enum.all?(names, &(&1 == String.trim(&1))) and address_count(value) == 1
 
       _ ->
         false
     end
   end
 
-  defp dkim_allowed?(domain, verified_domains) do
-    allowed = allowed_sender_domains()
+  defp address_count(value) do
+    value
+    |> String.replace(~r/"(?:[^"\\]|\\.)*"/s, "")
+    |> String.replace(~r/\((?:[^()\\]|\\.)*\)/s, "")
+    |> String.split("@")
+    |> length()
+    |> Kernel.-(1)
+  end
 
-    Enum.any?(verified_domains, fn signing_domain ->
-      signing_domain in allowed and domains_aligned?(domain, signing_domain)
-    end)
+  defp normalize_address(address) when is_binary(address) do
+    address
+    |> String.trim()
+    |> String.downcase()
+    |> case do
+      "" -> nil
+      address -> address
+    end
+  end
+
+  defp normalize_address(_address), do: nil
+
+  # Every path requires a verified DKIM signature aligned with the address's
+  # domain: the From header and envelope sender are attacker-chosen, so an
+  # unsigned `cto@customer.example` proves nothing about who sent it.
+  defp address_authorized?(address, verified_domains) do
+    with domain when is_binary(domain) and domain != "" <- EmailParser.email_domain(address),
+         [_ | _] = aligned <- Enum.filter(verified_domains, &domains_aligned?(domain, &1)) do
+      allowed = allowed_sender_domains()
+
+      Enum.any?(aligned, &(&1 in allowed)) or match?(%{}, EventRouting.find_account([address]))
+    else
+      _ -> false
+    end
   end
 
   @doc """

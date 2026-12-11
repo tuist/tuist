@@ -21,7 +21,19 @@ defmodule Atlas.Inbox.Dkim do
   @doc """
   Returns the lowercased signing domains whose DKIM-Signature verifies.
   """
-  def verified_domains(raw_email) when is_binary(raw_email) do
+  def verified_domains(raw_email) do
+    raw_email |> verified_signatures() |> Enum.map(& &1.domain) |> Enum.uniq()
+  end
+
+  @doc """
+  Returns `%{domain: domain, signed_headers: names}` for every DKIM-Signature
+  that verifies, with `names` the lowercased header names listed in `h=`.
+
+  Signatures that leave `From` unsigned or cover only part of the body (`l=`)
+  are skipped: the unsigned part could be rewritten while the signature still
+  verifies, so they say nothing about who wrote what Atlas reads.
+  """
+  def verified_signatures(raw_email) when is_binary(raw_email) do
     {header_block, body} = split_message(normalize_crlf(raw_email))
     headers = parse_headers(header_block)
 
@@ -29,22 +41,24 @@ defmodule Atlas.Inbox.Dkim do
     |> Enum.filter(fn {name, _raw} -> String.downcase(String.trim(name)) == "dkim-signature" end)
     |> Enum.flat_map(fn {_name, raw} ->
       case verify_signature(raw, headers, body) do
-        {:ok, domain} -> [domain]
+        {:ok, signature} -> [signature]
         :error -> []
       end
     end)
-    |> Enum.uniq()
   end
 
-  def verified_domains(_raw_email), do: []
+  def verified_signatures(_raw_email), do: []
 
   # -- Signature verification --
 
   defp verify_signature(sig_header, headers, body) do
     tags = parse_tag_list(tag_value(sig_header))
 
+    signed_headers = signed_header_names(tags)
+
     with domain when is_binary(domain) <- Map.get(tags, "d"),
          selector when is_binary(selector) <- Map.get(tags, "s"),
+         true <- "from" in signed_headers,
          {:ok, {sig_alg, hash_alg}} <- algorithm(Map.get(tags, "a")),
          {header_canon, body_canon} <- canonicalization(Map.get(tags, "c")),
          {:ok, signature} <- decode_b64(Map.get(tags, "b")),
@@ -54,7 +68,7 @@ defmodule Atlas.Inbox.Dkim do
       keys = Resolver.public_keys(selector, domain)
 
       if Enum.any?(keys, &valid_signature?(&1, sig_alg, hash_alg, signed, signature)) do
-        {:ok, String.downcase(domain)}
+        {:ok, %{domain: String.downcase(domain), signed_headers: signed_headers}}
       else
         :error
       end
@@ -103,28 +117,34 @@ defmodule Atlas.Inbox.Dkim do
       |> canonicalize_body(body_canon)
       |> apply_body_length(length_tag)
 
-    if :crypto.hash(hash_alg, canonical) == expected, do: :ok, else: :error
+    if is_binary(canonical) and :crypto.hash(hash_alg, canonical) == expected, do: :ok, else: :error
   end
 
   defp apply_body_length(body, nil), do: body
   defp apply_body_length(body, ""), do: body
 
+  # A length tag that stops short of the body leaves the rest unsigned, so an
+  # appended tail would still verify. Fail the signature instead of hashing
+  # only the prefix.
   defp apply_body_length(body, length_tag) do
     case Integer.parse(length_tag) do
-      {len, ""} when len >= 0 -> binary_part(body, 0, min(len, byte_size(body)))
-      _ -> body
+      {len, ""} when len >= byte_size(body) -> body
+      _ -> :partial
     end
   end
 
   # -- Signed header data assembly (RFC 6376 3.7) --
 
+  defp signed_header_names(tags) do
+    tags
+    |> Map.get("h", "")
+    |> String.split(":", trim: true)
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+  end
+
   defp signed_header_data(tags, sig_header, headers, header_canon) do
-    signed_names =
-      tags
-      |> Map.get("h", "")
-      |> String.split(":", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
+    signed_names = signed_header_names(tags)
 
     # For repeated fields the signer consumes occurrences bottom-up. Walk the
     # message order reversed and pop one matching header per requested name.

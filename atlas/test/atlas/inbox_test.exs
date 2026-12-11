@@ -80,25 +80,131 @@ defmodule Atlas.InboxTest do
       assert Inbox.authorized_sender?(parse_from("ci@eng.tuist.dev"))
     end
 
-    test "authorizes a sender that matches an account without requiring DKIM" do
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+    test "authorizes an account sender backed by an aligned DKIM signature" do
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
       insert_account!(%{primary_domain: "acme.example"})
 
       assert Inbox.authorized_sender?(parse_from("buyer@acme.example"))
-    end
-
-    test "authorizes a sender from an account subdomain without requiring DKIM" do
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
-      insert_account!(%{primary_domain: "acme.example"})
-
       assert Inbox.authorized_sender?(parse_from("buyer@support.acme.example"))
     end
 
-    test "authorizes via the SMTP envelope sender when the From header is absent" do
+    test "rejects an account-domain sender without a DKIM signature (spoofing)" do
+      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      insert_account!(%{primary_domain: "acme.example"})
+
+      refute Inbox.authorized_sender?(parse_from("cto@acme.example"))
+      refute Inbox.authorized_sender?(parse_from("buyer@support.acme.example"))
+    end
+
+    test "rejects an account-domain sender signed only by another domain" do
+      stub(Dkim, :verified_domains, fn _raw -> ["evil.example"] end)
+      insert_account!(%{primary_domain: "acme.example"})
+
+      refute Inbox.authorized_sender?(parse_from("cto@acme.example"))
+    end
+
+    test "rejects a spoofed account-domain envelope sender" do
+      stub(Dkim, :verified_domains, fn _raw -> ["evil.example"] end)
+      insert_account!(%{primary_domain: "acme.example"})
+
+      email = EmailParser.parse("From: m@evil.example\nSubject: Hi\n\nBody", %{"from" => "a@acme.example"})
+
+      refute Inbox.authorized_sender?(email)
+    end
+
+    test "rejects an unsigned sender that matches an account contact" do
+      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      account = insert_account!(%{primary_domain: "acme.example"})
+      insert_contact!(account, %{email: "contact-#{System.unique_integer([:positive])}@evil.example"})
+      [contact] = Inbox.list_account_contacts(account.id)
+
+      refute Inbox.authorized_sender?(parse_from(contact.email))
+    end
+
+    test "does not authorize by the SMTP envelope sender when the From header is absent" do
       stub(Dkim, :verified_domains, fn _raw -> ["tuist.dev"] end)
       email = EmailParser.parse("Subject: Hi\n\nBody", %{"from" => "teammate@tuist.dev"})
 
-      assert Inbox.authorized_sender?(email)
+      refute Inbox.authorized_sender?(email)
+    end
+
+    test "rejects a contact's envelope sender paired with another signed sender at the same provider" do
+      stub(Dkim, :verified_domains, fn _raw -> ["gmail.example"] end)
+      account = insert_account!(%{primary_domain: "acme.example"})
+      contact = "alice-#{System.unique_integer([:positive])}@gmail.example"
+      insert_contact!(account, %{email: contact})
+
+      email = EmailParser.parse("From: bob@gmail.example\nSubject: Hi\n\nBody", %{"from" => contact})
+
+      refute Inbox.authorized_sender?(email)
+      assert Inbox.authorized_sender?(parse_from(contact))
+    end
+
+    test "rejects a From field the DKIM verifier and the parser could read differently" do
+      stub(Dkim, :verified_domains, fn _raw -> ["gmail.example"] end)
+      account = insert_account!(%{primary_domain: "acme.example"})
+      contact = "alice-#{System.unique_integer([:positive])}@gmail.example"
+      insert_contact!(account, %{email: contact})
+
+      spaced = EmailParser.parse("From: #{contact}\r\nFrom : bob@gmail.example\r\nSubject: Hi\r\n\r\nBody", %{})
+      doubled = EmailParser.parse("From: bob@gmail.example\r\nFrom: #{contact}\r\nSubject: Hi\r\n\r\nBody", %{})
+      two_addresses = parse_from("#{contact}, bob@gmail.example")
+
+      refute Inbox.authorized_sender?(spaced)
+      refute Inbox.authorized_sender?(doubled)
+      refute Inbox.authorized_sender?(two_addresses)
+    end
+
+    test "rejects a From the parser misses, so it never falls back to the envelope sender" do
+      stub(Dkim, :verified_domains, fn _raw -> ["gmail.example"] end)
+      account = insert_account!(%{primary_domain: "acme.example"})
+      contact = "alice-#{System.unique_integer([:positive])}@gmail.example"
+      insert_contact!(account, %{email: contact})
+
+      leading_blank = EmailParser.parse("\r\nFrom: bob@gmail.example\r\nSubject: Hi\r\n\r\nBody", %{"from" => contact})
+
+      bad_date =
+        EmailParser.parse("Date: bad\r\nFrom: bob@gmail.example\r\nSubject: Hi\r\n\r\nBody", %{"from" => contact})
+
+      refute Inbox.authorized_sender?(leading_blank)
+      assert Inbox.trusted_addresses(leading_blank) == []
+      assert [%{email: "bob@gmail.example"}] = bad_date.from
+      refute Inbox.authorized_sender?(bad_date)
+    end
+
+    test "authorizes a From whose quoted display name repeats the address" do
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
+      insert_account!(%{primary_domain: "acme.example"})
+
+      assert Inbox.authorized_sender?(parse_from(~s("john@acme.example" <john@acme.example>)))
+      assert Inbox.authorized_sender?(parse_from(~s("Ops @ Acme" <ops@acme.example>)))
+    end
+  end
+
+  describe "trusted_addresses/1" do
+    test "keeps only recipients in headers an aligned signature covers" do
+      stub(Dkim, :verified_signatures, fn _raw ->
+        [
+          %{domain: "acme.example", signed_headers: ["from", "to", "subject"]},
+          %{domain: "evil.example", signed_headers: ["from", "to", "cc"]}
+        ]
+      end)
+
+      email =
+        EmailParser.parse(
+          "From: Maya <Maya@acme.example>\nTo: buyer@acme.example\nCc: mallory@evil.example\nReply-To: x@evil.example\nSubject: Hi\n\nBody",
+          %{}
+        )
+
+      assert Inbox.trusted_addresses(email) == ["maya@acme.example", "buyer@acme.example"]
+    end
+
+    test "is empty when the sender is not a single plain From address" do
+      stub(Dkim, :verified_signatures, fn _raw -> [%{domain: "acme.example", signed_headers: ["from", "to"]}] end)
+
+      email = EmailParser.parse("Subject: Hi\n\nBody", %{"from" => "maya@acme.example"})
+
+      assert Inbox.trusted_addresses(email) == []
     end
 
     test "rejects a sender that matches no allowed domain or account" do
@@ -301,7 +407,7 @@ defmodule Atlas.InboxTest do
       Can we schedule the renewal planning session next week?
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn email ->
         assert email.subject == "Renewal planning"
@@ -358,7 +464,7 @@ defmodule Atlas.InboxTest do
       --mixed-boundary--
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn email ->
         {:ok, event} =
@@ -413,7 +519,7 @@ defmodule Atlas.InboxTest do
       --mixed-boundary--
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn email ->
         {:ok, event} =
@@ -572,7 +678,7 @@ defmodule Atlas.InboxTest do
       Can we schedule the renewal planning session next week?
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn email ->
         {:ok, event} =
@@ -601,7 +707,7 @@ defmodule Atlas.InboxTest do
       Hello.
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn _email ->
         {:ok, %{status: "ignored", reason: "not_account"}}
@@ -630,7 +736,7 @@ defmodule Atlas.InboxTest do
 
       raw_email = "From: maya@acme.example\nTo: inbox@atlas.tuist.dev\n\nHello."
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
       stub(EmailEventAgent, :run, fn _email -> {:error, :llm_not_configured} end)
 
       assert {:error, :llm_not_configured} = Inbox.ingest_email(raw_email)
@@ -666,7 +772,7 @@ defmodule Atlas.InboxTest do
 
       _account = insert_account!(%{primary_domain: "acme.example"})
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
       stub(EmailEventAgent, :run, fn _email -> {:error, :no_result_submitted} end)
 
       assert {:ok, %{status: :documents_captured, reason: :agent_no_result, documents: [document]}} =
