@@ -120,6 +120,14 @@ ingress-nginx:
       upstream-keepalive-timeout: "10"
       # Never replay a POST, PATCH or LOCK nginx already started sending.
       retry-non-idempotent: "false"
+      # Keep idle client connections, which are Cloudflare's connections to
+      # the origin, a little longer than Cloudflare does (its Proxy Idle
+      # Timeout is 900 s), so Cloudflare closes them first and never sends a
+      # request on a connection nginx is closing (a 520). With nginx's 75 s
+      # default, a Cloudflare machine that saw no request for 75 s opens a
+      # new TCP and TLS connection to Berlin: from Sydney, every request
+      # after a 90 s or longer gap took about 0.65 s longer.
+      keep-alive: "910"
       # One list without OpenSSL 3.5's `/` tuples, so nginx takes the key share
       # a client sent: ML-KEM when it sent one, otherwise X25519. With the
       # default groups, nginx answers Cloudflare's X25519 share with a
