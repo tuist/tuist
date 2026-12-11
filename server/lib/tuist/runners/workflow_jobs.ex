@@ -630,6 +630,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       head_sha: job.head_sha,
       requested_dispatch_label: job.requested_dispatch_label,
       enqueued_at: job.enqueued_at,
+      github_created_at: job.github_created_at,
       claimed_at: job.claimed_at,
       started_at: job.started_at,
       completed_at: job.completed_at,
@@ -1203,6 +1204,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       status: payload["status"],
       conclusion: payload["conclusion"],
       enqueued_at: parse_datetime(payload["enqueued_at"]),
+      github_created_at: parse_datetime(payload["github_created_at"]),
       claimed_at: parse_datetime(payload["claimed_at"]),
       started_at: parse_datetime(payload["started_at"]),
       completed_at: parse_datetime(payload["completed_at"]),
@@ -1346,6 +1348,7 @@ defmodule Tuist.Runners.WorkflowJobs do
       status: ch_status(row.status),
       conclusion: row.conclusion || "",
       enqueued_at: row.enqueued_at,
+      github_created_at: row.github_created_at,
       claimed_at: row.claimed_at,
       started_at: row.started_at,
       completed_at: row.completed_at,
@@ -1382,7 +1385,8 @@ defmodule Tuist.Runners.WorkflowJobs do
     head_branch: "",
     head_sha: "",
     requested_dispatch_label: "",
-    runner_image: nil
+    runner_image: nil,
+    github_created_at: nil
   ]
 
   defp base_row(attrs) do

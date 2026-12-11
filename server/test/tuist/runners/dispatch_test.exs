@@ -355,6 +355,33 @@ defmodule Tuist.Runners.DispatchTest do
       assert Map.get(counts, "queued", 0) == 1
     end
 
+    test "stores when GitHub created the job, apart from when its webhook arrived" do
+      account = enabled_account()
+
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      workflow_job_id = System.unique_integer([:positive])
+
+      payload =
+        [owner: account.name, id: workflow_job_id, run_id: 7]
+        |> queued_payload()
+        |> put_in(["workflow_job", "created_at"], "2026-12-10T17:02:11Z")
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1)
+      :ok = perform_job(FlushJobTransitionEventsWorker, %{})
+
+      assert {:ok, job} = Jobs.get_for_account(account.id, workflow_job_id)
+      assert job.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
+      assert DateTime.after?(job.enqueued_at, job.github_created_at)
+
+      assert [replicated] = Jobs.list_for_workflow_run(account.id, "#{account.name}/repo", 7)
+      assert replicated.github_created_at == ~U[2026-12-10 17:02:11.000000Z]
+    end
+
     test "returns an enqueue failure so the webhook worker retries it" do
       account = enabled_account()
 

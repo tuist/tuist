@@ -43,6 +43,10 @@ defmodule Tuist.Runners.WorkflowJob do
     field :head_sha, :string, default: ""
     field :requested_dispatch_label, :string, default: ""
     field :enqueued_at, :utc_datetime_usec
+    # When GitHub created the job, from the `workflow_job` webhook that first
+    # enqueued it. `enqueued_at` is when that webhook reached us, so the gap
+    # is GitHub's delivery delay. NULL for other providers.
+    field :github_created_at, :utc_datetime_usec
     field :claimed_at, :utc_datetime_usec
     field :started_at, :utc_datetime_usec
     field :completed_at, :utc_datetime_usec

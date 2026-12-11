@@ -740,9 +740,11 @@ defmodule Tuist.Runners.Jobs do
       workflow_name: fragment("argMax(?, ?)", j.workflow_name, j.updated_at),
       job_name: fragment("argMax(?, ?)", j.job_name, j.updated_at),
       enqueued_at: fragment("argMax(?, ?)", j.enqueued_at, j.updated_at),
+      github_created_at: fragment("argMax(?, ?)", j.github_created_at, j.updated_at),
       claimed_at: fragment("argMax(?, ?)", j.claimed_at, j.updated_at),
       started_at: fragment("argMax(?, ?)", j.started_at, j.updated_at),
       completed_at: fragment("argMax(?, ?)", j.completed_at, j.updated_at),
+      executor_claimed_at: fragment("argMax(?, ?)", j.executor_claimed_at, j.updated_at),
       requested_dispatch_label: fragment("argMax(?, ?)", j.requested_dispatch_label, j.updated_at)
     })
     |> order_by([j],
@@ -800,6 +802,7 @@ defmodule Tuist.Runners.Jobs do
       status: fragment("argMax(?, ?)", j.status, j.updated_at),
       conclusion: fragment("argMax(?, ?)", j.conclusion, j.updated_at),
       enqueued_at: fragment("argMax(?, ?)", j.enqueued_at, j.updated_at),
+      github_created_at: fragment("argMax(?, ?)", j.github_created_at, j.updated_at),
       claimed_at: fragment("argMax(?, ?)", j.claimed_at, j.updated_at),
       started_at: fragment("argMax(?, ?)", j.started_at, j.updated_at),
       completed_at: fragment("argMax(?, ?)", j.completed_at, j.updated_at),
