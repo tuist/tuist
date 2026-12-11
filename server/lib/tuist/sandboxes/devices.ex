@@ -318,8 +318,8 @@ defmodule Tuist.Sandboxes.Devices do
   # `diskimagesiod` reading the runtime's image) from about 20 to 50 seconds
   # after the create, exactly when the session syncs: a 10 KB sync took 19-31 s
   # there against 1.3-2 s outside it (tuist/habits-ios, 2026-12-05). Command
-  # directories present when it starts, such as the setup command and those a
-  # snapshot carries, don't count.
+  # directories present when it starts, such as those a snapshot carries, and
+  # the repository's setup command, which starts alongside it, don't count.
   @defer_background_boot_script """
   mkdir -p "$HOME/.tuist" || exit 1
   rm -f "$background_boot.now"
@@ -333,7 +333,7 @@ defmodule Tuist.Sandboxes.Devices do
     ended=0; running=0
     for c in "$commands"/*/; do
       id="$(basename "$c")"
-      [ "$id" != "${TUIST_COMMAND_ID:-}" ] || continue
+      [ "$id" != "${TUIST_COMMAND_ID:-}" ] && [ "$id" != "${TUIST_SETUP_COMMAND_ID:-}" ] || continue
       printf '%s\n' "$before" | grep -qxF "$id" && continue
       if [ -e "$c/exit_code" ]; then ended=1; else running=1; fi
     done
@@ -448,6 +448,10 @@ defmodule Tuist.Sandboxes.Devices do
         "-c",
         "{\n#{ClaudeCodeSnapshots.link_metal_toolchain_script()}} > /dev/null 2>&1 &\n" <> @background_boot_script
       ],
+      # The repository's setup command (`RepositoryBoot`, the sandbox's ID)
+      # starts alongside this one, so it may not exist yet when the deferral
+      # notes the commands to ignore.
+      env: %{"TUIST_SETUP_COMMAND_ID" => sandbox.id},
       timeout_ms: to_timeout(minute: 5),
       started_by: {:repository_mac, created_by},
       await_setup: false
