@@ -3,6 +3,8 @@ defmodule TuistWeb.RateLimit.AgentAuth do
 
   alias TuistWeb.RateLimit
 
+  require Logger
+
   @ip_limit 60
   @subject_limit 20
   @window_seconds 60 * 60
@@ -22,7 +24,7 @@ defmodule TuistWeb.RateLimit.AgentAuth do
       {:deny, _limit} = deny -> deny
     end
   rescue
-    _ -> {:allow, 1}
+    error -> deny_on_failure(error)
   end
 
   def hit(conn, subject \\ nil) do
@@ -33,7 +35,15 @@ defmodule TuistWeb.RateLimit.AgentAuth do
       {:deny, _limit} = deny -> deny
     end
   rescue
-    _ -> {:allow, 1}
+    error -> deny_on_failure(error)
+  end
+
+  # These limits guard credential guessing, so a failed check refuses the request
+  # instead of admitting it. Log only the error type: keys hold addresses and
+  # email digests.
+  defp deny_on_failure(error) do
+    Logger.error("Agent authentication rate limit check failed (#{inspect(error.__struct__)}); denying the request")
+    {:deny, @window_seconds * 1000}
   end
 
   defp maybe_hit(nil, _limit), do: {:allow, 1}
@@ -66,4 +76,8 @@ defmodule TuistWeb.RateLimit.AgentAuth do
 
     "agent_auth:subject:#{digest}"
   end
+
+  # A malformed body (an email that is a map or a number) still counts against
+  # the address limit, and the controller rejects it as invalid.
+  defp subject_key(_subject), do: nil
 end

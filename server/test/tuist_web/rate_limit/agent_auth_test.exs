@@ -2,6 +2,8 @@ defmodule TuistWeb.RateLimit.AgentAuthTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias TuistWeb.RateLimit
   alias TuistWeb.RateLimit.AgentAuth
 
@@ -41,6 +43,29 @@ defmodule TuistWeb.RateLimit.AgentAuthTest do
       expect(RateLimit, :hit, fn ^subject_key, _opts -> {:deny, 20} end)
 
       assert AgentAuth.hit(conn, " user@example.com  ") == {:deny, 20}
+    end
+
+    test "limits a malformed subject by address only, without logging a failure", %{conn: conn} do
+      stub(TuistWeb.RemoteIp, :get, fn ^conn -> "127.0.0.1" end)
+      expect(RateLimit, :hit, fn "agent_auth:ip:127.0.0.1", _opts -> {:allow, 1} end)
+
+      log = capture_log(fn -> assert AgentAuth.hit(conn, %{"a" => 1}) == {:allow, 1} end)
+
+      refute log =~ "rate limit check failed"
+    end
+
+    test "denies and logs when the limiter fails", %{conn: conn} do
+      stub(TuistWeb.RemoteIp, :get, fn ^conn -> "127.0.0.1" end)
+      stub(RateLimit, :hit, fn _key, _opts -> raise ArgumentError, "limiter table missing" end)
+
+      log =
+        capture_log(fn ->
+          assert {:deny, _retry_after} = AgentAuth.hit(conn, "user@example.com")
+          assert {:deny, _retry_after} = AgentAuth.hit_registration(conn, :identity_assertion)
+        end)
+
+      assert log =~ "Agent authentication rate limit check failed (ArgumentError); denying the request"
+      refute log =~ "user@example.com"
     end
   end
 
