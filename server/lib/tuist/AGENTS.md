@@ -96,6 +96,11 @@
   extraction refuses any entry other than a directory or regular file and
   reports `unsupported_entry`, which `XCResultProcessor` fails once as
   `:bundle_invalid`. Xcode result bundles hold only those two entry types.
+- The processor must always be able to delete an extraction. The NIF drops the
+  archive's flags, modes, ACLs and extended attributes (an immutable entry or a
+  mode-000 directory would otherwise survive `File.rm_rf`). It refuses a path
+  that appears twice as `duplicate_entry`, also `:bundle_invalid`; any other
+  entry it fails to create fails the extraction as a retryable error.
 - `Processor.BuildProcessor` maps known archive-corruption errors from
   extraction (`:bad_eocd`, `:bad_eocd64`, `:bad_central_directory`,
   `:bad_local_file_header`, and per-entry `:bad_crc`) to

@@ -25,9 +25,15 @@ public func decompressArchiveNIF(
         return 0
     } catch {
         var failure = ["error": error.localizedDescription]
-        if case let ArchiveDecompressorError.unsupportedEntry(path, _) = error {
+        switch error {
+        case let ArchiveDecompressorError.unsupportedEntry(path, _):
             failure["code"] = "unsupported_entry"
             failure["path"] = path
+        case let ArchiveDecompressorError.duplicateEntry(path):
+            failure["code"] = "duplicate_entry"
+            failure["path"] = path
+        default:
+            break
         }
         let json = (try? JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]))
             .map { String(decoding: $0, as: UTF8.self) } ?? "{\"error\": \"archive decompression failed\"}"
@@ -40,26 +46,38 @@ enum ArchiveDecompressorError: LocalizedError {
     case openStreamFailed(String)
     case decompressionFailed(String)
     case unsupportedEntry(path: String, type: String)
+    case duplicateEntry(path: String)
+    case entryFailed(path: String)
 
     var errorDescription: String? {
         switch self {
         case let .openStreamFailed(detail): return "could not open archive stream: \(detail)"
         case let .decompressionFailed(detail): return "archive decompression failed: \(detail)"
         case let .unsupportedEntry(path, type): return "archive entry \(path) is a \(type), not a file or directory"
+        case let .duplicateEntry(path): return "archive entry \(path) appears more than once"
+        case let .entryFailed(path): return "archive entry \(path) could not be extracted"
         }
     }
 }
 
-/// The first entry the extract filter refused, kept for the error the extraction then throws.
-private final class RefusedEntry: @unchecked Sendable {
+/// What the extract filter saw: the paths of the entries so far, and the first entry it refused
+/// or AppleArchive failed to extract, kept for the error the extraction then throws.
+private final class ExtractionRecord: @unchecked Sendable {
     private let lock = NSLock()
-    private var entry: (path: String, type: String)?
+    private var paths = Set<FilePath>()
+    private var error: ArchiveDecompressorError?
 
-    func record(path: String, type: String) {
-        lock.withLock { if entry == nil { entry = (path, type) } }
+    func insert(_ path: FilePath) -> Bool {
+        lock.withLock { paths.insert(path.lexicallyNormalized()).inserted }
     }
 
-    var value: (path: String, type: String)? { lock.withLock { entry } }
+    func record(_ error: ArchiveDecompressorError) {
+        lock.withLock { if self.error == nil { self.error = error } }
+    }
+
+    var failure: ArchiveDecompressorError? {
+        lock.withLock { error }
+    }
 }
 
 enum ArchiveDecompressor {
@@ -91,16 +109,41 @@ enum ArchiveDecompressor {
         // directories and regular files, so any other entry (a symbolic link
         // above all, which later reads by the parser, xcresulttool or the
         // processor would follow out of the destination) fails the whole
-        // extraction. AppleArchive itself refuses `..` and absolute paths.
-        let refused = RefusedEntry()
+        // extraction. So does a path that appears twice, which the CLI never
+        // archives and which AppleArchive would otherwise skip or merge.
+        // AppleArchive itself refuses `..` and absolute paths. Any other
+        // entry it fails to create also fails the extraction, as a host
+        // error the processor may retry, such as a full disk.
+        let record = ExtractionRecord()
         // The extract stream hands the filter each entry's header before it
-        // creates the entry; the decode stream's filter gets no header.
+        // creates the entry; the decode stream's filter gets no header. It
+        // reports some failures only while it closes.
         let filter: ArchiveHeader.EntryFilter = { message, path, data in
-            guard message == .extractBegin, case let .header(header) = data else { return .ok }
-            let type = header.entryType
-            if type == .regularFile || type == .directory { return .ok }
-            refused.record(path: path.string, type: type.map { "\($0)" } ?? "entry of unknown type")
-            return .cancel
+            switch message {
+            case .extractBegin:
+                guard case let .header(header) = data else { return .ok }
+                let type = header.entryType
+                guard type == .regularFile || type == .directory else {
+                    record.record(.unsupportedEntry(path: path.string, type: type.map { "\($0)" } ?? "entry of unknown type"))
+                    return .cancel
+                }
+                guard record.insert(path) else {
+                    record.record(.duplicateEntry(path: path.string))
+                    return .cancel
+                }
+                return .ok
+            case .extractFail:
+                record.record(.entryFailed(path: path.string))
+                return .cancel
+            default:
+                return .ok
+            }
+        }
+        // Flags (an immutable entry), modes that deny the owner access, ACLs
+        // and extended attributes would keep the processor from deleting the
+        // extraction, so entries get default modes and none of those.
+        guard let removedKeys = ArchiveHeader.FieldKeySet("FLG,MOD,ACL,XAT") else {
+            throw ArchiveDecompressorError.openStreamFailed("field key set")
         }
 
         guard let decodeStream = ArchiveStream.decodeStream(readingFrom: decompressStream) else {
@@ -108,26 +151,24 @@ enum ArchiveDecompressor {
         }
         defer { try? decodeStream.close() }
 
-        guard let extractStream = ArchiveStream.extractStream(
-            extractingTo: target,
-            selectUsing: filter,
-            flags: [.ignoreOperationNotPermitted]
-        ) else {
-            throw ArchiveDecompressorError.openStreamFailed("extract stream")
-        }
-        defer { try? extractStream.close() }
-
         do {
-            _ = try ArchiveStream.process(readingFrom: decodeStream, writingTo: extractStream)
-        } catch {
-            if let entry = refused.value {
-                throw ArchiveDecompressorError.unsupportedEntry(path: entry.path, type: entry.type)
+            try ArchiveStream.withExtractStream(
+                extractingTo: target,
+                selectUsing: filter,
+                flags: [.ignoreOperationNotPermitted]
+            ) { extractStream in
+                try ArchiveStream.withConvertStream(
+                    writingTo: extractStream,
+                    insertKeySet: ArchiveHeader.FieldKeySet(),
+                    removeKeySet: removedKeys
+                ) { convertStream in
+                    _ = try ArchiveStream.process(readingFrom: decodeStream, writingTo: convertStream)
+                }
             }
-            throw ArchiveDecompressorError.decompressionFailed(error.localizedDescription)
+        } catch {
+            throw record.failure ?? ArchiveDecompressorError.decompressionFailed(error.localizedDescription)
         }
-        if let entry = refused.value {
-            throw ArchiveDecompressorError.unsupportedEntry(path: entry.path, type: entry.type)
-        }
+        if let error = record.failure { throw error }
     }
 }
 

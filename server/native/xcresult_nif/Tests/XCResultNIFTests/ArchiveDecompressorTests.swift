@@ -5,9 +5,9 @@ import Testing
 @testable import XCResultNIF
 
 struct ArchiveDecompressorTests {
-    private enum Entry {
-        case directory(String)
-        case file(String, String)
+    enum Entry {
+        case directory(String, mode: UInt64 = 0o755, flags: UInt64 = 0)
+        case file(String, String, flags: UInt64 = 0)
         case link(String, target: String)
     }
 
@@ -22,18 +22,19 @@ struct ArchiveDecompressorTests {
         let encodeStream = try #require(ArchiveStream.encodeStream(writingTo: compressionStream))
         for entry in entries {
             let header = ArchiveHeader()
-            func set(_ type: ArchiveHeader.EntryType, path: String) {
+            func set(_ type: ArchiveHeader.EntryType, path: String, flags: UInt64 = 0) {
                 header.append(.string(key: ArchiveHeader.FieldKey("PAT"), value: path))
                 header.append(.uint(key: ArchiveHeader.FieldKey("TYP"), value: UInt64(type.rawValue)))
+                if flags != 0 { header.append(.uint(key: ArchiveHeader.FieldKey("FLG"), value: flags)) }
             }
             switch entry {
-            case let .directory(path):
-                set(.directory, path: path)
-                header.append(.uint(key: ArchiveHeader.FieldKey("MOD"), value: 0o755))
+            case let .directory(path, mode, flags):
+                set(.directory, path: path, flags: flags)
+                header.append(.uint(key: ArchiveHeader.FieldKey("MOD"), value: mode))
                 try encodeStream.writeHeader(header)
-            case let .file(path, content):
+            case let .file(path, content, flags):
                 let data = Data(content.utf8)
-                set(.regularFile, path: path)
+                set(.regularFile, path: path, flags: flags)
                 header.append(.uint(key: ArchiveHeader.FieldKey("MOD"), value: 0o644))
                 header.append(.blob(key: ArchiveHeader.FieldKey("DAT"), size: UInt64(data.count)))
                 try encodeStream.writeHeader(header)
@@ -61,6 +62,23 @@ struct ArchiveDecompressorTests {
         return (enumerator?.allObjects as? [URL] ?? []).filter {
             (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
         }.map(\.lastPathComponent)
+    }
+
+    private func entryPointError(archive archiveURL: URL, into destination: URL) throws -> [String: String] {
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        var errorLength: Int32 = 0
+        let status = archiveURL.path.withCString { source in
+            destination.path.withCString { target in
+                decompressArchiveNIF(source, target, &errorPointer, &errorLength)
+            }
+        }
+        defer { errorPointer?.deallocate() }
+
+        #expect(status == 1)
+        let bytes = try #require(errorPointer).withMemoryRebound(to: UInt8.self, capacity: Int(errorLength)) {
+            Data(UnsafeBufferPointer(start: $0, count: Int(errorLength)))
+        }
+        return try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: String])
     }
 
     @Test
@@ -139,23 +157,117 @@ struct ArchiveDecompressorTests {
             let linkPath = "b.xcresult/a \"quoted\" \\ link"
             try archive([.directory("b.xcresult"), .link(linkPath, target: "/etc/hosts")], at: archiveURL)
 
-            var errorPointer: UnsafeMutablePointer<CChar>?
-            var errorLength: Int32 = 0
-            let status = archiveURL.path.withCString { source in
-                destination.path.withCString { target in
-                    decompressArchiveNIF(source, target, &errorPointer, &errorLength)
-                }
-            }
-            defer { errorPointer?.deallocate() }
-
-            #expect(status == 1)
-            let bytes = try #require(errorPointer).withMemoryRebound(to: UInt8.self, capacity: Int(errorLength)) {
-                Data(UnsafeBufferPointer(start: $0, count: Int(errorLength)))
-            }
-            let json = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: String])
+            let json = try entryPointError(archive: archiveURL, into: destination)
             #expect(json["code"] == "unsupported_entry")
             #expect(json["path"] == linkPath)
             #expect(json["error"]?.contains("not a file or directory") == true)
+        }
+    }
+
+    /// The processor deletes the extraction once the run ends. An immutable flag or a mode that
+    /// locks the owner out would keep it on the host, so an uploader could fill its disk.
+    @Test(arguments: [
+        [.directory("b.xcresult", flags: 0x2), .file("b.xcresult/Info.plist", "plist")],
+        [.directory("b.xcresult"), .file("b.xcresult/Info.plist", "plist", flags: 0x2)],
+        [.directory("b.xcresult"), .directory("b.xcresult/Data", mode: 0), .file("b.xcresult/Data/x", "x")],
+        [.directory("b.xcresult", mode: 0), .file("b.xcresult/Info.plist", "plist")],
+    ] as [[Entry]])
+    func extractionCanAlwaysBeRemoved(entries: [Entry]) throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive(entries, at: archiveURL)
+
+            try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+
+            for case let .file(path, content, _) in entries {
+                #expect(try String(contentsOf: destination.appendingPathComponent(path), encoding: .utf8) == content)
+            }
+            try FileManager.default.removeItem(at: destination)
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
+
+    /// An ACL that denies deleting an entry would keep it on the host the same way.
+    @Test
+    func extractionDropsACLs() throws {
+        try withTemporaryDirectory { directory in
+            let bundle = directory.appendingPathComponent("source/b.xcresult")
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            let plist = bundle.appendingPathComponent("Info.plist")
+            try Data("plist".utf8).write(to: plist)
+            func chmod(_ arguments: String...) throws {
+                let process = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: arguments)
+                process.waitUntilExit()
+                #expect(process.terminationStatus == 0)
+            }
+            try chmod("+a", "everyone deny delete", plist.path)
+            try chmod("+a", "everyone deny delete,delete_child", bundle.path)
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let fileStream = try #require(ArchiveByteStream.fileStream(
+                path: FilePath(archiveURL.path), mode: .writeOnly, options: [.create, .truncate],
+                permissions: FilePermissions(rawValue: 0o644)
+            ))
+            let compressionStream = try #require(ArchiveByteStream.compressionStream(using: .lzfse, writingTo: fileStream))
+            let encodeStream = try #require(ArchiveStream.encodeStream(writingTo: compressionStream))
+            try encodeStream.writeDirectoryContents(
+                archiveFrom: FilePath(bundle.deletingLastPathComponent().path),
+                keySet: try #require(ArchiveHeader.FieldKeySet("TYP,PAT,DAT,MOD,ACL"))
+            )
+            try encodeStream.close()
+            try compressionStream.close()
+            try fileStream.close()
+            try chmod("-N", plist.path)
+            try chmod("-N", bundle.path)
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+
+            try ArchiveDecompressor.decompress(archive: archiveURL.path, into: destination.path)
+
+            #expect(try String(contentsOf: destination.appendingPathComponent("b.xcresult/Info.plist"), encoding: .utf8) == "plist")
+            try FileManager.default.removeItem(at: destination)
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
+
+    /// AppleArchive would skip or merge a second entry at a path the archive already holds, so the
+    /// bundle would be read incomplete. The CLI never archives one, so the run fails without a retry.
+    @Test(arguments: [
+        [.directory("b.xcresult"), .directory("b.xcresult/x"), .file("b.xcresult/x", "clash")],
+        [.directory("b.xcresult"), .file("b.xcresult/x", "clash"), .directory("b.xcresult/x")],
+        [.directory("b.xcresult"), .file("b.xcresult/x", "first"), .file("b.xcresult/x", "second")],
+    ] as [[Entry]])
+    func refusesAPathThatAppearsTwice(entries: [Entry]) throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive(entries, at: archiveURL)
+
+            let json = try entryPointError(archive: archiveURL, into: destination)
+            #expect(json["code"] == "duplicate_entry")
+            #expect(json["path"] == "b.xcresult/x")
+        }
+    }
+
+    /// Any other entry AppleArchive cannot create fails the extraction instead of leaving it out,
+    /// but without a code: the cause may be the host, such as a full disk, so the run is retried.
+    @Test
+    func failsWithoutACodeOnAnyOtherEntryItCannotCreate() throws {
+        try withTemporaryDirectory { directory in
+            let archiveURL = directory.appendingPathComponent("bundle.aar")
+            let destination = directory.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try archive([
+                .directory("b.xcresult"),
+                .file("b.xcresult/f", "file"),
+                .file("b.xcresult/f/x", "under a file"),
+            ], at: archiveURL)
+
+            let json = try entryPointError(archive: archiveURL, into: destination)
+            #expect(json["code"] == nil)
+            #expect(json["error"]?.contains("b.xcresult/f/x") == true)
         }
     }
 }

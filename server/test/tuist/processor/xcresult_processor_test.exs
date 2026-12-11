@@ -1060,19 +1060,57 @@ defmodule Tuist.Processor.XCResultProcessorTest do
     end
 
     @tag :tmp_dir
-    test "returns :bundle_invalid when the AppleArchive holds an entry that is not a file or directory",
+    test "returns :bundle_invalid when the AppleArchive holds an entry that is not a file or directory, or a path twice",
          %{tmp_dir: tmp_dir} do
       fixture_path = Path.join(tmp_dir, "fixture.aar")
       File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, _temp_dir ->
-        {:error,
-         ~s({"code":"unsupported_entry","error":"archive entry b.xcresult/link is a link, not a file or directory","path":"b.xcresult/link"})}
+      for failure <- [
+            ~s({"code":"unsupported_entry","error":"archive entry b.xcresult/link is a link, not a file or directory","path":"b.xcresult/link"}),
+            ~s({"code":"duplicate_entry","error":"archive entry b.xcresult/x appears more than once","path":"b.xcresult/x"})
+          ] do
+        expect(XCResultNIF, :decompress_archive, fn _archive_path, _temp_dir -> {:error, failure} end)
+        reject(&XCResultNIF.parse/2)
+
+        assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+      end
+    end
+
+    @tag :tmp_dir
+    test "returns the run's result when its temp directory cannot be removed", %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+      parsed_data = %{"tests" => []}
+
+      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+        data_dir = Path.join([temp_dir, "Test.xcresult", "Data"])
+        File.mkdir_p!(data_dir)
+        File.write!(Path.join([temp_dir, "Test.xcresult", "Info.plist"]), "fake-plist")
+        File.write!(Path.join(data_dir, "object"), "object")
+        send(self(), {:temp_dir, temp_dir})
+
+        on_exit(fn ->
+          File.chmod(data_dir, 0o755)
+          File.rm_rf(temp_dir)
+        end)
+
+        :ok
       end)
 
-      reject(&XCResultNIF.parse/2)
+      # A directory its owner cannot read keeps `File.rm_rf` from emptying it.
+      expect(XCResultNIF, :parse, fn xcresult_path, _root ->
+        File.chmod!(Path.join(xcresult_path, "Data"), 0o000)
+        {:ok, parsed_data}
+      end)
 
-      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+      log =
+        capture_log(fn ->
+          assert {:ok, ^parsed_data} = XCResultProcessor.process_local(fixture_path)
+        end)
+
+      assert_received {:temp_dir, temp_dir}
+      assert File.exists?(temp_dir)
+      assert log =~ "could not remove"
     end
 
     test "cleans up temp directory even when processing fails" do

@@ -183,13 +183,15 @@ defmodule Tuist.Processor.XCResultProcessor do
 
   # The NIF refuses any AppleArchive entry other than a directory or a regular
   # file (a symbolic link would let later reads leave the extraction
-  # directory) and reports it as `unsupported_entry`. Other failures stay
-  # opaque and retryable.
+  # directory) and reports it as `unsupported_entry`, and a path that appears
+  # twice as `duplicate_entry`. Other failures, including an entry it could
+  # not create, stay opaque and retryable.
   defp decompress_archive(archive_path, temp_dir) do
     case XCResultNIF.decompress_archive(archive_path, temp_dir) do
       {:error, failure} = error when is_binary(failure) ->
         case JSON.decode(failure) do
           {:ok, %{"code" => "unsupported_entry", "path" => path}} -> refuse_entry(path, "is not a file or directory")
+          {:ok, %{"code" => "duplicate_entry", "path" => path}} -> refuse_entry(path, "appears more than once")
           _ -> error
         end
 
@@ -587,8 +589,12 @@ defmodule Tuist.Processor.XCResultProcessor do
     end
   end
 
+  # Runs in an `after` block, so raising here would replace the run's result
+  # and have the worker retry it into a new directory.
   defp cleanup_temp(temp_dir) do
-    {:ok, _} = File.rm_rf(temp_dir)
-    :ok
+    case File.rm_rf(temp_dir) do
+      {:ok, _} -> :ok
+      {:error, reason, path} -> Logger.warning("could not remove #{inspect(path)} after processing: #{inspect(reason)}")
+    end
   end
 end
