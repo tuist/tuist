@@ -288,7 +288,7 @@ defmodule Tuist.SCIM do
         Repo.rollback(:email_taken)
 
       true ->
-        :ok = remove_user_role_from_organization(user, organization)
+        :ok = remove_from_organization(user, organization)
         %{user | active: false}
     end
   end
@@ -440,7 +440,8 @@ defmodule Tuist.SCIM do
   # so an unrelated rejected attribute never keeps someone's access.
   defp apply_attrs(%User{} = user, organization, %{active: false} = attrs) do
     result = apply_attrs(user, organization, Map.delete(attrs, :active))
-    :ok = remove_user_role_from_organization(user, organization)
+    # Decide with the email the request may just have changed.
+    :ok = remove_from_organization(Repo.reload!(user), organization)
 
     with {:ok, updated_user} <- result do
       {:ok, %{updated_user | active: false}}
@@ -658,17 +659,38 @@ defmodule Tuist.SCIM do
   end
 
   @doc """
-  Deprovisions a user via SCIM `DELETE /Users/:id` by removing their role in the organization.
+  Deprovisions a user via SCIM `DELETE /Users/:id` by removing them from the
+  organization. When automatic enrollment would otherwise keep them a member,
+  it also unlinks the organization's SSO identity from the account.
   """
   def deactivate_user(%Organization{} = organization, user_id) do
     with {:ok, user} <- get_user(organization, user_id) do
-      :ok = remove_user_role_from_organization(user, organization)
+      :ok = remove_from_organization(user, organization)
       {:ok, %{user | active: false}}
     end
   end
 
-  defp remove_user_role_from_organization(%User{id: user_id}, %Organization{id: organization_id}) do
-    case organization_role_membership(user_id, organization_id) do
+  # Drops the role. Where automatic enrollment would keep a user with the
+  # organization's SSO identity a member anyway, it also unlinks that identity,
+  # as removing a member by hand does. Elsewhere the identity grants nothing
+  # and is what lets the identity provider attach the user again later, so it
+  # stays. The account itself always stays.
+  defp remove_from_organization(%User{} = user, %Organization{} = organization) do
+    if Accounts.sso_automatic_enrollment_allowed?(organization, user.email) do
+      Accounts.remove_user_from_organization(user, organization)
+    else
+      remove_role(user, organization)
+    end
+  end
+
+  defp remove_role(%User{id: user_id}, %Organization{id: organization_id}) do
+    case Repo.one(
+           from ur in UserRole,
+             join: r in Role,
+             on: ur.role_id == r.id,
+             where: ur.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id,
+             select: %{user_role: ur, role: r}
+         ) do
       nil ->
         :ok
 
@@ -681,18 +703,6 @@ defmodule Tuist.SCIM do
 
         :ok
     end
-  end
-
-  defp organization_role_membership(user_id, organization_id) do
-    Repo.one(
-      from ur in UserRole,
-        join: r in Role,
-        on: ur.role_id == r.id,
-        where:
-          ur.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: %{user_role: ur, role: r}
-    )
   end
 
   ## Groups
