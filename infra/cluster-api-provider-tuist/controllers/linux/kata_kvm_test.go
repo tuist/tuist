@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -29,6 +30,29 @@ func (h *kataHarness) reconcileKVM(t *testing.T) (bool, error) {
 func TestKataKVMKernelMatchesKataVersion(t *testing.T) {
 	if !strings.HasPrefix(kataKVMKernelRelease, kataVersion+"-") {
 		t.Fatalf("kata-kvm-kernel@%s is built for another Kata release than kataVersion %s; rebuild it from that release's packaging", kataKVMKernelRelease, kataVersion)
+	}
+}
+
+// The kernel workflow checks KATA_SHA256 against the archive it downloads, so
+// tying the provider's digest to release.env catches a Kata bump that forgot
+// the digest here instead of on a bootstrapping host. release.env is bumped and
+// merged first, so the digests are compared once both name the same release.
+func TestKataStaticSHA256MatchesKataKVMKernelRelease(t *testing.T) {
+	data, err := os.ReadFile("../../../kata-kvm-kernel/release.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(line, "#") {
+			env[key] = value
+		}
+	}
+	if env["KATA_VERSION"] == "" || env["KATA_SHA256"] == "" {
+		t.Fatalf("release.env must set KATA_VERSION and KATA_SHA256, got %v", env)
+	}
+	if env["KATA_VERSION"] == kataVersion && env["KATA_SHA256"] != kataStaticSHA256 {
+		t.Fatalf("release.env pins Kata %s with digest %q, the provider installs it with digest %q", kataVersion, env["KATA_SHA256"], kataStaticSHA256)
 	}
 }
 

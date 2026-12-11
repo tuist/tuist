@@ -66,6 +66,9 @@ ARG TAILSCALE_NEXT_VERSION=1.106.4
 # TART_VERSION and TAILSCALE_VERSION: deliberate bump via the
 # Dockerfile.
 ARG NODE_EXPORTER_VERSION=1.8.2
+# SHA-256 of that release's darwin-arm64 tarball, from its sha256sums.txt.
+# Bump it together with NODE_EXPORTER_VERSION.
+ARG NODE_EXPORTER_DARWIN_ARM64_SHA256=1b50711d389116d0b6d414240e06fbedfc6bbec6a710fef16771c113a1f7e83c
 
 # OpenSSH for OVH and Vultr hosts: Ubuntu 26.04's own source package, rebuilt
 # for 24.04 (noble) unchanged except for its version, so config paths,
@@ -270,12 +273,16 @@ FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
 # /out/node_exporter-darwin-arm64 regardless of which version is
 # pinned.
 ARG NODE_EXPORTER_VERSION
+ARG NODE_EXPORTER_DARWIN_ARM64_SHA256
 RUN apk add --no-cache curl tar
 WORKDIR /out
-RUN curl -fsSL \
-    "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64.tar.gz" \
-    | tar -xz --strip-components=1 "node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64/node_exporter" \
-    && mv node_exporter node_exporter-darwin-arm64
+RUN set -eu; \
+    curl -fsSL -o /tmp/node_exporter.tar.gz \
+      "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64.tar.gz"; \
+    echo "${NODE_EXPORTER_DARWIN_ARM64_SHA256}  /tmp/node_exporter.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/node_exporter.tar.gz --strip-components=1 "node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64/node_exporter"; \
+    rm /tmp/node_exporter.tar.gz; \
+    mv node_exporter node_exporter-darwin-arm64
 
 
 # Always linux/amd64, like the hosts it is for. Build profiles drop the GNOME
