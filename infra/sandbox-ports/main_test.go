@@ -50,6 +50,13 @@ func (l ticketListener) Accept() (net.Conn, error) {
 
 func fixture(t *testing.T, handler http.Handler) (*gateway, *httptest.Server, *atomic.Int32) {
 	t.Helper()
+	return fixtureWith(t, handler, false)
+}
+
+// fixtureWith's control admits the browser grant, the access token
+// "program-token" and, for a public exposure, requests with neither.
+func fixtureWith(t *testing.T, handler http.Handler, public bool) (*gateway, *httptest.Server, *atomic.Int32) {
+	t.Helper()
 	guest := httptest.NewUnstartedServer(handler)
 	guest.Listener = ticketListener{guest.Listener}
 	guest.Start()
@@ -85,7 +92,8 @@ func fixture(t *testing.T, handler http.Handler) (*gateway, *httptest.Server, *a
 			_ = json.NewEncoder(w).Encode(admission{Token: "browser-grant"})
 			return
 		}
-		if payload["token"] != "browser-grant" {
+		anonymous := payload["token"] == "" && payload["access_token"] == ""
+		if payload["token"] != "browser-grant" && payload["access_token"] != "program-token" && !(public && anonymous) {
 			w.WriteHeader(401)
 			return
 		}
@@ -281,6 +289,72 @@ func TestRejectSharedSite(t *testing.T) {
 	for _, domain := range []string{"tuist.dev", "ports.tuist.dev", "com", "ports.example.net/path"} {
 		if _, err := newGateway(domain, "https://tuist.dev", "http://control/internal/ports", "token"); err == nil {
 			t.Fatalf("accepted %s", domain)
+		}
+	}
+}
+
+func TestAccessTokensAdmitProgramsAndNeverReachTheGuest(t *testing.T) {
+	t.Parallel()
+	seen := make(chan *http.Request, 4)
+	_, server, _ := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Clone(r.Context())
+		_, _ = io.WriteString(w, "guest")
+	}))
+	// A program: header, no browser headers, no Origin.
+	res := request(t, server, "GET", "/api?x=1", http.Header{accessHeader: {"program-token"}})
+	if body, _ := io.ReadAll(res.Body); res.StatusCode != 200 || string(body) != "guest" {
+		t.Fatalf("header token: %d %s", res.StatusCode, body)
+	}
+	if got := <-seen; got.Header.Get(accessHeader) != "" || got.URL.RequestURI() != "/api?x=1" {
+		t.Fatalf("token reached the guest: %s %v", got.URL.RequestURI(), got.Header)
+	}
+	// An access URL opened in a browser keeps the token in a cookie.
+	navigate := http.Header{"Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"document"}}
+	res = request(t, server, "GET", "/?tuist_port_token=program-token&page=2", navigate)
+	if res.StatusCode != 200 {
+		t.Fatalf("query token: %d", res.StatusCode)
+	}
+	if got := <-seen; got.URL.RequestURI() != "/?page=2" {
+		t.Fatalf("token reached the guest: %s", got.URL.RequestURI())
+	}
+	var access *http.Cookie
+	for _, c := range res.Cookies() {
+		if c.Name == accessCookie {
+			access = c
+		}
+	}
+	if access == nil || access.Value != "program-token" || !access.HttpOnly || !access.Secure || access.Domain != "" {
+		t.Fatalf("access cookie: %+v", res.Cookies())
+	}
+	res = request(t, server, "GET", "/next", http.Header{"Cookie": {accessCookie + "=program-token; app=own"}})
+	if res.StatusCode != 200 {
+		t.Fatalf("access cookie: %d", res.StatusCode)
+	}
+	if got := <-seen; got.Header.Get("Cookie") != "app=own" {
+		t.Fatalf("access cookie reached the guest: %v", got.Header)
+	}
+	// A wrong or revoked token is refused, never redirected to sign in.
+	for _, headers := range []http.Header{{accessHeader: {"revoked"}}, {"Cookie": {accessCookie + "=revoked"}}} {
+		if got := request(t, server, "GET", "/", headers).StatusCode; got != 401 {
+			t.Fatalf("revoked token %v: %d", headers, got)
+		}
+	}
+	// Without a token a members URL still asks for a sign-in.
+	if res := request(t, server, "GET", "/", navigate); res.StatusCode != 200 || len(res.Cookies()) == 0 || res.Cookies()[0].Name != nonceCookie {
+		t.Fatalf("members URL without credentials: %d", res.StatusCode)
+	}
+}
+
+func TestPublicExposuresAdmitAnyone(t *testing.T) {
+	t.Parallel()
+	_, server, _ := fixtureWith(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "shared")
+	}), true)
+	navigate := http.Header{"Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"document"}, "Sec-Fetch-Site": {"cross-site"}}
+	for _, headers := range []http.Header{{}, navigate} {
+		res := request(t, server, "GET", "/", headers)
+		if body, _ := io.ReadAll(res.Body); res.StatusCode != 200 || string(body) != "shared" {
+			t.Fatalf("public %v: %d %s", headers, res.StatusCode, body)
 		}
 	}
 }
