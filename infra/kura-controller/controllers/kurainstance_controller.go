@@ -3646,9 +3646,9 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 	if err != nil {
 		return err
 	}
-	useInstanceSecret := false
+	credentialsDigest := ""
 	if r.ManagedCredentials {
-		if useInstanceSecret, err = r.reconcileManagedCredentials(ctx, instance); err != nil {
+		if credentialsDigest, err = r.reconcileManagedCredentials(ctx, instance); err != nil {
 			return err
 		}
 	}
@@ -3680,7 +3680,8 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
 		applyOverrides(&sts.Spec.Template, overrides)
-		applyManagedCredentials(&sts.Spec.Template, instance, useInstanceSecret)
+		applyManagedCredentials(&sts.Spec.Template, instance, credentialsDigest)
+		adoptCredentialsDigest(sts, previousTemplate)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations

@@ -5,8 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"sort"
 
 	kurav1alpha1 "github.com/tuist/tuist/infra/kura-controller/api/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,6 +36,13 @@ const (
 	analyticsSigningKey        = "KURA_ANALYTICS_SIGNING_KEY"
 	analyticsSigningKeyContext = "tuist.kura.analytics-signing-key.v1:"
 )
+
+// managedCredentialsDigestAnnotation carries a digest of the instance Secret on
+// the pod template. Kura reads envFrom only at start, and the Secret changes
+// without kura-shared-secrets changing when a controller release derives a new
+// key (as TUIST-X10-06 did), so pods roll on the digest rather than keep the
+// values they started with.
+const managedCredentialsDigestAnnotation = "kura.tuist.dev/credentials-digest"
 
 func managedCredentialsSecretName(instance *kurav1alpha1.KuraInstance) string {
 	return instance.Name + "-credentials"
@@ -76,19 +86,38 @@ func managedCredentialData(shared map[string][]byte, instance *kurav1alpha1.Kura
 	return data
 }
 
-// reconcileManagedCredentials writes the instance's Secret and reports
-// whether its pods should read it in place of kura-shared-secrets.
-func (r *KuraInstanceReconciler) reconcileManagedCredentials(ctx context.Context, instance *kurav1alpha1.KuraInstance) (bool, error) {
+// managedCredentialsDigest is a one-way digest of the instance Secret's data,
+// so the pod template records which values its pods must start with without
+// holding any of them.
+func managedCredentialsDigest(data map[string][]byte) string {
+	keys := make([]string, 0, len(data))
+	for key := range data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	hash := sha256.New()
+	for _, key := range keys {
+		hash.Write([]byte(key))
+		hash.Write([]byte{0})
+		hash.Write(data[key])
+		hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// reconcileManagedCredentials writes the instance's Secret and returns the
+// digest of its data, or "" when its pods keep reading kura-shared-secrets.
+func (r *KuraInstanceReconciler) reconcileManagedCredentials(ctx context.Context, instance *kurav1alpha1.KuraInstance) (string, error) {
 	shared := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Name: sharedSecretsName, Namespace: instance.Namespace}, shared); err != nil {
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return "", nil
 		}
-		return false, err
+		return "", err
 	}
 	data := managedCredentialData(shared.Data, instance)
 	if data == nil {
-		return false, nil
+		return "", nil
 	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: managedCredentialsSecretName(instance), Namespace: instance.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
@@ -100,19 +129,48 @@ func (r *KuraInstanceReconciler) reconcileManagedCredentials(ctx context.Context
 		secret.Data = data
 		return nil
 	}); err != nil {
-		return false, err
+		return "", err
 	}
-	return true, nil
+	return managedCredentialsDigest(data), nil
+}
+
+// adoptCredentialsDigest keeps the digest off the template of a StatefulSet
+// that predates it, so shipping the annotation rolls no pod: every pod of such
+// a set already started with the Secret's current values. The digest is
+// recorded on the StatefulSet instead, and the template takes the annotation
+// only once the Secret's data moves away from it. A new StatefulSet, or one
+// whose template already carries the digest, keeps it as rendered.
+func adoptCredentialsDigest(sts *appsv1.StatefulSet, previousTemplate *corev1.PodTemplateSpec) {
+	digest, rendered := sts.Spec.Template.Annotations[managedCredentialsDigestAnnotation]
+	if !rendered || sts.ResourceVersion == "" {
+		return
+	}
+	if _, tracked := previousTemplate.Annotations[managedCredentialsDigestAnnotation]; tracked {
+		return
+	}
+	if adopted := sts.Annotations[managedCredentialsDigestAnnotation]; adopted != "" && adopted != digest {
+		return
+	}
+	if sts.Annotations == nil {
+		sts.Annotations = map[string]string{}
+	}
+	sts.Annotations[managedCredentialsDigestAnnotation] = digest
+	delete(sts.Spec.Template.Annotations, managedCredentialsDigestAnnotation)
 }
 
 // applyManagedCredentials makes the pod read the instance's Secret instead of
 // kura-shared-secrets, and drops explicit env entries for the credential (the
 // server renders the deployment client ID in extraEnv, and explicit env beats
-// envFrom) so the derived values are the ones the process sees.
-func applyManagedCredentials(template *corev1.PodTemplateSpec, instance *kurav1alpha1.KuraInstance, enabled bool) {
-	if !enabled {
+// envFrom) so the derived values are the ones the process sees. The digest
+// rolls the pods whenever the Secret's values change.
+func applyManagedCredentials(template *corev1.PodTemplateSpec, instance *kurav1alpha1.KuraInstance, digest string) {
+	if digest == "" {
 		return
 	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[managedCredentialsDigestAnnotation] = digest
 	container := &template.Spec.Containers[0]
 	container.EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 		LocalObjectReference: corev1.LocalObjectReference{Name: managedCredentialsSecretName(instance)},
