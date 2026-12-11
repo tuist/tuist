@@ -1091,6 +1091,31 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
     end
 
+    test "a resume goes ahead once the kubelet applied its growth, before the daemon reports it", %{
+      template: template
+    } do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod -> {:ok, %{"status" => applied_status("9Gi")}} end)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+      # The daemon still reports the floor; a new placement keeps budgeting against it.
+      assert Capacity.memory_limit_bytes(node_info(node)) == 8 * @gib
+    end
+
+    test "a resume is not admitted on a growth the kubelet applied short of what it needs", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod -> {:ok, %{"status" => applied_status("8Gi")}} end)
+
+      assert {:error, :no_capacity} = Capacity.admit(paused)
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
+    end
+
     test "a resume waits out a deferred growth while the grant offers the memory", %{template: template} do
       node = connect_elastic(template)
       resident(template, node)

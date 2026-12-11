@@ -1638,8 +1638,13 @@ defmodule Tuist.Sandboxes.Capacity do
   # the node can be retired for it (the runners controller retires them on
   # the deferral, and a Kata teardown takes up to 40 s). A revoked, expired or
   # shrunk grant ends the wait at once: nothing on the node is freeing room.
+  #
+  # The resume goes ahead once the kubelet applied the growth rather than
+  # once the daemon reports it (`await_growth/4`), which was about 480 ms of
+  # a growing resume's 630 ms admission. It is budgeted against that node
+  # only: every other placement still waits for the report.
   defp grow_for_resume(node, charge) do
-    case grow(node, charge, wait_ms(:grow_wait_ms)) do
+    case grow(node, charge, wait_ms(:grow_wait_ms), :applied) do
       {:deferred, limit} -> await_deferred_growth(node, limit, wait_ms(:resume_deferral_wait_ms))
       result -> result
     end
@@ -1649,7 +1654,7 @@ defmodule Tuist.Sandboxes.Capacity do
     Nodes.await(
       fn ->
         if allocation_outcome(Repo.get(SandboxNode, node.name), node, limit) == :allowed do
-          case await_growth(node, limit, 0, :reported) do
+          case await_growth(node, limit, 0, :applied) do
             {:ok, _grown} = grown -> grown
             not_yet -> {:retry, not_yet}
           end
@@ -2024,9 +2029,18 @@ defmodule Tuist.Sandboxes.Capacity do
           {:ok, latest}
         else
           case resize_status(pod_name, limit) do
-            :applied when until == :applied -> {:ok, latest}
-            :deferred -> {:deferred, limit}
-            _waiting -> {:retry, {:pending, limit}}
+            # The Pod's status shows a limit only once the runtime set it on
+            # the container's cgroup, so the memory is there before the
+            # daemon notices and reports it (about 480 ms later in
+            # production, December 2026). The node is budgeted at it.
+            :applied when until == :applied ->
+              {:ok, Map.update(latest, :capacity, %{memory_bytes: limit}, &Map.put(&1, :memory_bytes, limit))}
+
+            :deferred ->
+              {:deferred, limit}
+
+            _waiting ->
+              {:retry, {:pending, limit}}
           end
         end
       end,

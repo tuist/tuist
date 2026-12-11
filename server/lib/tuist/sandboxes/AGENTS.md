@@ -143,7 +143,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   execution daemons' unapplied growths already cover. A resume, which runs only on its own node and whose refusal archives the
   sandbox, instead waits out its node's deferral (up to 60 s) for as long as
   the grant still offers the memory, since the runners controller retires
-  idle runners on a deferral; a revoked or shrunk grant ends the wait. `admissible?/2` asks for a growth
+  idle runners on a deferral; a revoked or shrunk grant ends the wait. A
+  resume's growth counts once the Pod status shows the kubelet applied it
+  (the VM container's cgroup already holds it), not once the daemon reports
+  it, about 480 ms later (December 2026); only that resume budgets against
+  it, and other placements still wait for the report. `admissible?/2` asks for a growth
   and admits the item once the kubelet has applied it, within 2.5 s, which
   keeps the poller inside the queue's 5 s acknowledgement; otherwise the item
   stays queued. The chart's floor is 1 GiB, so every node's first sandbox
