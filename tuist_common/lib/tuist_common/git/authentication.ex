@@ -29,8 +29,11 @@ defmodule TuistCommon.Git.Authentication do
 
   def config_args(nil), do: @github_rewrite_config
 
+  # The helper is scoped to https://github.com because the same configuration
+  # runs `git submodule update`, whose URLs come from the cloned repository and
+  # can name any host.
   def config_args(%{helper_path: helper_path}) do
-    ["-c", "credential.helper=", "-c", "credential.helper=#{helper_path}"] ++
+    ["-c", "credential.helper=", "-c", "credential.https://github.com.helper=#{helper_path}"] ++
       @github_rewrite_config
   end
 
