@@ -18,6 +18,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
   defp selection(project, attrs \\ []) do
     {coverage_evidence, attrs} = Keyword.pop(attrs, :coverage_evidence)
+    {is_ci, attrs} = Keyword.pop(attrs, :is_ci, true)
     load = UUIDv7.generate()
     refresh = UUIDv7.generate()
 
@@ -69,6 +70,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         scheme: "App",
         test_impact_run_id: run.id,
         coverage_evidence: coverage_evidence,
+        is_ci: is_ci,
         test_modules: []
       )
 
@@ -117,6 +119,29 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert has_element?(lv, "#test-selection-runs-table", "1 / 4")
       assert has_element?(lv, "#test-selection-runs-table", "a1b2c3d")
       assert has_element?(lv, "#test-selection-runs-table", "feature/search")
+    end
+
+    test "shows CI's runs by default, and local or any runs on choosing them", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      selection(project, git_branch: "ci-branch")
+      selection(project, git_branch: "local-branch", is_ci: false)
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-selection"
+
+      for {query, ci?, local?, runs} <- [
+            {"", true, false, "1"},
+            {"?analytics-environment=local", false, true, "1"},
+            {"?analytics-environment=any", true, true, "2"}
+          ] do
+        {:ok, lv, _html} = live(conn, path <> query)
+        render_async(lv)
+
+        assert has_element?(lv, "#test-selection-runs-table", "ci-branch") == ci?
+        assert has_element?(lv, "#test-selection-runs-table", "local-branch") == local?
+        assert has_element?(lv, "#widget-runs", runs)
+      end
     end
 
     test "shows a fallback that found a baseline like any selection", %{

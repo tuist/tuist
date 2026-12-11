@@ -158,6 +158,28 @@ defmodule Tuist.Tests.SelectionsTest do
     end
   end
 
+  describe "list_runs/3 and analytics/3 with :is_ci" do
+    test "keep only the runs that test runs on CI, or off it, reported", %{project: project} do
+      ci = TestSelectionFixtures.run_fixture(project_id: project.id, commit_sha: "ci")
+      local = TestSelectionFixtures.run_fixture(project_id: project.id, commit_sha: "local")
+      {:ok, _test_run} = RunsFixtures.test_fixture(project_id: project.id, test_impact_run_id: ci.id, is_ci: true)
+      {:ok, _test_run} = RunsFixtures.test_fixture(project_id: project.id, test_impact_run_id: local.id, is_ci: false)
+      period = {DateTime.add(DateTime.utc_now(), -1, :day), DateTime.add(DateTime.utc_now(), 60, :second)}
+
+      commits = fn is_ci ->
+        {rows, meta} = Selections.list_runs(project.id, period, is_ci: is_ci)
+        {rows |> Enum.map(& &1.commit_sha) |> Enum.sort(), meta.total_count}
+      end
+
+      assert commits.(true) == {["ci"], 1}
+      assert commits.(false) == {["local"], 1}
+      assert commits.(nil) == {["ci", "local"], 2}
+      assert Selections.analytics(project.id, period, is_ci: true).totals.runs == 1
+      assert Selections.analytics(project.id, period, is_ci: false).totals.runs == 1
+      assert Selections.analytics(project.id, period).totals.runs == 2
+    end
+  end
+
   describe "get_run/2 and run_for_test_run/2" do
     test "find an impact run by its id and by the test run that points to it", %{project: project} do
       run = TestSelectionFixtures.run_fixture(project_id: project.id)
