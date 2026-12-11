@@ -127,6 +127,13 @@ defmodule TuistWeb.API.SandboxesController do
         nullable: true,
         description: "The Xcode a macOS environment's sandboxes boot; null is the default Xcode."
       },
+      account_image_id: %Schema{
+        type: :string,
+        format: :uuid,
+        nullable: true,
+        description:
+          "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+      },
       vcpus: %Schema{type: :integer},
       memory_mb: %Schema{type: :integer},
       workspace_gb: %Schema{type: :integer},
@@ -169,6 +176,7 @@ defmodule TuistWeb.API.SandboxesController do
       :platform,
       :template,
       :xcode_version,
+      :account_image_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,
@@ -193,6 +201,13 @@ defmodule TuistWeb.API.SandboxesController do
   }
 
   @agent_properties %{
+    account_image_id: %Schema{
+      type: :string,
+      format: :uuid,
+      nullable: true,
+      description:
+        "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+    },
     anthropic_api_key: %Schema{
       type: :string,
       description: "An Anthropic API key with access to the environment's organization. Never returned."
@@ -422,6 +437,7 @@ defmodule TuistWeb.API.SandboxesController do
         :platform,
         :template,
         :xcode_version,
+        :account_image_id,
         :vcpus,
         :memory_mb,
         :workspace_gb,
@@ -483,6 +499,7 @@ defmodule TuistWeb.API.SandboxesController do
         :agent_system_prompt,
         :setup_script,
         :macos_setup_script,
+        :account_image_id,
         :xcode_version | AgentEnvironment.federation_fields()
       ])
 
@@ -1948,6 +1965,7 @@ defmodule TuistWeb.API.SandboxesController do
       :platform,
       :template,
       :xcode_version,
+      :account_image_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,

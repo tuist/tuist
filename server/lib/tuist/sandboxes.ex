@@ -137,9 +137,63 @@ defmodule Tuist.Sandboxes do
   def create_agent_environment(%Account{id: account_id}, attrs) when is_map(attrs) do
     attrs = attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
 
-    with {:ok, agent_environment} <- %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> Repo.insert() do
+    with {:ok, agent_environment} <-
+           %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1) do
       reconcile_claude_code(agent_environment)
       {:ok, agent_environment}
+    end
+  end
+
+  # The image an environment selects stays locked until the row commits, so
+  # the artifact cleanup either sees the selection and keeps the artifact or
+  # expires the image before the selection reads it (`Images.lock_sandbox_template/2`).
+  defp write_agent_environment(changeset, write) do
+    Repo.transaction(fn ->
+      case changeset |> put_account_image() |> write.() do
+        {:ok, agent_environment} -> agent_environment
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  # A selected account image decides the template the environment's sessions
+  # boot; clearing it returns a Linux environment to the default template. An
+  # account image's template is only ever set through its image, so nothing
+  # boots one the environment does not keep (`Images.CleanupBuildWorker`).
+  defp put_account_image(%Ecto.Changeset{valid?: false} = changeset), do: changeset
+
+  defp put_account_image(changeset) do
+    account = %Account{id: Ecto.Changeset.get_field(changeset, :account_id)}
+
+    case Ecto.Changeset.fetch_change(changeset, :account_image_id) do
+      {:ok, nil} ->
+        Ecto.Changeset.put_change(changeset, :template, @default_template)
+
+      {:ok, id} ->
+        cond do
+          Ecto.Changeset.get_field(changeset, :platform) != :linux ->
+            Ecto.Changeset.add_error(changeset, :account_image_id, "is only available for Linux environments")
+
+          not Tuist.FeatureFlags.account_images_enabled?(account) ->
+            Ecto.Changeset.add_error(changeset, :account_image_id, "account images are not enabled for this account")
+
+          true ->
+            case Images.lock_sandbox_template(account, id) do
+              {:ok, template} ->
+                Ecto.Changeset.put_change(changeset, :template, template)
+
+              {:error, :not_found} ->
+                Ecto.Changeset.add_error(changeset, :account_image_id, "must be one of this account's converted images")
+            end
+        end
+
+      :error ->
+        with {:ok, template} <- Ecto.Changeset.fetch_change(changeset, :template),
+             true <- Images.sandbox_template?(template) do
+          Ecto.Changeset.add_error(changeset, :template, "select an account image with account_image_id")
+        else
+          _ -> changeset
+        end
     end
   end
 
@@ -276,7 +330,7 @@ defmodule Tuist.Sandboxes do
   def update_agent_environment(%AgentEnvironment{} = agent_environment, attrs) when is_map(attrs) do
     agent_environment
     |> AgentEnvironment.update_changeset(attrs)
-    |> Repo.update()
+    |> write_agent_environment(&Repo.update/1)
   end
 
   @doc """

@@ -36,6 +36,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `install_template` with the artifact's 30-minute presigned URL first,
   outside the create deadline; the template name never carries the URL, so
   every account converting the same bytes shares one installed template.
+  A Linux agent environment selects an image through `account_image_id`,
+  which sets its `template` (clearing it restores `default`); an `img-`
+  template without one is refused, so every environment that boots an
+  image holds a reference to it. That reference keeps the image's artifact
+  past its seven days (`Images.expire_unless_selected/2`, locked against the
+  selection) and blocks its deletion. Repository snapshots key on the
+  template, so selecting another image rebuilds them.
 - `Tuist.Sandboxes.AgentSessions`: starts Managed Agents sessions on an
   account's environment with the environment's credential
   (`start_agent_session/3`), and follows them (`refresh_agent_session/1`,

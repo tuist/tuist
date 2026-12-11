@@ -643,6 +643,36 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "does not name a claude_code environment"
     end
 
+    test "a Claude Code environment selects and clears an account image", %{conn: conn, account: account} do
+      sha256 = String.duplicate("d4", 32)
+
+      {:ok, image} =
+        Tuist.Images.register(account, %{name: "ubuntu", source: "docker.io/library/ubuntu@sha256:#{sha256}"})
+
+      image =
+        image
+        |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: %{"sha256" => sha256})
+        |> Repo.update!()
+
+      assert %{"id" => id, "account_image_id" => image_id, "template" => template} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+                 kind: "claude_code",
+                 anthropic_environment_id: "ccpool_01image",
+                 environment_key: "sk-ant-cc-secret",
+                 account_image_id: image.id
+               })
+               |> json_response(:created)
+
+      assert image_id == image.id
+      assert template == "img-" <> sha256
+
+      assert %{"account_image_id" => nil, "template" => "default"} =
+               conn
+               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: nil})
+               |> json_response(:ok)
+    end
+
     test "rejects invalid params", %{conn: conn, account: account} do
       response =
         conn

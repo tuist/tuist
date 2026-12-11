@@ -213,6 +213,52 @@ defmodule Tuist.SandboxesTest do
       assert %{anthropic_environment_id: ["has already been taken"]} = errors_on(changeset)
     end
 
+    test "a Linux environment boots only its own account's converted image, which it keeps from deletion" do
+      account = account_fixture()
+      sha256 = String.duplicate("c3", 32)
+      source = "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}"
+
+      converted = fn owner, name ->
+        {:ok, image} = Tuist.Images.register(owner, %{name: name, source: source})
+
+        image
+        |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: %{"sha256" => sha256})
+        |> Repo.update!()
+      end
+
+      image = converted.(account, "ubuntu")
+      foreign = converted.(account_fixture(), "ubuntu")
+      {:ok, registered} = Tuist.Images.register(account, %{name: "unconverted", source: source})
+      attrs = %{anthropic_environment_id: "env_image", environment_key: "key"}
+
+      for id <- [foreign.id, registered.id] do
+        assert {:error, changeset} = Sandboxes.create_agent_environment(account, Map.put(attrs, :account_image_id, id))
+        assert errors_on(changeset).account_image_id == ["must be one of this account's converted images"]
+      end
+
+      assert {:error, changeset} =
+               Sandboxes.create_agent_environment(
+                 account,
+                 Map.merge(attrs, %{platform: :darwin, account_image_id: image.id})
+               )
+
+      assert errors_on(changeset).account_image_id == ["is only available for Linux environments"]
+
+      # Naming the template directly would boot the image without keeping it.
+      assert {:error, changeset} =
+               Sandboxes.create_agent_environment(account, Map.put(attrs, :template, "img-" <> sha256))
+
+      assert errors_on(changeset).template == ["select an account image with account_image_id"]
+
+      assert {:ok, environment} = Sandboxes.create_agent_environment(account, Map.put(attrs, :account_image_id, image.id))
+      assert environment.template == "img-" <> sha256
+      assert Tuist.Images.delete(account, image.id) == {:error, :in_use}
+
+      assert {:ok, environment} = Sandboxes.update_agent_environment(environment, %{account_image_id: nil})
+      assert environment.template == "default"
+      assert :ok = Tuist.Images.delete(account, image.id)
+    end
+
     test "delete_agent_environment/1 deletes the environment's sandboxes on their nodes first" do
       account = account_fixture()
       agent_environment = agent_environment_fixture(account: account)

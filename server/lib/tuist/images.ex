@@ -17,6 +17,7 @@ defmodule Tuist.Images do
   alias Tuist.Images.Image
   alias Tuist.Repo
   alias Tuist.Runners.Profile
+  alias Tuist.Sandboxes.AgentEnvironment
 
   @max_per_account 20
 
@@ -88,6 +89,58 @@ defmodule Tuist.Images do
   end
 
   def runnable(_account, _template), do: {:error, :not_found}
+
+  @doc """
+  The sandbox template of the account's converted image `id`, for an agent
+  environment to select. Call it inside the transaction that writes the
+  selection: it holds the image row until that commits, so
+  `expire_unless_selected/2` cannot expire it in between.
+  """
+  def lock_sandbox_template(%Account{id: account_id}, id) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         %Image{} = image <-
+           Repo.one(
+             from i in Image,
+               where: i.id == ^id and i.account_id == ^account_id and i.state == "converted",
+               lock: "FOR SHARE"
+           ),
+         template when is_binary(template) <- sandbox_template(image) do
+      {:ok, template}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Expires the converted image `id` of build `build_id` once its artifact is
+  due, unless an agent environment selects it: its sessions boot the
+  artifact's template, so it is kept for as long as one does. Answers
+  `:selected` for a kept image, else `:expired`, also when there was nothing
+  to expire.
+  """
+  def expire_unless_selected(id, build_id) do
+    Repo.transaction(fn ->
+      image =
+        Repo.one(
+          from i in Image, where: i.id == ^id and i.build_id == ^build_id and i.state == "converted", lock: "FOR UPDATE"
+        )
+
+      cond do
+        is_nil(image) ->
+          :expired
+
+        Repo.exists?(from e in AgentEnvironment, where: e.account_image_id == ^id) ->
+          :selected
+
+        true ->
+          image
+          |> Changeset.change(state: "expired", artifact: nil, updated_at: DateTime.utc_now(:second))
+          |> Repo.update!()
+
+          :expired
+      end
+    end)
+  end
 
   # A converted image passed the guest contract; an expired one did too and
   # only lost its sandbox artifact. Runners pull the OCI source itself, so
@@ -186,15 +239,18 @@ defmodule Tuist.Images do
     end
   end
 
-  # A runner profile that runs the image keeps it: its jobs would otherwise
-  # have no image to run. The foreign key settles a profile that selects the
-  # image concurrently with this delete.
+  # A runner profile or agent environment that runs the image keeps it: its
+  # jobs or sessions would otherwise have no image to run. The foreign keys
+  # settle one that selects the image concurrently with this delete.
   defp delete_unused!(%Image{id: id} = image) do
-    if Repo.exists?(from p in Profile, where: p.account_image_id == ^id), do: Repo.rollback(:in_use)
+    if Repo.exists?(from p in Profile, where: p.account_image_id == ^id) or
+         Repo.exists?(from e in AgentEnvironment, where: e.account_image_id == ^id),
+       do: Repo.rollback(:in_use)
 
     image
     |> Changeset.change()
     |> Changeset.foreign_key_constraint(:id, name: :runner_profiles_account_image_id_fkey)
+    |> Changeset.foreign_key_constraint(:id, name: :sandbox_agent_environments_account_image_id_fkey)
     |> Repo.delete()
     |> case do
       {:ok, image} -> image
