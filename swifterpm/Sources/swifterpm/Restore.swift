@@ -1363,7 +1363,7 @@ enum WorkspaceRestorer {
                 do {
                     try await SystemProcess.run(
                         "/usr/bin/git",
-                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--depth=1", "origin", revision],
+                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--depth=1", "--", "origin", revision],
                         environment: SystemProcess.nonInteractiveGitEnvironment
                     )
                 } catch {
@@ -1374,7 +1374,7 @@ enum WorkspaceRestorer {
                     }
                     try await SystemProcess.run(
                         "/usr/bin/git",
-                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "origin", revision],
+                        ["-C", destination.path, "fetch", "--no-auto-maintenance", "--", "origin", revision],
                         environment: SystemProcess.nonInteractiveGitEnvironment
                     )
                 }

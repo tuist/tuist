@@ -157,6 +157,11 @@ struct ResolvedPin: Codable, Equatable, Sendable {
         guard let revision = state.revision else {
             throw ToolError.message("\(identity) does not have a source-control revision")
         }
+        // The revision comes from a repository's Package.resolved and reaches Git commands and
+        // cache paths, so anything but a commit hash, such as `--upload-pack=<command>`, is refused.
+        guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            throw ToolError.message("\(identity) has a source-control revision that is not a commit hash")
+        }
         return revision
     }
 
