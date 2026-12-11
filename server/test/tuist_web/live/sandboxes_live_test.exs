@@ -414,7 +414,6 @@ defmodule TuistWeb.SandboxesLiveTest do
 
       {:ok, lv, _html} = live(conn, "/#{account.name}/sandboxes/instances?#{filter}")
 
-      assert has_element?(lv, "[data-part='pagination']", "Page 1 of 2")
       assert has_element?(lv, "#sandbox-#{Enum.at(paused, 2).id}")
       refute has_element?(lv, "#sandbox-#{second_oldest.id}")
       refute has_element?(lv, "#sandbox-#{running.id}")
@@ -425,10 +424,12 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert has_element?(lv, "#sandbox-#{oldest.id}")
       assert has_element?(lv, "#sandbox-#{second_oldest.id}")
       refute has_element?(lv, "#sandbox-#{Enum.at(paused, 2).id}")
+      assert has_element?(lv, "[data-part='pagination'] a", "Prev")
+      refute has_element?(lv, "[data-part='pagination'] a", "Next")
 
       render_patch(lv, ~p"/#{account.name}/sandboxes/instances")
       assert has_element?(lv, "#sandbox-#{running.id}")
-      assert has_element?(lv, "[data-part='pagination']", "Page 1 of 2")
+      assert has_element?(lv, "[data-part='pagination'] a", "Next")
     end
   end
 

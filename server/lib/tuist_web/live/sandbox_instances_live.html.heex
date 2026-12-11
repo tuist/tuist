@@ -63,7 +63,7 @@
         sort_by={@sort_by}
         sort_order={@sort_order}
       />
-      <div :if={@total_pages > 1} data-part="pagination">
+      <div :if={@page > 1 or @has_next_page?} data-part="pagination">
         <.button
           variant="secondary"
           label={dgettext("dashboard_sandboxes", "Prev")}
@@ -72,16 +72,10 @@
         >
           <:icon_left><.chevron_left /></:icon_left>
         </.button>
-        <span data-part="page-indicator">
-          {dgettext("dashboard_sandboxes", "Page %{page} of %{total}",
-            page: @page,
-            total: @total_pages
-          )}
-        </span>
         <.button
           variant="secondary"
           label={dgettext("dashboard_sandboxes", "Next")}
-          disabled={@page >= @total_pages}
+          disabled={!@has_next_page?}
           patch={page_patch(@uri, @page + 1)}
         >
           <:icon_right><.chevron_right /></:icon_right>
