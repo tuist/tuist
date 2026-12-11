@@ -425,12 +425,36 @@ defmodule Tuist.Accounts do
   def approve_device_code_by_user_code(user_code, %User{} = user, session \\ nil) do
     # Bounds how many codes one account can try, so user codes can't be
     # guessed by submitting many of them.
-    with {:allow, _count} <- RateLimit.hit("device-code:user-code:#{user.id}", limit: 10, window: to_timeout(minute: 5)),
+    with {:allow, _count} <-
+           RateLimit.hit("device-code:user-code:#{user.id}", limit: 10, window: to_timeout(minute: 5)),
          user_code when is_binary(user_code) <- normalize_user_code(user_code) do
       approve_pending_device_code(from(d in DeviceCode, where: d.user_code == ^user_code), user, session)
     else
       {:deny, _retry_after} -> {:error, :rate_limited}
       nil -> {:error, :not_pending}
+    end
+  end
+
+  @doc """
+  Whether a user code is waiting for approval, so a link carrying a stale or
+  made-up code doesn't offer a one-click approval. It has a per-account limit
+  of its own, so it can't be used to guess codes, without spending the
+  attempts approving needs: a LiveView page checks once per mount, twice per
+  visit.
+  """
+  def pending_user_code?(user_code, %User{} = user) do
+    with {:allow, _count} <-
+           RateLimit.hit("device-code:user-code-lookup:#{user.id}", limit: 30, window: to_timeout(minute: 5)),
+         user_code when is_binary(user_code) <- normalize_user_code(user_code) do
+      Repo.exists?(
+        from(d in DeviceCode,
+          where:
+            d.user_code == ^user_code and not coalesce(d.authenticated, false) and
+              d.created_at >= ^device_code_cutoff()
+        )
+      )
+    else
+      _ -> false
     end
   end
 
