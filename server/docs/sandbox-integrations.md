@@ -87,8 +87,8 @@ unblocks.
    script through `exec`, which limits a command to about 128 KiB (one bash
    argument) and caps output at 1 MiB per stream, so a large listing spills
    to a temporary file.
-2. **Programmatic port access, and ports on Linux** (all six). Built, on
-   staging first: Linux sandboxes forward and expose ports through a port
+2. **Programmatic port access, and ports on Linux** (all six). Built:
+   Linux sandboxes forward and expose ports through a port
    relay on their node (macOS-only: reverse forwards and resumable
    sessions), and each exposure returns `access_token` and `access_url`. A
    program sends the token as the `X-Tuist-Port-Token` header or opens
