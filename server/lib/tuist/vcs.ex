@@ -1199,8 +1199,11 @@ defmodule Tuist.VCS do
   defp requested_base_link(%{requested_base_sha: sha}, args), do: commit_link(sha, args.git_remote_url_origin)
 
   # A base commit opens its coverage page, which is what the comparison read.
-  defp coverage_commit_link(sha, %{coverage_url: url, project: project}) when is_function(url, 1),
-    do: "[#{String.slice(sha, 0, 9)}](#{url.(%{project: project, sha: sha, pull_request_number: nil})})"
+  defp coverage_commit_link(sha, %{coverage_url: url, project: project} = args) when is_function(url, 1) do
+    if hex_sha?(sha),
+      do: "[#{String.slice(sha, 0, 9)}](#{url.(%{project: project, sha: sha, pull_request_number: nil})})",
+      else: commit_link(sha, args.git_remote_url_origin)
+  end
 
   defp coverage_commit_link(sha, args), do: commit_link(sha, args.git_remote_url_origin)
 
@@ -1321,6 +1324,22 @@ defmodule Tuist.VCS do
 
   defp escape_table_cell(text), do: String.replace(text, "|", "\\|")
 
+  # Uploaders choose test, scheme, module and suite names and failure messages
+  # and paths, and the comment goes out under the Tuist bot's name. A code span
+  # shows that text literally: no links, images, HTML, mentions or emphasis.
+  # Line breaks would end the span, so they become spaces. In a table cell, also
+  # pass the span through `escape_table_cell/1`, since GFM splits cells first.
+  defp code_span(text) when text in [nil, ""], do: ""
+
+  defp code_span(text) do
+    text = String.replace(text, ~r/\r\n|\r|\n/, " ")
+    fence = String.duplicate("`", longest_backtick_run([text]) + 1)
+
+    if String.starts_with?(text, ["`", " "]) or String.ends_with?(text, ["`", " "]),
+      do: "#{fence} #{text} #{fence}",
+      else: "#{fence}#{text}#{fence}"
+  end
+
   defp format_number(number) when is_integer(number) do
     number
     |> Integer.to_string()
@@ -1331,13 +1350,19 @@ defmodule Tuist.VCS do
 
   defp commit_link(nil, _git_remote_url_origin), do: ""
 
-  defp commit_link(git_commit_sha, nil), do: "`#{String.slice(git_commit_sha, 0, 9)}`"
+  # Uploads don't validate the SHA, so anything but hex is shown as literal text.
+  defp commit_link(git_commit_sha, git_remote_url_origin) do
+    short_sha = String.slice(git_commit_sha, 0, 9)
 
-  defp commit_link(git_commit_sha, "https://cursor.com/codebase/" <> _repository),
-    do: "`#{String.slice(git_commit_sha, 0, 9)}`"
+    cond do
+      not hex_sha?(git_commit_sha) -> escape_table_cell(code_span(short_sha))
+      is_nil(git_remote_url_origin) -> "`#{short_sha}`"
+      String.starts_with?(git_remote_url_origin, "https://cursor.com/codebase/") -> "`#{short_sha}`"
+      true -> "[#{short_sha}](#{git_remote_url_origin}/commit/#{git_commit_sha})"
+    end
+  end
 
-  defp commit_link(git_commit_sha, git_remote_url_origin),
-    do: "[#{String.slice(git_commit_sha, 0, 9)}](#{git_remote_url_origin}/commit/#{git_commit_sha})"
+  defp hex_sha?(sha), do: is_binary(sha) and Regex.match?(~r/\A[0-9a-f]*\z/i, sha)
 
   defp get_git_ref_pattern(git_ref) do
     case String.split(git_ref, "/") do
@@ -1491,7 +1516,7 @@ defmodule Tuist.VCS do
         [
           {"Scheme", true,
            fn {test_run, _metrics} ->
-             scheme = if test_run.scheme == "", do: "Unknown", else: test_run.scheme
+             scheme = if test_run.scheme == "", do: "Unknown", else: escape_table_cell(code_span(test_run.scheme))
              "[#{scheme}](#{test_run_url.(%{project: project, test_run: test_run})})"
            end},
           {"Status", true, fn {test_run, _metrics} -> get_test_run_status_text(test_run) end},
@@ -1525,7 +1550,7 @@ defmodule Tuist.VCS do
 
     links =
       Enum.map_join(test_runs, "<br/>", fn test_run ->
-        name = test_run_name(test_run)
+        name = escape_table_cell(test_run_name(test_run))
         "[#{name}](#{test_run_url.(%{project: project, test_run: test_run})})"
       end)
 
@@ -1534,9 +1559,9 @@ defmodule Tuist.VCS do
       "| #{links} | #{rollup_status_text(test_runs, counts)} | #{counts.passed} | #{counts.failed} | #{counts.skipped} | #{commit_link(latest.git_commit_sha, git_remote_url_origin)} |\n"
   end
 
-  defp test_run_name(%{build_system: "cargo", scheme: scheme}), do: Cargo.test_run_label(scheme)
+  defp test_run_name(%{build_system: "cargo", scheme: scheme}), do: code_span(Cargo.test_run_label(scheme))
   defp test_run_name(%{scheme: scheme}) when scheme in [nil, ""], do: "Unknown"
-  defp test_run_name(%{scheme: scheme}), do: scheme
+  defp test_run_name(%{scheme: scheme}), do: code_span(scheme)
 
   defp rollup_status_text(test_runs, counts) do
     statuses = Enum.map(test_runs, & &1.status)
@@ -1622,7 +1647,7 @@ defmodule Tuist.VCS do
         test_case_url = Environment.app_url(path: "/#{project.account.name}/#{project.name}/tests/test-cases/#{flaky_test.test_case_id}")
 
         """
-        | [#{flaky_test.name}](#{test_case_url}) | #{flaky_test.module_name} | #{flaky_test.suite_name} |
+        | [#{escape_table_cell(code_span(flaky_test.name))}](#{test_case_url}) | #{escape_table_cell(code_span(flaky_test.module_name))} | #{escape_table_cell(code_span(flaky_test.suite_name))} |
         """
       end)}#{more_tests_note}
       """
@@ -1719,14 +1744,14 @@ defmodule Tuist.VCS do
 
     subtitle =
       case {failed_test.module_name, failed_test.suite_name} do
-        {m, s} when m not in [nil, ""] and s not in [nil, ""] -> " · #{m} · #{s}"
-        {m, _} when m not in [nil, ""] -> " · #{m}"
+        {m, s} when m not in [nil, ""] and s not in [nil, ""] -> " · #{code_span(m)} · #{code_span(s)}"
+        {m, _} when m not in [nil, ""] -> " · #{code_span(m)}"
         _ -> ""
       end
 
     failure_detail = format_failure_detail(failed_test.failure, project, failed_test.git_commit_sha)
 
-    "- [**#{failed_test.name}**](#{test_case_url})#{subtitle}#{failure_detail}\n"
+    "- [**#{code_span(failed_test.name)}**](#{test_case_url})#{subtitle}#{failure_detail}\n"
   end
 
   @max_failure_message_length 160
@@ -1740,8 +1765,8 @@ defmodule Tuist.VCS do
     case {location, failure_message_lines(failure.message)} do
       {nil, []} -> ""
       {loc, []} -> "\\\n#{loc}"
-      {nil, [line]} -> "\\\n#{truncate_message(line)}"
-      {loc, [line]} -> "\\\n#{loc}: #{truncate_message(line)}"
+      {nil, [line]} -> "\\\n#{code_span(truncate_message(line))}"
+      {loc, [line]} -> "\\\n#{loc}: #{code_span(truncate_message(line))}"
       {nil, lines} -> "\n\n#{format_failure_code_block(lines)}"
       {loc, lines} -> "\\\n#{loc}\n\n#{format_failure_code_block(lines)}"
     end
@@ -1765,24 +1790,32 @@ defmodule Tuist.VCS do
     Enum.map_join([fence | shown_lines] ++ [fence], "\n", &"  #{&1}")
   end
 
-  defp code_fence(lines) do
-    longest_backtick_run =
-      lines
-      |> Enum.flat_map(&Regex.scan(~r/`+/, &1))
-      |> Enum.map(fn [run] -> String.length(run) end)
-      |> Enum.max(fn -> 0 end)
+  defp code_fence(lines), do: String.duplicate("`", max(3, longest_backtick_run(lines) + 1))
 
-    String.duplicate("`", max(3, longest_backtick_run + 1))
+  defp longest_backtick_run(lines) do
+    lines
+    |> Enum.flat_map(&Regex.scan(~r/`+/, &1))
+    |> Enum.map(fn [run] -> String.length(run) end)
+    |> Enum.max(fn -> 0 end)
   end
 
   defp format_failure_location(%{path: path} = failure, project, commit_sha) when path not in [nil, ""] do
     location_text = "#{path}:#{failure.line_number}"
     repo_handle = project.vcs_connection && project.vcs_connection.repository_full_handle
 
-    if repo_handle && project.vcs_connection.provider == :github && commit_sha not in [nil, ""] do
-      "[`#{location_text}`](https://github.com/#{repo_handle}/blob/#{commit_sha}/#{path}#L#{failure.line_number})"
+    # Both are uploaded: a non-hex SHA, a `..` segment or a leading `/` would
+    # take the link out of the repository.
+    linkable? =
+      commit_sha not in [nil, ""] and hex_sha?(commit_sha) and
+        not String.starts_with?(path, "/") and ".." not in String.split(path, "/")
+
+    if repo_handle && project.vcs_connection.provider == :github && linkable? do
+      # Percent-encoded, so a `)` or space in the uploaded path can't end the link.
+      url_path = URI.encode(path, &(&1 == ?/ or URI.char_unreserved?(&1)))
+
+      "[#{code_span(location_text)}](https://github.com/#{repo_handle}/blob/#{commit_sha}/#{url_path}#L#{failure.line_number})"
     else
-      "`#{location_text}`"
+      code_span(location_text)
     end
   end
 
