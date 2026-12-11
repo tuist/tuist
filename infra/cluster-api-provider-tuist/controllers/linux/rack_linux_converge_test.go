@@ -218,9 +218,9 @@ func TestRackNodeConfigGivesEveryRackNodeAStaticPodPath(t *testing.T) {
 	}
 }
 
-// The doubled softirq budget reaches an edge only at a site that asks for it.
-// Any change to an edge's configuration restarts networkd on it, so an edge at
-// a site that does not ask must keep the configuration it has.
+// The doubled softirq budget reaches only the edges that are listed. Any change
+// to an edge's configuration restarts networkd on it, so an edge that is not
+// listed must keep the configuration it has.
 func TestRackNodeConfigDoublesTheSoftirqBudgetOnlyWhereAsked(t *testing.T) {
 	off := rackNodeConfig(edgeConvergeOptions())
 	on := edgeConvergeOptions()
@@ -233,7 +233,7 @@ func TestRackNodeConfigDoublesTheSoftirqBudgetOnlyWhereAsked(t *testing.T) {
 		t.Fatalf("sysctl %q", got)
 	}
 	if strings.Contains(configFile(t, off, "/etc/sysctl.d/99-tuist-edge.conf").Content, "netdev_budget") {
-		t.Fatal("an edge at a site that does not ask runs the doubled budget")
+		t.Fatal("an edge that is not listed runs the doubled budget")
 	}
 	if cfg.Hash == off.Hash {
 		t.Fatal("the budget does not change the configuration's hash, so no edge would apply it")

@@ -53,8 +53,8 @@ type rackConvergeOptions struct {
 	// install's netplan put it there (rackinstall.EdgeNetwork).
 	FirstEdgeWAN *infrav1.RackLinuxHostEdgeWAN
 	// NetdevBudget doubles an edge's softirq budget (rackEdgeFiles). It is on
-	// for the edges of the sites --rack-edge-netdev-budget-site lists, so a
-	// site rolls it while its runners are cordoned.
+	// for the edges --rack-edge-netdev-budget-host lists, so the edges of a
+	// site take it one at a time.
 	NetdevBudget bool
 	NodeIP       string
 	ProviderID   string
@@ -487,9 +487,10 @@ ConfigureWithoutCarrier=yes
 // ran out of budget before emptying them (node_softnet_times_squeezed_total)
 // and the NIC dropped what no longer fit (rx_missed_errors), which stalled
 // the runners' downloads. Twice the budget lets one poll drain more of a ring.
-// It is on per site (NetdevBudget): changing the file changes the edge's
+// It is on per edge (NetdevBudget): changing the file changes the edge's
 // configuration hash, which restarts networkd, resolved, containerd and the
-// kubelet on it, so a site takes it while its runners are cordoned.
+// kubelet on it, so a site's edges take it one at a time, while its runners
+// are cordoned.
 func rackEdgeFiles(o rackConvergeOptions) (files, absent []infrav1.RackNodeFile) {
 	var uplinks []string
 	if o.Edge != nil {

@@ -689,8 +689,8 @@ spec:
             {{- range .Values.rackLinuxFleet.authorizedKeys }}
             - {{ printf "--rack-linux-authorized-key=%s" . | quote }}
             {{- end }}
-            {{- range .Values.rackLinuxFleet.edgeNetdevBudgetSites }}
-            - {{ printf "--rack-edge-netdev-budget-site=%s" . | quote }}
+            {{- range .Values.rackLinuxFleet.edgeNetdevBudgetHosts }}
+            - {{ printf "--rack-edge-netdev-budget-host=%s" . | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.rackLinuxFleet.amt.provisioningExternalSecret.enabled }}

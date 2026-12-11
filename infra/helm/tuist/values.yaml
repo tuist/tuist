@@ -2622,11 +2622,12 @@ rackLinuxFleet:
   # People's SSH keys every netbooted install authorizes beside the fleet key.
   authorizedKeys: []
 
-  # Sites whose edges run twice the kernel's softirq budget, so a busy uplink's
-  # receive rings are drained before the NIC drops packets. Adding a site
-  # restarts networkd, resolved, containerd and the kubelet on its edges: add
-  # one while its runners are cordoned.
-  edgeNetdevBudgetSites: []
+  # Edges, by hostname, that run twice the kernel's softirq budget, so a busy
+  # uplink's receive rings are drained before the NIC drops packets. Adding an
+  # edge restarts networkd, resolved, containerd and the kubelet on it: add a
+  # site's edges one at a time, the standby first, while its runners are
+  # cordoned.
+  edgeNetdevBudgetHosts: []
 
   # The rack's boot server (cmd/rack-boot, from the operator's image), on each
   # edge node of the site. The operator publishes an install for each host that
