@@ -403,7 +403,12 @@ defmodule Tuist.Runners.APIJobs do
     with %GitHubAppInstallation{account_id: ^account_id} = installation <- Repo.get(GitHubAppInstallation, id),
          {:ok, %{token: token}} <-
            GitHub.App.create_scoped_installation_token(installation, [repository], %{"contents" => "read"}) do
-      {:ok, payload |> Map.delete("github_clone") |> Map.put("clone_token", token)}
+      # GitHub's Git endpoints take an installation token only as a Basic
+      # password; the job runner sends it with this username.
+      {:ok,
+       payload
+       |> Map.delete("github_clone")
+       |> Map.merge(%{"clone_token" => token, "clone_username" => "x-access-token"})}
     else
       _ -> {:error, :clone_token_unavailable}
     end

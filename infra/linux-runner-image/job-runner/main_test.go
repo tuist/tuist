@@ -267,6 +267,12 @@ func TestCloneTokenIsScopedToTheRepositoryOrigin(t *testing.T) {
 		t.Errorf("clone environment inherits runner variables:\n%s", env)
 	}
 
+	github := strings.Join(cloneEnvironment(job{RepositoryURL: "https://github.com/acme/app.git", CloneToken: "ghs_secret", CloneUsername: "x-access-token"}), "\n")
+	// base64("x-access-token:ghs_secret")
+	if !strings.Contains(github, "GIT_CONFIG_VALUE_0=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2hzX3NlY3JldA==") {
+		t.Errorf("a token with a username is not sent as Basic credentials:\n%s", github)
+	}
+
 	script := strings.Join(jobEnvironment(job{RepositoryURL: "https://git.example.com/acme/app.git", CloneToken: "clone-secret"}), "\n")
 	if strings.Contains(script, "clone-secret") || strings.Contains(script, "leak") {
 		t.Errorf("job environment carries a credential:\n%s", script)

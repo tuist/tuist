@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -45,6 +46,7 @@ type job struct {
 	Ref            string            `json:"ref"`
 	CommitSHA      string            `json:"commit_sha"`
 	CloneToken     string            `json:"clone_token"`
+	CloneUsername  string            `json:"clone_username"`
 	Script         string            `json:"script"`
 	Env            map[string]string `json:"env"`
 	Secrets        map[string]string `json:"secrets"`
@@ -325,10 +327,16 @@ func cloneEnvironment(j job) []string {
 		return env
 	}
 	origin := parsed.Scheme + "://" + parsed.Host + "/"
+	// GitHub's Git endpoints take an installation token only as a Basic
+	// password, so the server names the username for the tokens it mints.
+	authorization := "Bearer " + j.CloneToken
+	if j.CloneUsername != "" {
+		authorization = "Basic " + base64.StdEncoding.EncodeToString([]byte(j.CloneUsername+":"+j.CloneToken))
+	}
 	return append(env,
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=http."+origin+".extraHeader",
-		"GIT_CONFIG_VALUE_0=Authorization: Bearer "+j.CloneToken,
+		"GIT_CONFIG_VALUE_0=Authorization: "+authorization,
 	)
 }
 

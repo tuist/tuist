@@ -136,6 +136,7 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
     assert {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
     assert acquisition["clone_token"] == "ghs_scoped"
+    assert acquisition["clone_username"] == "x-access-token"
     refute Map.has_key?(acquisition, "github_clone")
 
     stub(GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:error, "boom"} end)
