@@ -18,6 +18,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
@@ -642,6 +643,36 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "does not name a claude_code environment"
     end
 
+    test "a Claude Code environment selects and clears an account image", %{conn: conn, account: account} do
+      sha256 = String.duplicate("d4", 32)
+
+      {:ok, image} =
+        Tuist.Images.register(account, %{name: "ubuntu", source: "docker.io/library/ubuntu@sha256:#{sha256}"})
+
+      image =
+        image
+        |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: %{"sha256" => sha256})
+        |> Repo.update!()
+
+      assert %{"id" => id, "account_image_id" => image_id, "template" => template} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+                 kind: "claude_code",
+                 anthropic_environment_id: "ccpool_01image",
+                 environment_key: "sk-ant-cc-secret",
+                 account_image_id: image.id
+               })
+               |> json_response(:created)
+
+      assert image_id == image.id
+      assert template == "img-" <> sha256
+
+      assert %{"account_image_id" => nil, "template" => "default"} =
+               conn
+               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{id}", %{account_image_id: nil})
+               |> json_response(:ok)
+    end
+
     test "rejects invalid params", %{conn: conn, account: account} do
       response =
         conn
@@ -1100,14 +1131,42 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert Sandboxes.list_sandboxes(account) == []
     end
 
+    test "answers fleet_busy and account_limit at once when the caller doesn't wait for capacity", %{
+      conn: conn,
+      account: account
+    } do
+      test_pid = self()
+
+      stub(Capacity, :place, fn _ ->
+        send(test_pid, :placed)
+        {:error, :no_capacity}
+      end)
+
+      busy = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{wait_for_capacity: false})
+
+      assert %{"code" => "fleet_busy"} = json_response(busy, :service_unavailable)
+      assert_received :placed
+      refute_received :placed
+
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
+
+      limited = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{wait_for_capacity: false})
+
+      assert %{"code" => "account_limit"} = json_response(limited, :too_many_requests)
+      # Admitted once: a waiting create records a refusal for every 2-second retry.
+      assert [1] =
+               Repo.all(from(r in "sandbox_limit_refusals", where: r.account_id == ^account.id, select: r.refusals))
+    end
+
     test "tells the account's limit apart from a busy fleet", %{conn: conn, account: account} do
-      {:ok, _} = Tuist.Sandboxes.Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 1})
       reject(&Capacity.place/1)
 
       conn = post(conn, ~p"/api/accounts/#{account.name}/sandboxes", %{})
 
       assert %{"code" => "account_limit"} = json_response(conn, :too_many_requests)
-      assert get_resp_header(conn, "retry-after") == []
+      # The create already waited at the limit, so the CLI must report it instead of replaying it.
+      assert get_resp_header(conn, "retry-after") == ["300"]
     end
 
     test "limits how fast an account creates sandboxes", %{conn: conn, account: account} do

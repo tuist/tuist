@@ -1373,15 +1373,18 @@ func TestAutoscaler_ShapePlacementCapsShareWholeHostSeats(t *testing.T) {
 }
 
 // Large-shape hosts seat only shapes from pools with largeShapeHosts, so a
-// small shape's cap counts the rest of the fleet. The 16 vCPU shapes still
-// count every host, labelled or not.
+// small shape's cap counts the rest of the fleet. The 16 vCPU shapes count
+// every host but the remote execution ones, which small shapes still use.
 func TestAutoscaler_ShapePlacementCapsSkipLargeShapeHostsForSmallShapes(t *testing.T) {
 	const fleet = "runners-linux"
 	objects := []client.Object{}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 5; i++ {
 		node := linuxNodeWithResources(fmt.Sprintf("rise-l-%d", i), fleet, 31, 117*1024)
 		if i < 2 {
 			node.Labels[podtemplate.LargeShapeHostLabel] = "true"
+		}
+		if i == 4 {
+			node.Labels[podtemplate.RemoteExecutionHostLabel] = "true"
 		}
 		objects = append(objects, node)
 	}
@@ -1396,12 +1399,13 @@ func TestAutoscaler_ShapePlacementCapsSkipLargeShapeHostsForSmallShapes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 7 small seats per host by CPU (31 / 4.25), on the 2 unlabelled hosts.
-	if caps[small.key()] != 14 {
-		t.Fatalf("small seats = %d, want 14 (unlabelled hosts only)", caps[small.key()])
+	// 7 small seats per host by CPU (31 / 4.25), on the 3 hosts without the
+	// large-shape label, the remote execution one included.
+	if caps[small.key()] != 21 {
+		t.Fatalf("small seats = %d, want 21 (hosts without the large-shape label)", caps[small.key()])
 	}
 	if caps[large.key()] != 4 {
-		t.Fatalf("large seats = %d, want 4 (every host)", caps[large.key()])
+		t.Fatalf("large seats = %d, want 4 (every host but the remote execution one)", caps[large.key()])
 	}
 }
 

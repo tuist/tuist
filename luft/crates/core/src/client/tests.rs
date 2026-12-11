@@ -668,7 +668,7 @@ fn background_sync_warms_reads_without_navigating_and_rejects_stale_accounts() {
 }
 
 #[test]
-fn home_uses_selected_scope_and_never_the_offline_thread_store() {
+fn home_uses_selected_scope_and_keeps_the_last_briefing_through_failures() {
     let (mut client, mut host) = (MobileClient::new(), Fake::default());
     login(&mut client, &mut host, "https://one.test", 1, i64::MAX);
     let generation =
@@ -688,19 +688,75 @@ fn home_uses_selected_scope_and_never_the_offline_thread_store() {
             .unwrap()
             .ends_with("/api/accounts/ana/home")
     );
-    assert!(host.directory.is_none());
-    host.responses.push_back((403, json!({})));
+    assert!(
+        call(
+            &mut client,
+            &mut host,
+            "cached",
+            json!({"operation":"home","args":{},"if_generation":generation})
+        )["data"]
+            .is_null()
+    );
+
+    let snapshot = json!({"status":"ready","refresh_after_seconds":60,"snapshot":{"generated_at":"2026-11-28T10:00:00Z","expires_at":"2026-11-28T10:30:00Z","items":[{"thread_id":"00000000-0000-0000-0000-000000000001","title":"Review","summary":"Your input is requested","reason":"mention","priority":"needs_you"}]}});
+    host.responses.push_back((200, snapshot));
+    let result = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(result["data"]["snapshot"]["items"][0]["title"], "Review");
+    let cached = call(
+        &mut client,
+        &mut host,
+        "cached",
+        json!({"operation":"home","args":{},"if_generation":generation}),
+    );
+    assert_eq!(
+        cached["data"]["snapshot"]["items"][0]["title"], "Review",
+        "{cached} {result}"
+    );
+    host.offline = true;
+    let offline = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(
+        offline["data"]["snapshot"]["items"][0]["title"], "Review",
+        "{offline}"
+    );
+    assert_eq!(offline["data"]["stale"], true);
+    host.offline = false;
+    host.responses.push_back((503, json!({})));
+    let unavailable = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(unavailable["data"]["stale"], true, "{unavailable}");
+
+    // The server has nothing the person may read any more: forget it, then fail plainly offline.
+    host.responses.push_back((
+        200,
+        json!({"status":"unavailable","reason":"chatgpt_not_connected","snapshot":null,"refresh_after_seconds":60}),
+    ));
     let result = call(&mut client, &mut host, "refresh_home", args.clone());
-    assert_eq!(result["data"]["reason"], "sign_in_required");
+    assert_eq!(result["data"]["reason"], "chatgpt_not_connected");
     assert!(result["data"]["snapshot"].is_null());
     assert_eq!(host.actions.last().unwrap()["method"], "POST");
+    assert!(
+        call(
+            &mut client,
+            &mut host,
+            "cached",
+            json!({"operation":"home","args":{},"if_generation":generation})
+        )["data"]
+            .is_null()
+    );
     host.offline = true;
     assert!(call(&mut client, &mut host, "home", args.clone())["error"].is_string());
     host.offline = false;
     let before = host.actions.len();
     assert!(call(&mut client, &mut host, "home", json!({"if_generation":0}))["error"].is_string());
+    assert!(
+        call(
+            &mut client,
+            &mut host,
+            "cached",
+            json!({"operation":"home","args":{},"if_generation":0})
+        )["error"]
+            .is_string()
+    );
     assert_eq!(host.actions.len(), before);
-    assert!(host.directory.is_none());
 }
 
 #[test]
@@ -736,7 +792,6 @@ fn home_routes_to_login_on_the_first_refused_refresh() {
             assert!(response["data"]["snapshot"].is_null());
             assert!(response["view"]["active_profile_id"].is_null());
             assert!(response["view"]["generation"].as_u64() > generation.as_u64());
-            assert!(host.directory.is_none(), "Home opened an offline store");
             assert!(host.responses.is_empty());
         }
     }

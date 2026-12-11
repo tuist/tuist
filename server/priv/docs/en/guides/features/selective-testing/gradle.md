@@ -17,7 +17,7 @@ The Tuist Gradle plugin can skip the tests your change can't affect. It asks Tui
 ## Requirements {#requirements}
 
 - The `dev.tuist` Gradle plugin applied, as described in <.localized_link href="/guides/get-started/gradle-project">Get started with a Gradle project</.localized_link>
-- <.localized_link href="/guides/features/test-code-coverage/gradle">Code coverage</.localized_link> turned on: Tuist selects tests by the coverage earlier runs uploaded
+- <.localized_link href="/guides/features/test-code-coverage/gradle">Code coverage</.localized_link> turned on for some of your builds, such as your default branch's: Tuist selects tests by the coverage each test recorded on them, in every build
 - Tests on the JUnit Platform (JUnit 5, or JUnit 4 through Vintage), which record which files each test executes
 - Your project in a Git repository
 - **Full test runs, often enough.** A run with selection turned off executes every test and becomes a baseline. A selective run compares against a recent one in its commit's history, and applies no coverage without one. We recommend running them on every commit of your default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
@@ -37,11 +37,34 @@ tuist {
 }
 ```
 
-Turn selection off for the runs that should execute every test, such as your default branch's CI job:
+Every build selects, with or without coverage. Turn selection off for the builds that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
-```sh
-TUIST_TEST_SELECTIVE_TESTING=false ./gradlew test
+### Recording what each test executed {#recording-what-each-test-executed}
+
+Tuist selects by which code each test executed, which only builds with coverage scoped to tests record. With the coverage strategy set, coverage is scoped to tests by default, even on builds that turn selection off. Scope it to the build to report the build's coverage alone:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+        scope = "run"
+    }
+}
 ```
+
+Either scope reports the same coverage figures. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one build, whatever the configuration says, so your CI can record on the default branch only:
+
+| What the build does | Command |
+| --- | --- |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=test ./gradlew test` |
+| Runs every test and reports coverage | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=run ./gradlew test` |
+| Selects, reports coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test ./gradlew test` |
+| Selects and reports coverage | `TUIST_TEST_COVERAGE_SCOPE=run ./gradlew test` |
+| Selects, without coverage | `TUIST_TEST_COVERAGE=0 ./gradlew test` |
+
+The commands assume coverage is on in your configuration (`coverage { enabled = true }`); `TUIST_TEST_COVERAGE=1` turns it on for a build when it isn't.
+
+A build that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording build always runs. A build without coverage also leaves no trace for later selections when a test fails. Keep recording builds on your default branch: they refresh the records and catch what a selection missed.
 
 ### Tracked files {#tracked-files}
 

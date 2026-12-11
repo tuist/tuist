@@ -13,8 +13,12 @@ defmodule Tuist.Tests.Coverage.Receipts do
   holds every table's rows, which the gate (`Tuist.Tests.Coverage.RunInputs`)
   counts and marks with `replicated_at`.
 
-  Recording is best effort: a failure costs the fold its wait, never the run
-  its data, as with `Tuist.ClickHouse.Inserts`, which these rows replace.
+  A shard's report also records the rows its coverage totals wait for
+  (`put_report/5`: its run files and evidence), which
+  `Tuist.Tests.Coverage.Workers.TotalsWorker` reads back (`report_tables/3`).
+
+  Recording is best effort: a failure costs the fold or the totals their
+  wait, never the run its data. These rows replaced `clickhouse_inserts`.
   """
   import Ecto.Query
 
@@ -24,6 +28,15 @@ defmodule Tuist.Tests.Coverage.Receipts do
   require Logger
 
   @retention_hours 24
+
+  # What a report's receipt records for its commit's fold, which an attempt
+  # opening the receipt again replaces.
+  @fold_tables ~w(test_runs test_case_runs)
+
+  # What it records for its run's totals (`put_report/5`), whether or not the
+  # report is under a commit. Evidence is stored before the report opens its
+  # receipt, so opening keeps them.
+  @report_tables ~w(coverage_files coverage_run_files)
 
   @doc """
   Opens the receipt of a shard's report of `test` for its commit, before the
@@ -42,7 +55,83 @@ defmodule Tuist.Tests.Coverage.Receipts do
       git_commit_sha: sha
     }
 
-    if upsert(handle, %{}, written: false) == :ok, do: handle
+    now = DateTime.utc_now()
+    row = Map.merge(handle, %{receipts: %{}, totals: nil, written_at: nil, replicated_at: nil, inserted_at: now})
+
+    reopen =
+      from(r in CoverageReceipt,
+        update: [
+          set: [
+            kind: ^handle.kind,
+            test_run_id: ^handle.test_run_id,
+            shard_index: ^handle.shard_index,
+            git_commit_sha: ^sha,
+            receipts: fragment("? - ?::text[]", r.receipts, ^@fold_tables),
+            totals: nil,
+            written_at: nil,
+            replicated_at: nil,
+            inserted_at: ^now
+          ]
+        ]
+      )
+
+    result =
+      attempt(handle, fn ->
+        Repo.insert_all(CoverageReceipt, [row], on_conflict: reopen, conflict_target: [:project_id, :key])
+      end)
+
+    if result == :ok, do: handle
+  end
+
+  @doc """
+  Records the rows of `table`, one of `coverage_files` (evidence) and
+  `coverage_run_files`, a shard's report of `test_run_id` stored at `at`,
+  which its coverage totals wait for on every replica. Without a receipt yet
+  (evidence is stored before the report opens one, and a report without a
+  commit opens none), it records them in a closed one under no commit.
+  """
+  def put_report(project_id, test_run_id, shard_index, table, at) when table in @report_tables do
+    shard = shard_index || 0
+    receipt = %{table => %{"at" => micro(at)}}
+    now = DateTime.utc_now()
+
+    row = %{
+      project_id: project_id,
+      key: "#{test_run_id}/#{shard}",
+      kind: "report",
+      test_run_id: test_run_id,
+      shard_index: shard,
+      git_commit_sha: "",
+      receipts: receipt,
+      totals: nil,
+      written_at: now,
+      replicated_at: nil,
+      inserted_at: now
+    }
+
+    merge = from(r in CoverageReceipt, update: [set: [receipts: fragment("? || ?::jsonb", r.receipts, ^receipt)]])
+
+    attempt(row, fn ->
+      Repo.insert_all(CoverageReceipt, [row], on_conflict: merge, conflict_target: [:project_id, :key])
+    end)
+  end
+
+  @doc """
+  When a shard's report stored the rows its totals wait for (`put_report/5`),
+  by table, as `DateTime`s.
+  """
+  def report_tables(project_id, test_run_id, shard_index) do
+    key = "#{test_run_id}/#{shard_index || 0}"
+
+    case Repo.one(from(r in CoverageReceipt, where: r.project_id == ^project_id and r.key == ^key, select: r.receipts)) do
+      nil ->
+        %{}
+
+      receipts ->
+        for {table, %{"at" => at}} <- Map.take(receipts, @report_tables),
+            into: %{},
+            do: {table, DateTime.from_unix!(at, :microsecond)}
+    end
   end
 
   @doc """
@@ -184,6 +273,15 @@ defmodule Tuist.Tests.Coverage.Receipts do
     Repo.all(
       from(r in CoverageReceipt,
         where: r.project_id == ^project_id and r.git_commit_sha == ^sha and is_nil(r.replicated_at)
+      )
+    )
+  end
+
+  @doc "The receipts of a test run not seen on every replica yet, under its commit or none."
+  def pending_for_run(project_id, test_run_id) do
+    Repo.all(
+      from(r in CoverageReceipt,
+        where: r.project_id == ^project_id and r.test_run_id == ^test_run_id and is_nil(r.replicated_at)
       )
     )
   end

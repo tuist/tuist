@@ -38,6 +38,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.WorkflowJobs
   alias Tuist.Sandboxes.SandboxEvent.Buffer
   alias Tuist.VCS
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   setup :verify_on_exit!
 
@@ -2502,7 +2503,8 @@ defmodule Tuist.RunnersTest do
     end
 
     # A repository's Macs boot its disk snapshot, so its warm VMs must too:
-    # the server keeps a pool per repository in use, on its newest snapshot.
+    # the server keeps a pool per repository in use, on its newest snapshot
+    # of the template its Macs ask for.
     test "keeps a warm pool on the snapshot of each repository in use and learns its floor" do
       gb = 2_000 + System.unique_integer([:positive])
       account = account_fixture()
@@ -2511,13 +2513,27 @@ defmodule Tuist.RunnersTest do
       now = DateTime.utc_now()
 
       snapshot =
-        TuistTestSupport.Fixtures.SandboxesFixtures.disk_snapshot_fixture(
+        SandboxesFixtures.disk_snapshot_fixture(
           account: account,
           repository: repository,
           platform: :darwin,
           template: "macos-xcode-27.2",
           template_tag: image
         )
+
+      # A newer snapshot of another template, which no Mac of the repository asked for.
+      newer =
+        SandboxesFixtures.disk_snapshot_fixture(
+          account: account,
+          repository: repository,
+          platform: :darwin,
+          template: "macos",
+          template_tag: image
+        )
+
+      Repo.update_all(from(s in Tuist.Sandboxes.DiskSnapshot, where: s.id == ^newer.id),
+        set: [inserted_at: DateTime.add(now, 3600, :second)]
+      )
 
       started = fn repository, boot_source, gb, seconds_ago ->
         %{
@@ -2535,7 +2551,7 @@ defmodule Tuist.RunnersTest do
           guaranteed_cpu_milli: 0,
           error_message: "",
           node_name: "",
-          template: "macos",
+          template: if(repository == "", do: "macos", else: "macos-xcode-27.2"),
           platform: "darwin",
           repository: repository,
           inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()

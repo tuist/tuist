@@ -709,6 +709,10 @@ defmodule TuistWeb.AuthController do
 
       {:error, :not_pending} ->
         render_device_code_unavailable(conn)
+
+      # A password change or reset ended this browser's session after the page loaded.
+      {:error, :credentials_revoked} ->
+        Authentication.log_out_user(conn, return_to: ~p"/auth/device_codes/#{code}?type=#{device_code_type(params)}")
     end
   end
 
@@ -733,6 +737,10 @@ defmodule TuistWeb.AuthController do
         conn
         |> put_flash(:error, dgettext("dashboard_auth", "Too many attempts. Wait a few minutes and try again."))
         |> redirect(to: ~p"/auth/device")
+
+      # A password change or reset ended this browser's session after the page loaded.
+      {:error, :credentials_revoked} ->
+        Authentication.log_out_user(conn, return_to: ~p"/auth/device")
     end
   end
 

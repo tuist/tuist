@@ -49,9 +49,16 @@ public struct CreateDeviceCodeService: CreateDeviceCodeServicing {
         case let .ok(okResponse):
             switch okResponse.body {
             case let .json(authorization):
-                guard let verificationURL = URL(string: authorization.verification_uri) else {
+                guard URL(string: authorization.verification_uri) != nil else {
                     throw CreateDeviceCodeServiceError.invalidVerificationURL(authorization.verification_uri)
                 }
+                // Servers that return `verification_uri_complete` open the page with the code filled in, for the
+                // person to check against the one the terminal shows. Both addresses come from the server, so only a
+                // web page on its own origin is opened.
+                let verificationURL = [authorization.verification_uri_complete, authorization.verification_uri]
+                    .compactMap { $0.flatMap(URL.init(string:)) }
+                    .first { sameOrigin($0, as: serverURL) }
+                    ?? serverURL.appending(path: "auth/device")
                 return ServerDeviceAuthorization(
                     deviceCode: authorization.device_code,
                     userCode: authorization.user_code,
@@ -66,5 +73,20 @@ public struct CreateDeviceCodeService: CreateDeviceCodeServicing {
         case let .undocumented(statusCode: statusCode, _):
             throw CreateDeviceCodeServiceError.unknownError(statusCode)
         }
+    }
+
+    private func sameOrigin(_ url: URL, as serverURL: URL) -> Bool {
+        // Browsers read "\\" as "/", so an address with one, or with user info, could open another host.
+        guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              url.user == nil, url.password == nil, !url.absoluteString.contains("\\"),
+              !url.absoluteString.lowercased().contains("%5c")
+        else { return false }
+        return scheme == serverURL.scheme?.lowercased()
+            && url.host?.lowercased() == serverURL.host?.lowercased()
+            && effectivePort(url) == effectivePort(serverURL)
+    }
+
+    private func effectivePort(_ url: URL) -> Int? {
+        url.port ?? (url.scheme?.lowercased() == "https" ? 443 : url.scheme?.lowercased() == "http" ? 80 : nil)
     }
 }

@@ -863,3 +863,50 @@ func TestAutoscaler_RunnerImageCandidateDoesNotPreemptSiblings(t *testing.T) {
 		t.Fatalf("marked = %v, want none for a candidate pool", marked)
 	}
 }
+
+// A warm runner on a host no starved pool may schedule on frees nothing for
+// it. On 2026-12-11 from 09:44 the 16vcpu-32gb pool retired a warm runner on
+// a large-shape host six times in 15 minutes for 8vcpu-32gb and smaller
+// pools, which cannot use those hosts, and booted it again each time.
+func TestPreemption_RetiresOnlyRunnersOnHostsAStarvedPoolMayUse(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		starvedLarge bool
+		want         string
+	}{
+		{name: "small pool starved", starvedLarge: false, want: "on-shared"},
+		{name: "large-shape pool starved", starvedLarge: true, want: "on-labelled,on-shared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			victim := linuxLargePool()
+			victim.Spec.LargeShapeHosts = true
+			starved := linuxSmallPool()
+			starved.Spec.LargeShapeHosts = tc.starvedLarge
+
+			labelled := ax162Node("bm-0")
+			labelled.Labels[podtemplate.LargeShapeHostLabel] = "true"
+			r := &AutoscalerReconciler{Client: reservationReconciler(labelled, ax162Node("bm-1")).Client}
+
+			onLabelled := placedPod("on-labelled", victim.Name, "bm-0", "")
+			onShared := placedPod("on-shared", victim.Name, "bm-1", "")
+			victimInput := &preemptionPool{name: victim.Name, preemptible: []*corev1.Pod{onLabelled, onShared}}
+			starvedInput := &preemptionPool{name: starved.Name, queued: 1, rejected: 1}
+			fleet := &fleetAllocation{members: map[string]fleetMember{
+				victim.Name:  {pool: victim},
+				starved.Name: {pool: starved},
+			}}
+
+			if err := r.keepPreemptionOnStarvedPoolsHosts(context.Background(), victim, fleet, []*preemptionPool{victimInput, starvedInput}); err != nil {
+				t.Fatal(err)
+			}
+
+			var names []string
+			for _, pod := range victimInput.preemptible {
+				names = append(names, pod.Name)
+			}
+			if got := strings.Join(names, ","); got != tc.want {
+				t.Fatalf("preemptible = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

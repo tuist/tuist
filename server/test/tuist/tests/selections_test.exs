@@ -500,6 +500,33 @@ defmodule Tuist.Tests.SelectionsTest do
       assert Selections.get_diff(%{run | baseline_sha: nil}) == nil
     end
 
+    test "narrow the list and its count to the run's coverage paths", %{project: project} do
+      %{run: run} = run(project, paths: ["Sources/**", "App/**", "!App/Generated/**"])
+
+      TestSelectionFixtures.diff_fixture(
+        project_id: project.id,
+        changed_files_count: 6,
+        changed_files: [
+          %{path: "docs/README.md"},
+          %{path: "Sources/Search/Search.swift"},
+          %{path: "App/Project.swift"},
+          %{path: "App/Generated/Assets.swift"},
+          %{path: "Package.swift"}
+        ]
+      )
+
+      diff = Selections.get_diff(run)
+
+      {rows, meta} = Selections.changed_files(project, run, diff, in_paths: true)
+      assert Enum.map(rows, & &1.path) == ["Sources/Search/Search.swift", "App/Project.swift"]
+      assert meta.total_count == 2
+      assert Selections.changed_files_count(run, diff) == 2
+
+      # Without the option, and for a run without paths, every stored file is listed.
+      assert {_rows, %{total_count: 5}} = Selections.changed_files(project, run, diff)
+      assert Selections.changed_files_count(%{run | paths: []}, diff) == 6
+    end
+
     test "credit a tracked-file fallback's tests to each tracked file, which stores no decision", %{
       project: project
     } do

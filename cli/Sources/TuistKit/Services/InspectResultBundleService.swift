@@ -482,7 +482,8 @@ extension UploadResultBundleService {
                         rootDirectories: manifest.rootDirectories,
                         partial: manifest.partial,
                         files: manifest.files,
-                        clientReported: coverage != nil
+                        clientReported: coverage != nil,
+                        paths: manifest.paths
                     ),
                     at: coverageManifestPath
                 )
@@ -696,7 +697,10 @@ extension UploadResultBundleService {
                 rootDirectories: rootSpellings,
                 partial: partial,
                 files: scopedBlobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
-                    .sorted { $0.path < $1.path }
+                    .sorted { $0.path < $1.path },
+                // The server's processor reads the bundle's evidence and has no other way to learn
+                // the paths, so they travel with the files they scope.
+                paths: coveragePaths.patterns
             )
         } catch {
             AlertController.current.warning(
@@ -712,13 +716,13 @@ extension UploadResultBundleService {
     static let coverageUploadVariable = "TUIST_COVERAGE_UPLOAD"
 
     /// Whether the run does any coverage work: `Tuist.swift`'s `testInsights.coverage.upload`, off by
-    /// default. The environment variable, when set, wins over `Tuist.swift`, so a single run or CI job
-    /// can opt out of, or back into, a team-wide setting.
+    /// default. The environment variable (`TUIST_COVERAGE_UPLOAD`, else `TUIST_TEST_COVERAGE`, which the Gradle plugin
+    /// and Mix read too), when set, wins over `Tuist.swift`, so a single run or CI job can opt out of, or back into, a
+    /// team-wide setting.
     static func uploadsCoverage(config: Tuist) -> Bool {
-        guard Environment.current.variables[coverageUploadVariable] != nil else {
-            return config.testInsights.coverage.upload
-        }
-        return Environment.current.isVariableTruthy(coverageUploadVariable)
+        let variable = [coverageUploadVariable, "TUIST_TEST_COVERAGE"].first { Environment.current.variables[$0] != nil }
+        guard let variable else { return config.testInsights.coverage.upload }
+        return Environment.current.isVariableTruthy(variable)
     }
 
     /// Every spelling of the root the covered files use. The compiler records the path the build

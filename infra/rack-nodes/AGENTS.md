@@ -638,7 +638,7 @@ Cilium for good. A storage node holds no address in that range.
 ### A storage node on the cluster network
 
 A host with `publicAddress` in `rackLinuxFleet.hosts` (`spec.clusterNetwork`)
-is an ordinary Cilium node. ber1-store-a is one, so the `ber1-runners` Kura
+is an ordinary Cilium node. alder-store-a is one, so the `ber1-runners` Kura
 region runs on the cluster network and replicates pod to pod with each
 account's other regions. Every Cilium node tunnels to every other at its
 InternalIP (VXLAN on 8472/udp, and WireGuard on 51871/udp where the env's
@@ -675,7 +675,7 @@ at start: a Cilium that starts before the dummy exists (as on ber1-store-a on
 2026-10-16, before the operator waited) answers no node probe on 4240 until
 its pod is deleted. Pods that started on the bridge keep
 their bridge addresses until they are recreated. Delete them (`kubectl delete
-pod --field-selector spec.nodeName=ber1-store-a`, skipping host-network pods)
+pod --field-selector spec.nodeName=<node>`, skipping host-network pods)
 once Cilium is Ready on the node. The bridge interface goes at the next reboot.
 
 ### Pods on a rack node off the cluster network
@@ -772,16 +772,16 @@ rack.
 (the full image; the minimal one has no sync), one Deployment per entry of
 `nodes`, pinned to that storage node, on the host network at `address` and
 `port`, in plain HTTP. `address` is the node's machines address, or its
-tailnet address when hosts of another site pull from it. Production runs
-larch-store-a's at `100.66.71.20:5000` for both racks, because alder's minis
-have no route to larch's machines segment until the inter-site link carries
-it (`tag:tuist-macmini-production` is granted `tag:tuist-rack-node` on
-tcp:5000 in `infra/tailscale/acls.json`; the minis accept no subnet routes,
-but reach a tailnet peer). It also runs alder-store-a's at its machines
-address, `10.10.0.12:5000`, with `site: ber1`: only alder's minis reach it,
-and they try it before larch's, which stays their fallback. A node's tailnet
-address changes when it is reinstalled, so a cache only its own site uses
-binds the machines address. Its storage is a
+tailnet address when hosts of another site pull from it. Production runs one
+cache per rack, each at its storage node's machines address and with its
+`site`: larch-store-a's at `10.20.0.11:5000` (`site: larch`) and
+alder-store-a's at `10.10.0.12:5000` (`site: ber1`). A mini reaches only its
+own rack's machines segment, so neither rack falls back to the other's cache,
+only to ghcr.io. Prefer the machines address: a mini's tailscaled encrypts in
+userspace, and until 2026-12-10, when both racks pulled from larch-store-a's
+tailnet address, a pull at 220 MB/s held 3.3 of larch-runner-b02's cores in
+tailscaled and doubled a sandbox guest's process-launch time meanwhile. A
+node's tailnet address also changes when it is reinstalled. Its storage is a
 `scw-local-nvme` volume of `sizeGi` on the node's XFS `/data`, under a
 project quota, and the pod requests the same as `ephemeral-storage`, so the
 Kura region on that node, whose placement reads every pod's request on the
@@ -869,12 +869,15 @@ the sum of the images (~1.4 TB). On 2026-11-27, 15 such sessions beside the
 stored images filled the 1 TiB volume. At 64 GiB on ber1-store-a every fetch
 of a 58.8 GiB image ran out of space and was retried, about 200 GB/h over the
 WAN from 2026-10-16 to 10-18 (#14320). ber1-store-a's 928 GB `/data` belongs
-to its Kura region, so production's cache is on larch-store-a, whose `/data`
-is 12.7 TB: 4 TiB, prewarming every image a rack pool runs, sized for the
-Xcode bundles beside the per-Xcode images (the arithmetic is beside `sizeGi`
-in `values-managed-production.yaml`). larch-store-a has 12.2 GiB of
-allocatable memory, most of it requested by Kura, so production caps zot at
-2 GiB (`resources`).
+to its Kura region, so production's cache was on larch-store-a alone until
+alder-store-a got its own. Each is 2 TiB, prewarming every image a rack pool
+runs, sized for the four Xcode bundles the racks run since early December
+(the arithmetic is beside `sizeGi` in `values-managed-production.yaml`); a
+rack pool on per-Xcode images again needs the earlier 4 TiB. On alder-store-a
+the cache shares the 7 TiB `/data` with the rack Kura region's claims until
+those move to the thin pool, so what it reserves Kura cannot place.
+larch-store-a has 12.2 GiB of allocatable memory, most of it requested by
+Kura, so production caps zot at 2 GiB (`resources`).
 
 The claim is named after its size, because a claim cannot shrink: a new
 `sizeGi` makes a new volume, which the cache fills again from the upstream,

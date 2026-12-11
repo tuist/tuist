@@ -499,7 +499,7 @@ struct CommandEnvironmentVariableTests {
         setVariable(.testSkipConfigurations, value: "SkipConfig1,SkipConfig2")
         setVariable(.testGenerateOnly, value: "true")
         setVariable(.testBinaryCache, value: "false")
-        setVariable(.testSelectiveTesting, value: "false")
+        setVariable(.testSelectiveTesting, value: "0")
         setVariable(.testShardReference, value: "shard-ref")
         setVariable(.testShardPlanId, value: "shard-plan-id")
         setVariable(.testShardIndex, value: "2")

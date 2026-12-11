@@ -25,6 +25,8 @@ defmodule Tuist.Sandboxes.Workers.CommandWatchWorker do
 
   @timeout_note "tuist: this command reached its timeout and was stopped. Without --timeout a command runs for an hour, or until the sandbox's lifetime ends when you extend the sandbox; pass --timeout (up to 21600 seconds) for longer."
 
+  def timeout_note, do: @timeout_note
+
   # The deadline is read from the row on every check, not from the job's
   # args, because `Sandboxes.extend/2` moves it.
   @impl Oban.Worker

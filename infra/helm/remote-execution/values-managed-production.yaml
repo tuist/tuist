@@ -53,8 +53,14 @@ workers:
       tuist.dev/remote-execution-host: "true"
     floorSlots: 0
     ceilingSlots: 6
+    # The runners-controller's floor and reservation taints are tolerated so
+    # neither ever counts a worker as misscheduled: under OnDelete, a deleted
+    # worker would not come back while its host carried one. The controller
+    # keeps 16 vCPU runners and their floors off these hosts.
     tolerations:
       - {key: tuist.dev/runner-tier, operator: Equal, value: bare-metal, effect: NoSchedule}
+      - {key: tuist.dev/floor-for, operator: Exists, effect: NoSchedule}
+      - {key: tuist.dev/reserved-for, operator: Exists, effect: NoSchedule}
   # Firecracker in its own vmm container and in-place daemon upgrades,
   # qualified on staging and canary: the deploy restarts only the daemon
   # container and the workers' VMs survive (infra/sandbox-image/

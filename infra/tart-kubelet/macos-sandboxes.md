@@ -347,8 +347,9 @@ six minutes until the controller force-reaped it.
 A repository's Macs boot its disk snapshot, which a template's warm VM cannot
 serve, so the server also keeps warm pools of repository snapshots
 (`MacosSandboxWarmPools.sync/0`, every minute). For each repository whose Macs
-booted in the last day, it applies one pool per shape on the repository's
-newest ready macOS snapshot while a host holds a copy, named
+booted in the last day, it applies one pool per shape and template on the
+repository's newest ready macOS snapshot of that template while a host holds a
+copy, since a create only boots a snapshot of the template it asks for, named
 `macos-warm-<snapshot id>[-<GiB>gb]`, labelled
 `tuist.dev/macos-sandbox-repository-pool=true` and annotated
 `tuist.dev/macos-sandbox-snapshot=<id>`. It copies the spec of the chart's warm

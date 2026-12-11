@@ -131,7 +131,7 @@ defmodule Tuist.Sandboxes.SSH do
 
       {:ok,
        relay
-       |> Map.take([:relay_host, :relay_port, :ticket])
+       |> Map.take([:relay_host, :relay_port, :ticket, :user])
        |> Map.put(:kind, if(sandbox.platform == :darwin, do: "ssh", else: "pty"))
        |> Map.put(:sandbox, sandbox)}
     end
@@ -161,7 +161,9 @@ defmodule Tuist.Sandboxes.SSH do
   defp open(%Sandbox{platform: :darwin} = sandbox, "ssh-ed25519 " <> _ = session_key) do
     case UserSSHKey.parse(session_key) do
       {:ok, _key, ^session_key, nil} ->
-        with :ok <- authorize_session_key(sandbox, session_key), do: Sandboxes.open_port(sandbox, 22)
+        with {:ok, user} <- authorize_session_key(sandbox, session_key),
+             {:ok, relay} <- Sandboxes.open_port(sandbox, 22),
+             do: {:ok, Map.put(relay, :user, user)}
 
       _ ->
         {:error, :invalid_session_key}
@@ -171,12 +173,16 @@ defmodule Tuist.Sandboxes.SSH do
   defp open(%Sandbox{platform: :darwin}, _session_key), do: {:error, :invalid_session_key}
   defp open(sandbox, _session_key), do: Sandboxes.open_pty(sandbox)
 
-  # The guest user is `admin` (`/Users/runner` links to its home). sshd
-  # checks the expiry only at sign-in, so an open session outlives it.
-  # Each call drops the session keys that expired, keeping concurrent ones.
+  # The key goes to the user exec runs as (`runner` on current images), or
+  # `admin` when exec runs as root, and the script prints that user for the
+  # gateway to sign in as. sshd checks the expiry only at sign-in, so an
+  # open session outlives it. Each call drops the session keys that
+  # expired, keeping concurrent ones.
   @authorize_script ~S"""
   set -e
-  dir="${SSH_HOME:-/Users/admin}/.ssh"
+  if [ "$(id -u)" = 0 ]; then user=admin; else user="$(id -un)"; fi
+  home="$(eval echo "~$user")"
+  dir="$home/.ssh"
   mkdir -p "$dir" && chmod 700 "$dir"
   file="$dir/authorized_keys"
   touch "$file" && chmod 600 "$file"
@@ -186,16 +192,25 @@ defmodule Tuist.Sandboxes.SSH do
   printf 'expiry-time="%sZ" %s tuist-ssh-session\n' "$1" "$2" >> "$file.tmp"
   chmod 600 "$file.tmp" && mv "$file.tmp" "$file"
   # Exec may run as root; sshd refuses files the user does not own.
-  if [ "$(id -u)" = 0 ]; then chown -R admin:staff "$dir"; fi
+  if [ "$(id -u)" = 0 ]; then chown -R "$user":staff "$dir"; fi
+  printf '%s\n' "$user"
   """
 
   defp authorize_session_key(sandbox, session_key) do
     expiry = DateTime.utc_now() |> DateTime.add(10, :minute) |> Calendar.strftime("%Y%m%d%H%M")
 
     case Sandboxes.exec(sandbox, ["/bin/sh", "-c", @authorize_script, "sh", expiry, session_key], timeout_ms: 60_000) do
-      {:ok, %{exit_code: 0}} -> :ok
-      {:ok, _} -> {:error, :session_key_refused}
-      {:error, reason} -> {:error, reason}
+      {:ok, %{exit_code: 0, stdout: stdout}} ->
+        case stdout |> String.split("\n", trim: true) |> List.last() do
+          user when is_binary(user) -> {:ok, user}
+          nil -> {:error, :session_key_refused}
+        end
+
+      {:ok, _} ->
+        {:error, :session_key_refused}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

@@ -89,6 +89,12 @@ const (
 	// reclaim) keep running on it. An operator sets it by hand.
 	LargeShapeHostLabel = "tuist.dev/large-shape-host"
 
+	// RemoteExecutionHostLabel marks a Linux host that runs a remote
+	// execution worker (the remote-execution chart's sharedHosts selector).
+	// Pools with spec.largeShapeHosts never seat there: a whole-host runner
+	// would take the CPU the worker grows its VMs into.
+	RemoteExecutionHostLabel = "tuist.dev/remote-execution-host"
+
 	// KVMNodeLabel marks a Kata host the CAPI provider has proven can run
 	// nested guests: the KVM-enabled guest kernel is installed, the Kata
 	// configuration accepts it per Pod, and host KVM runs with nesting on.
@@ -1137,6 +1143,11 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 			// the rest of the fleet only after a host there drains.
 			affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution = append(affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution,
 				corev1.PreferredSchedulingTerm{Weight: 100, Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{large}}})
+			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: RemoteExecutionHostLabel, Operator: corev1.NodeSelectorOpNotIn, Values: []string{"true"},
+				}}}},
+			}
 		} else {
 			large.Operator = corev1.NodeSelectorOpNotIn
 			affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = &corev1.NodeSelector{

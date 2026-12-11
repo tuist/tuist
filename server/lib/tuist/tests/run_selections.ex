@@ -48,7 +48,9 @@ defmodule Tuist.Tests.RunSelections do
   avoided tests once (`test_impact_run_id`).
 
   Rows are recorded a few seconds after a run's command event or test run
-  arrives (`Tuist.Tests.Workers.RecordRunSelectionWorker`), and recomputed
+  arrives (`Tuist.Tests.Workers.RecordRunSelectionWorker`), once every
+  ClickHouse replica holds what the run's receipts recorded
+  (`Tuist.Tests.Coverage.RunInputs.run_status/2`), and recomputed
   whenever either arrives again: the latest computation wins. Older runs are
   filled by `backfill/3`.
   """
@@ -60,6 +62,7 @@ defmodule Tuist.Tests.RunSelections do
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Run, as: ImpactRun
   alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.RunSelection
   alias Tuist.Tests.Selections
   alias Tuist.Tests.Test
@@ -87,6 +90,8 @@ defmodule Tuist.Tests.RunSelections do
   @event_chunk_size 200
   @backfill_page_size 200
   @backfill_budget_ms to_timeout(minute: 5)
+  # How soon a run whose rows some replica lacks is looked at again.
+  @replication_snooze_seconds 5
 
   # The reasons an avoided test is counted under.
   @module_hash "module_hash"
@@ -108,7 +113,11 @@ defmodule Tuist.Tests.RunSelections do
 
   @doc """
   Records one test run's row. `:not_found` while the run isn't stored, and
-  `{:pending, seconds}` while its test cases may still be in a buffer.
+  `{:pending, seconds}` while its test cases may still be in a buffer, or,
+  for a run whose writers recorded receipts (`Tuist.Tests.Coverage.Receipts`:
+  a run that stored coverage, or whose command event fed a fold), while some
+  replica lacks the test cases or targets they recorded. A run whose
+  receipts waited past the gate's ten minutes is recorded with what is there.
   """
   def record_run(project_id, test_run_id) do
     settle_ms = Environment.clickhouse_flush_interval_ms() + 5_000
@@ -120,11 +129,16 @@ defmodule Tuist.Tests.RunSelections do
       run ->
         age_ms = NaiveDateTime.diff(NaiveDateTime.utc_now(), run.inserted_at, :millisecond)
 
-        if age_ms < settle_ms do
-          {:pending, div(settle_ms - age_ms, 1000) + 1}
-        else
-          record(project_id, [test_run_id])
-          :ok
+        cond do
+          age_ms < settle_ms ->
+            {:pending, div(settle_ms - age_ms, 1000) + 1}
+
+          RunInputs.run_status(project_id, test_run_id) == :wait ->
+            {:pending, @replication_snooze_seconds}
+
+          true ->
+            record(project_id, [test_run_id])
+            :ok
         end
     end
   end

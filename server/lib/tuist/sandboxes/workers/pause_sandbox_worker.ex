@@ -67,8 +67,28 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
         {:snooze, @busy_snooze_seconds}
 
       {:error, reason} ->
-        Logger.warning("sandboxes: scheduled pause failed", sandbox_id: sandbox_id, reason: inspect(reason))
-        {:error, reason}
+        retry_or_fail(sandbox_id, reason)
+    end
+  end
+
+  # A server rollout closes every node socket while pauses are in flight, and
+  # the node finishes a pause without its caller. The next attempt pauses once
+  # the node reconnects, or finds the pause done; a node that stays away
+  # answers `:not_connected` and spends the retries.
+  defp retry_or_fail(sandbox_id, :node_disconnected) do
+    Logger.info("sandboxes: scheduled pause lost its node connection", sandbox_id: sandbox_id)
+    {:snooze, @busy_snooze_seconds}
+  end
+
+  defp retry_or_fail(sandbox_id, reason) do
+    # The node already paused it, as when an earlier attempt's answer was
+    # lost; its next report records the pause.
+    if is_binary(reason) and Sandboxes.interrupted_by_pause?(reason) do
+      Logger.info("sandboxes: scheduled pause found the node paused it", sandbox_id: sandbox_id)
+      :ok
+    else
+      Logger.warning("sandboxes: scheduled pause failed", sandbox_id: sandbox_id, reason: inspect(reason))
+      {:error, reason}
     end
   end
 end

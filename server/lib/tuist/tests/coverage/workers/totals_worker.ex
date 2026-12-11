@@ -4,23 +4,22 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   holds the rows they cover: the `coverage_run_files` of every shard report
   the row pins (`report_shards`, `report_inserted_at`: this report and the
   other shards' it merged) and, when it stored any, this report's evidence in
-  `coverage_files`, recorded in `Tuist.ClickHouse.Inserts` under the
-  report's key (`Tuist.Tests.Coverage.report_key/2`). Readers take each
-  shard's rows at the pinned `inserted_at`.
+  `coverage_files`, recorded in the report's receipt
+  (`Tuist.Tests.Coverage.Receipts.put_report/5`). Readers take each shard's
+  rows at the pinned `inserted_at`.
 
   Readers find a run's coverage through the PostgreSQL ledger,
   `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
   after the ClickHouse row, so a run shows up there only with all of its
   rows on every replica, whichever one a reader hits. `coverage_runs` keeps
-  the analytics copy, inserted with a quorum of every replica so the run
-  lists that still read it agree.
+  the analytics copy, which only the run lists read, inserted without a
+  quorum: waiting on one held a connection while the replicas' Keeper
+  confirmed it.
 
   `publish/4` checks at once, which on a single server always succeeds, and
   otherwise leaves the check to this job, which snoozes until the replicas
-  caught up. A quorum the other replicas don't confirm within its timeout
-  snoozes the same way and inserts again. Past ten minutes it inserts the
-  totals anyway, without the quorum, records them in the ledger, and logs
-  the replica that lagged. A report replaced by a newer
+  caught up. Past ten minutes it inserts the totals anyway, records them in
+  the ledger, and logs that a replica lagged. A report replaced by a newer
   report of the same shard publishes nothing: the newer one's totals rank
   above it.
   """
@@ -32,13 +31,13 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   alias Tuist.IngestRepo
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.CoverageRun
 
   require Logger
 
   @snooze_seconds 5
   @give_up_seconds 600
-  @quorum_timeout_ms 10_000
   @fields CoverageRun.__schema__(:fields)
 
   @doc """
@@ -88,22 +87,22 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   defp sync(%{"shard_index" => shard_index} = args, enqueued_at) do
     run = run(args)
     reported_at = micro(NaiveDateTime.from_iso8601!(args["reported_at"]))
-    inserts = Inserts.by_table(Coverage.report_key(run.test_run_id, shard_index))
-    files = Map.get(inserts, "coverage_run_files")
-    evidence = Map.get(inserts, "coverage_files")
+    {stored, legacy} = stored(run, shard_index)
+    files = Map.get(stored, "coverage_run_files")
+    evidence = Map.get(stored, "coverage_files")
 
     # The rows to find on every replica: each pinned report's run files and
     # the evidence the shard's request stored.
     awaited =
       Enum.zip_with(run.report_shards, run.report_inserted_at, &{"files", &1, micro(&2)}) ++
-        if(evidence, do: [{"evidence", shard_index, micro(evidence.rows_inserted_at)}], else: [])
+        if(evidence, do: [{"evidence", shard_index, micro(evidence)}], else: [])
 
     cond do
-      files && micro(files.rows_inserted_at) != reported_at ->
+      files && micro(files) != reported_at ->
         :ok
 
       synced?(run, shard_index, awaited) ->
-        publish_synced(run, Enum.reject([files, evidence], &is_nil/1))
+        publish_synced(run, legacy)
 
       enqueued_at && DateTime.diff(DateTime.utc_now(), enqueued_at) > @give_up_seconds ->
         Logger.warning(
@@ -111,7 +110,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
             "before every replica holds its rows"
         )
 
-        insert(run, quorum: 0)
+        IngestRepo.insert_all(CoverageRun, [run])
         Coverage.record_reports([run])
         :published
 
@@ -120,15 +119,31 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
     end
   end
 
-  defp publish_synced(run, inserts) do
-    case insert(run, quorum: Inserts.replicas()) do
-      :ok ->
-        Coverage.record_reports([run])
-        Inserts.mark_synced(inserts)
-        :published
+  defp publish_synced(run, legacy) do
+    IngestRepo.insert_all(CoverageRun, [run])
+    Coverage.record_reports([run])
+    Inserts.mark_synced(legacy)
+    :published
+  end
 
-      :unconfirmed ->
-        {:snooze, @snooze_seconds}
+  # When the report stored its run files and evidence, from its receipt. A
+  # server of the release before receipts took them over recorded them in
+  # `clickhouse_inserts` instead, and while both releases run, one report's
+  # request and job can land on either, so a table the receipt lacks is looked
+  # up there (the second element: what to mark synced), until a later release
+  # drops it.
+  defp stored(run, shard_index) do
+    stored = Receipts.report_tables(run.project_id, run.test_run_id, shard_index)
+
+    case ["coverage_files", "coverage_run_files"] -- Map.keys(stored) do
+      [] ->
+        {stored, []}
+
+      missing ->
+        legacy = Inserts.by_table(Coverage.report_key(run.test_run_id, shard_index), missing)
+
+        {Map.merge(stored, Map.new(legacy, fn {table, insert} -> {table, insert.rows_inserted_at} end)),
+         Map.values(legacy)}
     end
   end
 
@@ -178,30 +193,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
       counts = Enum.map(by_replica, &Map.get(&1, insert, 0))
       Enum.all?(counts, &(&1 > 0)) and length(Enum.uniq(counts)) == 1
     end)
-  end
-
-  defp insert(run, quorum: replicas) do
-    opts =
-      if replicas > 1,
-        do: [settings: [insert_quorum: replicas, insert_quorum_timeout: @quorum_timeout_ms]],
-        else: []
-
-    IngestRepo.insert_all(CoverageRun, [run], opts)
-    :ok
-  rescue
-    # UNKNOWN_STATUS_OF_INSERT: the replica that took the row has it, but the
-    # others didn't confirm it within the quorum timeout. Try again later: the
-    # same row is the same block, which a replicated table deduplicates and
-    # whose quorum the retry waits for, so it never counts twice.
-    error in Ch.Error ->
-      if error.code != 319, do: reraise(error, __STACKTRACE__)
-
-      Logger.info(
-        "The replicas didn't confirm the coverage totals of test run #{run.test_run_id} in time: " <>
-          Exception.message(error)
-      )
-
-      :unconfirmed
   end
 
   defp run(%{"run" => run}) do

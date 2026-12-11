@@ -5,7 +5,7 @@ rust = { version = "1.94.1", profile = "default", components = "clippy,rustfmt,l
 # (first in 4.220.0-canary.53) or coverage paths (first in 4.220.0-canary.83) yet. Move to
 # stable once one does. After changing a version here, run `mise lock` in this directory:
 # CI installs with --locked from this directory's mise.lock.
-tuist = "4.220.0-canary.83"
+tuist = "4.221.0-canary.29"
 
 [tasks.build]
 description = "Build the release cas-plugin dylib and tuist-cas-proxy binary for the host arch"

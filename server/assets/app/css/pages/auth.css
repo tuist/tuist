@@ -488,6 +488,20 @@
     text-align: center;
   }
 
+  /* A code from `?code=`, read and compared with the terminal's by eye. */
+  & [data-part="prefilled-code"] {
+    box-shadow: var(--noora-border-small-default);
+    border-radius: var(--noora-radius-6);
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-8) var(--noora-spacing-6);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-semibold) var(--noora-font-heading-xlarge);
+    letter-spacing: 0.15em;
+    direction: ltr;
+    text-align: center;
+    white-space: nowrap;
+  }
+
   /* Eight boxes, grouped four and four like the `WDJB-MJHT` the terminal
      shows, shrinking to fit narrow screens. */
   & [data-part="user-code"] .noora-digit-input [data-part="root"] {

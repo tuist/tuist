@@ -693,6 +693,10 @@ func placementCaps(eligible []*corev1.Node, shapes map[string]podShape, seatsOn 
 		if isLargeShapeHost(node) && !shape.largeShapeHosts {
 			return 0
 		}
+		// Nor does a large shape seat on a remote execution host.
+		if isRemoteExecutionHost(node) && shape.largeShapeHosts {
+			return 0
+		}
 		return countSeats(node, shape)
 	}
 	caps := make(map[string]int32, len(shapes))

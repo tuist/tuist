@@ -5,21 +5,21 @@ version = "1.94.1"
 backend = "core:rust"
 
 [[tools.tuist]]
-version = "4.220.0-canary.83"
+version = "4.221.0-canary.29"
 backend = "aqua:tuist/tuist"
 
 [tools.tuist."platforms.linux-arm64"]
-checksum = "sha256:1ecfb98a2c31571d01ed42c10105e5a2be7b805b25129c56275ff5cfe9ce1a07"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.83/tuist-linux-aarch64.tar.gz"
+checksum = "sha256:0f31f172ca4dd27febef6c110ced80d0538474483ef729e89a16be5b71b5b825"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-aarch64.tar.gz"
 
 [tools.tuist."platforms.linux-x64"]
-checksum = "sha256:c2e7ac7249ae9fc2d5329f8b398cf03eb2aa12df2fccb28ee8ed574a8b750837"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.83/tuist-linux-x86_64.tar.gz"
+checksum = "sha256:0edf971224b51883270656ac44a47d4604e4dd27c4b31139bdaa02f5b1d4056c"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist-linux-x86_64.tar.gz"
 
 [tools.tuist."platforms.macos-arm64"]
-checksum = "sha256:d096111dae2cc14392ed014038d3c05f487e0e84f04ae56b18bcdde085c74261"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.83/tuist.zip"
+checksum = "sha256:37740283e9d5677040abae489d9d48f2c23124694e4d1661d8c865652c51d9c1"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist.zip"
 
 [tools.tuist."platforms.macos-x64"]
-checksum = "sha256:d096111dae2cc14392ed014038d3c05f487e0e84f04ae56b18bcdde085c74261"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.83/tuist.zip"
+checksum = "sha256:37740283e9d5677040abae489d9d48f2c23124694e4d1661d8c865652c51d9c1"
+url = "https://github.com/tuist/tuist/releases/download/4.221.0-canary.29/tuist.zip"

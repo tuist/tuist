@@ -218,6 +218,56 @@ defmodule TuistWeb.AuthControllerTest do
       refute html =~ device_code.user_code
     end
 
+    test "a link with the code shows it to check, and approves nothing until confirmed", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      formatted = Accounts.format_user_code(device_code.user_code)
+
+      assert {:ok, _view, html} = live(conn, "/auth/device?code=#{String.downcase(formatted)}")
+
+      document = Floki.parse_document!(html)
+      assert document |> Floki.find("#prefilled-user-code") |> Floki.text() |> String.trim() == formatted
+      assert [_] = Floki.find(document, ~s(input[type="hidden"][name="user_code"][value="#{formatted}"]))
+      assert [] = Floki.find(document, "#user-code")
+      refute Accounts.get_device_code(device_code.code).authenticated
+
+      assert conn |> post("/auth/device", %{"user_code" => formatted}) |> redirected_to() ==
+               "/auth/device/success?type=cli"
+    end
+
+    test "a link with a code that isn't waiting for approval asks for the code instead", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      formatted = Accounts.format_user_code(device_code.user_code)
+      {:ok, approved} = Accounts.create_device_authorization()
+      {:ok, _} = Accounts.approve_device_code_by_user_code(approved.user_code, AccountsFixtures.user_fixture())
+      device_code |> Ecto.Changeset.change(created_at: ~N[2020-01-01 00:00:00]) |> Repo.update!()
+
+      for code <- ["ABC", "BBBB-BBBB", formatted, Accounts.format_user_code(approved.user_code)] do
+        assert {:ok, _view, html} = live(conn, "/auth/device?code=#{code}")
+
+        document = Floki.parse_document!(html)
+        assert [] = Floki.find(document, "#prefilled-user-code")
+        assert [_] = Floki.find(document, "#user-code")
+      end
+    end
+
+    test "checking linked codes is limited, without spending the attempts approving needs", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      # Each visit mounts twice (static and connected), and each mount checks the code.
+      for _ <- 1..15, do: live(conn, "/auth/device?code=BBBB-BBBB")
+
+      assert {:ok, _view, html} = live(conn, "/auth/device?code=#{device_code.user_code}")
+      assert [] = html |> Floki.parse_document!() |> Floki.find("#prefilled-user-code")
+
+      assert conn |> post("/auth/device", %{"user_code" => device_code.user_code}) |> redirected_to() ==
+               "/auth/device/success?type=cli"
+    end
+
     test "typing the user code approves it once, however it is written", %{
       conn: conn,
       device_code: device_code
@@ -247,6 +297,20 @@ defmodule TuistWeb.AuthControllerTest do
     test "the link-based flow cannot approve a code that has a user code", %{conn: conn, device_code: device_code} do
       assert html_response(get(conn, "/auth/device_codes/#{device_code.code}?type=cli"), 410)
       assert html_response(post(conn, "/auth/device_codes/#{device_code.code}", %{"type" => "cli"}), 410)
+      refute Accounts.get_device_code(device_code.code).authenticated
+    end
+
+    test "approving after the password changed signs the browser out instead of failing", %{
+      conn: conn,
+      device_code: device_code
+    } do
+      # A password reset that commits while this request runs refuses the stale user.
+      stub(Accounts, :approve_device_code_by_user_code, fn _, _, _ -> {:error, :credentials_revoked} end)
+
+      conn = post(conn, "/auth/device", %{"user_code" => device_code.user_code})
+
+      assert redirected_to(conn) == "/auth/device"
+      refute get_session(conn, :user_token)
       refute Accounts.get_device_code(device_code.code).authenticated
     end
 

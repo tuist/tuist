@@ -37,10 +37,10 @@ defmodule Tuist.Tests.Coverage.Evidence do
   they expire `retention_days/0` after they were inserted, long before the
   run's own rows.
   """
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.CoverageFile
   alias Tuist.Tests.Workers.PublishCoverageWorker
@@ -143,7 +143,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
       # The run's coverage totals wait for these rows (`Workers.TotalsWorker`).
       if :counters.get(encoded, 1) > 0,
-        do: Inserts.record("coverage_files", Coverage.report_key(test_run_id, shard_index), project_id, base.inserted_at)
+        do: Receipts.put_report(project_id, test_run_id, shard_index, "coverage_files", base.inserted_at)
     end
 
     :ok

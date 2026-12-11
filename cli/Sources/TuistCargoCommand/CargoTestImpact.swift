@@ -9,8 +9,10 @@ import TuistServer
 /// the Xcode client's `TestImpactSelector`, against the same endpoints, as Mix's is.
 ///
 /// The project opts in with `[selective_testing] strategy = "coverage"` (in `tuist.toml`, or under
-/// `[workspace.metadata.tuist]` in `Cargo.toml`); a run selects only when it collects coverage, which keeps the
-/// evidence fresh, and never with `TUIST_TEST_SELECTIVE_TESTING=0`. Both run each test in a process of its own,
+/// `[workspace.metadata.tuist]` in `Cargo.toml`); every run selects, with or without coverage, never with
+/// `TUIST_TEST_SELECTIVE_TESTING=0`. Only a run with coverage scoped to tests (`[test_insights.coverage] scope = "test"`,
+/// `TUIST_TEST_COVERAGE_SCOPE`) records evidence, so others select from what such runs recorded. Both run each
+/// test in a process of its own,
 /// nextest itself and plain `cargo test` through Tuist's runner (`CargoTestRunner`), which reads the skip list from
 /// its plan file. Each records evidence and selects within its own scope, the scheme its runs report.
 ///
@@ -47,16 +49,20 @@ struct CargoTestImpact {
     var resolveBaselineService = ResolveTestImpactBaselineService()
     var createRunService: CreateTestImpactRunServicing = CreateTestImpactRunService()
 
-    /// Whether the invocation selects: the project opts in, the run collects coverage, and the switch that turns
-    /// selective testing off for `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. A shard plan's build
-    /// (`test-build`, or `test --no-run` with shard counts) collects no coverage itself, its shards do, so it selects
-    /// when the project uploads coverage.
+    /// Whether the invocation selects: the project opts in, and the switch that turns selective testing off for
+    /// `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. Coverage needn't be on.
     static func applies(_ context: CargoExecutionContext) -> Bool {
-        guard context.reporting.selectionTrackedFiles != nil,
-              !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
-        else { return false }
+        context.reporting.selectionTrackedFiles != nil
+            && !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
+    }
+
+    /// Whether the invocation's tests record evidence: each test process recorded under coverage. A shard plan's build
+    /// (`test-build`, or `test --no-run` with shard counts) collects no coverage itself; its shards do when the
+    /// project uploads coverage scoped to tests.
+    private var recordsEvidence: Bool {
         let plansShards = CargoInvocation(context.arguments).command == "test-build" || !context.shardOptions.isEmpty
-        return context.coverage != nil || (plansShards && context.reporting.uploadsCoverage)
+        if plansShards { return context.reporting.uploadsCoverage && context.reporting.recordsEvidence }
+        return context.coverage?.attributes == true
     }
 
     /// The scope a run's baselines must have: the scheme its test reports carry.
@@ -147,6 +153,8 @@ struct CargoTestImpact {
                     + (unselected.isEmpty ? "" : "\n  Nothing selected in \(unselected.count) test "
                         + (unselected.count == 1 ? "binary: " : "binaries: ")
                         + unselected.sorted().joined(separator: ", "))
+                    + (recordsEvidence ? "" : "\n  This run records no evidence (it needs coverage on and scoped to tests), "
+                        + "so the tests it passes are selected again until a run that records evidence passes them.")
             )
             return .selected(runID: selection.runID, skippedTests: selection.skippedTests)
         case let .fallback(runID, reason, matchedPath):

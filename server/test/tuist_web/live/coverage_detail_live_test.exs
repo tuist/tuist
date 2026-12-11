@@ -8,7 +8,9 @@ defmodule TuistWeb.CoverageDetailLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
+  alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -103,6 +105,64 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     refute has_element?(lv, "#coverage-commit-status-b")
   end
 
+  test "shows an incomplete commit's tests as a bar whose undetermined part leads to its Gaps tab", %{
+    conn: conn,
+    base: base,
+    project: project
+  } do
+    Commits.signal_complete(project, "b")
+
+    # A complete commit has no gaps to explain.
+    {:ok, lv, _html} = live(conn, base <> "/commits/b")
+    refute has_element?(lv, "#coverage-detail .noora-tab-menu-horizontal-item", "Gaps")
+    refute has_element?(lv, "#widget-coverage", "≥")
+
+    {:ok, _lv, html} = live(conn, base <> "/commits/b?tab=gaps")
+    refute html =~ ~s(id="coverage-gaps")
+
+    # 40 skipped tests, 30 of them carried from a, the rest unknown since the
+    # files they ran changed.
+    Tuist.Repo.update_all(
+      from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "b"),
+      set: [
+        reported_kind: "partial",
+        reported_covered_lines: 4,
+        reported_executable_lines: 6,
+        skipped_tests_count: 40,
+        carried_tests_count: 30,
+        carried_from: ["a"],
+        gap_reasons: GapReasons.encode([:executed_file_changed, :not_linked])
+      ]
+    )
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b")
+    assert has_element?(lv, "#widget-coverage", "≥ 66.7%")
+    assert has_element?(lv, "#coverage-detail .noora-tab-menu-horizontal-item", "Gaps")
+
+    chart = lv |> element("#coverage-tests-breakdown-chart") |> render()
+    assert chart =~ "Carried forward"
+    assert chart =~ "Not determined"
+    assert chart =~ "tab=gaps"
+
+    notes = lv |> element("[data-part='tests-notes-section']") |> render()
+    assert notes =~ "The coverage of 30 skipped tests was carried forward from:"
+    assert notes =~ "The coverage of 10 skipped tests couldn&#39;t be determined."
+    assert has_element?(lv, "[data-part='tests-notes-section'] a[href^='/'][href*='/commits/a?']", "a")
+    refute notes =~ "no count above"
+
+    lv |> element("[data-part='tests-notes-section'] a", "See why") |> render_click()
+    assert_patch(lv, base <> "/commits/b?tab=gaps")
+
+    # Each group says what it means and how to fix it, in the page's order.
+    assert has_element?(lv, "#coverage-gaps-summary", "Coverage is at least 66.7%")
+    assert has_element?(lv, "#coverage-gaps-summary", "The coverage of 10 skipped tests couldn't be determined")
+    groups = lv |> element("#coverage-gaps") |> render()
+    assert groups =~ "Skipped tests with no recorded coverage"
+    assert groups =~ "Skipped tests whose recorded coverage is out of date"
+    refute groups =~ "not_linked"
+    assert :binary.match(groups, "no recorded coverage") < :binary.match(groups, "out of date")
+  end
+
   test "lists a branch's measured commits by default, and every commit under any status", %{conn: conn, base: base} do
     {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=commits")
     assert has_element?(lv, "#coverage-commits-status-dropdown-label-portal", "Measured")
@@ -138,6 +198,10 @@ defmodule TuistWeb.CoverageDetailLiveTest do
 
     assert lv |> element("#coverage-detail [data-part='status']") |> render() =~ "Incomplete"
     assert lv |> element("#coverage-status") |> render() =~ "binary cache"
+
+    # The Gaps tab names the tab that lists them by the project's own word for targets.
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=gaps")
+    assert has_element?(lv, "#coverage-gap-uninstrumented", "The Targets tab lists them as Not measured.")
 
     # The search applies to them as to the measured ones.
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=targets&targets-search=net")
@@ -203,7 +267,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     send(lv.pid, {:test_created, %Test{git_commit_sha: "b"}})
     assert :sys.get_state(lv.pid).socket.assigns.reload_scheduled
 
-    Tuist.Repo.delete_all(from(c in Tuist.Tests.CoverageCommit, where: c.project_id == ^project.id))
+    Tuist.Repo.delete_all(from(c in CoverageCommit, where: c.project_id == ^project.id))
     send(lv.pid, :reload)
 
     assert has_element?(lv, "#widget-coverage", "66.7%")

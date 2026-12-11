@@ -116,13 +116,16 @@ func guest(sock string) error {
 			hash.Write(mem)
 		}
 	} else {
-		at, _ := strconv.Atoi(line)
-		for _, mem := range mems {
-			if at < len(mem) {
-				hash.Write(mem[at : at+pageSize])
-				break
+		// Comma-separated offsets, touched in that order.
+		for _, field := range strings.Split(line, ",") {
+			at, _ := strconv.Atoi(field)
+			for _, mem := range mems {
+				if at < len(mem) {
+					hash.Write(mem[at : at+pageSize])
+					break
+				}
+				at -= len(mem)
 			}
-			at -= len(mem)
 		}
 	}
 	fmt.Println(hex.EncodeToString(hash.Sum(nil)))
@@ -256,6 +259,38 @@ func TestFaultsFetchOnlyTheChunksTheGuestTouches(t *testing.T) {
 	if s := r.srv.Stats(); s.FaultWait <= 0 || s.FaultRead <= 0 || s.FaultQueue < 0 ||
 		s.FaultQueue+s.FaultRead > s.FaultWait || s.FaultWaitMax != s.FaultWait {
 		t.Fatalf("fault timing %+v, expected the one chunk's wait split into queue and read", s)
+	}
+}
+
+func TestPrefetchInstallsTheLastWorkingSetAndCarriesIt(t *testing.T) {
+	src := newSource()
+	// The fill is held, as while a resume waits for the guest: only the
+	// prefetch may install chunks before the guest looks.
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, FillAfter: make(chan struct{}),
+		Prefetch: []int{7, 1, 3, 99}, PrefetchWorkers: 2})
+	deadline := time.Now().Add(20 * time.Second)
+	for r.srv.Stats().Prefetched < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("prefetch never finished: %+v", r.srv.Stats())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// The guest touches a chunk past the rest, then one before them.
+	late, early := 8*testChunk+pageSize, 2*testChunk+3*pageSize
+	want := sha256.New()
+	want.Write(src.data[late : late+pageSize])
+	want.Write(src.data[early : early+pageSize])
+	if got := r.touch(t, fmt.Sprintf("%d,%d", late, early)); got != hex.EncodeToString(want.Sum(nil)) {
+		t.Fatalf("guest read the wrong pages")
+	}
+	if s := r.srv.Stats(); s.Prefetched != 3 || s.Faulted != 2 || s.Filled != 0 || src.calls.Load() != 5 {
+		t.Fatalf("stats %+v after %d fetches, expected three prefetched chunks and two faulted", s, src.calls.Load())
+	}
+	// The next resume prefetches the faults in the order the guest touched
+	// them, then the chunks this prefetch installed before the guest got
+	// there, in their earlier order.
+	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2 7 1 3]" {
+		t.Fatalf("working set %s, expected [8 2 7 1 3]", got)
 	}
 }
 

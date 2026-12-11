@@ -711,7 +711,8 @@ defmodule Tuist.Runners.Dispatch do
       run_attempt: get_integer(job, "run_attempt", 1),
       job_name: get_string(job, "name"),
       head_branch: get_string(job, "head_branch"),
-      head_sha: get_string(job, "head_sha")
+      head_sha: get_string(job, "head_sha"),
+      github_created_at: parse_step_time(Map.get(job, "created_at"))
     }
   end
 

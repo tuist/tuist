@@ -165,7 +165,10 @@ cancellable and leaves the reserve intact. See
     whichever seat frees, and on those hosts its job clones the image
     instead of pulling it. A runner still
     booting, just warm and about to claim, running a job, or on a stale
-    template is never chosen. Unbound idle Pods within the victim's
+    template is never chosen, nor on Linux one on a host no starved pool
+    may use (`poolMayUseNode`, `keepPreemptionOnStarvedPoolsHosts`):
+    retiring a 16 vCPU warm runner on a large-shape host frees nothing for
+    an 8 vCPU pool, and the runner boots again at once. Unbound idle Pods within the victim's
     surplus go too, since they would race the starved Pods for the
     freed seats.
   - The autoscaler annotates the chosen Pods (`tuist.dev/preempted-for`,
@@ -262,7 +265,11 @@ cancellable and leaves the reserve intact. See
     pool's first floor hosts from that, as many as it less the hosts the
     pool's runners hold, busy or idle, so the pool keeps that many hosts
     through a surge of small jobs and yields the rest. Hosts with a remote
-    execution worker are picked after the others and never exempt. A host
+    execution worker are picked after the others and never exempt. Pools
+    with `spec.largeShapeHosts` never use a host labelled
+    `tuist.dev/remote-execution-host=true`: their Pods require the label
+    absent, and their floors, reservations and shape caps skip it, since a
+    30-CPU runner takes the CPU the worker grows its VMs into. A host
     marked for another floor is picked last, so the 16 vCPU floors do not
     trade half-emptied hosts. Hosts an operator labels
     `tuist.dev/large-shape-host=true` are fixed whole hosts for pools with
@@ -503,13 +510,19 @@ cancellable and leaves the reserve intact. See
     then reserves the next host, so a pool short several Pods of a
     one-per-host shape gets them one host at a time instead of one per
     timeout), or after
-    `reservationTimeout` (15m), and at most one host is held per fleet
+    `reservationTimeout` (15m). A fleet holds one host
     (`maxFleetReservations`; the count is taken over the pool's own
     fleet nodes, so darwin and linux hold separate budgets), since a
     reservation is capacity withdrawn from the small shapes while it
-    converges. On the production Linux fleet, a handful of bare-metal
-    boxes, one reservation is already a large share of it, which is why
-    the cap stays at one and why `healthyNodes` floors it.
+    converges, and `healthyNodes` floors it. Past that one, a pool with
+    `spec.largeShapeHosts` and queued jobs (`reservationBacked`) may take
+    a host per Pod it still has to place, up to `maxParallelReservations`
+    (3) fleet-wide (`reservationRoom`): its shape needs a whole host, and
+    one drain at a time left the last 5 of a 15-job 16vcpu-32gb burst
+    waiting 437 to 1,073 s on 2026-12-11. Hosts held beyond the Pods
+    still to place go back at once, newest first
+    (`releaseSurplusReservations`), and a pool yields only to a
+    longer-starved sibling that could take the host itself.
 
     A Pod no queued job waits for (warm spare: the pool's `queued` does not
     exceed its bound idle Pods, `reservationBacked`) reserves only a host

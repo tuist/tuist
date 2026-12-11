@@ -1472,6 +1472,49 @@ struct UploadResultBundleServiceTests {
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func uploadResultBundle_writesTheCoveragePathsIntoTheManifest() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
+        try await fileSystem.makeDirectory(at: xcresultPath)
+        try await fileSystem.writeText("", at: xcresultPath.appending(component: "Info.plist"))
+        let manifestPath = xcresultPath.appending(component: XcodeCoverageManifest.fileName)
+
+        given(xcResultService)
+            .coveredFilePaths(path: .any)
+            .willReturn(["/tmp/project/App/Sources/A.swift", "/tmp/project/Backend/C.swift"])
+        given(gitController)
+            .sourceFileBlobIds(workingDirectory: .any, pathExtensions: .any)
+            .willReturn(["App/Sources/A.swift": "aaa", "Backend/C.swift": "ccc"])
+        given(analyticsArtifactUploadService)
+            .uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
+            .willReturn()
+        // The client read no coverage, so the bundle keeps the manifest for the server.
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willReturn(nil)
+
+        _ = try await subject.uploadResultBundle(
+            resultBundlePath: xcresultPath,
+            config: .test(
+                fullHandle: "tuist/tuist",
+                testInsights: .init(coverage: .init(upload: true, paths: ["/tmp/project/App/**"]))
+            ),
+            quarantinedTests: [],
+            shardPlanId: nil,
+            shardIndex: nil
+        )
+
+        // A bundle the server reads carries its own scope: the processor learns the paths only from here.
+        let manifest = try JSONDecoder().decode(
+            XcodeCoverageManifest.self,
+            from: Data(try await fileSystem.readTextFile(at: manifestPath).utf8)
+        )
+        #expect(manifest.paths == ["App/**"])
+        #expect(manifest.files == [XcodeCoverageSourceFile(path: "App/Sources/A.swift", gitBlobId: "aaa")])
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
     func uploadResultBundle_sendsTheExportedCoverageWithTheRunAndNotInTheBundle() async throws {
         Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)

@@ -29,7 +29,11 @@ defmodule LuftServer.Home.Generator do
          {:ok, result} <- decode(items, context, now) do
       {:ok, Map.put(result, :opener, opener(briefing["opener"], result.items))}
     else
-      _ -> {:error, :generation_unavailable}
+      {:error, _status, reason} when reason in [:not_connected, :provider_auth] ->
+        {:error, reason}
+
+      _ ->
+        {:error, :generation_unavailable}
     end
   end
 

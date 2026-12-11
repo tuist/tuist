@@ -6,6 +6,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/blobcache"
@@ -56,10 +58,10 @@ type Config struct {
 	// (template.Builder.ToolsDrive), so a guest runs the drive's binaries
 	// whatever rootfs it boots, and a cold boot of a disk snapshot may take
 	// the current template's boot files (adoptCurrentBoot).
-	ToolsDrive  bool
-	BootTimeout time.Duration
-	WorkerPath         string
-	StopWorkerGrace    time.Duration
+	ToolsDrive      bool
+	BootTimeout     time.Duration
+	WorkerPath      string
+	StopWorkerGrace time.Duration
 	// AllowedShapes, when set, is the only set of shapes Create accepts.
 	// Every new shape costs a template build and a memory image on disk,
 	// so nodes only offer the shapes they are sized for.
@@ -787,13 +789,62 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 // 64 KiB chunks, against 1 to 4 ms with 2 MiB ones, and the whole fill
 // finished sooner (0.3 to 0.5 s against 0.6 to 1 s).
 const (
-	resumeChunkSize    = 64 << 10
+	resumeChunkSize = 64 << 10
 	// A resume waits on about 9,000 faults at the median (production,
 	// 2026-12-08 to 12-10), from guests of up to 16 vCPUs faulting at once;
 	// two workers left them queued behind each other.
 	resumeFaultWorkers = 8
 	resumeFillWorkers  = 4
+	// The prefetch installs the working set while the guest boots, taking
+	// the guest's faults first like the fill.
+	resumePrefetchWorkers = 4
+	// workingSetFile holds, beside the jail's memory file, the chunks its
+	// last served resume touched (uffd.Server.WorkingSet), in the order
+	// it touched them, as little-endian uint32 indexes.
+	workingSetFile = "/mem.ws"
 )
+
+// loadWorkingSet answers the chunks of the jail's last working set that lie
+// within an image of chunks chunks, or nil when there is none.
+func loadWorkingSet(root string, chunks int) []int {
+	data, err := readNoFollow(filepath.Join(root, workingSetFile))
+	if err != nil {
+		return nil
+	}
+	set := make([]int, 0, len(data)/4)
+	for off := 0; off+4 <= len(data); off += 4 {
+		if i := int(binary.LittleEndian.Uint32(data[off:])); i < chunks {
+			set = append(set, i)
+		}
+	}
+	return set
+}
+
+// saveWorkingSet replaces the jail's working set; like Metadata.Save, it
+// never writes through a planted symlink.
+func saveWorkingSet(root string, set []int) error {
+	data := make([]byte, 0, 4*len(set))
+	for _, i := range set {
+		data = binary.LittleEndian.AppendUint32(data, uint32(i))
+	}
+	path := filepath.Join(root, workingSetFile)
+	tmp := path + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
 
 // restoreServed is restore with the guest's memory served from the jail's
 // memory file through userfaultfd (Config.UffdResumes) instead of mapped
@@ -850,10 +901,16 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	// Set once the memory is released, which may come before the restore
 	// below returns; under sb.mu.
 	released := false
+	// The chunks the guest touched while its last resume restored are read
+	// in a few large requests from the start, instead of one small read per
+	// fault: a resume waited 0.27 s at the median on about 2,200 faults,
+	// three quarters of it reading the image (2026-12-10).
+	prefetch := loadWorkingSet(sb.root, int((source.Size()+resumeChunkSize-1)/resumeChunkSize))
 	go func() {
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
+			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
 				if stats.Released {
@@ -863,7 +920,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 				sb.mu.Unlock()
 				m.observePhase("memory_fill", started)
 				log.Info("sandbox memory loaded from its image", "elapsed", time.Since(started), "chunks", stats.Chunks,
-					"faulted", stats.Faulted, "filled", stats.Filled, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+					"faulted", stats.Faulted, "filled", stats.Filled, "prefetched", stats.Prefetched, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
 			},
 		})
 	}()
@@ -878,9 +935,13 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	// What the guest waited on before it answered, split into waiting for
 	// a fault worker and reading the image, so a slow resume says which.
 	stats := server.Stats()
+	workingSet := server.WorkingSet()
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
-		"fault_wait_max", stats.FaultWaitMax)
+		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet))
+	if err := saveWorkingSet(sb.root, workingSet); err != nil {
+		log.Warn("saving the memory working set failed", "error", err)
+	}
 	// The memory server lives as long as this Firecracker process.
 	go func() {
 		select {

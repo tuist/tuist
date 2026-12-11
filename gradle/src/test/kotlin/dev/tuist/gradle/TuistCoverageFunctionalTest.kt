@@ -1019,7 +1019,7 @@ class TuistCoverageFunctionalTest {
             )
 
     private fun writeProject(coverage: Boolean = true) {
-        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true\n    }" else ""
+        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true\n        scope = \"test\"\n    }" else ""
         File(projectDir, ".gitignore").writeText("build/\n.gradle/\n.kotlin/\n")
         File(projectDir, "settings.gradle.kts").writeText(
             """

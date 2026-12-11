@@ -65,7 +65,8 @@ extension XcodeGraph.Platform {
 
 /// Collects which files each test executed (`TestCoverageEvidence`).
 ///
-/// Collected whenever the run uploads coverage (`UploadResultBundleService.uploadsCoverage`).
+/// Collected whenever the run uploads coverage (`UploadResultBundleService.uploadsCoverage`) scoped to tests
+/// (`records(config:)`).
 /// What an app a test or suite launched executed comes from the raw profiles Xcode writes per
 /// process (`TestTargetProcessCoverage`). Per-test and per-suite evidence needs
 /// the test targets to link the TestCoverageAttribution package
@@ -91,6 +92,19 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     /// `TEST_RUNNER_` prefix.
     static let attributionDirectoryVariable = "TEST_COVERAGE_ATTRIBUTION_DIR"
 
+    /// `run`/`test` over `Tuist.swift`'s `.coverage(scope:)`, as `TUIST_COVERAGE_UPLOAD` is over `upload`.
+    static let scopeVariable = "TUIST_TEST_COVERAGE_SCOPE"
+
+    /// Whether the run records evidence: it uploads coverage scoped to tests, by the environment or `Tuist.swift`.
+    static func records(config: Tuist) -> Bool {
+        guard UploadResultBundleService.uploadsCoverage(config: config) else { return false }
+        switch Environment.current.variables[scopeVariable]?.lowercased() {
+        case "test": return true
+        case "run": return false
+        default: return config.testInsights.coverage.scope == .test
+        }
+    }
+
     private let fileSystem: FileSysteming
     private let commandRunner: CommandRunning
     private let xcResultService: XCResultServicing
@@ -106,7 +120,7 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     }
 
     public func prepare(platform: TestCoverageEvidencePlatform?, config: Tuist) async -> TestCoverageEvidenceSession? {
-        guard UploadResultBundleService.uploadsCoverage(config: config) else { return nil }
+        guard Self.records(config: config) else { return nil }
         guard platform != nil else {
             Logger.current.debug("Coverage evidence is only collected on macOS and the iOS simulator")
             return nil

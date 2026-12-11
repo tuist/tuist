@@ -127,6 +127,7 @@ defmodule Tuist.Sandboxes.Capacity do
   # pressure still shrinks it at once.
   @resume_headroom_bytes 8 * @gib + @vm_overhead_bytes
   @allocation_ttl_seconds 15
+  @ci_reclaim_idle_seconds 10
   # How long a placement or resume waits for a growth to be reported, and
   # how long the poller's admission check does before it leaves a work item
   # queued: it must still acknowledge within the queue's five seconds.
@@ -344,7 +345,7 @@ defmodule Tuist.Sandboxes.Capacity do
 
         if elastic?(node) do
           pressure = not allocation_allows?(node, 0)
-          if pressure, do: Enum.each(reclaimable(node_name), &reclaim_one(node, &1))
+          if pressure, do: Enum.each(settled_reclaimable(node_name), &reclaim_one(node, &1))
           # CI is taking the node, so a paused sandbox would wait for it to
           # resume; move them, the ones just paused included, to storage.
           if ci_reclaim?(node_name), do: Archives.move_off_node(node_name)
@@ -628,6 +629,19 @@ defmodule Tuist.Sandboxes.Capacity do
         where: s.state == :running and is_nil(s.residency_work_id),
         order_by: [asc_nulls_first: s.last_active_at, asc: s.inserted_at]
     )
+  end
+
+  # CI pressure spares a sandbox created, resumed or used this recently: its
+  # client is between two calls, and pausing it made the next one wait for
+  # the pause and a resume, 5 to 7 seconds (staging, December 2026). The
+  # pressure outlasts the window, so a later reconcile pauses it if the
+  # others did not free enough.
+  defp settled_reclaimable(node_name) do
+    settled_before = DateTime.add(DateTime.utc_now(), -@ci_reclaim_idle_seconds, :second)
+
+    node_name
+    |> reclaimable()
+    |> Enum.filter(&(DateTime.compare(&1.last_active_at || &1.inserted_at, settled_before) != :gt))
   end
 
   def reclaimable_bytes(node_name) do

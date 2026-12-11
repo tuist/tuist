@@ -1000,18 +1000,37 @@ struct SwiftPackageManagerGraphLoaderTests {
     /// the package keeps its source products instead of failing the build with "found incompatible module".
     /// When Xcode's compiler version can't be read, the prebuilts are kept, as before the check. So are those of SwiftPM
     /// 6.1, whose directories only carry the language version, not the compiler's.
+    ///
+    /// The prebuilt is one archive that also holds swift-syntax's test support, so a package-wide `-ObjC` or
+    /// `-all_load` makes every macro load it and fail to link against XCTest. Those packages keep their source products.
     @Test(.withMockedSwiftVersionProvider, arguments: [
-        ("swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.34.1", true),
-        ("swift-6.3.2-RELEASE-macos_universal-MacroSupport", "6.4.0.34.1", false),
-        ("swiftlang-6.4.0.3-macosx27.2-MacroSupport", "6.4.0.34.1", false),
-        ("swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.3", false),
-        ("swift-6.3.2-RELEASE-macos_universal-MacroSupport", nil, true),
-        ("6.1-MacroSupport-macos_aarch64", "6.1.2.1.2", true),
-    ] as [(String, String?, Bool)])
+        ("swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.34.1", Settings.default, true),
+        ("swift-6.3.2-RELEASE-macos_universal-MacroSupport", "6.4.0.34.1", Settings.default, false),
+        ("swiftlang-6.4.0.3-macosx27.2-MacroSupport", "6.4.0.34.1", Settings.default, false),
+        ("swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.3", Settings.default, false),
+        ("swift-6.3.2-RELEASE-macos_universal-MacroSupport", nil, Settings.default, true),
+        ("6.1-MacroSupport-macos_aarch64", "6.1.2.1.2", Settings.default, true),
+        (
+            "swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.34.1",
+            Settings(base: ["OTHER_LDFLAGS": ["$(inherited)", "-ObjC"]], configurations: [.debug: nil, .release: nil]),
+            false
+        ),
+        (
+            "swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.34.1",
+            Settings(configurations: [.debug: nil, .release: Configuration(settings: ["OTHER_LDFLAGS": "-lz -all_load"])]),
+            false
+        ),
+        (
+            "swiftlang-6.4.0.34.1-macosx27.2-MacroSupport", "6.4.0.34.1",
+            Settings(base: ["OTHER_LDFLAGS": ["-lz"], "OTHER_SWIFT_FLAGS": "-ObjC"], configurations: [.debug: nil]),
+            true
+        ),
+    ] as [(String, String?, Settings, Bool)])
     func load_whenWorkspaceStateContainsPrebuilts_sanitizesPathsAndPassesPackagePrebuiltsToMapper(
         prebuiltDirectoryName: String,
         xcodeSwiftlangVersion: String?,
-        isBuiltByXcodeCompiler: Bool
+        baseSettings: Settings,
+        isPrebuiltLinked: Bool
     ) async throws {
         try await withMockedDependencies {
             try await fileSystem.runInTemporaryDirectory(prefix: UUID().uuidString) { temporaryDirectory in
@@ -1024,7 +1043,7 @@ struct SwiftPackageManagerGraphLoaderTests {
                         NSError(domain: "SwiftVersionProvider", code: 1)
                     )
                 }
-                let packageSettings = PackageSettings.test()
+                let packageSettings = PackageSettings.test(baseSettings: baseSettings)
                 let workspacePath = temporaryDirectory.appending(components: [
                     ".build", "workspace-state.json",
                 ])
@@ -1127,7 +1146,7 @@ struct SwiftPackageManagerGraphLoaderTests {
 
                 // Then
                 #expect(packageInfoMapper.mapCallCount == 1)
-                #expect(packageInfoMapper.capturedPrebuilt == (isBuiltByXcodeCompiler ? expectedPrebuilt : nil))
+                #expect(packageInfoMapper.capturedPrebuilt == (isPrebuiltLinked ? expectedPrebuilt : nil))
             }
         }
     }

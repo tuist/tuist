@@ -15,6 +15,7 @@ defmodule TuistWeb.CoverageDetailLive do
   use TuistWeb, :live_view
   use Noora
 
+  import TuistWeb.Components.CacheBreakdown
   import TuistWeb.Coverage.Components
   import TuistWeb.Helpers.TestLabels
 
@@ -315,17 +316,26 @@ defmodule TuistWeb.CoverageDetailLive do
       "targets" -> assign_targets(socket, query)
       "files" -> assign_files(socket, query)
       "runs" -> assign_runs(socket, query)
+      "gaps" -> assign(socket, :gap_groups, Commits.gap_groups(socket.assigns.summary))
     end
   end
 
-  defp tab(%{subject: subject} = assigns, value), do: if(value in tabs(subject), do: value, else: default_tab(assigns))
+  defp tab(%{subject: subject, summary: summary} = assigns, value),
+    do: if(value in tabs(subject, summary), do: value, else: default_tab(assigns))
 
   defp default_tab(%{subject: %{kind: :pull_request}, summary: summary}),
     do: if(Commits.status(summary) == :in_progress, do: "commits", else: "overview")
 
   defp default_tab(_assigns), do: "overview"
 
-  defp assign_overview(socket), do: assign_analytics(socket)
+  defp assign_overview(socket), do: socket |> assign_analytics() |> assign_tests()
+
+  # A commit shows how its figure accounts for its tests: measured, carried
+  # forward, or not determined (`Commits.test_breakdown/2`).
+  defp assign_tests(%{assigns: %{selected_project: project, subject: %{kind: :commit}, summary: summary}} = socket),
+    do: assign(socket, :tests, Commits.test_breakdown(project.id, summary))
+
+  defp assign_tests(socket), do: socket
 
   # A branch or a pull request leads with its coverage over the period, as
   # the Code Coverage page does for the default branch.
@@ -625,13 +635,25 @@ defmodule TuistWeb.CoverageDetailLive do
 
   def series_label(%{name: name}), do: name
 
-  @doc "The tabs the subject has: a commit is not a series, so it has no commits of its own."
-  def tabs(%{kind: :commit}), do: ~w(overview targets files runs)
-  def tabs(_subject), do: @tabs
+  @doc """
+  The tabs the subject has: a commit is not a series, so it has no commits of
+  its own, and only a commit whose figure is a lower bound has gaps to explain.
+  """
+  def tabs(%{kind: :commit}, summary) do
+    if Commits.status(summary) == :incomplete,
+      do: ~w(overview targets files runs gaps),
+      else: ~w(overview targets files runs)
+  end
+
+  def tabs(_subject, _summary), do: @tabs
 
   def tab_label(_project, "overview"), do: dgettext("dashboard_tests", "Overview")
   def tab_label(_project, "commits"), do: dgettext("dashboard_tests", "Commits")
   def tab_label(project, "targets"), do: coverage_targets_label(project)
   def tab_label(_project, "files"), do: dgettext("dashboard_tests", "Files")
   def tab_label(_project, "runs"), do: dgettext("dashboard_tests", "Test Runs")
+  def tab_label(_project, "gaps"), do: dgettext("dashboard_tests", "Gaps")
+
+  @doc "Where the Gaps tab of the page shown lives, keeping its `from`."
+  def gaps_href(%{page_path: path, uri: uri}), do: path <> "?" <> (uri.query |> Query.put("tab", "gaps") |> drop_paging())
 end

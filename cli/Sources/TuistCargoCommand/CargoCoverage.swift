@@ -24,6 +24,7 @@ import TuistAlert
 /// for its `test` scope.
 struct CargoCoverage {
     static let uploadVariable = "TUIST_COVERAGE_UPLOAD"
+    static let scopeVariable = "TUIST_TEST_COVERAGE_SCOPE"
     static let directoryVariable = "TUIST_CARGO_COVERAGE_DIR"
     static let nextRunnerVariable = "TUIST_CARGO_COVERAGE_NEXT"
     static let runnerName = "tuist-coverage-runner-v2"
@@ -39,10 +40,20 @@ struct CargoCoverage {
     let attributes: Bool
 
     /// The configuration's `[test_insights.coverage] upload` (`tuist.toml` or `Cargo.toml`'s `metadata.tuist`), unless
-    /// `TUIST_COVERAGE_UPLOAD` says otherwise.
+    /// `TUIST_COVERAGE_UPLOAD`, or else `TUIST_TEST_COVERAGE` (the variable the Gradle plugin and Mix read), says otherwise.
     static func requested(upload: Bool, environment: [String: String]) -> Bool {
-        guard let value = environment[uploadVariable] else { return upload }
+        guard let value = environment[uploadVariable] ?? environment["TUIST_TEST_COVERAGE"] else { return upload }
         return ["1", "true", "yes"].contains(value.lowercased())
+    }
+
+    /// Whether a run with coverage records what each test executed: its scope is `test`, by `TUIST_TEST_COVERAGE_SCOPE`
+    /// (`run`/`test`) or else the configuration's `[test_insights.coverage] scope` (`run` unless set).
+    static func recordsEvidence(scopedToTests: Bool, environment: [String: String]) -> Bool {
+        switch environment[scopeVariable]?.lowercased() {
+        case "test": return true
+        case "run": return false
+        default: return scopedToTests
+        }
     }
 
     /// The commands whose test binaries coverage instruments: those that run tests, and the archive build their
@@ -54,9 +65,11 @@ struct CargoCoverage {
     /// Instruments the build and, for a command that runs tests, prepares their recording. Without the LLVM tools
     /// the run warns and goes on without coverage. `hooked` says Tuist's compiler hook sees every compilation, so it
     /// instruments only the repository's crates (`instruments(_:environment:)`); otherwise `RUSTFLAGS` instrument
-    /// them all.
+    /// them all. Without `evidence` (coverage scoped to the run) no test process is recorded, so only the run's coverage
+    /// is collected.
     static func prepare(
         invocation: CargoInvocation,
+        evidence: Bool = true,
         environment: [String: String],
         directory: AbsolutePath,
         root: URL,
@@ -130,13 +143,13 @@ struct CargoCoverage {
         let triple = target(invocation.arguments) ?? host
         let runnerVariable = "CARGO_TARGET_\(triple.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }.map(String.init).joined())_RUNNER"
         var attributes = false
-        if !CargoConfiguration.definesRunner(
+        if evidence, !CargoConfiguration.definesRunner(
             directory: URL(fileURLWithPath: directory.pathString), arguments: invocation.arguments, environment: environment
         ), let script = try? installRunner(in: cacheDirectory ?? root) {
             environment[nextRunnerVariable] = environment[runnerVariable]
             environment[runnerVariable] = script.path
             attributes = true
-        } else if environment["TUIST_DEBUG"] == "1" {
+        } else if evidence, environment["TUIST_DEBUG"] == "1" {
             FileHandle.standardError.write(Data(
                 "Tuist Cargo coverage: a configured target runner keeps tests from being recorded; only the run's coverage is collected.\n"
                     .utf8

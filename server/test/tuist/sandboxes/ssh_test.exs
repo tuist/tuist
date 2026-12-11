@@ -111,7 +111,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     expect(Sandboxes, :exec, fn %{id: id}, ["/bin/sh", "-c", _script, "sh", expiry, ^session_key], _opts ->
       assert id == mac.id
       assert expiry =~ ~r/\A\d{12}\z/
-      {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+      {:ok, %{exit_code: 0, stdout: "runner\n", stderr: ""}}
     end)
 
     expect(Sandboxes, :open_port, fn %{id: id}, 22 ->
@@ -127,7 +127,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :invalid_session_key} = SSH.connect(key, mac.id)
     assert {:error, :invalid_session_key} = SSH.connect(key, mac.id, session_key <> " comment")
 
-    assert {:ok, %{kind: "ssh", relay_host: "relay.mac", relay_port: 7443, ticket: "t1"}} =
+    assert {:ok, %{kind: "ssh", relay_host: "relay.mac", relay_port: 7443, ticket: "t1", user: "runner"}} =
              SSH.connect(key, mac.id, session_key)
 
     assert {:ok, %{kind: "pty", relay_host: "10.0.0.9", ticket: "t2"}} = SSH.connect(key, linux.id)

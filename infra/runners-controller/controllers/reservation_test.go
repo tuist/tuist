@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -416,6 +417,115 @@ func TestReservation_HoldsAtMostOneHostFleetWide(t *testing.T) {
 
 	if isReserved(nodeByName(t, r, "m4-1")) {
 		t.Fatal("a second concurrent reservation would take a quarter of the fleet offline")
+	}
+}
+
+func heldLinuxNode(name, pool string, age time.Duration) *corev1.Node {
+	node := ax162Node(name)
+	node.Spec.Taints = []corev1.Taint{{
+		Key:    podtemplate.ReservationTaintKey,
+		Value:  podtemplate.ReservationValue(pool),
+		Effect: corev1.TaintEffectNoSchedule,
+	}}
+	node.Annotations = map[string]string{reservationAtAnnotation: reservationNow.Add(-age).Format(time.RFC3339)}
+	return node
+}
+
+// A large-shape pool needs a whole host per Pod, so one reservation at a
+// time serves a burst one drain after another: 2026-12-11 07:36, the last
+// 5 of Carousell's 15 16vcpu-32gb jobs waited 437 to 1,073 s. It takes a
+// host per Pod still to place, up to maxParallelReservations fleet-wide;
+// every other pool keeps the fleet's one reservation.
+func TestReservation_LargeShapePoolHoldsAHostPerPodToPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		largeShape bool
+		pending    int
+		othersHeld int
+		want       int
+	}{
+		{name: "large shape with two Pods to place", largeShape: true, pending: 2, want: 2},
+		{name: "large shape with one Pod to place", largeShape: true, pending: 1, want: 1},
+		{name: "pool outside the large-shape group", largeShape: false, pending: 2, want: 1},
+		{name: "fleet already at the parallel cap", largeShape: true, pending: 3, othersHeld: 2, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := linuxLargePool()
+			pool.Spec.LargeShapeHosts = tc.largeShape
+			objects := []client.Object{pool, linuxSmallPool(), heldLinuxNode("bm-0", pool.Name, time.Minute)}
+			for i := 1; i <= 4; i++ {
+				name := fmt.Sprintf("bm-%d", i)
+				if i <= tc.othersHeld {
+					objects = append(objects, heldLinuxNode(name, linuxSmallPoolName, time.Minute))
+					continue
+				}
+				objects = append(objects, ax162Node(name))
+			}
+			var pods []corev1.Pod
+			for i := 0; i < tc.pending; i++ {
+				pod := pendingPod(fmt.Sprintf("large-%d", i), pool.Name, 5*time.Minute)
+				objects = append(objects, pod)
+				pods = append(pods, *pod)
+			}
+
+			r := reservationReconciler(objects...)
+			if err := r.reconcileReservation(context.Background(), pool, pods); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			var nodes corev1.NodeList
+			if err := r.List(context.Background(), &nodes); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(reservedNodes(nodes.Items, podtemplate.ReservationValue(pool.Name))); got != tc.want {
+				t.Fatalf("pool holds %d hosts, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A Pod of a pool holding several hosts can land elsewhere. The hosts it
+// no longer needs go back at once, newest first, instead of each waiting
+// out its timeout.
+func TestReservation_ReleasesHostsBeyondThePodsToPlace(t *testing.T) {
+	pool := linuxLargePool()
+	pool.Spec.LargeShapeHosts = true
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+
+	r := reservationReconciler(pool, linuxSmallPool(), starved, ax162Node("bm-2"),
+		heldLinuxNode("bm-0", pool.Name, 4*time.Minute),
+		heldLinuxNode("bm-1", pool.Name, time.Minute),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "bm-0")) {
+		t.Fatal("the older host, which has drained longest, should stay held")
+	}
+	if isReserved(nodeByName(t, r, "bm-1")) {
+		t.Fatal("a host beyond the pool's one Pod to place should go back")
+	}
+}
+
+// Once the fleet's first reservation is out, a small pool starved longer
+// cannot take another, so a large-shape pool does not yield to it.
+func TestReservation_ParallelReservationSkipsASiblingThatCannotTakeIt(t *testing.T) {
+	small := starvedSince(linuxSmallPool(), 45*time.Minute)
+	small.Spec.Replicas = 1
+	large := starvedSince(linuxLargePool(), 5*time.Minute)
+	large.Spec.LargeShapeHosts = true
+	starved := []*corev1.Pod{pendingPod("large-0", large.Name, 5*time.Minute), pendingPod("large-1", large.Name, 5*time.Minute)}
+
+	r := reservationReconciler(large, small, starved[0], starved[1],
+		heldLinuxNode("ax-0", large.Name, time.Minute), ax162Node("ax-1"), ax162Node("ax-2"),
+	)
+	if err := r.reconcileReservation(context.Background(), large, []corev1.Pod{*starved[0], *starved[1]}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "ax-1")) && !isReserved(nodeByName(t, r, "ax-2")) {
+		t.Fatal("yielded a parallel reservation to a small pool that cannot take it")
 	}
 }
 

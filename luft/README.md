@@ -121,7 +121,7 @@ resuming their old sleep interval. The inbox and Home already refresh on activat
 For a signed-out native Apple preview, launch the simulator or macOS app with
 `-LuftHomePreview -LuftHomeState ready`. Other states are `decision`, `blocker`, `refreshing`, `empty`,
 `refreshing_empty`, `generating`, `updates`, `loading`, `unavailable`, `sign_in`,
-`failed` and `expired`. This uses the real
+`not_connected`, `reconnect_empty`, `reconnect`, `stale`, `failed` and `expired`. This uses the real
 Home view and native rows, with clearly labeled simulated content; the core session
 is not booted, API operations are blocked, and row/sign-in actions cannot access
 credentials or the network. Refresh resets the simulated state. For example:
@@ -132,7 +132,7 @@ xcrun simctl launch booted dev.tuist.code -LuftHomePreview -LuftHomeState refres
 
 Terminate the app between states to apply different launch arguments.
 The GPUI binary also accepts `--home-preview ready` (or `refreshing`, `empty`,
-`loading`, `unavailable`, `failed`) before it initializes any session or credential
+`loading`, `unavailable`, `not_connected`, `reconnect`, `stale`, `failed`) before it initializes any session or credential
 store. This renders the same `HomePanel` with simulated data and no networking.
 
 Every client's signed-out screen copies the shipping app's `LogInView`, titled **Welcome to Luft** (`../app/Sources/TuistOnboarding/LogInView.swift`, `../android/app/src/main/java/dev/tuist/app/ui/login/LoginScreen.kt`): Sign in with Tuist, Apple, Google and GitHub through `https://luft.work`, then **Self-hosted server**, which asks for an HTTPS Luft server URL and prefills the last self-hosted server used. GPUI shows the social providers only while `https://luft.work` is selected, signs in through the selected Luft server, and opens its account/server form from **Self-hosted server**. Its artwork and brand assets are copied into `apple/Resources/Assets.xcassets` and `android/res/`; GPUI keeps its theme colors. On iOS, macOS and Android, adding a profile shows the same screen with Cancel; GPUI adds accounts from its account menu. The screen scrolls when a landscape phone or large text leaves too little height. Every client keeps several accounts, on one or more Luft servers, and switches between them without signing in again.

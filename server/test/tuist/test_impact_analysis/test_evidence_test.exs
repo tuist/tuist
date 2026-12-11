@@ -3,6 +3,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
   use Mimic
 
   alias Tuist.GitHistory
+  alias Tuist.TestImpactAnalysis.PendingFailure
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.Tests.Coverage.Reported
@@ -37,6 +38,24 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     run(project, account, "c2", "b", "success", abs: true)
 
     %{project: project, account: account}
+  end
+
+  # Two replicas: the first answers each cross-replica comparison with what
+  # this server holds, the second with `second.(inner_sql, rows)`.
+  defp two_replicas(second) do
+    Mimic.stub(Tuist.ClickHouse.Inserts, :replicas, fn -> 2 end)
+
+    Mimic.stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      # `Inserts.on_every_replica/1` reads the replica count within its module, unstubbed.
+      case Regex.run(~r/\ASELECT toUInt32\(0\), \* FROM \((.*)\)\z/s, sql) do
+        [_, inner] ->
+          %{rows: rows} = result = Mimic.call_original(Tuist.IngestRepo, :query!, [inner, params, opts])
+          %{result | rows: Enum.map(rows, &[1 | &1]) ++ Enum.map(second.(inner, rows), &[2 | &1])}
+
+        nil ->
+          Mimic.call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      end
+    end)
   end
 
   defp listing(account, sha, math_blob, lock_blob) do
@@ -308,54 +327,34 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     assert {versions, orphaned, filesets} == {kept, 0, 1}
   end
 
-  test "numbers a run's line patterns once when a replica doesn't confirm their insert in time" do
-    # The replica that took the patterns keeps them; the others didn't confirm
-    # the quorum. The rows are inserted again as the same block, which a
-    # replicated table deduplicates (the test database's isn't replicated,
-    # so it keeps both copies), and the run's evidence is whole.
-    account = AccountsFixtures.user_fixture(preload: [:account]).account
-    project = ProjectsFixtures.project_fixture(account_id: account.id)
-    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("q1", [], 0)])
-    listing(account, "q1", "a", "lock-1")
+  test "a failure not every replica holds yet selects the test until they do", %{project: project, account: account} do
+    listing(account, "c3", "a", "lock-1")
 
-    {:ok, inserts} = Agent.start_link(fn -> [] end)
-
-    Mimic.stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
-      result = Mimic.call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
-      patterns? = String.starts_with?(sql, "INSERT INTO test_impact_line_patterns")
-      first? = patterns? and Agent.get_and_update(inserts, &{&1 == [], [params | &1]})
-
-      if first? do
-        raise Ch.Error,
-          code: 319,
-          message: "Unknown quorum status. Reason: Timeout while waiting for quorum. (UNKNOWN_STATUS_OF_INSERT)"
-      end
-
-      result
+    # The second replica doesn't hold c3's failed confirmations yet.
+    two_replicas(fn sql, rows ->
+      if String.contains?(sql, "test_evidence_confirmations"), do: [[0]], else: rows
     end)
 
-    run = run(project, account, "q1", "a")
-    assert [body, body] = Agent.get(inserts, & &1)
+    run(project, account, "c3", "a", "failure")
+    assert [%{confirmed_at: nil, failed_test_case_ids: [_]}] = Tuist.Repo.all(PendingFailure)
 
-    %{rows: [[confirmations, line_sets, patterns, numbers, distinct]]} =
-      Tuist.IngestRepo.query!(
-        """
-        SELECT
-          (SELECT count() FROM test_evidence_confirmations FINAL
-           WHERE project_id = {p:Int64} AND test_run_id = {r:UUID} AND status = 'passed' AND test_line_set != 0),
-          (SELECT count() FROM test_impact_line_sets FINAL WHERE project_id = {p:Int64}),
-          (SELECT count() FROM test_impact_line_patterns FINAL WHERE project_id = {p:Int64}),
-          (SELECT uniqExact(pattern) FROM test_impact_line_patterns WHERE project_id = {p:Int64}),
-          (SELECT uniqExact(path_id, line_ranges) FROM test_impact_line_patterns WHERE project_id = {p:Int64})
-        """,
-        %{p: project.id, r: run.id}
-      )
+    # A reader on that replica finds only c1's passing confirmation.
+    Tuist.IngestRepo.query!(
+      "DELETE FROM test_evidence_confirmations WHERE project_id = {p:Int64} AND status = 'failed'",
+      %{p: project.id}
+    )
 
-    assert confirmations == 2
-    assert line_sets > 0
-    assert patterns > 0
-    assert numbers == patterns
-    assert distinct == patterns
+    assert selected(project, "c4", "a") == ["testAdd()"]
+  end
+
+  test "a failure every replica holds is confirmed, and decisions read it from the evidence",
+       %{project: project, account: account} do
+    listing(account, "c3", "a", "lock-1")
+    two_replicas(fn _sql, rows -> rows end)
+
+    run(project, account, "c3", "a", "failure")
+    assert [%{confirmed_at: %DateTime{}}] = Tuist.Repo.all(PendingFailure)
+    assert selected(project, "c4", "a") == ["testAdd()"]
   end
 
   test "writes a run split into parts with each test's whole file set" do

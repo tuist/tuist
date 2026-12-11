@@ -39,6 +39,7 @@ defmodule TuistWeb.API.AuthControllerTest do
 
       assert %{"device_code" => device_code, "user_code" => user_code, "expires_in" => 300, "interval" => 1} = response
       assert response["verification_uri"] =~ ~r{/auth/device$}
+      assert response["verification_uri_complete"] == response["verification_uri"] <> "?code=" <> user_code
       assert user_code =~ ~r/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
       assert byte_size(device_code) >= 43
       assert Accounts.get_device_code(device_code).user_code == String.replace(user_code, "-", "")

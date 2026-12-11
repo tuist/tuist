@@ -907,6 +907,9 @@ base_queues = [
   # worker for.
   coverage_totals: 10,
   coverage_reports_backfill: 1,
+  # Copies where each commit's coverage deltas were written from ClickHouse
+  # into `coverage_commits`, once. New queue, as above.
+  coverage_delta_markers: 1,
   # Copies impact runs and diffs a server upgraded straight past their move
   # to PostgreSQL still holds only in ClickHouse. New queue, as above.
   test_impact_copies: 1,

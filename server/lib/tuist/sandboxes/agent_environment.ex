@@ -38,6 +38,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Images.Image
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Xcode
   alias Tuist.Vault.Binary
@@ -75,6 +76,11 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     field :enabled, :boolean, default: true
 
     belongs_to :account, Account
+    # A Linux environment's sessions boot this converted account image, whose
+    # template (`img-<sha256>`) `template` then holds
+    # (`Tuist.Sandboxes.create_agent_environment/2`). While an environment selects
+    # it, the image keeps its sandbox artifact (`Tuist.Images.CleanupBuildWorker`).
+    belongs_to :account_image, Image, type: UUIDv7
 
     timestamps(type: :utc_datetime)
   end
@@ -117,8 +123,10 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :workspace_gb,
       :max_idle_seconds,
       :pause_grace_seconds,
-      :enabled
+      :enabled,
+      :account_image_id
     ])
+    |> foreign_key_constraint(:account_image_id)
     |> validate_required([:account_id, :anthropic_environment_id, :environment_key, :template, :agent_model])
     |> validate_inclusion(:kind, [:managed_agents, :claude_code])
     |> validate_length(:anthropic_environment_id, min: 1, max: 255)
@@ -142,8 +150,10 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :agent_system_prompt,
       :setup_script,
       :macos_setup_script,
+      :account_image_id,
       :xcode_version | @federation_fields
     ])
+    |> foreign_key_constraint(:account_image_id)
     |> validate_required([:agent_model])
     |> validate_agent_fields()
     |> Xcode.validate()

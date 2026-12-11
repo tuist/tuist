@@ -488,7 +488,7 @@
       },
       {
         "datasource": "$datasource",
-        "description": "Time a workflow job sits queued before a polling Pod claims it. p50 ~= idle pool latency (sub-second); p95 / p99 climb when the pool is at capacity and queue depth grows. Combine with the queue-length stat on the overview row to disambiguate between \"no idle Pods\" and \"dispatch is stuck\".",
+        "description": "Time a workflow job waits from enqueue until the runner that ran it started, observed once per job, the same measure as the queue-time alert and the analytics page. A job that lands on an already-running runner counts as 0, and a late GitHub `in_progress` webhook does not inflate it. p50 ~= idle pool latency (sub-second); p95 / p99 climb when the pool is at capacity and queue depth grows. Combine with the queue-length stat on the overview row to disambiguate between \"no idle Pods\" and \"dispatch is stuck\".",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -532,26 +532,26 @@
           {
             "datasource": "$datasource",
             "editorMode": "code",
-            "expr": "histogram_quantile(0.50, sum by (le) (rate(tuist_runners_job_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
+            "expr": "histogram_quantile(0.50, sum by (le) (rate(tuist_runners_job_executor_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
             "legendFormat": "p50",
             "refId": "A"
           },
           {
             "datasource": "$datasource",
             "editorMode": "code",
-            "expr": "histogram_quantile(0.95, sum by (le) (rate(tuist_runners_job_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(tuist_runners_job_executor_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
             "legendFormat": "p95",
             "refId": "B"
           },
           {
             "datasource": "$datasource",
             "editorMode": "code",
-            "expr": "histogram_quantile(0.99, sum by (le) (rate(tuist_runners_job_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
+            "expr": "histogram_quantile(0.99, sum by (le) (rate(tuist_runners_job_executor_queue_time_milliseconds_bucket{fleet=~\".*$platform.*\"}[30m])))",
             "legendFormat": "p99",
             "refId": "C"
           }
         ],
-        "title": "Queue time (enqueue → claim)",
+        "title": "Queue time (enqueue → runner start)",
         "type": "timeseries"
       },
       {
@@ -624,7 +624,7 @@
       },
       {
         "datasource": "$datasource",
-        "description": "Per-VM wall-clock from `tart clone` start to the VM's first IP (network up), scraped from tart-kubelet on each Mac mini (tart_kubelet_vm_boot_duration_seconds). This is the moment the Pod flips Running, and it is typically seconds. It does NOT capture boot-to-ready: the macOS first-boot / login work that runs after the network is up and before the launchd dispatch agent starts polling — where the real cold-boot cost (minutes) lives. Treat this as an infra-side floor; the user-facing wait is the Queue time (enqueue → claim) panel. macOS-only — Linux runners are Kata microVMs, not tart VMs.",
+        "description": "Per-VM wall-clock from `tart clone` start to the VM's first IP (network up), scraped from tart-kubelet on each Mac mini (tart_kubelet_vm_boot_duration_seconds). This is the moment the Pod flips Running, and it is typically seconds. It does NOT capture boot-to-ready: the macOS first-boot / login work that runs after the network is up and before the launchd dispatch agent starts polling — where the real cold-boot cost (minutes) lives. Treat this as an infra-side floor; the user-facing wait is the Queue time (enqueue → runner start) panel. macOS-only — Linux runners are Kata microVMs, not tart VMs.",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -692,7 +692,7 @@
       },
       {
         "datasource": "$datasource",
-        "description": "Age of the oldest still-queued job per fleet, polled from Postgres `runner_workflow_jobs` every 30s (0 when nothing is queued).\n\nTwo lines. **Dispatchable** excludes queued work whose account is at its runner concurrency limit; **all queued** counts everything. The `Runner queue age` alert reads the dispatchable one, because work the server withholds on purpose is admission control working, not a fault. When the two diverge, an account is parked at its cap \u2014 see the withheld panel below, and treat it as an entitlement question rather than an incident.\n\nRead it against \"Queue time\" above: that histogram is recorded on claim, so a job that is never claimed never appears in it, and its top bucket is 300s \u2014 a 4h wait and a 6m wait plot identically. This gauge is what moves while a job is stuck. A fleet climbing here while its Pods sit idle points at allocation or boot rather than capacity. Backs the `Runner queue age` alert, which fires past 30m.",
+        "description": "Age of the oldest still-queued job per fleet, polled from Postgres `runner_workflow_jobs` every 30s (0 when nothing is queued).\n\nTwo lines. **Dispatchable** excludes queued work whose account is at its runner concurrency limit; **all queued** counts everything. The `Runner queue age` alert reads the dispatchable one, because work the server withholds on purpose is admission control working, not a fault. When the two diverge, an account is parked at its cap \u2014 see the withheld panel below, and treat it as an entitlement question rather than an incident.\n\nRead it against \"Queue time\" above: that histogram is recorded once a job runs, so a job that never runs never appears in it, and its top bucket is 300s \u2014 a 4h wait and a 6m wait plot identically. This gauge is what moves while a job is stuck. A fleet climbing here while its Pods sit idle points at allocation or boot rather than capacity. Backs the `Runner queue age` alert, which fires past 30m.",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -1977,7 +1977,7 @@
       },
       {
         "datasource": "$datasource",
-        "description": "p90 of enqueue → claim per macOS fleet; compare a fleet that just moved to a new image with its siblings. The histogram's top bucket is 300s, so a job waiting on an image pull (tens of minutes for a bundle) plots as 300s here: read the oldest-queued panel beside it for how long.",
+        "description": "p90 of enqueue → start of the runner that ran the job, per macOS fleet; compare a fleet that just moved to a new image with its siblings. The histogram's top bucket is 300s, so a job waiting on an image pull (tens of minutes for a bundle) plots as 300s here: read the oldest-queued panel beside it for how long.",
         "fieldConfig": {
           "defaults": {
             "color": {
@@ -2021,7 +2021,7 @@
           {
             "datasource": "$datasource",
             "editorMode": "code",
-            "expr": "histogram_quantile(0.90, sum by (fleet, le) (rate(tuist_runners_job_queue_time_milliseconds_bucket{fleet=~\".*macos.*\"}[30m])))",
+            "expr": "histogram_quantile(0.90, sum by (fleet, le) (rate(tuist_runners_job_executor_queue_time_milliseconds_bucket{fleet=~\".*macos.*\"}[30m])))",
             "legendFormat": "{{fleet}}",
             "refId": "A"
           }

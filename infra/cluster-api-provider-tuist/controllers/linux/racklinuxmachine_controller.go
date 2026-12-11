@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -106,6 +108,10 @@ type RackLinuxMachineReconciler struct {
 	// AMTProducts are the hardware models, by SMBIOS vendor and product, whose
 	// boot NIC is shared with Intel AMT (--rack-linux-amt-products).
 	AMTProducts []string
+
+	// EdgeNetdevBudgetSites are the sites whose edges run the doubled softirq
+	// budget (--rack-edge-netdev-budget-site, rackEdgeFiles).
+	EdgeNetdevBudgetSites []string
 
 	ConvergeInterval time.Duration
 
@@ -225,6 +231,17 @@ func (r *RackLinuxMachineReconciler) reconcileNormal(ctx context.Context, machin
 
 	opts.TailscaleVersion = r.tailscaleVersion(machine)
 	cfg := rackNodeConfig(opts)
+	if host.Spec.Role == "edge" && machine.Status.NodeConfig != nil && machine.Status.NodeConfig.Hash != cfg.Hash {
+		reason, err := r.siteEdgeRollingOut(ctx, machine, host)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if reason != "" {
+			conditions.MarkFalse(machine, HostConvergedCondition, "WaitingForSiteEdge", clusterv1.ConditionSeverityInfo,
+				"a new configuration waits for the site's other edge: %s", reason)
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+	}
 	if machine.Status.NodeConfig == nil || machine.Status.NodeConfig.Hash != cfg.Hash {
 		published := metav1.Now()
 		machine.Status.NodeConfig, machine.Status.NodeConfigTime = &cfg, &published
@@ -463,6 +480,7 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		Role:           host.Spec.Role,
 		Edge:           host.Spec.Edge,
 		FirstEdgeWAN:   firstEdgeWAN,
+		NetdevBudget:   slices.Contains(r.EdgeNetdevBudgetSites, host.Spec.Location.Site),
 		NodeIP:         nodeIP,
 		ClusterNetwork: host.Spec.ClusterNetwork,
 		Forwards:       forwards,
@@ -481,6 +499,71 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		// on the node lose the API.
 		KubernetesServiceIP: discoverKubernetesService(ctx, r.APIReader),
 	}, "", nil
+}
+
+// rackEdgeRolloutSettle is how long an edge runs a new configuration before
+// the other edge of its site may take one.
+const rackEdgeRolloutSettle = time.Minute
+
+// siteEdgeRollingOut says why another edge of host's site is still taking a
+// new configuration, or is empty when none is. Applying a changed
+// configuration restarts networkd, resolved, containerd and the kubelet on an
+// edge, so a site's edges take one in turn: an edge publishes a new
+// configuration only once every other edge of its site has applied its own
+// without an error, a minute ago or more, and its Node is Ready. An edge
+// whose change broke it so holds the other on the configuration it has. The
+// edge's first configuration is never held, and it reads the others past the
+// cache, so the edge that published a moment ago is seen; machines reconcile
+// one at a time, so two edges never publish together.
+func (r *RackLinuxMachineReconciler) siteEdgeRollingOut(ctx context.Context, machine *infrav1.RackLinuxMachine, host *infrav1.RackLinuxHost) (string, error) {
+	hosts := &infrav1.RackLinuxHostList{}
+	if err := r.APIReader.List(ctx, hosts, client.InNamespace(host.Namespace)); err != nil {
+		return "", err
+	}
+	edges := map[string]*infrav1.RackLinuxHost{}
+	for i := range hosts.Items {
+		h := &hosts.Items[i]
+		if h.Name != host.Name && h.Spec.Role == "edge" && h.Spec.Location.Site == host.Spec.Location.Site {
+			edges[h.Name] = h
+		}
+	}
+	machines := &infrav1.RackLinuxMachineList{}
+	if err := r.APIReader.List(ctx, machines, client.InNamespace(machine.Namespace)); err != nil {
+		return "", err
+	}
+	now := time.Now()
+	for i := range machines.Items {
+		m := &machines.Items[i]
+		edge := edges[m.Spec.Host]
+		if edge == nil || m.Name == machine.Name || m.Status.NodeConfig == nil {
+			continue
+		}
+		name := edge.Spec.Hostname
+		applied, at := m.Status.HostConfigHash, m.Status.LastConvergeTime
+		if a := m.Status.Agent; a != nil && a.AppliedHash != "" {
+			if a.Error != "" {
+				return fmt.Sprintf("%s's node agent failed its last apply: %s", name, a.Error), nil
+			}
+			applied, at = a.AppliedHash, a.AppliedAt
+		}
+		if applied != m.Status.NodeConfig.Hash {
+			return fmt.Sprintf("%s has not applied its new configuration yet", name), nil
+		}
+		if at == nil || now.Sub(at.Time) < rackEdgeRolloutSettle {
+			return fmt.Sprintf("%s applied its configuration less than %s ago", name, rackEdgeRolloutSettle), nil
+		}
+		node := &corev1.Node{}
+		if err := r.APIReader.Get(ctx, types.NamespacedName{Name: name}, node); err != nil {
+			if apierrors.IsNotFound(err) {
+				return fmt.Sprintf("%s has no Node", name), nil
+			}
+			return "", err
+		}
+		if !nodeReady(node) {
+			return fmt.Sprintf("%s's Node is not Ready", name), nil
+		}
+	}
+	return "", nil
 }
 
 // discoverKubernetesService is the kubernetes Service's ClusterIP, or empty
@@ -815,6 +898,9 @@ func (r *RackLinuxMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(rackLinuxMachineForCAPIMachine)).
 		Watches(&infrav1.RackLinuxHost{}, handler.EnqueueRequestsFromMapFunc(r.machinesForHost)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.machineForKubeletProxy)).
+		// One at a time: a site's edges take a new configuration in turn
+		// (siteEdgeRollingOut), which two concurrent reconciles could both pass.
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		Complete(r)
 }
 

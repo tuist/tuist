@@ -9,7 +9,7 @@ in every adapter: no other provider in these SDKs offers it.
 Each released adapter gets a public guide under Guides → Sandboxes, written
 for users: install, authenticate, examples, and no gaps or internals. Today
 that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md`,
-`mastra.md` and `deepagents.md` next to it. Add a guide
+`mastra.md`, `deepagents.md` and `smolagents.md` next to it. Add a guide
 when an adapter is released, not before.
 
 When the Sandboxes API gains or changes a capability, update this page, the
@@ -28,6 +28,7 @@ that SDK.
 | [Mastra](https://mastra.ai/docs/workspace/sandbox) (mastra-ai/mastra) | `TuistSandbox`, a `WorkspaceSandbox` shaped like `@mastra/e2b`, with a native `sandbox.filesystem`; package `mastra-sandbox/` (`@tuist/mastra-sandbox`) | PR adding `workspaces/tuist` to mastra-ai/mastra, which imports the `@internal/workspace` files the package vendors | Mastra's shared sandbox and filesystem conformance suites (`aube run test:conformance`), `aube run test:live`, and a real agent run (`examples/agent.ts`) | Released as `@tuist/mastra-sandbox` on npm; public guide at Guides → Sandboxes → Mastra. Sandbox conformance passes on macOS, and sandbox plus filesystem conformance on Linux (run with 5 GB workspaces, since staging's Linux node holds only one 10 GB sandbox); live tests and a real agent run pass on both. Not yet upstreamed |
 | [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) (openai/openai-agents-js) | `TuistSandboxClient` in `@openai/agents-extensions/sandbox/tuist`, under `packages/agents-extensions/src/sandbox/tuist/` | openai/openai-agents-js, like the E2B and Modal clients, proposed through an issue since upstream takes pull requests only from collaborators; branch `tuist-sandbox-client` on tuist/openai-agents-js. The Python `openai-agents` client is not built | Their unit tests (`test/sandbox/tuist.test.ts`), plus a staging harness over the whole session surface and real `SandboxAgent` runs | Built, verified on Linux and macOS; not yet upstreamed |
 | [LangChain Deep Agents](https://docs.langchain.com/oss/python/deepagents/sandboxes) (Python and JS), also as a LangGraph backend | `TuistSandbox` (`BaseSandbox` subclass) in `deepagents-sandbox/`: `langchain-tuist` on PyPI with a `dcode --sandbox tuist` provider, `@tuist/deepagents-sandbox` on npm | Published by Tuist, then listed in LangChain's sandbox integrations docs (like `langchain-e2b`) | `python/tests/test_live.py`, `js/test/live.test.ts`, and Deep Agent runs (`examples/`) | Verified on Linux and macOS on staging, including real Deep Agent and `dcode` runs; public guide at Guides → Sandboxes → LangChain Deep Agents. Released by `deepagents-sandbox-release.yml` as both packages at one version; first release pending |
+| [smolagents](https://huggingface.co/docs/smolagents/tutorials/secure_code_execution) (huggingface/smolagents) | `TuistExecutor`, used as `CodeAgent(executor=...)`; package `smolagents-sandbox/` (`tuist-smolagents` on PyPI). It keeps a Python process in the sandbox that holds the agent's variables and serves each step over a Unix socket through a short command, so it needs no port and no stdin | Not upstream: smolagents takes new integrations only as separate packages, so an upstream `executor_type="tuist"` (huggingface/smolagents#3437) was closed | `uv run pytest` (unit, and the sandbox-side scripts run locally), `tests/test_live.py` against real sandboxes, and `examples/agent.py` (a real `CodeAgent`) | Built, verified on Linux and macOS; public guide at Guides → Sandboxes → smolagents; published to PyPI as `tuist-smolagents` 0.1.0 |
 | [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
 | [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (TypeScript) | `@tuist/claude-agent-sdk-sandbox` in `claude-agent-sdk-sandbox/`: an in-process MCP server with Claude Code-shaped `Bash`, `Read`, `Write` and `Edit` tools over `@tuist/ai-sdk-sandbox`, plus `toolAliases` and the system prompt | Not upstream: the SDK has no sandbox slot, so tools are the integration | `aube run test:live` (tools through an MCP client), `examples/swift-agent.ts` (a real `query()` run) | Built; live tests pass on Linux and macOS, a real `query()` run with Claude Sonnet 5.5 built and tested a Swift package on macOS, and `query()` runs from the packed tarball (through an Anthropic-compatible proxy) ran `xcodebuild test` on an iOS Simulator and prepared a `repository` Mac of tuist/tuist; `repository` needs a token with the `ci` scope too, or the prebuild runs without the cache; not yet on npm |
 | [Harbor](https://harborframework.com/) (harbor-framework/harbor), the framework behind Terminal-Bench | `TuistEnvironment` in `src/harbor/environments/tuist.py` (`--env tuist`, `--ek platform=macos`), a Python client of the REST API over `httpx`, with no install extra | [harbor-framework/harbor#4733](https://github.com/harbor-framework/harbor/pull/4733), from tuist/harbor | Their unit tests (`tests/unit/environments/test_tuist.py`), plus `harbor trial start` and `harbor run` against staging | PR open. On Linux, example tasks with Docker Compose sidecars pass, and Terminal-Bench 2.0 `fix-git` with Claude Code scores 1.0; on macOS, a Swift task (`examples/tasks/hello-xcode`) passes with the oracle and with Claude Code. Linux runs every task under `docker compose` in the sandbox; macOS runs the task on the Mac without containers, so Compose tasks need Linux |
@@ -105,8 +106,9 @@ unblocks.
    LangGraph thread needs the app to store the mapping). Returned by show and list,
    filterable, names unique per account. Today keyed lookups run a command in
    every running sandbox and cannot find a paused one.
-7. **An `exec` that takes the script in the body or on stdin, and reports
-   truncation** (two). Output past 1 MiB is dropped silently.
+7. **An `exec` that takes the script in the body or on stdin** (two). Output
+   past 1 MiB is dropped, which `stdout_truncated` and `stderr_truncated` now
+   report.
 8. **Egress policy and outbound header injection** (AI SDK, OpenCore, Claude
    Agent SDK, Harbor). For `setNetworkPolicy`, Harbor's `no-network` and
    `allowlist` task policies, and credential brokering instead of
@@ -132,7 +134,9 @@ unblocks.
     also reconnect on that; the stream could instead wait for the node.
 12. **Create waits and failed creates** (Sandbank, OpenCore, Claude Agent
     SDK, Deep Agents). An optional wait
-    for room instead of an immediate `fleet_busy`, and refused creates should
+    for room instead of an immediate `fleet_busy` (now the default 25 s wait;
+    `wait_for_capacity: false` on create and resume answers at once, for
+    routers that fall back to another provider), and refused creates should
     not leave `error` rows in the account's sandbox list. On staging, Linux
     creates answered `fleet_busy` for more than five minutes at a time
     (2026-12). Later, creates were accepted and then failed with "no node has

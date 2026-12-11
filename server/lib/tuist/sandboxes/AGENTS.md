@@ -36,6 +36,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `install_template` with the artifact's 30-minute presigned URL first,
   outside the create deadline; the template name never carries the URL, so
   every account converting the same bytes shares one installed template.
+  A Linux agent environment selects an image through `account_image_id`,
+  which sets its `template` (clearing it restores `default`); an `img-`
+  template without one is refused, so every environment that boots an
+  image holds a reference to it. That reference keeps the image's artifact
+  past its seven days (`Images.expire_unless_selected/2`, locked against the
+  selection) and blocks its deletion. Repository snapshots key on the
+  template, so selecting another image rebuilds them.
 - `Tuist.Sandboxes.AgentSessions`: starts Managed Agents sessions on an
   account's environment with the environment's credential
   (`start_agent_session/3`), and follows them (`refresh_agent_session/1`,
@@ -1046,7 +1053,10 @@ Shared-node idle pauses (all macOS hosts too) have zero grace and enqueue
 shrink work, except 20 s after the last command ends on Linux (`Commands`
 residency) or after an exec outside a residency (such as a read of an ended
 command's logs), so a command run such as a sync then a build, and its
-client's reads, do not wait out a pause and a resume; CI pressure still pauses that idle sandbox at once. CI demand never pauses or evicts a running macOS VM: there the grant
+client's reads, do not wait out a pause and a resume; CI pressure still pauses that idle sandbox at once, though it spares any
+sandbox created, resumed or used in the last 10 s (`Capacity.settled_reclaimable/1`):
+pausing a sandbox between two client calls made the next one wait 5 to 7 s
+for the pause and a resume (staging, December 2026). CI demand never pauses or evicts a running macOS VM: there the grant
 gates only creates and resumes. On
 macOS the `Commands` residency itself outlives the last command as the
 session's ten-minute lease (see `Commands` below). Active residencies and
@@ -1200,7 +1210,8 @@ socket, the poller and the caller share a replica:
   clones live only in the clone command's environment; git output is
   redacted before it is logged.
 - Exec output is capped at 1 MiB per stream as frames arrive (the node
-  stops streaming past 2 MiB) and returned with invalid UTF-8 replaced.
+  stops streaming past 2 MiB) and returned with invalid UTF-8 replaced;
+  `stdout_truncated` and `stderr_truncated` say a stream was cut.
   An exec's command is one `bash -lc` argument, which Linux caps at 128 KiB
   (`E2BIG`, answered as 502 `node_rejected`).
 - `Tuist.Sandboxes.Files` (`PUT`/`GET /:sandbox_id/files?path=`) writes and
@@ -1266,7 +1277,13 @@ socket, the poller and the caller share a replica:
   never includes `account:sandboxes:write`. The caller's `env` overrides
   these variables. Keep it out of rows, logs and responses; nothing is cached,
   so any replica verifies it. `CommandWatchWorker`
-  kills each command at its deadline and records commands no client reads.
+  kills each command at its deadline (checking every 15 s) and records
+  commands no client reads. A command started with its own `timeout_ms` is
+  also killed in the guest, by a watchdog the start script launches in a
+  session of its own that runs the same kill script at the deadline; without
+  one, its deadline follows `extend/2`, which a guest watchdog would not.
+  The kill script leaves `killing` first, so readers beside it see the
+  command running, not `lost`, until it is marked.
   The logs endpoint streams ND-JSON by looping `read/3` with 25 s waits,
   under proxy idle timeouts. Starting a command and writing stdin are
   idempotent only when the client sends a start `id` and stdin `offset`:
@@ -1414,7 +1431,12 @@ socket, the poller and the caller share a replica:
   it, and `create --wait-timeout` left one per attempt. The account's
   limits are a separate 429 (`account_limit`); API creates and resumes at a
   limit are admitted again every 2 s (`Concurrency.retry_at_limit/2`) before
-  answering it. A create's two waits share one 25 s deadline, holding
+  answering it, with the 503's `retry-after`: without one the CLI's
+  `RetryMiddleware` replayed a refused create four times, about two
+  minutes of waits. An API create or resume with `wait_for_capacity: false`
+  skips both waits and answers `fleet_busy` or `account_limit` at once, for
+  callers that fall back elsewhere (ComputeSDK's router); MCP tools don't
+  offer it, since agents loop on refusals. A create's two waits share one 25 s deadline, holding
   nothing while it waits for the limit. A create refused
   for room records no `created` or `failed` event (its row stays `error`,
   which callers replace and the warm-pool signals count as demand). We
@@ -1474,9 +1496,10 @@ socket, the poller and the caller share a replica:
 ## Related Context
 
 - Third-party SDK adapters (Sandbox SDK, Sandbank, Vercel AI SDK, Deep
-  Agents) and the API gaps they work around:
+  Agents, smolagents) and the API gaps they work around:
   `server/docs/sandbox-integrations.md`; users read the guides in
-  `priv/docs/en/guides/features/sandboxes/` (`ai-sdk.md`, `deepagents.md`). A
+  `priv/docs/en/guides/features/sandboxes/` (`ai-sdk.md`, `deepagents.md`,
+  `smolagents.md`). A
   change to the public Sandboxes API updates those pages and the adapters it
   affects.
 - Parent business logic: `server/lib/tuist/AGENTS.md`

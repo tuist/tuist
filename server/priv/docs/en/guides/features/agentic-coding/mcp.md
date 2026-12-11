@@ -422,7 +422,7 @@ These tools manage the authenticated user's own notification rules: when an even
 | `create_runner_profile` | Create a runner profile with a platform, a machine shape and, on macOS, an Xcode version or, on Linux, an optional converted account image (`account_image_id`). Optionally set which branches save its cache volumes. Requires account administration or the `account:runners:write` scope. | `account_handle`, `name`, `platform`, `vcpus`, `memory_gb` |
 | `update_runner_profile` | Change a runner profile's machine shape, Xcode version, account image (`null` goes back to the Tuist runner image), or which branches save its custom cache volume changes. Omitted fields keep their value. Requires account administration or the `account:runners:write` scope. | `account_handle`, `profile_name` |
 | `delete_runner_profile` | Delete a runner profile after user confirmation. Default profiles can't be deleted. Requires account administration or the `account:runners:write` scope. | `account_handle`, `profile_name` |
-| `list_account_images` | List an account's images: digest-pinned OCI images that, once converted, run Linux runner profiles' jobs and Linux sandboxes. Requires account administration; early access. | `account_handle` |
+| `list_account_images` | List an account's images: digest-pinned OCI images that, once converted, run Linux runner profiles' jobs, Linux sandboxes and the sessions of Linux agent environments that select them. Requires account administration; early access. | `account_handle` |
 | `get_account_image` | Get an account image, its build state and, once converted, its sandbox template. Requires account administration; early access. | `account_handle`, `image_id` |
 | `register_account_image` | Register a fully qualified docker.io or ghcr.io image with a SHA-256 digest. Registering doesn't pull it. Requires account administration; early access. | `account_handle`, `name`, `source` |
 | `build_account_image` | Pull and convert a registered image in an isolated build that runs none of its code. Poll `get_account_image` until it's converted or failed. Requires account administration; early access. | `account_handle`, `image_id` |
@@ -512,7 +512,7 @@ These tools connect Claude Managed Agents self-hosted environments, so their ses
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_claude_environments` | List connected environments and the credential each uses, plus the issuer URL and subject prefix a federation rule should trust. | `account_handle` |
-| `connect_claude_environment` | Connect an environment with `api_key`, or with `organization_id`, `workspace_id`, `service_account_id` and `federation_rule_id`. Optional `platform`, `vcpus` and `memory_mb` set the sandbox shape. | `account_handle`, `environment_id`, `environment_key` |
+| `connect_claude_environment` | Connect an environment with `api_key`, or with `organization_id`, `workspace_id`, `service_account_id` and `federation_rule_id`. Optional `platform`, `vcpus` and `memory_mb` set the sandbox shape, and on Linux `account_image_id` boots sessions from one of the account's converted images. | `account_handle`, `environment_id`, `environment_key` |
 
 #### Organization AI
 

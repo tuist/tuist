@@ -92,8 +92,8 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   """
   def signals({:disk_snapshot, id, vcpus, memory_mb}) do
     case Repo.get(DiskSnapshot, id) do
-      %DiskSnapshot{account_id: account_id, repository: repository} when is_binary(repository) ->
-        to_signals(Map.get(usage(), {:repository, account_id, repository, vcpus, memory_mb}))
+      %DiskSnapshot{account_id: account_id, repository: repository, template: template} when is_binary(repository) ->
+        to_signals(Map.get(usage(), {:repository, account_id, repository, template, vcpus, memory_mb}))
 
       _gone ->
         to_signals(nil)
@@ -121,19 +121,20 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
     if Environment.test?() do
       compute()
     else
-      KeyValueStore.get_or_update([:runners, :macos_sandbox_warm_usage, :v3], [ttl: @cache_ttl], &compute/0)
+      KeyValueStore.get_or_update([:runners, :macos_sandbox_warm_usage, :v4], [ttl: @cache_ttl], &compute/0)
     end
   end
 
-  # A repository Mac (`repository` set) is keyed by its account and
-  # repository, every other Mac by its image's bundle.
+  # A repository Mac (`repository` set) is keyed by its account,
+  # repository and template, since a create only boots a snapshot of the
+  # template it asks for; every other Mac by its image's bundle.
   defp compute do
     query = """
     WITH boots AS (
       SELECT
         if(repository = '', 0, account_id) AS account,
         repository,
-        if(repository != '', '',
+        if(repository != '', template,
            if(extract(template, '^macos-(bundle-[a-z0-9]+)-xcode-') = {default_bundle:String}, '',
               extract(template, '^macos-(bundle-[a-z0-9]+)-xcode-'))) AS bundle,
         vcpus,
@@ -190,7 +191,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
           key =
             if repository == "",
               do: {bundle, vcpus, memory_mb},
-              else: {:repository, account_id, repository, vcpus, memory_mb}
+              else: {:repository, account_id, repository, bundle, vcpus, memory_mb}
 
           {key, %{floor: floor, hours: hours, boots: boots, last_minutes_ago: last_minutes_ago}}
         end)
@@ -204,7 +205,8 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   @doc """
   Keeps one warm pool per shape for each repository whose Macs booted in
   the last day (the usage `signals/1` reads), booting the repository's
-  newest ready disk snapshot while a host holds it, and deletes the pools
+  newest ready disk snapshot of the template its Macs asked for while a
+  host holds it, and deletes the pools
   of snapshots no repository needs any more. A pool copies the chart's
   warm pool of the snapshot's image and shape, which sets its fleet and
   autoscaling, so a snapshot without such a pool gets none. The pool is
@@ -238,9 +240,9 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   defp warm_pool?(pool), do: get_in(pool, ["metadata", "labels", "tuist.dev/macos-sandbox-warm"]) == "true"
 
   defp desired_snapshot_pools(namespace, template_pools) do
-    for {{:repository, account_id, repository, vcpus, memory_mb}, _usage} <- usage(),
+    for {{:repository, account_id, repository, template, vcpus, memory_mb}, _usage} <- usage(),
         vcpus == @vcpus,
-        %DiskSnapshot{} = snapshot <- [newest_ready_snapshot(account_id, repository)],
+        %DiskSnapshot{} = snapshot <- [newest_ready_snapshot(account_id, repository, template)],
         DiskSnapshots.held_nodes(snapshot) != [],
         template_pool <- [
           Enum.find(
@@ -253,11 +255,12 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
     end
   end
 
-  defp newest_ready_snapshot(account_id, repository) do
+  defp newest_ready_snapshot(account_id, repository, template) do
     Repo.one(
       from(s in DiskSnapshot,
         where:
-          s.account_id == ^account_id and s.repository == ^repository and s.platform == :darwin and s.state == :ready,
+          s.account_id == ^account_id and s.repository == ^repository and s.template == ^template and
+            s.platform == :darwin and s.state == :ready,
         order_by: [desc: s.inserted_at],
         limit: 1
       )

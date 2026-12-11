@@ -17,6 +17,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
   @sha "a1b2c3d4e5f6a7b8"
 
   defp selection(project, attrs \\ []) do
+    {coverage_evidence, attrs} = Keyword.pop(attrs, :coverage_evidence)
     load = UUIDv7.generate()
     refresh = UUIDv7.generate()
 
@@ -67,6 +68,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         git_commit_sha: @sha,
         scheme: "App",
         test_impact_run_id: run.id,
+        coverage_evidence: coverage_evidence,
         test_modules: []
       )
 
@@ -628,6 +630,49 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert has_element?(lv, "[data-part='empty-selection-files']", "The changed files expired")
     end
 
+    test "lists and counts only the changed files inside the run's coverage paths by default", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      # The exclude keeps one of the two files under Sources/ out too.
+      %{test_run: test_run} = selection(project, paths: ["Sources/**", "!Sources/Search/SearchFilter.swift"])
+
+      path =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+
+      {:ok, lv, _html} = live(conn, path)
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
+      assert has_element?(lv, "#selection-files-dropdown-label-portal", "In coverage paths")
+      assert has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
+      refute has_element?(lv, "#selection-files-table", "SearchFilter.swift")
+      refute has_element?(lv, "#selection-files-table", "Project.swift")
+
+      {:ok, lv, _html} = live(conn, path <> "&selection-files=all")
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
+      assert has_element?(lv, "#selection-files-table", "SearchFilter.swift")
+      assert has_element?(lv, "#selection-files-table", "Project.swift")
+    end
+
+    test "says how to list the changed files when none are inside the run's coverage paths", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      %{test_run: test_run} = selection(project, paths: ["docs/**"])
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+        )
+
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (0)")
+      assert has_element?(lv, "[data-part='empty-selection-files']", "None of the changed files are inside")
+    end
+
     test "lists the tracked-file patterns in Config a page at a time, the matched one first", %{
       conn: conn,
       organization: organization,
@@ -708,6 +753,32 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       {:ok, lv, _html} = live(conn, path <> "&selection-tab=debug")
       refute has_element?(lv, "[data-part='selection-debug-card']")
+    end
+
+    test "says when a run selected without recording evidence", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      path = fn test_run ->
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations"
+      end
+
+      # Coverage off, or on with its evidence turned off: the run sent none.
+      %{test_run: unrecorded} = selection(project)
+      {:ok, lv, _html} = live(conn, path.(unrecorded))
+      assert has_element?(lv, "#widget-selection-selected", "1 / 4")
+      assert has_element?(lv, "#selection-evidence-not-recorded", "Not recorded")
+
+      evidence = %{
+        status: "collected",
+        paths: ["Sources/App.swift"],
+        scopes: [%{kind: "test", module: "AppTests", suite: "AppTests", name: "testApp", files: [0]}]
+      }
+
+      %{test_run: recorded} = selection(project, coverage_evidence: evidence)
+      {:ok, lv, _html} = live(conn, path.(recorded))
+      refute has_element?(lv, "#selection-evidence-not-recorded")
     end
 
     test "explains a run without a baseline", %{conn: conn, organization: organization, project: project} do

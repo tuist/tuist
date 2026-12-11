@@ -101,6 +101,20 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
     assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
   end
 
+  test "snoozes when the node's connection drops mid-pause, then settles when the node already paused it" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 7)
+    args = %{sandbox_id: sandbox.id, residency_epoch: 7}
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :node_disconnected} end)
+    assert {:snooze, 15} = perform_job(PauseSandboxWorker, args)
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts ->
+      {:error, "sandbox is not running: #{sandbox.id} is paused"}
+    end)
+
+    assert :ok = perform_job(PauseSandboxWorker, args)
+  end
+
   test "snoozes while a restore's disks still load, then pauses once they are whole" do
     sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 2)
     args = %{sandbox_id: sandbox.id, residency_epoch: 2}

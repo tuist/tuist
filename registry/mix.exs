@@ -45,6 +45,12 @@ defmodule TuistRegistry.MixProject do
       {:plug_cowboy, "~> 2.7"},
       {:prom_ex, git: "https://github.com/pepicrft/prom_ex", branch: "finch"},
       {:req, "~> 0.5"},
+      # The ch and ecto_ch forks keep ecto at 3.13, which asks for decimal 2.
+      # decimal 3 fixes EEF-CVE-2026-32686 and runs with them, as it does in server.
+      {:decimal, "~> 3.1", override: true},
+      # The ch fork asks for db_connection ~> 2.9.0. 2.10.3 fixes
+      # EEF-CVE-2026-133555 and runs with it, as it does in server.
+      {:db_connection, "~> 2.10.3", override: true},
       {:req_fuse, "~> 0.3.2"},
       {:styler, "~> 1.0", only: [:dev, :test], runtime: false},
       {:sweet_xml, "~> 0.7"},

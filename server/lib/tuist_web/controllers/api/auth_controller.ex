@@ -43,7 +43,8 @@ defmodule TuistWeb.API.AuthController do
     summary: "Start a device sign-in.",
     description: """
     Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to \
-    open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every \
+    open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to \
+    check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every \
     `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     """,
     operation_id: "createDeviceCode",
@@ -57,6 +58,11 @@ defmodule TuistWeb.API.AuthController do
              device_code: %Schema{type: :string, description: "The secret code to poll for tokens with."},
              user_code: %Schema{type: :string, description: "The short code the person enters in the browser."},
              verification_uri: %Schema{type: :string, description: "The page where the person enters the code."},
+             verification_uri_complete: %Schema{
+               type: :string,
+               description:
+                 "The same page with the code filled in. The person still confirms it matches the one shown to them."
+             },
              expires_in: %Schema{type: :integer, description: "Seconds until the codes expire."},
              interval: %Schema{type: :integer, description: "Seconds to wait between polls."}
            },
@@ -68,10 +74,13 @@ defmodule TuistWeb.API.AuthController do
   def create_device_code(conn, _params) do
     {:ok, device_code} = Accounts.create_device_authorization()
 
+    user_code = Accounts.format_user_code(device_code.user_code)
+
     json(conn, %{
       device_code: device_code.code,
-      user_code: Accounts.format_user_code(device_code.user_code),
+      user_code: user_code,
       verification_uri: url(~p"/auth/device"),
+      verification_uri_complete: url(~p"/auth/device?#{%{code: user_code}}"),
       expires_in: Accounts.device_code_ttl_seconds(),
       interval: 1
     })

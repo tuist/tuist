@@ -127,6 +127,13 @@ defmodule TuistWeb.API.SandboxesController do
         nullable: true,
         description: "The Xcode a macOS environment's sandboxes boot; null is the default Xcode."
       },
+      account_image_id: %Schema{
+        type: :string,
+        format: :uuid,
+        nullable: true,
+        description:
+          "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+      },
       vcpus: %Schema{type: :integer},
       memory_mb: %Schema{type: :integer},
       workspace_gb: %Schema{type: :integer},
@@ -169,6 +176,7 @@ defmodule TuistWeb.API.SandboxesController do
       :platform,
       :template,
       :xcode_version,
+      :account_image_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,
@@ -193,6 +201,13 @@ defmodule TuistWeb.API.SandboxesController do
   }
 
   @agent_properties %{
+    account_image_id: %Schema{
+      type: :string,
+      format: :uuid,
+      nullable: true,
+      description:
+        "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
+    },
     anthropic_api_key: %Schema{
       type: :string,
       description: "An Anthropic API key with access to the environment's organization. Never returned."
@@ -248,7 +263,12 @@ defmodule TuistWeb.API.SandboxesController do
     properties: %{
       exit_code: %Schema{type: :integer, nullable: true},
       stdout: %Schema{type: :string},
-      stderr: %Schema{type: :string}
+      stderr: %Schema{type: :string},
+      stdout_truncated: %Schema{
+        type: :boolean,
+        description: "Whether stdout was cut at 1 MiB. Start the command with `startSandboxCommand` to read all of it."
+      },
+      stderr_truncated: %Schema{type: :boolean, description: "Whether stderr was cut at 1 MiB."}
     },
     required: [:exit_code, :stdout, :stderr]
   }
@@ -262,12 +282,19 @@ defmodule TuistWeb.API.SandboxesController do
 
   @shape_properties SandboxSchemas.shape()
 
+  @wait_for_capacity %Schema{
+    type: :boolean,
+    default: true,
+    description:
+      "Whether the request waits up to 25 seconds for room when every host is busy (`fleet_busy`) or the account is at its limit (`account_limit`, `member_limit`). False answers those at once, for callers that fall back to another provider."
+  }
+
   @error_responses %{
     forbidden: {"Forbidden", "application/json", Error},
     too_many_requests: %{
       Responses.authorization_throttled()
       | description:
-          "The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.",
+          "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.",
         content: %{"application/json" => %OpenApiSpex.MediaType{schema: Error}}
     }
   }
@@ -410,6 +437,7 @@ defmodule TuistWeb.API.SandboxesController do
         :platform,
         :template,
         :xcode_version,
+        :account_image_id,
         :vcpus,
         :memory_mb,
         :workspace_gb,
@@ -471,6 +499,7 @@ defmodule TuistWeb.API.SandboxesController do
         :agent_system_prompt,
         :setup_script,
         :macos_setup_script,
+        :account_image_id,
         :xcode_version | AgentEnvironment.federation_fields()
       ])
 
@@ -680,12 +709,16 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandboxes"],
     summary: "Create a sandbox.",
     description:
-      "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.",
+      "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; at the account's limit it waits the same way before it answers 429 `account_limit`. Don't retry either in a loop. `wait_for_capacity: false` answers both at once instead. Every error carries a stable `code`.",
     operation_id: "createSandbox",
     parameters: @account_parameters,
     request_body:
       {"Sandbox params", "application/json",
-       %Schema{title: "CreateSandbox", type: :object, properties: SandboxSchemas.create()}},
+       %Schema{
+         title: "CreateSandbox",
+         type: :object,
+         properties: Map.put(SandboxSchemas.create(), :wait_for_capacity, @wait_for_capacity)
+       }},
     responses:
       @error_responses
       |> Map.merge(@node_error_responses)
@@ -909,7 +942,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox commands"],
     summary: "Run a command.",
     description:
-      "Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).",
+      "Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output, capped at 1 MiB per stream; `stdout_truncated` and `stderr_truncated` say when a stream was cut.",
     operation_id: "execSandboxCommand",
     parameters: @sandbox_parameters,
     request_body:
@@ -948,10 +981,10 @@ defmodule TuistWeb.API.SandboxesController do
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
         {:ok, %{exit_code: 0} = result} ->
           Commands.record_api_success(sandbox)
-          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr, :stdout_truncated, :stderr_truncated]))
 
         {:ok, result} ->
-          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr, :stdout_truncated, :stderr_truncated]))
 
         {:error, reason} ->
           sandbox_error(conn, reason)
@@ -1739,8 +1772,13 @@ defmodule TuistWeb.API.SandboxesController do
   operation(:resume,
     tags: ["Sandboxes"],
     summary: "Resume a paused sandbox.",
+    description:
+      "At the account's limit it waits up to 25 seconds for a sandbox to pause or end before it answers 429 `account_limit`; `wait_for_capacity: false` answers at once.",
     operation_id: "resumeSandbox",
     parameters: @sandbox_parameters,
+    request_body:
+      {"Resume params", "application/json",
+       %Schema{title: "ResumeSandbox", type: :object, properties: %{wait_for_capacity: @wait_for_capacity}}},
     responses:
       @error_responses
       |> Map.merge(@node_error_responses)
@@ -1751,7 +1789,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def resume(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:resume, account, string_keys(params)))
+    do: respond(conn, Query.run(:resume, account, params |> Map.merge(conn.body_params) |> string_keys()))
 
   operation(:extend,
     tags: ["Sandboxes"],
@@ -1927,6 +1965,7 @@ defmodule TuistWeb.API.SandboxesController do
       :platform,
       :template,
       :xcode_version,
+      :account_image_id,
       :vcpus,
       :memory_mb,
       :workspace_gb,

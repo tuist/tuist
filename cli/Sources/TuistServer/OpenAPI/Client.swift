@@ -27514,7 +27514,7 @@ public struct Client: APIProtocol {
     }
     /// Start a device sign-in.
     ///
-    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
+    /// Starts the device authorization flow (RFC 8628). Show `user_code` to the person signing in and ask them to open `verification_uri` and enter it, or open `verification_uri_complete`, which pre-fills it for them to check against the one you show. Then poll `getDeviceCode` with `device_code`, which is a secret, every `interval` seconds until it returns tokens, for at most `expires_in` seconds.
     ///
     ///
     /// - Remark: HTTP `POST /api/auth/device_codes`.

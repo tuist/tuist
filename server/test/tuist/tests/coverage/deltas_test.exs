@@ -9,6 +9,7 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.History
+  alias Tuist.Tests.Coverage.Workers.DeltaMarkersBackfillWorker
   alias Tuist.Tests.Coverage.Workers.DeltaWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageFileDelta
@@ -706,6 +707,123 @@ defmodule Tuist.Tests.Coverage.DeltasTest do
     assert [%{covered_lines: 1}] = rows(project, "a")
     assert Deltas.files(project.id, "a") == nil
     assert Deltas.targets(project.id, "a") == nil
+  end
+
+  # Two replicas: the first answers the cross-replica comparison with what
+  # this server holds, the second with `second` applied to those rows.
+  defp two_replicas(second) do
+    stub(Tuist.ClickHouse.Inserts, :replicas, fn -> 2 end)
+
+    stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      # `Inserts.on_every_replica/1` reads the replica count within its module, unstubbed.
+      case Regex.run(~r/\ASELECT toUInt32\(0\), \* FROM \((.*)\)\z/s, sql) do
+        [_, inner] ->
+          %{rows: rows} = result = call_original(Tuist.IngestRepo, :query!, [inner, params, opts])
+          %{result | rows: Enum.map(rows, &[1 | &1]) ++ Enum.map(second.(rows), &[2 | &1])}
+
+        nil ->
+          call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      end
+    end)
+  end
+
+  defp marker(project, sha) do
+    Repo.one(
+      from(c in CoverageCommit,
+        where: c.project_id == ^project.id and c.git_commit_sha == ^sha,
+        select: %{
+          version: c.version,
+          deltas_version: c.deltas_version,
+          place: {c.deltas_ref_id, c.deltas_position},
+          at: {c.ref_id, c.position}
+        }
+      )
+    )
+  end
+
+  test "readers find a commit's rows through its PostgreSQL marker, not the targets ClickHouse holds", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0], targets: ["App"])])
+    complete(project, "a")
+    settle()
+
+    assert %{version: version, deltas_version: version, place: place, at: place} = marker(project, "a")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+
+    # A write by a server of the previous release: its targets are in
+    # ClickHouse, but it recorded no marker.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id), set: [deltas_version: nil])
+
+    assert Deltas.files(project.id, "a") == nil
+    assert Deltas.targets(project.id, "a") == nil
+    assert {[%{path: "Sources/A.swift"}], 1} = Commits.list_files(project.id, "a", 1, 10)
+  end
+
+  test "a write the replicas don't all hold yet marks nothing and re-queues the commits above, until they do", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a b))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0])])
+    measure(project, account, "b", [file("Sources/A.swift", [1, 1])])
+    for sha <- ~w(a b), do: complete(project, sha)
+    settle()
+
+    # A refold of a publishes a new version with the same figures.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "a"),
+      inc: [version: 1]
+    )
+
+    # The second replica hasn't received a's targets yet.
+    two_replicas(fn rows ->
+      Enum.map(rows, fn [kind | _] = row -> if kind == "targets", do: [kind, 0, 0], else: row end)
+    end)
+
+    assert Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end) == :unconfirmed
+    assert %{version: version, deltas_version: stale} = marker(project, "a")
+    assert stale == version - 1
+    assert Deltas.files(project.id, "a") == nil
+    assert_enqueued(worker: DeltaWorker, args: %{project_id: project.id, git_commit_sha: "b"})
+
+    # Its job comes back for about ten minutes, then gives up unmarked.
+    job = %Oban.Job{args: %{"project_id" => project.id, "git_commit_sha" => "a"}}
+    assert DeltaWorker.perform(%{job | attempt: 1}) == {:snooze, 30}
+    assert DeltaWorker.perform(%{job | attempt: 20}) == :ok
+    assert %{deltas_version: ^stale} = marker(project, "a")
+
+    # Both replicas hold the same rows: the write marks the commit.
+    two_replicas(& &1)
+    assert {:ok, _} = Deltas.with_project_lock(project.id, fn -> Deltas.write(project, "a") end)
+    assert %{version: ^version, deltas_version: ^version} = marker(project, "a")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+  end
+
+  test "the markers of commits written before them are copied from the targets of their published version", %{
+    project: project,
+    account: account
+  } do
+    linear(account, ~w(a b))
+    measure(project, account, "a", [file("Sources/A.swift", [1, 0])])
+    measure(project, account, "b", [file("Sources/A.swift", [1, 1])])
+    for sha <- ~w(a b), do: complete(project, sha)
+    settle()
+    expected = marker(project, "a")
+
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id), set: [deltas_version: nil])
+    # b was refolded since its targets were written.
+    Repo.update_all(from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == "b"),
+      inc: [version: 1]
+    )
+
+    assert :ok = perform_job(DeltaMarkersBackfillWorker, %{pass: 1})
+
+    assert marker(project, "a") == expected
+    assert %{deltas_version: nil} = marker(project, "b")
+    assert Deltas.files(project.id, "a") == raw_files(project, "a")
+    assert_enqueued(worker: DeltaMarkersBackfillWorker, args: %{pass: 2})
   end
 
   test "commits without a ref store their targets only", %{project: project, account: account} do

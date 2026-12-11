@@ -126,7 +126,7 @@ defmodule Tuist.Sandboxes.Query do
   # A resume at the account's limit waits, like a create, for a sandbox to
   # pause or end (`Concurrency.retry_at_limit/2`).
   def run(:resume, account, params) do
-    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms()
+    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms(params)
 
     transition(account, params, fn found ->
       Concurrency.retry_at_limit(deadline, fn -> resume_and_keep(found) end)
@@ -484,7 +484,7 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, created} <-
            Sandboxes.create_sandbox(account, attrs,
              from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms(),
+             capacity_wait_ms: capacity_wait_ms(params),
              discard_refused: true
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
@@ -513,12 +513,15 @@ defmodule Tuist.Sandboxes.Query do
   defp creator_token_id(%AuthenticatedAccount{issued_by: nil, token_id: id}), do: id
   defp creator_token_id(_subject), do: nil
 
-  # Every 503 comes after the server already waited for a node or for
-  # capacity, so an immediate retry only repeats that wait. The hint is
-  # longer than any CLI retry budget (`RetryMiddleware` waits at most 30
-  # seconds per retry, 10 retries at most), so released CLIs report it at
-  # once, and it is what the messages tell agents to wait.
-  @unavailable_retry_after_seconds 300
+  # Every 503, and every refusal at an account or member limit, comes after
+  # the server already waited for a node, for capacity or for a sandbox to
+  # stop, so an immediate retry only repeats that wait. The hint is longer
+  # than any CLI retry budget (`RetryMiddleware` waits at most 30 seconds per
+  # retry, 10 retries at most), so released CLIs report it at once instead of
+  # replaying a create four times, about two minutes at a limit, and it is
+  # what the busy-fleet message tells agents to wait.
+  @waited_retry_after_seconds 300
+  @limit_reasons [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_member_concurrency_limit]
 
   @doc """
   The answer to an error `run/3` (or another sandbox action) returned: its
@@ -531,9 +534,14 @@ defmodule Tuist.Sandboxes.Query do
     answer = %{status: status, code: code, message: message}
 
     cond do
-      match?({:rate_limited, _seconds}, reason) -> Map.put(answer, :retry_after, elem(reason, 1))
-      status == :service_unavailable -> Map.put(answer, :retry_after, @unavailable_retry_after_seconds)
-      true -> answer
+      match?({:rate_limited, _seconds}, reason) ->
+        Map.put(answer, :retry_after, elem(reason, 1))
+
+      status == :service_unavailable or reason in @limit_reasons ->
+        Map.put(answer, :retry_after, @waited_retry_after_seconds)
+
+      true ->
+        answer
     end
   end
 
@@ -649,12 +657,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:sandbox_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is using all of its Linux sandbox CPU or memory. Pause or delete a Linux sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Macs have a limit of their own."}
+       "The account is using all of its Linux sandbox CPU or memory. Creates and resumes wait up to #{div(capacity_wait_ms(), 1000)} seconds for room before this answer unless `wait_for_capacity` is false, so retrying right away only repeats that wait: pause or delete a Linux sandbox the account no longer needs first; paused and archived sandboxes don't count. To raise the limit, write to contact@tuist.dev. Macs have a limit of their own."}
 
   defp describe(:sandbox_macos_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
+       "The account is running all the Macs its macOS sandbox limit allows. Creates and resumes wait up to #{div(capacity_wait_ms(), 1000)} seconds for one to stop before this answer unless `wait_for_capacity` is false, so retrying right away only repeats that wait: pause or delete a Mac the account no longer needs first; paused and archived Macs don't count. A paid plan raises the limit, and so does writing to contact@tuist.dev. Linux sandboxes have a limit of their own."}
 
   defp describe(:sandbox_member_concurrency_limit),
     do:
@@ -715,7 +723,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_capacity),
     do:
       {:service_unavailable, "fleet_busy",
-       "Every sandbox host is busy right now; the server already waited #{div(capacity_wait_ms(), 1000)} seconds for one to free up. Macs are shared with CI jobs, which take priority and usually free up within minutes. Do not retry in a loop: tell the user the hosts are busy and try once more in about #{div(@unavailable_retry_after_seconds, 60)} minutes. The default shape fits more hosts. `tuist sandbox create --wait-timeout 5m` waits for a host for up to 5 minutes instead."}
+       "Every sandbox host is busy right now; unless `wait_for_capacity` was false, the server already waited #{div(capacity_wait_ms(), 1000)} seconds for one to free up. Macs are shared with CI jobs, which take priority and usually free up within minutes. Do not retry in a loop: tell the user the hosts are busy and try once more in about #{div(@waited_retry_after_seconds, 60)} minutes. The default shape fits more hosts. `tuist sandbox create --wait-timeout 5m` waits for a host for up to 5 minutes instead."}
 
   # A paused macOS sandbox resumes warm only on the Mac that holds it, which
   # it shares with CI. A refused resume also moves it to storage, so a later
@@ -864,6 +872,12 @@ defmodule Tuist.Sandboxes.Query do
   def error_codes,
     do:
       ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+
+  # `wait_for_capacity: false` answers a refusal at once, for callers with
+  # somewhere else to go, such as a router that falls back to another
+  # provider (ComputeSDK). MCP tools don't offer it: agents loop on refusals.
+  defp capacity_wait_ms(%{"wait_for_capacity" => false}), do: 0
+  defp capacity_wait_ms(_params), do: capacity_wait_ms()
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

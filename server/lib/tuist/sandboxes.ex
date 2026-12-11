@@ -137,9 +137,63 @@ defmodule Tuist.Sandboxes do
   def create_agent_environment(%Account{id: account_id}, attrs) when is_map(attrs) do
     attrs = attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
 
-    with {:ok, agent_environment} <- %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> Repo.insert() do
+    with {:ok, agent_environment} <-
+           %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1) do
       reconcile_claude_code(agent_environment)
       {:ok, agent_environment}
+    end
+  end
+
+  # The image an environment selects stays locked until the row commits, so
+  # the artifact cleanup either sees the selection and keeps the artifact or
+  # expires the image before the selection reads it (`Images.lock_sandbox_template/2`).
+  defp write_agent_environment(changeset, write) do
+    Repo.transaction(fn ->
+      case changeset |> put_account_image() |> write.() do
+        {:ok, agent_environment} -> agent_environment
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  # A selected account image decides the template the environment's sessions
+  # boot; clearing it returns a Linux environment to the default template. An
+  # account image's template is only ever set through its image, so nothing
+  # boots one the environment does not keep (`Images.CleanupBuildWorker`).
+  defp put_account_image(%Ecto.Changeset{valid?: false} = changeset), do: changeset
+
+  defp put_account_image(changeset) do
+    account = %Account{id: Ecto.Changeset.get_field(changeset, :account_id)}
+
+    case Ecto.Changeset.fetch_change(changeset, :account_image_id) do
+      {:ok, nil} ->
+        Ecto.Changeset.put_change(changeset, :template, @default_template)
+
+      {:ok, id} ->
+        cond do
+          Ecto.Changeset.get_field(changeset, :platform) != :linux ->
+            Ecto.Changeset.add_error(changeset, :account_image_id, "is only available for Linux environments")
+
+          not Tuist.FeatureFlags.account_images_enabled?(account) ->
+            Ecto.Changeset.add_error(changeset, :account_image_id, "account images are not enabled for this account")
+
+          true ->
+            case Images.lock_sandbox_template(account, id) do
+              {:ok, template} ->
+                Ecto.Changeset.put_change(changeset, :template, template)
+
+              {:error, :not_found} ->
+                Ecto.Changeset.add_error(changeset, :account_image_id, "must be one of this account's converted images")
+            end
+        end
+
+      :error ->
+        with {:ok, template} <- Ecto.Changeset.fetch_change(changeset, :template),
+             true <- Images.sandbox_template?(template) do
+          Ecto.Changeset.add_error(changeset, :template, "select an account image with account_image_id")
+        else
+          _ -> changeset
+        end
     end
   end
 
@@ -276,7 +330,7 @@ defmodule Tuist.Sandboxes do
   def update_agent_environment(%AgentEnvironment{} = agent_environment, attrs) when is_map(attrs) do
     agent_environment
     |> AgentEnvironment.update_changeset(attrs)
-    |> Repo.update()
+    |> write_agent_environment(&Repo.update/1)
   end
 
   @doc """
@@ -2846,12 +2900,19 @@ defmodule Tuist.Sandboxes do
 
     {stdout, stderr} = drain_output(ref)
     {stdout, stderr} = if Keyword.get(opts, :raw_output), do: {stdout, stderr}, else: {utf8(stdout), utf8(stderr)}
-    Process.delete({ref, :stdout})
-    Process.delete({ref, :stderr})
+
+    output = %{
+      stdout: stdout,
+      stderr: stderr,
+      stdout_truncated: Process.get({ref, :stdout, :truncated}, false),
+      stderr_truncated: Process.get({ref, :stderr, :truncated}, false)
+    }
+
+    for stream <- [:stdout, :stderr], key <- [{ref, stream}, {ref, stream, :truncated}], do: Process.delete(key)
 
     case result do
-      {:ok, data} when is_map(data) -> {:ok, %{exit_code: data["exit_code"], stdout: stdout, stderr: stderr}}
-      {:ok, _data} -> {:ok, %{exit_code: nil, stdout: stdout, stderr: stderr}}
+      {:ok, data} when is_map(data) -> {:ok, Map.put(output, :exit_code, data["exit_code"])}
+      {:ok, _data} -> {:ok, Map.put(output, :exit_code, nil)}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -2872,6 +2933,9 @@ defmodule Tuist.Sandboxes do
     key = {ref, stream}
     size = Process.get(key, 0)
     room = @exec_output_limit_bytes - size
+
+    # Recorded so the caller can tell a cut stream from a complete one.
+    if byte_size(data) > max(room, 0), do: Process.put({ref, stream, :truncated}, true)
 
     if room > 0 do
       chunk = if byte_size(data) > room, do: binary_part(data, 0, room), else: data

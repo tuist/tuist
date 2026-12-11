@@ -647,6 +647,42 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                read_diff(project, run)
     end
 
+    # The server diff names no module for an added file, so a module none of
+    # whose known tests is selected is listed test by test, unsharded and in
+    # the catch-all shard: the tests the new file adds to it, which the server
+    # has never seen, run.
+    test "lists test by test a module with nothing selected, which may have gained a file", %{
+      project: project,
+      repository_id: repository_id
+    } do
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> false end)
+      stub(Tuist.Storage, :generate_download_url, fn _key, _account -> "https://download.example.com" end)
+
+      upload_c2(repository_id, [
+        %{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644},
+        %{path: "Tests/CoreTests/NewCoreTests.swift", status: "A", git_blob_id: "added", mode: 0o100644}
+      ])
+
+      assert {:ok, %{run: run, skipped_tests: skip}} = Runs.create(project, resolving())
+
+      assert run.server_diff
+      refute Enum.any?(selected(project, run), &(elem(&1, 0) == "CoreTests"))
+      assert %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"} in skip
+      refute %{module: "CoreTests"} in skip
+
+      Shards.create_shard_plan(project, %{
+        reference: "server-diff",
+        granularity: "module",
+        modules: ["AppTests", "CoreTests"],
+        shard_total: 2,
+        test_impact_run_id: run.id
+      })
+
+      assert {:ok, catch_all} = Shards.get_shard(project, project.account, "server-diff", 1, suite_catch_all?: true)
+      assert %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"} in catch_all.skipped_tests
+      refute %{module: "CoreTests"} in catch_all.skipped_tests
+    end
+
     # Coverage carry reads the commit's blobs through the impact run: the
     # server diff it stored, then, for a run recorded before such diffs were
     # stored, Git file state, never the baseline runs' blobs alone.
@@ -1110,6 +1146,16 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
   defp skip_list_of(project, run), do: Runs.skipped_tests(project.id, run.id)
 
+  describe "whole_modules?/1" do
+    test "skips a module whole unless the server took the diff, except on Mix" do
+      assert Runs.whole_modules?(%{build_system: "xcode", server_diff: false})
+      refute Runs.whole_modules?(%{build_system: "xcode", server_diff: true})
+      refute Runs.whole_modules?(%{build_system: "gradle", server_diff: true})
+      refute Runs.whole_modules?(%{build_system: "cargo", server_diff: true})
+      assert Runs.whole_modules?(%{build_system: "mix", server_diff: true})
+    end
+  end
+
   describe "skip_entries/2" do
     test "skips a module whole only when none of its tests is selected" do
       tests = [
@@ -1122,6 +1168,11 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert Runs.skip_entries(tests, MapSet.new(["a", "d"])) == [
                %{module: "A", suite: "S", name: "t2"},
                %{module: "B"}
+             ]
+
+      assert Runs.skip_entries(tests, MapSet.new(["a", "d"]), false) == [
+               %{module: "A", suite: "S", name: "t2"},
+               %{module: "B", suite: "S", name: "t1"}
              ]
     end
   end

@@ -271,7 +271,10 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading {
         })
         let packagePrebuilts = try mapPackagePrebuilts(
             packageInfos: packageInfos,
-            prebuilts: await prebuiltsForXcodeCompiler(workspaceState.object.prebuilts),
+            prebuilts: prebuiltsLinkable(
+                await prebuiltsForXcodeCompiler(workspaceState.object.prebuilts),
+                baseSettings: packageSettings.baseSettings
+            ),
             scratchDirectory: scratchDirectory
         )
 
@@ -570,6 +573,32 @@ private func prebuiltsForXcodeCompiler(
         ))
     }
     return compatible
+}
+
+/// SwiftPM's swift-syntax prebuilt is one archive, `libMacroSupport.a`, that also holds `SwiftSyntaxMacrosTestSupport`.
+/// `-ObjC` and `-all_load` make the linker load its members regardless of use, so when the package settings pass either
+/// to every package target, each macro links the test support and fails on its XCTest references. Those packages keep
+/// their source products, whose macros link only the swift-syntax modules they import.
+private func prebuiltsLinkable(
+    _ prebuilts: [SwiftPackageManagerWorkspaceState.Prebuilt],
+    baseSettings: XcodeGraph.Settings
+) -> [SwiftPackageManagerWorkspaceState.Prebuilt] {
+    let settings = [baseSettings.base, baseSettings.baseDebug] + baseSettings.configurations.values.compactMap { $0?.settings }
+    let linkerFlags = settings.flatMap { settings -> [String] in
+        switch settings["OTHER_LDFLAGS"] {
+        case let .string(value): [value]
+        case let .array(values): values
+        case nil: []
+        }
+    }
+    .flatMap { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
+    guard !prebuilts.isEmpty,
+          let loadingFlag = linkerFlags.first(where: { ["-ObjC", "-all_load"].contains($0) })
+    else { return prebuilts }
+    AlertController.current.warning(.alert(
+        "The package settings pass '\(loadingFlag)' to the linker, which makes macros load all of SwiftPM's prebuilt swift-syntax library, including its XCTest support, so macros build swift-syntax from source. To use the prebuilt, move '\(loadingFlag)' from 'PackageSettings.baseSettings' to the targets that link the packages, such as your app."
+    ))
+    return []
 }
 
 private func mapPackagePrebuilts(

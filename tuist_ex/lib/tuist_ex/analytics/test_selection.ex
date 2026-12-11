@@ -8,8 +8,10 @@ defmodule TuistEx.Analytics.TestSelection do
   # endpoints (`…/tests/selective-testing/coverage/baseline` and `…/runs`).
   #
   # The project opts in with `tuist: [selective_testing: [strategy:
-  # :coverage]]`; a run selects only with `--cover`, which keeps the
-  # evidence fresh, and never with `--no-selective-testing`. Its
+  # :coverage]]`; any run selects, with or without coverage, and never with
+  # `--no-selective-testing` or `TUIST_TEST_SELECTIVE_TESTING=0`. Only a run
+  # with coverage scoped to tests (`Coverage.coverage_scope/2`) records evidence, so a
+  # project selects from what such runs, on the default branch say, recorded. Its
   # `tracked_files` adds files a change to which runs every test
   # (`tracked_files/3`).
   #
@@ -37,6 +39,11 @@ defmodule TuistEx.Analytics.TestSelection do
   @doc "Whether the project opts into the coverage strategy."
   def configured?(config \\ Mix.Project.config()) do
     get_in(config, [:tuist, :selective_testing, :strategy]) == :coverage
+  end
+
+  @doc "Whether `TUIST_TEST_SELECTIVE_TESTING` turns selection off for the run."
+  def disabled_by_environment?(environment \\ &System.get_env/1) do
+    environment.("TUIST_TEST_SELECTIVE_TESTING") in @falsy
   end
 
   @doc """

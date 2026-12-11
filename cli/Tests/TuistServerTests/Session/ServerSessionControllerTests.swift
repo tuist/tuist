@@ -58,13 +58,14 @@ final class ServerSessionControllerTests: TuistUnitTestCase {
     func test_authenticate_showsUserCodeOpensVerificationURLAndPollsWithDeviceCode() async throws {
         try await withMockedDependencies {
             // Given
-            // Fields the server may add later, like `verification_uri_complete`, must not break decoding.
+            // Fields the server may add later must not break decoding.
             deviceCodeTransport.response = (.ok, """
             {
               "device_code": "device-secret",
               "user_code": "WDJB-MJHT",
-              "verification_uri": "https://tuist.example/auth/device",
-              "verification_uri_complete": "https://tuist.example/auth/device?code=WDJB-MJHT",
+              "verification_uri": "https://test.tuist.io/auth/device",
+              "verification_uri_complete": "https://test.tuist.io/auth/device?code=WDJB-MJHT",
+              "future_field": true,
               "expires_in": 300,
               "interval": 1
             }
@@ -74,7 +75,7 @@ final class ServerSessionControllerTests: TuistUnitTestCase {
                 .willReturn(ServerAuthenticationTokens(accessToken: "access-token", refreshToken: "refresh-token"))
             let serverCredentialsStore = try XCTUnwrap(ServerCredentialsStore.mocked)
             given(serverCredentialsStore).store(credentials: .any, serverURL: .any).willReturn()
-            let verificationURL = try XCTUnwrap(URL(string: "https://tuist.example/auth/device"))
+            let verificationURL = try XCTUnwrap(URL(string: "https://test.tuist.io/auth/device?code=WDJB-MJHT"))
 
             // When
             var events: [String] = []
@@ -89,7 +90,7 @@ final class ServerSessionControllerTests: TuistUnitTestCase {
             // Then
             XCTAssertEqual(events, [
                 "userCode:WDJB-MJHT",
-                "openingBrowser:https://tuist.example/auth/device",
+                "openingBrowser:https://test.tuist.io/auth/device?code=WDJB-MJHT",
                 "waitBegin",
             ])
             XCTAssertEqual(deviceCodeTransport.requests, ["POST /api/auth/device_codes"])
@@ -104,6 +105,71 @@ final class ServerSessionControllerTests: TuistUnitTestCase {
                     serverURL: .value(serverURL)
                 )
                 .called(1)
+        }
+    }
+
+    func test_authenticate_opensOnlyAPageOnTheServer_when_thePrefilledLinkPointsElsewhere() async throws {
+        try await withMockedDependencies {
+            // Given
+            deviceCodeTransport.response = (.ok, """
+            {
+              "device_code": "device-secret",
+              "user_code": "WDJB-MJHT",
+              "verification_uri": "https://test.tuist.io/auth/device",
+              "verification_uri_complete": "https://attacker.example\\\\@test.tuist.io/auth/device?code=WDJB-MJHT",
+              "expires_in": 300,
+              "interval": 1
+            }
+            """)
+            given(getAuthTokenService)
+                .getAuthToken(serverURL: .any, deviceCode: .any)
+                .willReturn(ServerAuthenticationTokens(accessToken: "access-token", refreshToken: "refresh-token"))
+            let serverCredentialsStore = try XCTUnwrap(ServerCredentialsStore.mocked)
+            given(serverCredentialsStore).store(credentials: .any, serverURL: .any).willReturn()
+
+            // When
+            try await subject.authenticate(
+                serverURL: serverURL,
+                deviceCodeType: .cli,
+                onUserCode: { _ in },
+                onOpeningBrowser: { _ in },
+                onAuthWaitBegin: {}
+            )
+
+            // Then
+            verify(opener).open(url: .value(try XCTUnwrap(URL(string: "https://test.tuist.io/auth/device")))).called(1)
+        }
+    }
+
+    func test_authenticate_opensOnlyAPageOnTheServer_when_anOlderServerPointsElsewhere() async throws {
+        try await withMockedDependencies {
+            // Given
+            deviceCodeTransport.response = (.ok, """
+            {
+              "device_code": "device-secret",
+              "user_code": "WDJB-MJHT",
+              "verification_uri": "https://attacker.example/auth/device",
+              "expires_in": 300,
+              "interval": 1
+            }
+            """)
+            given(getAuthTokenService)
+                .getAuthToken(serverURL: .any, deviceCode: .any)
+                .willReturn(ServerAuthenticationTokens(accessToken: "access-token", refreshToken: "refresh-token"))
+            let serverCredentialsStore = try XCTUnwrap(ServerCredentialsStore.mocked)
+            given(serverCredentialsStore).store(credentials: .any, serverURL: .any).willReturn()
+
+            // When
+            try await subject.authenticate(
+                serverURL: serverURL,
+                deviceCodeType: .cli,
+                onUserCode: { _ in },
+                onOpeningBrowser: { _ in },
+                onAuthWaitBegin: {}
+            )
+
+            // Then
+            verify(opener).open(url: .value(try XCTUnwrap(URL(string: "https://test.tuist.io/auth/device")))).called(1)
         }
     }
 

@@ -105,6 +105,7 @@ struct TuistTomlConfigLoaderTests {
 
             [test_insights.coverage]
             upload = true
+            scope = "test"
             """,
             at: tomlPath
         )
@@ -119,6 +120,7 @@ struct TuistTomlConfigLoaderTests {
         let config = try await subject.loadConfig(at: temporaryDirectory)
 
         #expect(config?.testInsights?.coverage?.upload == true)
+        #expect(config?.testInsights?.coverage?.scope == "test")
     }
 
     @Test(.inTemporaryDirectory)

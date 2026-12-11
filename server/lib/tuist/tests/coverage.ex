@@ -57,7 +57,6 @@ defmodule Tuist.Tests.Coverage do
   import Ecto.Query
 
   alias Tuist.ClickHouse.ArrayInParams
-  alias Tuist.ClickHouse.Inserts
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.IngestRepo
@@ -67,6 +66,7 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.ExcludedPaths
+  alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.Coverage.Workers.CommitWorker
@@ -284,7 +284,7 @@ defmodule Tuist.Tests.Coverage do
       others = other_shards(test.project_id, test.id, shard_index, excluded)
       excluded_regex = ExcludedPaths.compile(excluded)
       folded = insert_files_and_fold(test, coverage, shard_index, reported_at, others, excluded_regex)
-      :ok = Inserts.record("coverage_run_files", report_key(test.id, shard_index), test.project_id, reported_at)
+      Receipts.put_report(test.project_id, test.id, shard_index, "coverage_run_files", reported_at)
       run = totals_row(test, coverage, {shard_index, expected_shards}, reported_at, others, folded)
       :ok = TotalsWorker.publish(run, shard_index, reported_at, folded.files)
 
@@ -591,8 +591,8 @@ defmodule Tuist.Tests.Coverage do
   end
 
   @doc """
-  The key a shard report's inserts are recorded under in
-  `Tuist.ClickHouse.Inserts`, which `Workers.TotalsWorker` waits for.
+  The key a shard report's receipt is recorded under
+  (`Tuist.Tests.Coverage.Receipts`).
   """
   def report_key(test_run_id, shard_index), do: "#{test_run_id}/#{shard_index || 0}"
 
@@ -756,7 +756,7 @@ defmodule Tuist.Tests.Coverage do
           fragment("groupUniqArrayArray(arrayFilter((l, c) -> c > 0, ?, ?))", f.line_numbers, f.execution_counts)
         }
       )
-      |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+      |> ClickHouseRepo.all()
       |> Enum.map(fn
         {path, 0, covered, executable, _lines, _covered_lines} -> {path, {:counts, covered, executable}}
         {path, _, _, _, lines, covered_lines} -> {path, {:lines, MapSet.new(lines), MapSet.new(covered_lines)}}
@@ -773,8 +773,7 @@ defmodule Tuist.Tests.Coverage do
             newest_report_at: max(f.inserted_at),
             reports: fragment("groupUniqArray((?, ?))", f.shard_index, f.inserted_at)
           }
-        ),
-        settings: [select_sequential_consistency: 1]
+        )
       )
 
     %{

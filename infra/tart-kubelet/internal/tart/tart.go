@@ -675,6 +675,9 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	return handle, nil
 }
 
+// LogTail returns the last n lines of the process's Tart log, best-effort.
+func (h *RunHandle) LogTail(n int) string { return tailFile(h.LogPath, n) }
+
 // tailFile returns the last n non-empty lines of a file, best-effort.
 // Used to surface the tail of a VM's tart log in an error when the VM
 // exits immediately, since the log path itself is host-local and not

@@ -31,7 +31,8 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
-  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 128, memory_gb: 384}}
+  # macOS: 32 standard guests, about a third of the 44-host fleet's slots.
+  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 256, memory_gb: 768}}
   @quanta %{linux: %{vcpus: 4, memory_gb: 8}, macos: %{vcpus: 8, memory_gb: 24}}
   # Up to these limits growth ignores the 50% step bound and its cooldown is
   # an hour: twelve baseline macOS guests, and half the Linux ceiling.

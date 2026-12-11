@@ -106,6 +106,45 @@ defmodule Tuist.Images.BuildsTest do
     assert %{state: "expired", artifact: nil} = Repo.get!(Image, image.id)
   end
 
+  test "an agent environment's image keeps its artifact until no environment selects it", %{
+    account: account,
+    image: image
+  } do
+    artifact = %{"sha256" => String.duplicate("c", 64), "key" => "account-images/key"}
+
+    image =
+      image
+      |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: artifact)
+      |> Repo.update!()
+
+    {:ok, environment} =
+      Tuist.Sandboxes.create_agent_environment(account, %{
+        anthropic_environment_id: "env_kept",
+        environment_key: "key",
+        account_image_id: image.id
+      })
+
+    cleanup = account |> CleanupBuildWorker.for_build(image) |> Oban.insert!()
+    cleanup = Repo.get!(Oban.Job, cleanup.id)
+    stub(Client, :delete, fn _ -> :ok end)
+    test_pid = self()
+
+    stub(Storage, :delete_object, fn key, _actor ->
+      send(test_pid, {:deleted, key})
+      :ok
+    end)
+
+    assert {:snooze, 86_400} = CleanupBuildWorker.perform(cleanup)
+    refute_received {:deleted, _}
+    assert %{state: "converted", artifact: ^artifact} = Repo.get!(Image, image.id)
+
+    {:ok, _} = Tuist.Sandboxes.update_agent_environment(environment, %{account_image_id: nil})
+
+    assert :ok = CleanupBuildWorker.perform(cleanup)
+    assert_received {:deleted, _}
+    assert %{state: "expired", artifact: nil} = Repo.get!(Image, image.id)
+  end
+
   test "deadline bounds retries, sanitizes failure, and releases admission", %{account: account, image: image} do
     {:ok, image} = Builds.request(account, image.id)
     args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}

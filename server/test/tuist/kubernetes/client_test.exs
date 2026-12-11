@@ -449,11 +449,11 @@ defmodule Tuist.Kubernetes.ClientTest do
     end
 
     @tag :tmp_dir
-    test "rereads the Pod and patches again when its status moved its version in between", %{tmp_dir: tmp_dir} do
+    test "rereads the Pod and patches again while its status keeps moving its version", %{tmp_dir: tmp_dir} do
       opts = in_cluster_opts(tmp_dir)
-      {:ok, versions} = Agent.start_link(fn -> ["41", "42"] end)
+      {:ok, versions} = Agent.start_link(fn -> ["40", "41", "42"] end)
 
-      expect(Req, :request, 4, fn request_opts ->
+      expect(Req, :request, 6, fn request_opts ->
         case request_opts[:method] do
           :get ->
             version = Agent.get_and_update(versions, fn [version | rest] -> {version, rest} end)
@@ -461,8 +461,11 @@ defmodule Tuist.Kubernetes.ClientTest do
 
           :patch ->
             case JSON.decode!(request_opts[:body]) do
-              %{"metadata" => %{"resourceVersion" => "41"}} -> {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
-              %{"metadata" => %{"resourceVersion" => "42"}} -> {:ok, %Req.Response{status: 200, body: %{}}}
+              %{"metadata" => %{"resourceVersion" => v}} when v in ["40", "41"] ->
+                {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
+
+              %{"metadata" => %{"resourceVersion" => "42"}} ->
+                {:ok, %Req.Response{status: 200, body: %{}}}
             end
         end
       end)

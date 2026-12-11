@@ -307,6 +307,10 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 		}
 	}
 
+	if err := r.keepPreemptionOnStarvedPoolsHosts(ctx, pool, fleet, inputs); err != nil {
+		return false, err
+	}
+
 	warm, err := r.nodesHoldingStarvedImages(ctx, pool, fleet, inputs)
 	if err != nil {
 		return false, err
@@ -359,6 +363,64 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 	logger.Info("preempting idle runners for starved siblings",
 		"from", current, "to", target, "pods", len(chosen), "for", forPools)
 	return true, nil
+}
+
+// keepPreemptionOnStarvedPoolsHosts drops from every pool's preemptible
+// runners those on a host no starved pool may use (poolMayUseNode), so
+// whole-host and per-Pod plans only free seats a starved Pod can take. On
+// 2026-12-11 from 09:44 the 16vcpu-32gb pool retired a warm runner on a
+// large-shape host six times in 15 minutes for 8vcpu-32gb, 4vcpu-16gb and
+// 1vcpu-2gb, which cannot schedule there, and booted it again each time, so
+// its floor of 5 held 1 to 3 runners and three labelled hosts sat empty.
+// A starved input that is not a fleet member (image builds) leaves the
+// lists alone.
+func (r *AutoscalerReconciler) keepPreemptionOnStarvedPoolsHosts(
+	ctx context.Context,
+	pool *tuistv1.RunnerPool,
+	fleet *fleetAllocation,
+	inputs []*preemptionPool,
+) error {
+	if pool.Spec.OS != "linux" {
+		return nil
+	}
+	var starved []*tuistv1.RunnerPool
+	for _, input := range inputs {
+		if input.starvedNeed() <= 0 {
+			continue
+		}
+		member, ok := fleet.members[input.name]
+		if !ok {
+			return nil
+		}
+		starved = append(starved, member.pool)
+	}
+	if len(starved) == 0 {
+		return nil
+	}
+
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes, fleetNodeSelector(pool)); err != nil {
+		return fmt.Errorf("list fleet nodes for preemption: %w", err)
+	}
+	usable := map[string]bool{}
+	for i := range nodes.Items {
+		for _, p := range starved {
+			if poolMayUseNode(p, &nodes.Items[i]) {
+				usable[nodes.Items[i].Name] = true
+				break
+			}
+		}
+	}
+	for _, input := range inputs {
+		kept := input.preemptible[:0:0]
+		for _, pod := range input.preemptible {
+			if usable[pod.Spec.NodeName] {
+				kept = append(kept, pod)
+			}
+		}
+		input.preemptible = kept
+	}
+	return nil
 }
 
 // nodesHoldingStarvedImages returns the fleet's hosts that already hold the

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Ephemeral network-only data; never part of a saved inbox or scene restoration.
+/// The core keeps the last briefing per account; it is never part of scene restoration.
 struct HomeView: View {
     let client: AppClient
     var preview: String? = nil
@@ -14,18 +14,21 @@ struct HomeView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             #if os(iOS)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    content(at: timeline.date)
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        content(at: timeline.date)
+                    }
+                    // The full height lets empty states center in the space below the date.
+                    .frame(maxWidth: 680, minHeight: max(0, viewport.size.height - 30), alignment: .topLeading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 6)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
             }
             #else
             VStack(spacing: 28) {
@@ -57,19 +60,26 @@ struct HomeView: View {
     @ViewBuilder private func content(at date: Date) -> some View {
         let current = scenePhase == .active && (preview == nil ? client.homeGeneration : generation) == client.view.generation
             ? data : nil
-        if current?["reason"] as? String == "sign_in_required" {
-            VStack(spacing: 0) {
-                ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
+        let reason = current?["reason"] as? String
+        if reason == "sign_in_required" {
+            ContentUnavailableView {
+                Label("Welcome back", systemImage: "person.crop.circle")
+            } description: {
+                Text("Sign in again to load Home.")
+            } actions: {
                 Button("Sign In Again") {
                     guard preview == nil, let profile = client.view.active else { return }
                     Task { await client.signIn(server: profile.server, provider: "tuist") }
                 }.buttonStyle(.borderedProminent)
             }
-        } else if current?["status"] as? String == "unavailable" {
-            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
-        } else if let expiry = current?["expires_at_seconds"] as? Double, expiry > date.timeIntervalSince1970,
-                  let snapshot = current?["snapshot"] as? [String: Any],
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let snapshot = current?["snapshot"] as? [String: Any],
                   let briefing = snapshot["briefing"] as? [String: Any] {
+            if let note = staleNote(current, reason: reason, at: date) {
+                Label(note, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             let lead = briefing["lead"] as? [String: Any]
             let asks = briefing["asks"] as? [[String: Any]] ?? []
             let updates = briefing["updates"] as? [[String: Any]] ?? []
@@ -102,8 +112,12 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #endif
             }
+        } else if current?["status"] as? String == "unavailable" || reason != nil {
+            unavailable(reason)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if failed {
             reconnect
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             #if os(iOS)
             Text("Preparing your briefing…")
@@ -117,6 +131,45 @@ struct HomeView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
+    }
+
+    /// Why there is no briefing, with the way to fix it when the person can.
+    @ViewBuilder private func unavailable(_ reason: String?) -> some View {
+        switch reason {
+        case "chatgpt_not_connected", "chatgpt_reconnect":
+            let connect = reason == "chatgpt_not_connected"
+            ContentUnavailableView {
+                if connect {
+                    Label("Connect ChatGPT", systemImage: "link")
+                } else {
+                    Label("Reconnect ChatGPT", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } description: {
+                Text(connect
+                     ? "Home uses your ChatGPT subscription to prepare your briefing. Connect it in Profile."
+                     : "Your ChatGPT connection stopped working. Reconnect it in Profile to get your briefing.")
+            } actions: {
+                Button("Open Profile") {
+                    guard preview == nil else { return }
+                    Task { await client.perform("navigate", ["url": "/profile"]) }
+                }.buttonStyle(.borderedProminent)
+            }
+        default:
+            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Your briefing couldn’t be prepared. Luft will try again shortly."))
+        }
+    }
+
+    /// Why a briefing on screen may be out of date.
+    private func staleNote(_ data: [String: Any]?, reason: String?, at date: Date) -> LocalizedStringKey? {
+        switch reason {
+        case "chatgpt_not_connected": return "Connect ChatGPT in Profile to update this briefing."
+        case "chatgpt_reconnect": return "Reconnect ChatGPT in Profile to update this briefing."
+        case "generation_failed": return "This briefing couldn’t be updated. Luft will try again shortly."
+        default: break
+        }
+        guard data?["status"] as? String != "refreshing" else { return nil }
+        let expired = (data?["expires_at_seconds"] as? Double).map { $0 <= date.timeIntervalSince1970 } ?? false
+        return data?["stale"] as? Bool == true || expired ? "This briefing may be out of date. Luft will update it when it can." : nil
     }
 
     private var reconnect: some View {
@@ -292,14 +345,18 @@ struct HomeView: View {
             ["title": "Cache rollout update", "summary": "The team has narrowed down the remaining validation work in the conversation you joined.", "reason": "participation", "priority": "worth_knowing", "path": "/threads/00000000-0000-0000-0000-000000000002"]
         ]
         let rows = preview == "empty" || preview == "refreshing_empty" ? [] : preview == "updates" ? examples.filter { $0["priority"] as? String == "worth_knowing" } : examples
-        previewData = ["status": preview == "refreshing" || preview == "refreshing_empty" || preview == "generating" ? "refreshing" : preview == "unavailable" || preview == "sign_in" ? "unavailable" : "ready",
+        let unavailable = ["unavailable", "sign_in", "not_connected", "reconnect_empty"].contains(preview)
+        previewData = ["status": preview == "refreshing" || preview == "refreshing_empty" || preview == "generating" ? "refreshing" : unavailable ? "unavailable" : "ready",
                 "expires_at_seconds": expiry.timeIntervalSince1970,
                 "snapshot": ["generated_at": formatter.string(from: Date()), "items": rows,
                              "briefing": ["lead": rows.first(where: { $0["priority"] as? String == "needs_you" }) as Any,
                                           "asks": Array(rows.filter { $0["priority"] as? String == "needs_you" }.dropFirst()),
                                           "updates": rows.filter { $0["priority"] as? String == "worth_knowing" }]]]
         if preview == "sign_in" { previewData?["reason"] = "sign_in_required" }
-        if preview == "generating" { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
+        if preview == "generating" || unavailable { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
+        if preview == "not_connected" { previewData?["reason"] = "chatgpt_not_connected" }
+        if preview == "reconnect_empty" || preview == "reconnect" { previewData?["reason"] = "chatgpt_reconnect" }
+        if preview == "stale" { previewData?["stale"] = true }
         if preview == "decision" || preview == "blocker",
            var snapshot = previewData?["snapshot"] as? [String: Any],
            var briefing = snapshot["briefing"] as? [String: Any],

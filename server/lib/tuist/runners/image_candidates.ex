@@ -7,9 +7,10 @@ defmodule Tuist.Runners.ImageCandidates do
   Jobs routed to `<pool>-candidate` (accounts on
   `runner_image_candidate_rollout`) run on whichever image has a runner free
   first: the candidate's own runners or the line's (`Catalog.claimable_fleet_names/1`).
-  Both groups are the same accounts' jobs, routed the same way over the same
-  window, so the line's share is the candidate's control: the rate those jobs
-  fail at on the image everyone runs today.
+  A rollout routes only a few accounts for well under an hour, too few jobs
+  to compare against the line's share of them alone, so the control reaches
+  back over the same accounts' jobs on the line before the rollout: the rate
+  those accounts fail at on the image everyone runs today.
 
   A job is attributed by the Pod that executed it (its session's `pod_name`,
   `<pool>-runner-<hex>`), never by the job row's `fleet_name`, which names
@@ -24,45 +25,61 @@ defmodule Tuist.Runners.ImageCandidates do
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
+  # The control's look-back before the candidate opened: long enough that
+  # even a line's quiet accounts give it dozens of jobs.
+  @baseline_days 7
+
   @doc """
   `%{candidate: %{jobs: n, failures: n}, control: %{jobs: n, failures: n}}`
-  for the jobs routed to `candidate_pool` whose sessions started at or after
-  `since`.
+  for `candidate_pool`. The candidate is the jobs its own runners ran from
+  `since`. The control is the same accounts' jobs the line's runners ran
+  from #{@baseline_days} days before `since` on, whether routed to the line
+  or to the candidate: those accounts' rate on the image everyone runs.
   """
   def outcomes(candidate_pool, %DateTime{} = since) when is_binary(candidate_pool) do
     line_pool = String.replace_suffix(candidate_pool, "-candidate", "")
-    candidate_prefix = candidate_pool <> "-runner-"
-    line_prefix = line_pool <> "-runner-"
 
-    rows =
-      Repo.all(
-        from(s in RunnerSession,
-          join: j in WorkflowJob,
-          on: j.workflow_job_id == s.executed_workflow_job_id and j.account_id == s.account_id,
-          where:
-            s.fleet_name == ^candidate_pool and s.started_at >= ^since and j.status == "completed" and
-              j.conclusion in ["success", "failure"],
-          group_by: 1,
-          select: {
-            fragment(
-              "CASE WHEN starts_with(?, ?) THEN 'candidate' WHEN starts_with(?, ?) THEN 'control' END",
-              s.pod_name,
-              ^candidate_prefix,
-              s.pod_name,
-              ^line_prefix
-            ),
-            count(j.workflow_job_id, :distinct),
-            fragment("count(DISTINCT ?) FILTER (WHERE ? = 'failure')", j.workflow_job_id, j.conclusion)
-          }
-        )
+    candidate =
+      where(
+        finished_sessions(),
+        [s],
+        s.fleet_name == ^candidate_pool and s.started_at >= ^since and
+          fragment("starts_with(?, ?)", s.pod_name, ^(candidate_pool <> "-runner-"))
       )
 
-    empty = %{jobs: 0, failures: 0}
+    accounts = candidate |> select([s], s.account_id) |> distinct(true)
 
-    Enum.reduce(rows, %{candidate: empty, control: empty}, fn
-      {"candidate", jobs, failures}, acc -> %{acc | candidate: %{jobs: jobs, failures: failures}}
-      {"control", jobs, failures}, acc -> %{acc | control: %{jobs: jobs, failures: failures}}
-      {nil, _jobs, _failures}, acc -> acc
-    end)
+    control =
+      where(
+        finished_sessions(),
+        [s],
+        s.fleet_name in ^[line_pool, candidate_pool] and
+          s.started_at >= ^DateTime.add(since, -@baseline_days, :day) and
+          fragment("starts_with(?, ?)", s.pod_name, ^(line_pool <> "-runner-")) and
+          s.account_id in subquery(accounts)
+      )
+
+    %{candidate: tally(candidate), control: tally(control)}
+  end
+
+  defp finished_sessions do
+    from(s in RunnerSession,
+      join: j in WorkflowJob,
+      as: :job,
+      on: j.workflow_job_id == s.executed_workflow_job_id and j.account_id == s.account_id,
+      where: j.status == "completed" and j.conclusion in ["success", "failure"]
+    )
+  end
+
+  defp tally(query) do
+    {jobs, failures} =
+      query
+      |> select([job: j], {
+        count(j.workflow_job_id, :distinct),
+        fragment("count(DISTINCT ?) FILTER (WHERE ? = 'failure')", j.workflow_job_id, j.conclusion)
+      })
+      |> Repo.one()
+
+    %{jobs: jobs, failures: failures}
   end
 end

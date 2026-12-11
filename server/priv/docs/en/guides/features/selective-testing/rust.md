@@ -17,7 +17,7 @@
 ## Requirements {#requirements}
 
 - The <.localized_link href="/guides/get-started/rust-project">Rust project setup</.localized_link>
-- <.localized_link href="/guides/features/test-code-coverage/rust">Code coverage</.localized_link> turned on: Tuist selects tests by the coverage earlier runs uploaded
+- <.localized_link href="/guides/features/test-code-coverage/rust">Code coverage</.localized_link> turned on for some of your runs, such as your default branch's: Tuist selects tests by the coverage each test recorded on them, in every run
 - Tests on Rust's standard test harness (libtest), with its default captured output
 - Your project in a Git repository
 - **Full test runs, often enough.** A run with selection turned off executes every test and becomes a baseline. A selective run compares against a recent one in its commit's history, and applies no coverage without one. We recommend running them on every commit of your default branch: a full run there also catches, before a change ships, what coverage can't see, such as a fixture or a service a test depends on.
@@ -42,11 +42,31 @@ Then run your tests as usual:
 tuist cargo test --workspace
 ```
 
-Turn selection off for the runs that should execute every test, such as your default branch's CI job:
+Every run selects, with or without coverage. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
-```sh
-TUIST_TEST_SELECTIVE_TESTING=0 tuist cargo test --workspace
+### Recording what each test executed {#recording-what-each-test-executed}
+
+Tuist selects by which code each test executed, which only runs with coverage scoped to tests record. With the coverage strategy set, coverage is scoped to tests by default, even on runs that turn selection off. Scope it to the run to report the run's coverage alone:
+
+```toml
+[workspace.metadata.tuist.test_insights.coverage]
+upload = true
+scope = "run"
 ```
+
+A run scoped to tests runs each test in a process of its own; a run scoped to the run doesn't need to. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever the configuration says, so your CI can record on the default branch only:
+
+| What the run does | Command |
+| --- | --- |
+| Runs every test and records what each executed (default branch) | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=test tuist cargo test --workspace` |
+| Runs every test and reports coverage | `TUIST_TEST_SELECTIVE_TESTING=0 TUIST_TEST_COVERAGE_SCOPE=run tuist cargo test --workspace` |
+| Selects, reports coverage and records what each test executed | `TUIST_TEST_COVERAGE_SCOPE=test tuist cargo test --workspace` |
+| Selects and reports coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist cargo test --workspace` |
+| Selects, without coverage | `TUIST_TEST_COVERAGE=0 tuist cargo test --workspace` |
+
+The commands assume coverage is on in your configuration (`upload = true`); `TUIST_TEST_COVERAGE=1` turns it on for a run when it isn't.
+
+A run that selects without recording says so in its output. It doesn't refresh what Tuist selects by: a test it passes is decided again from the same records next time, and a test added since the last recording run always runs. A run without coverage also leaves no trace for later selections when a test fails. Keep recording runs on your default branch: they refresh the records and catch what a selection missed.
 
 ### Tracked files {#tracked-files}
 

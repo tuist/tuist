@@ -333,17 +333,26 @@ impl MobileClient {
                 };
                 let server = server_url(&self.vault.profiles[index].server)?;
                 let handle = self.account(index).to_owned();
-                crate::home::call(
+                let now = now()?;
+                let answer = crate::home::call(
                     &server,
                     &handle,
                     op == "refresh_home",
-                    now()?,
+                    now,
                     &mut Authorized {
                         client: self,
                         index,
                         host,
                     },
-                )
+                );
+                // A refused session signs out meanwhile; never touch another profile's store.
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return answer;
+                }
+                match self.store(index, host) {
+                    Ok(store) => crate::home::remember(store, &handle, answer, now),
+                    Err(_) => answer,
+                }
             }
             "projects" => self.projects(host),
             op @ ("releases" | "release_open" | "release_approve" | "release_merge"

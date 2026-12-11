@@ -25,6 +25,8 @@ defmodule Tuist.Kubernetes.Client do
   @token_path Path.join(@service_account_dir, "token")
   @ca_path Path.join(@service_account_dir, "ca.crt")
   @field_manager "tuist-server"
+  @resize_conflict_attempts 4
+  @resize_conflict_backoff_ms 250
 
   # ----- Generic verbs (used by Kura) -----
 
@@ -474,14 +476,24 @@ defmodule Tuist.Kubernetes.Client do
   """
   def resize_sandbox_daemon_memory(namespace, name, bytes, opts \\ [])
       when is_binary(namespace) and is_binary(name) and is_integer(bytes) and bytes > 0 do
+    resize_sandbox_daemon_memory(namespace, name, bytes, opts, @resize_conflict_attempts)
+  end
+
+  # The kubelet rewrites the Pod's status, more than once, while it applies a
+  # resize, such as the CPU one `Capacity.reconcile_allocation/1` sends just
+  # before this, which moves its resourceVersion between the read and the
+  # write. The caller holds the node's lock, so a fresh read is still the
+  # latest. An immediate single reread lost that race 11 times on 2026-12-10,
+  # each failing a `ReclaimCapacityWorker` run.
+  defp resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts) do
     case patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
-      # The kubelet rewrites the Pod's status while a resize is in progress,
-      # which moves its resourceVersion between the read and the write. The
-      # caller holds the node's lock, so a fresh read is still the latest.
       {:error, "Kubernetes API patch " <> _ = reason} = conflict ->
-        if String.contains?(reason, " returned 409:"),
-          do: patch_sandbox_daemon_memory(namespace, name, bytes, opts),
-          else: conflict
+        if attempts > 1 and String.contains?(reason, " returned 409:") do
+          Process.sleep(@resize_conflict_backoff_ms)
+          resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts - 1)
+        else
+          conflict
+        end
 
       result ->
         result

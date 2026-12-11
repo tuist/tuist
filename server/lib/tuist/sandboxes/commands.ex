@@ -64,6 +64,30 @@ defmodule Tuist.Sandboxes.Commands do
 
   @dir ~S|d="$HOME/.cache/tuist/commands/$TUIST_COMMAND_ID"|
 
+  @kill_script @dir <>
+                 """
+
+                 [ -d "$d" ] || exit #{@missing_exit_code}
+                 """ <>
+                 ~S"""
+                 [ -e "$d/exit_code" ] && exit 0
+                 # Readers take the command as running, not lost, until it is marked.
+                 : > "$d/killing"
+                 mark() { [ -s "$d/killed" ] || printf '%s' "$TUIST_REASON" > "$d/killed"; }
+                 # A note goes to the command's stderr once nothing else writes
+                 # it, and the command reads as ended only after it.
+                 [ -n "${TUIST_NOTE-}" ] || mark
+                 : > "$d/stdin_closed"
+                 pid=$(cat "$d/pid")
+                 if kill -TERM -- -"$pid" 2> /dev/null; then
+                   i=0
+                   while kill -0 -- -"$pid" 2> /dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
+                   kill -KILL -- -"$pid" 2> /dev/null || true
+                 fi
+                 if [ -n "${TUIST_NOTE-}" ]; then printf '\n%s\n' "$TUIST_NOTE" >> "$d/stderr"; mark; fi
+                 exit 0
+                 """
+
   # The feeder copies what `write_stdin/4` appends to `stdin` into the
   # command, and ends its stdin once `stdin_closed` exists and everything is
   # copied (at once when stdin is not attached). The script waits for the
@@ -102,7 +126,9 @@ defmodule Tuist.Sandboxes.Commands do
                     select(undef, undef, undef, 0.1);
                   }
                   FEED
-                  unset TUIST_COMMAND TUIST_STDIN TUIST_CWD
+                  timeout_ms=${TUIST_TIMEOUT_MS-}
+                  timeout_note=${TUIST_TIMEOUT_NOTE-}
+                  unset TUIST_COMMAND TUIST_STDIN TUIST_CWD TUIST_TIMEOUT_MS TUIST_TIMEOUT_NOTE
                   # Both clients append progress here (`read/3` returns the last line).
                   : "${STRUO_PROGRESS:=$d/struo-progress.jsonl}"
                   : "${ONCE_PROGRESS:=$d/struo-progress.jsonl}"
@@ -116,6 +142,26 @@ defmodule Tuist.Sandboxes.Commands do
                     [ "$i" -le 200 ] || { echo "the command did not start" >&2; exit 1; }
                     sleep 0.05
                   done
+                  if [ -n "$timeout_ms" ]; then
+                  cat > "$d/kill.sh" <<'KILL'
+                  """ <>
+                  @kill_script <>
+                  ~S"""
+                  KILL
+                  cat > "$d/watch.pl" <<'WATCH'
+                  use Time::HiRes qw(time sleep);
+                  my ($d, $ms) = @ARGV;
+                  my $end = time + $ms / 1000;
+                  while (!-e "$d/exit_code") {
+                    my $left = $end - time;
+                    if ($left <= 0) { exec "/bin/bash", "$d/kill.sh" or exit 1 }
+                    sleep($left < 1 ? $left : 1);
+                  }
+                  WATCH
+                  TUIST_REASON=timeout TUIST_NOTE="$timeout_note" \
+                    perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
+                    perl "$d/watch.pl" "$d" "$timeout_ms" < /dev/null > /dev/null 2>&1 &
+                  fi
                   """
 
   # Prints `<state> <exit code or -> <stdout size> <stderr size> <reason or ->
@@ -137,7 +183,15 @@ defmodule Tuist.Sandboxes.Commands do
                    if [ -e "$d/exit_code" ]; then
                      state=exited
                    elif ! kill -0 "$(cat "$d/pid" 2> /dev/null)" 2> /dev/null; then
-                     [ -e "$d/exit_code" ] && state=exited || state=lost
+                     if [ -e "$d/exit_code" ]; then
+                       state=exited
+                     # A kill in progress (the guest's timeout watchdog runs
+                     # beside readers) ends the command; it is not lost.
+                     elif [ -e "$d/killing" ] && [ ! -s "$d/killed" ]; then
+                       :
+                     else
+                       state=lost
+                     fi
                    fi
                    so=$(( $(wc -c < "$d/stdout") ))
                    se=$(( $(wc -c < "$d/stderr") ))
@@ -204,28 +258,6 @@ defmodule Tuist.Sandboxes.Commands do
 
   # Signals the command's session (its pid is the group id), then kills
   # what is left after five seconds. The first reason recorded wins.
-  @kill_script @dir <>
-                 """
-
-                 [ -d "$d" ] || exit #{@missing_exit_code}
-                 """ <>
-                 ~S"""
-                 [ -e "$d/exit_code" ] && exit 0
-                 mark() { [ -s "$d/killed" ] || printf '%s' "$TUIST_REASON" > "$d/killed"; }
-                 # A note goes to the command's stderr once nothing else writes
-                 # it, and the command reads as ended only after it.
-                 [ -n "${TUIST_NOTE-}" ] || mark
-                 : > "$d/stdin_closed"
-                 pid=$(cat "$d/pid")
-                 if kill -TERM -- -"$pid" 2> /dev/null; then
-                   i=0
-                   while kill -0 -- -"$pid" 2> /dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
-                   kill -KILL -- -"$pid" 2> /dev/null || true
-                 fi
-                 if [ -n "${TUIST_NOTE-}" ]; then printf '\n%s\n' "$TUIST_NOTE" >> "$d/stderr"; mark; fi
-                 exit 0
-                 """
-
   def residency, do: @residency
   def max_stdin_bytes, do: @max_stdin_bytes
 
@@ -401,7 +433,7 @@ defmodule Tuist.Sandboxes.Commands do
            launch(
              held,
              command,
-             Map.merge(tuist_env(held, command, params), env),
+             held |> tuist_env(command, params) |> Map.merge(env) |> Map.merge(deadline_env(params)),
              await_setup?(held, command, params),
              inline_wait(params)
            ) do
@@ -421,6 +453,22 @@ defmodule Tuist.Sandboxes.Commands do
     command = record(sandbox, command, read.status, read.exit_code)
     Map.merge(serialize(command), Map.drop(read, [:status, :exit_code]))
   end
+
+  # A timeout the caller gave is also enforced in the guest: a watchdog in a
+  # session of its own runs the kill script at the deadline, since
+  # `CommandWatchWorker` checks only every 15 seconds and let a 1.5 s
+  # timeout run 12 s and exit 0 (staging, December 2026). A command without
+  # one is left to the watcher: `Sandboxes.extend/2` moves its deadline,
+  # which a guest deadline would not follow. Always set, so a caller's own
+  # variables of these names never arm a watchdog.
+  defp deadline_env(%{timeout_ms: timeout_ms}) when is_integer(timeout_ms) do
+    %{
+      "TUIST_TIMEOUT_MS" => timeout_ms |> max(1) |> min(@max_timeout_ms) |> Integer.to_string(),
+      "TUIST_TIMEOUT_NOTE" => CommandWatchWorker.timeout_note()
+    }
+  end
+
+  defp deadline_env(_params), do: %{"TUIST_TIMEOUT_MS" => "", "TUIST_TIMEOUT_NOTE" => ""}
 
   # Minted at each launch, on the node the sandbox runs on now, so a command
   # never gets a stale credential or another site's cache. The caller's own

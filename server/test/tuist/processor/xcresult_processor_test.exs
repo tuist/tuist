@@ -192,6 +192,26 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert manifest_seen.(true)
     end
 
+    @tag :tmp_dir
+    test "returns the coverage paths the bundle's manifest records", %{tmp_dir: tmp_dir} do
+      parse = fn name, manifest ->
+        {:ok, zip} =
+          :zip.create(~c"#{Path.join(tmp_dir, name)}", [
+            {~c"Test.xcresult/Info.plist", "fake"},
+            {~c"Test.xcresult/tuist_coverage_manifest.json", manifest}
+          ])
+
+        expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir -> {:ok, %{"test_modules" => []}} end)
+        {:ok, parsed} = XCResultProcessor.process_local(to_string(zip), read_coverage: true)
+        parsed["coverage_paths"]
+      end
+
+      assert parse.("scoped.zip", ~s({"paths":["App/**","!App/Generated/**"]})) == ["App/**", "!App/Generated/**"]
+      # Older CLIs, and a mangled manifest, scope nothing.
+      assert parse.("older.zip", ~s({"root_directories":[],"partial":false,"files":[]})) == nil
+      assert parse.("invalid.zip", "{") == nil
+    end
+
     test "moves the coverage the parser streamed out of the bundle's directory" do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)

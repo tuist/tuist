@@ -8887,10 +8887,24 @@ struct TestServiceShardingTests {
             .called(storesHash ? 1 : 0)
     }
 
-    @Test(.inTemporaryDirectory, .withMockedDependencies())
-    func without_building_stores_no_selective_testing_hash_for_a_target_coverage_ran_part_of() async throws {
-        // Coverage-based test selection skipped one of the target's tests through the skip file, so
-        // the target passed without all its tests running.
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedDependencies(),
+        arguments: [
+            // Coverage skipped one of AppTests' tests through the skip file and the other passed.
+            (skippedTests: [SkippedTest(module: "AppTests", suite: "CartTests", name: "testRemove")], shardPasses: true),
+            // Coverage skipped NetworkTests whole, so the shard ran AppTests alone.
+            (skippedTests: [SkippedTest(module: "NetworkTests", suite: nil, name: nil)], shardPasses: true),
+            // A failed shard stores nothing for a module coverage skipped whole.
+            (skippedTests: [SkippedTest(module: "NetworkTests", suite: nil, name: nil)], shardPasses: false),
+        ]
+    )
+    func without_building_stores_selective_testing_hashes_for_tests_coverage_skipped(
+        skippedTests: [SkippedTest],
+        shardPasses: Bool
+    ) async throws {
+        // Tests coverage-based selection skipped are verified at the target's hash, so a target is
+        // stored once every one of its tests passed or was skipped by coverage.
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
         let fixture = TestServiceShardingFixture(
             rootDirectory: temporaryDirectory,
@@ -8938,18 +8952,36 @@ struct TestServiceShardingTests {
                     testIdentifiers: ["AppTests"],
                     skipTestIdentifiers: [],
                     modules: ["AppTests"],
-                    selectiveTestingGraph: SelectiveTestingGraph(testTargetHashes: ["AppTests": "app-hash"]),
-                    skippedTests: [SkippedTest(module: "AppTests", suite: "CartTests", name: "testRemove")]
+                    selectiveTestingGraph: SelectiveTestingGraph(
+                        testTargetHashes: ["AppTests": "app-hash", "NetworkTests": "network-hash"]
+                    ),
+                    skippedTests: skippedTests
                 )
             )
-
-        try await AlertController.$current.withValue(AlertController()) {
-            try await fixture.run(path: temporaryDirectory, shardIndex: 0)
+        if !shardPasses {
+            fixture.xcodebuildController.reset()
+            given(fixture.xcodebuildController)
+                .run(arguments: .any)
+                .willThrow(TestError("xcodebuild failed"))
         }
 
+        await AlertController.$current.withValue(AlertController()) {
+            _ = try? await fixture.run(path: temporaryDirectory, shardIndex: 0)
+        }
+
+        let skippedWhole = skippedTests.contains { $0.suite == nil }
+        let expected: [CacheStorableItem: [AbsolutePath]] = switch (skippedWhole, shardPasses) {
+        case (false, _): [CacheStorableItem(name: "AppTests", hash: "app-hash"): []]
+        case (true, true): [
+                CacheStorableItem(name: "AppTests", hash: "app-hash"): [],
+                CacheStorableItem(name: "NetworkTests", hash: "network-hash"): [],
+            ]
+        // AppTests passed in the result bundle, but nothing vouches for NetworkTests.
+        case (true, false): [CacheStorableItem(name: "AppTests", hash: "app-hash"): []]
+        }
         verify(fixture.cacheStorage)
-            .store(.any, cacheCategory: .value(.selectiveTests))
-            .called(0)
+            .store(.value(expected), cacheCategory: .value(.selectiveTests))
+            .called(1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedDependencies())

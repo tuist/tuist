@@ -31,10 +31,23 @@ defmodule Tuist.Tests.Coverage.Deltas do
   writes them at the new one.
 
   One project's writes run one at a time (`with_project_lock/2`), so a
-  commit's rows are always computed against what is stored below it. A write
-  only goes ahead when the files it read add up to the commit's published
-  totals: the runs' rows expire, and replicas lag, and a write over a partial
-  read would turn every missing file into a tombstone.
+  commit's rows are always computed against what is stored below it.
+  Inserts take no quorum, which would hold a connection while Keeper
+  confirmed them: instead, before it reads back what it wrote or marks the
+  commit, a write waits until every replica holds the same rows at the
+  places it wrote and the same targets (`confirm!/3`, the `FINAL` state's
+  row count and fingerprint read on each replica), so whichever replica the
+  next write or a reader hits holds what the write before it left. A write only
+  goes ahead when the files it read add up to the commit's published totals:
+  the runs' rows expire, and a write over a partial read would turn every
+  missing file into a tombstone.
+
+  Once its rows and targets are confirmed, the write records where it wrote
+  them in the commit's PostgreSQL row (`coverage_commits.deltas_version`,
+  `deltas_ref_id`, `deltas_position`), the marker readers find them through.
+  When the replicas still disagree after about ten seconds, the write
+  returns `:unconfirmed`, marks nothing, re-queues the commits above it, and
+  runs again later.
 
   Readers fall back to the raw rows while a commit's rows are not current
   (`current/2`): a commit without a ref, one not complete yet, one whose
@@ -43,6 +56,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
   import Ecto.Query
 
+  alias Tuist.ClickHouse.Inserts
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.GitHistory
@@ -61,12 +75,13 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
   require Logger
 
-  # A write reads what every earlier write left; the pages read whatever the
-  # replica has. A filter on a column that differs between a key's versions
-  # (its kind, its commit) must see only the version `FINAL` keeps.
-  @consistent [select_sequential_consistency: 1]
+  # A filter on a column that differs between a key's versions (its kind,
+  # its commit) must see only the version `FINAL` keeps.
   @final_filter [optimize_move_to_prewhere_if_final: 0]
   @insert_chunk_size 5_000
+  # How long a write waits for every replica to hold what it wrote.
+  @confirm_attempts 10
+  @confirm_interval_ms Application.compile_env(:tuist, [__MODULE__, :confirm_interval_ms], 1_000)
 
   @doc "Queues the commit's rows to be (re)written, a few seconds from now so close folds are written once."
   def enqueue(project_id, sha), do: DeltaWorker.enqueue(project_id, sha)
@@ -98,8 +113,9 @@ defmodule Tuist.Tests.Coverage.Deltas do
   above whatever changed unless `cascade: false`. Call it holding the
   project's lock (`with_project_lock/2`). Returns `{:ok, %{rows:, checkpoint:}}`,
   `:skipped` when the commit has nothing to write, `:unavailable` when its
-  runs' rows do not add up to its totals, or `:deferred` when a write is
-  still pending for a commit below it on its chain (only while cascading).
+  runs' rows do not add up to its totals, `:unconfirmed` when the replicas
+  didn't confirm an insert in time, or `:deferred` when a write is still
+  pending for a commit below it on its chain (only while cascading).
   """
   def write(%Project{} = project, sha, opts \\ []) do
     summary = Commits.summary(project.id, sha)
@@ -142,20 +158,30 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
   defp write_at_place(project, sha, summary, place, opts) do
     moved = moved_rows(project.id, sha, place)
-    retired = retire(moved)
 
-    {outcome, changed?} =
-      if summary && complete?(summary),
-        do: write_complete(project, summary, place, moved),
-        else: {:skipped, false}
+    {outcome, places} =
+      try do
+        retired = retire(moved)
 
-    if Keyword.get(opts, :cascade, true) do
-      places = if changed?, do: [place | retired], else: retired
-      cascade(project.id, places, [sha])
-    end
+        {outcome, changed?} =
+          if summary && complete?(summary),
+            do: write_complete(project, summary, place, moved),
+            else: {:skipped, false}
+
+        {outcome, if(changed?, do: [place | retired], else: retired)}
+      catch
+        # Some rows may be on one replica only: whatever was computed over
+        # what was here before is computed again once this write is.
+        :throw, :unconfirmed ->
+          {:unconfirmed, Enum.reject([place | places_of(moved)], &is_nil/1)}
+      end
+
+    if Keyword.get(opts, :cascade, true), do: cascade(project.id, places, [sha])
 
     outcome
   end
+
+  defp places_of(rows), do: rows |> Enum.map(&{&1.ref_id, &1.position}) |> Enum.uniq()
 
   defp cascade(project_id, places, written) do
     places
@@ -174,7 +200,12 @@ defmodule Tuist.Tests.Coverage.Deltas do
             do: write_files(project.id, summary, place, source),
             else: {{:ok, %{rows: 0, checkpoint: false}}, false}
 
-        if written != {:unavailable, false}, do: write_targets(summary, place, source.targets)
+        if written != {:unavailable, false} do
+          write_targets(summary, place, source.targets)
+          confirm!(project.id, [place | places_of(moved)], summary.git_commit_sha)
+          mark(summary.project_id, summary.git_commit_sha, summary.version, place)
+        end
+
         written
 
       # Kept where the commit now is, and tried again for its own figures.
@@ -214,7 +245,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
   end
 
   defp carried_source(project, summary) do
-    files = Commits.final_files(project.id, summary.git_commit_sha, consistent: true)
+    files = Commits.final_files(project.id, summary.git_commit_sha)
 
     %{
       files: files,
@@ -243,7 +274,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
           ARRAY JOIN arrayConcat([(toUInt8(1), '')], arrayMap(t -> (toUInt8(0), toString(t)), targets)) AS entry
           GROUP BY entry.1, entry.2
           """
-          |> ClickHouseRepo.query!(%{}, settings: @consistent)
+          |> ClickHouseRepo.query!(%{})
           |> Map.fetch!(:rows)
 
         {totals, targets} = Enum.split_with(rows, fn [total | _] -> total == 1 end)
@@ -346,11 +377,12 @@ defmodule Tuist.Tests.Coverage.Deltas do
     # after `FORMAT RowBinary`.
     sql = if body == %{}, do: sql, else: String.trim_trailing(sql) <> " FORMAT RowBinary"
 
-    opts = [settings: @consistent ++ @final_filter ++ [join_use_nulls: 0], timeout: to_timeout(minute: 2)]
+    opts = [settings: @final_filter ++ [join_use_nulls: 0], timeout: to_timeout(minute: 2)]
     opts = if body == %{}, do: opts, else: opts ++ [command: :insert, encode: false, cast_params: []]
 
     case IngestRepo.query(sql, body, opts) do
       {:ok, _result} ->
+        confirm!(project_id, [place], summary.git_commit_sha)
         after_write = place_state(project_id, place)
         changed? = {after_write.count, after_write.figures} != {before.count, before.figures}
         {{:ok, %{rows: after_write.count, checkpoint: after_write.checkpoint}}, changed?}
@@ -375,7 +407,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
   defp below_sql(project_id, place) do
     [%{ref_id: own_ref} | _] = chain = chain(place, :below)
 
-    case from_checkpoint(project_id, chain, @consistent) do
+    case from_checkpoint(project_id, chain, []) do
       [] ->
         "SELECT '' AS path, toUInt32(0) AS covered_lines, toUInt32(0) AS executable_lines, toUInt64(0) AS delta_rows WHERE 0"
 
@@ -409,7 +441,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
         (SELECT max(row_version) FROM coverage_file_deltas WHERE #{where})
       FROM coverage_file_deltas FINAL WHERE #{where}
       """
-      |> ClickHouseRepo.query!(%{}, settings: @consistent ++ @final_filter)
+      |> ClickHouseRepo.query!(%{}, settings: @final_filter)
       |> Map.fetch!(:rows)
 
     %{count: count, figures: figures, checkpoint: checkpoint in [true, 1], max_version: max_version}
@@ -427,10 +459,17 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
     targets =
       summary.project_id
-      |> current_targets(summary.git_commit_sha, @consistent)
+      |> current_targets(summary.git_commit_sha)
       |> Enum.map(&Map.merge(&1, %{ref_id: elem(place, 0), position: elem(place, 1)}))
 
     insert(CoverageCommitTarget, targets)
+    confirm!(summary.project_id, [place | places_of(moved)], summary.git_commit_sha)
+
+    # Current only while the copied rows are of the version it publishes.
+    case targets do
+      [%{commit_version: version} | _] -> mark(summary.project_id, summary.git_commit_sha, version, place)
+      [] -> :ok
+    end
 
     Logger.info("Coverage deltas of #{summary.git_commit_sha} copied to its new place without its runs' rows")
     {{:ok, %{rows: length(rows), checkpoint: false}}, changed?}
@@ -446,8 +485,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
         from(d in CoverageFileDelta,
           hints: ["FINAL"],
           where: d.project_id == ^project_id and d.ref_id == ^ref_id and d.position == ^position
-        ),
-        settings: @consistent
+        )
       )
 
     if stored(existing) == stored(rows) do
@@ -487,13 +525,85 @@ defmodule Tuist.Tests.Coverage.Deltas do
   defp retire(rows) do
     version = row_version(rows)
     insert(CoverageFileDelta, Enum.map(rows, &%{delta_row(&1) | row_version: version, is_deleted: 1}))
-    rows |> Enum.map(&{&1.ref_id, &1.position}) |> Enum.uniq()
+    places_of(rows)
   end
 
   defp insert(_schema, []), do: :ok
 
   defp insert(schema, rows),
     do: rows |> Enum.chunk_every(@insert_chunk_size) |> Enum.each(&IngestRepo.insert_all(schema, &1))
+
+  # Waits until every replica holds the same rows at `places` and the same
+  # targets of the commit, or throws `:unconfirmed`. Each insert is on the
+  # replica that took it whole, so replicas that agree all hold every insert.
+  # `FINAL` makes the comparison independent of which parts each replica
+  # merged; nothing else writes the project's rows meanwhile (its lock).
+  defp confirm!(project_id, places, sha, attempt \\ 1) do
+    places = places |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    cond do
+      Inserts.replicas() <= 1 ->
+        :ok
+
+      replicas_agree?(project_id, places, sha) ->
+        :ok
+
+      attempt >= @confirm_attempts ->
+        Logger.info("The replicas don't hold the same coverage deltas of #{sha} yet")
+        throw(:unconfirmed)
+
+      true ->
+        Process.sleep(@confirm_interval_ms)
+        confirm!(project_id, places, sha, attempt + 1)
+    end
+  end
+
+  defp replicas_agree?(project_id, places, sha) do
+    db = Inserts.database()
+
+    at_places =
+      case places do
+        [] -> "0"
+        places -> "(ref_id, position) IN (#{Enum.map_join(places, ", ", fn {ref, pos} -> "(#{ref}, #{pos})" end)})"
+      end
+
+    sql = """
+    SELECT 'deltas' AS rows_of, count() AS n,
+      groupBitXor(cityHash64(ref_id, position, path, covered_lines, executable_lines, kind, git_commit_sha, row_version)) AS fingerprint
+    FROM #{db}.coverage_file_deltas FINAL
+    WHERE project_id = {project_id:Int64} AND #{at_places}
+    UNION ALL
+    SELECT 'targets', count(),
+      groupBitXor(cityHash64(target, commit_version, ref_id, position, files_count, covered_lines, executable_lines))
+    FROM #{db}.coverage_commit_targets FINAL
+    WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String}
+    """
+
+    %{rows: rows} =
+      IngestRepo.query!(Inserts.on_every_replica(sql), %{project_id: project_id, sha: sha}, settings: @final_filter)
+
+    states = rows |> Enum.group_by(&hd/1, &tl/1) |> Map.values() |> Enum.map(&Enum.sort/1)
+    length(states) == Inserts.replicas() and length(Enum.uniq(states)) == 1
+  rescue
+    # A replica that can't be reached can't be counted on either.
+    error in [Ch.Error, DBConnection.ConnectionError, Mint.TransportError, Mint.HTTPError] ->
+      Logger.warning("Comparing the coverage deltas of #{sha} across replicas failed: #{Exception.message(error)}")
+      false
+  end
+
+  # Records where the commit's rows and targets of `version` were written,
+  # once every replica holds them (`confirm!/3`): the marker readers find
+  # them through.
+  defp mark(project_id, sha, version, place) do
+    {ref_id, position} = place || {0, 0}
+
+    Repo.update_all(
+      from(c in CoverageCommit, where: c.project_id == ^project_id and c.git_commit_sha == ^sha),
+      set: [deltas_version: version, deltas_ref_id: ref_id, deltas_position: position]
+    )
+
+    :ok
+  end
 
   # The commit's rows anywhere but its place, by its SHA: rows left behind
   # by a move, usually none. The rows at its place stay in ClickHouse.
@@ -507,7 +617,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
         {ref_id, position} -> from(d in query, where: not (d.ref_id == ^ref_id and d.position == ^position))
       end
 
-    ClickHouseRepo.all(query, settings: @consistent ++ @final_filter)
+    ClickHouseRepo.all(query, settings: @final_filter)
   end
 
   defp held_at?(project_id, sha, {ref_id, position}) do
@@ -517,7 +627,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
         where: d.project_id == ^project_id and d.git_commit_sha == ^sha,
         where: d.ref_id == ^ref_id and d.position == ^position
       ),
-      settings: @consistent ++ @final_filter
+      settings: @final_filter
     )
   end
 
@@ -552,14 +662,15 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
   @target_fields ~w(project_id git_commit_sha target files_count covered_lines executable_lines commit_version ref_id position committed_at)a
 
-  defp current_targets(project_id, sha, settings) do
+  # The targets of the newest version written for the commit, which a commit
+  # whose place moved without its runs' rows copies to its new place.
+  defp current_targets(project_id, sha) do
     rows =
       ClickHouseRepo.all(
         from(t in CoverageCommitTarget,
           hints: ["FINAL"],
           where: t.project_id == ^project_id and t.git_commit_sha == ^sha
-        ),
-        settings: settings
+        )
       )
 
     case rows do
@@ -707,35 +818,34 @@ defmodule Tuist.Tests.Coverage.Deltas do
   """
   def current(_project_id, nil), do: nil
 
-  def current(project_id, summary) do
+  def current(_project_id, summary) do
     with {ref_id, position} = place <- place(summary),
-         [%{ref_id: ^ref_id, position: ^position} | _] <- written(project_id, summary) do
+         true <- marked?(summary),
+         {^ref_id, ^position} <- {summary.deltas_ref_id, summary.deltas_position} do
       place
     else
       _ -> nil
     end
   end
 
-  # Of the commits, the version and place each one's rows were last written
-  # for, by SHA, in one read: what `current/2` checks one commit at a time.
-  defp written_places(project_id, shas) do
-    from(t in CoverageCommitTarget,
-      hints: ["FINAL"],
-      where: t.project_id == ^project_id and t.git_commit_sha in ^shas,
-      distinct: true,
-      select: {t.git_commit_sha, t.commit_version, t.ref_id, t.position}
-    )
-    |> ClickHouseRepo.all()
-    |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
-    |> Map.new(fn {sha, written} -> {sha, Enum.max_by(written, &elem(&1, 0))} end)
-  end
+  # Whether the commit's rows and targets were written for the version it
+  # publishes (`mark/4`).
+  defp marked?(summary), do: Map.get(summary, :deltas_version) == summary.version
 
-  # The targets rows of the commit's published version, the marker of a
-  # write for it.
+  # The targets rows of the commit's published version, once marked: every
+  # replica holds them, and the version's rows only, whatever a write of a
+  # newer one left.
   defp written(project_id, summary) do
-    project_id
-    |> current_targets(summary.git_commit_sha, [])
-    |> Enum.filter(&(&1.commit_version == summary.version))
+    if marked?(summary) do
+      from(t in CoverageCommitTarget,
+        where: t.project_id == ^project_id and t.git_commit_sha == ^summary.git_commit_sha,
+        where: t.commit_version == ^summary.version
+      )
+      |> ClickHouseRepo.all()
+      |> Enum.uniq_by(& &1.target)
+    else
+      []
+    end
   end
 
   @doc """
@@ -903,18 +1013,15 @@ defmodule Tuist.Tests.Coverage.Deltas do
   def file_figures(_project_id, _path, summaries) when map_size(summaries) == 0, do: %{}
 
   def file_figures(project_id, path, summaries) do
-    written = written_places(project_id, Map.keys(summaries))
-    parents = %{}
-
     {places, _parents} =
-      Enum.flat_map_reduce(summaries, parents, fn {sha, summary}, parents ->
-        with {ref_id, position} = place <- place(summary),
-             {version, ^ref_id, ^position} <- Map.get(written, sha),
-             true <- version == summary.version do
-          parents = Map.put_new_lazy(parents, ref_id, fn -> tl(chain({ref_id, 0}, :at)) end)
-          {[{sha, [%{ref_id: ref_id, hi: elem(place, 1)} | parents[ref_id]]}], parents}
-        else
-          _ -> {[], parents}
+      Enum.flat_map_reduce(summaries, %{}, fn {sha, summary}, parents ->
+        case current(project_id, summary) do
+          {ref_id, _position} = place ->
+            parents = Map.put_new_lazy(parents, ref_id, fn -> tl(chain({ref_id, 0}, :at)) end)
+            {[{sha, [%{ref_id: ref_id, hi: elem(place, 1)} | parents[ref_id]]}], parents}
+
+          _ ->
+            {[], parents}
         end
       end)
 

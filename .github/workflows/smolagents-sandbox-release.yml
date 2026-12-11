@@ -1,0 +1,156 @@
+name: smolagents Sandbox Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - smolagents-sandbox/**
+      - mise/tasks/release/components.json
+      - .github/workflows/smolagents-sandbox*.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smolagents-sandbox-release
+  cancel-in-progress: false
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  check:
+    name: Check for releasable changes
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Before the first smolagents-sandbox@ tag, git-cliff walks the whole history.
+    timeout-minutes: 15
+    outputs:
+      should-release: ${{ steps.check.outputs.smolagents-sandbox-should-release }}
+      next-version: ${{ steps.check.outputs.smolagents-sandbox-next-version }}
+      next-version-number: ${{ steps.check.outputs.smolagents-sandbox-next-version-number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked git-cliff jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - id: check
+        run: mise run --skip-tools release:check smolagents-sandbox
+
+  validate:
+    needs: check
+    if: needs.check.outputs.should-release == 'true'
+    uses: ./.github/workflows/smolagents-sandbox.yml
+    with:
+      source-sha: ${{ github.sha }}
+
+  publish:
+    name: Publish tuist-smolagents to PyPI
+    needs: [check, validate]
+    if: needs.check.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # PyPI trusted publishing: pypi.org trusts this workflow file in the
+    # main-only pypi-publish environment and exchanges the job's OIDC token for
+    # a short-lived upload token. No PyPI token is stored.
+    environment: pypi-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: smolagents-sandbox
+    env:
+      RELEASE_VERSION: ${{ needs.check.outputs.next-version-number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "uv"
+          cache: "false"
+          working-directory: smolagents-sandbox
+      - name: Publish to PyPI
+        run: |
+          set -euo pipefail
+          # The version is stamped here and never committed: the tag names the
+          # tested event SHA.
+          sed -i "s/^version = \"0.0.0\"$/version = \"$RELEASE_VERSION\"/" pyproject.toml
+          grep -qx "version = \"$RELEASE_VERSION\"" pyproject.toml
+          # A rerun after a publish that went through must not fail on the
+          # version PyPI already holds.
+          if curl -fsS -o /dev/null "https://pypi.org/pypi/tuist-smolagents/$RELEASE_VERSION/json"; then
+            echo "tuist-smolagents $RELEASE_VERSION is already published"
+          else
+            uv build --out-dir dist
+            uv publish --trusted-publishing always dist/*
+          fi
+
+  release:
+    name: Tag the GitHub release
+    needs: [check, publish]
+    if: needs.check.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # TUIST_AUTOMATION_APP_PRIVATE_KEY exists only in main-only environments.
+    environment: github-automation
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: smolagents-sandbox
+    env:
+      RELEASE_TAG: ${{ needs.check.outputs.next-version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "git-cliff"
+          cache: "false"
+          working-directory: smolagents-sandbox
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'smolagents-sandbox@*' | sort -V | tail -n1)
+          range=()
+          if [ -n "$latest" ]; then
+            range=("$latest..HEAD")
+          fi
+          git cliff --include-path 'smolagents-sandbox/**/*' --config cliff.toml --repository .. \
+            --tag "$RELEASE_TAG" -- "${range[@]}" > "$RUNNER_TEMP/smolagents-sandbox-release.md"
+          test -s "$RUNNER_TEMP/smolagents-sandbox-release.md"
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked 1password-cli"
+          cache: "false"
+          # Only for the App token below; keep this job's toolchain env.
+          env: "false"
+      # The tag points at the event SHA, which main may have moved past by
+      # now; tagging a commit whose workflow files differ from main's needs the
+      # workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          token: ${{ steps.release-token.outputs.token }}
+          target_commitish: ${{ github.sha }}
+          tag_name: ${{ needs.check.outputs.next-version }}
+          name: smolagents Sandbox ${{ needs.check.outputs.next-version-number }}
+          body_path: ${{ runner.temp }}/smolagents-sandbox-release.md
