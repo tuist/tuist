@@ -777,6 +777,7 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_not_claimed(registration),
            :ok <- ensure_claim_token_valid(registration),
            :ok <- ensure_otp_valid(registration),
+           :ok <- ensure_code_was_emailed(registration),
            :ok <- ensure_email_otp_failure_budget(registration.email),
            :ok <- ensure_sso_policy_satisfied(registration.email),
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
@@ -941,6 +942,23 @@ defmodule Tuist.Accounts.AgentAuth do
     else
       :ok
     end
+  end
+
+  # Protocol flows (service_auth, anonymous claims, provider step-up) return the
+  # current code to the agent, for a signed-in user to confirm in the browser.
+  # Only a code the server emailed proves the mailbox, so the emailed-code
+  # completion refuses an attempt whose code was minted for the agent.
+  defp ensure_code_was_emailed(%AgentRegistration{id: id, claim_attempt_id: claim_attempt_id}) do
+    minted_for_agent? =
+      Repo.exists?(
+        from(e in AgentRegistrationEvent,
+          where:
+            e.agent_registration_id == ^id and e.event_type == :user_code_minted and
+              fragment("?->>'claim_attempt_id'", e.metadata) == ^claim_attempt_id
+        )
+      )
+
+    if minted_for_agent?, do: {:error, :invalid_claim_token}, else: :ok
   end
 
   defp ensure_email_otp_failure_budget(nil), do: :ok
