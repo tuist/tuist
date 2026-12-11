@@ -544,6 +544,7 @@ class AuthTests(unittest.TestCase):
                     "device_code": "secret-device-code",
                     "user_code": "WDJB-MJHT",
                     "verification_uri": url + "/auth/device",
+                    "verification_uri_complete": url + "/auth/device?code=WDJB-MJHT",
                     "expires_in": 300,
                     "interval": 1,
                     "future_field": True,
@@ -558,11 +559,30 @@ class AuthTests(unittest.TestCase):
             [("POST", "/api/auth/device_codes")]
             + [("GET", "/api/auth/device_code/secret-device-code")] * 2,
         )
-        self.assertIn("Your sign-in code is WDJB-MJHT.", out)
-        self.assertIn(f"BROWSER {url}/auth/device\n", out)
+        self.assertIn("    WDJB-MJHT", out.splitlines())
+        self.assertIn(f"BROWSER {url}/auth/device?code=WDJB-MJHT\n", out)
         self.assertEqual(
             json.loads(self.credentials.read_text())["accessToken"], self.fresh
         )
+
+    def test_device_login_opens_only_a_page_on_the_tuist_server(self):
+        def respond(record):
+            if record[0] == "POST":
+                return 200, {
+                    "device_code": "secret-device-code",
+                    "user_code": "WDJB-MJHT",
+                    "verification_uri": "file:///etc/passwd",
+                    "verification_uri_complete": url.replace("//", "//attacker.example\\@", 1)
+                    + "/auth/device?code=WDJB-MJHT",
+                    "expires_in": 300,
+                    "interval": 1,
+                }
+            return 200, self.pair
+
+        with endpoint(respond) as (url, _):
+            out = self.run_client(url, operation="login", env={"TEST_DEVICE": "1"})
+        self.assertIn(f"BROWSER {url}/auth/device\n", out)
+        self.assertNotIn("attacker", out)
 
     def test_device_login_does_not_fall_back_when_the_server_fails(self):
         def respond(record):
