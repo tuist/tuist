@@ -9,7 +9,9 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   holds the run's coverage. The rest of what it reads of the run reaches
   ClickHouse on its own path and replicates on its own time: the run's
   `test_runs` row, its `test_case_runs` (by which test selection knows the
-  run was processed) and the `xcode_targets` its command event reported
+  run was processed), its `test_module_runs` (the targets it executed, which
+  the reported figure's carry reads) and the `xcode_targets` its command
+  event reported
   (what selective testing skipped, what came from the binary cache). A fold
   reading a replica that lacks some of them still counts the run, and what
   it derives from half the run stays: a snapshot that left out the run's
@@ -45,8 +47,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   @poll_ms 500
 
   @doc """
-  Declares the `test_runs` and `test_case_runs` rows a run's report is about
-  to write for its shard, when the run reported coverage for a commit, so no
+  Declares the `test_runs`, `test_module_runs` and `test_case_runs` rows a
+  run's report is about to write for its shard, when the run reported coverage for a commit, so no
   fold counts the run before they are on every replica. Returns what
   `written/4` takes, nil for a run no fold waits for.
   """
@@ -83,7 +85,10 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   @doc """
   Records that the declared rows of `table` were written: `rows` of them,
   with `inserted_at` at or after `inserted_at` (`test_runs`: that version, or
-  a later shard's).
+  a later shard's). The report's receipt closes once it holds `test_runs` and
+  `test_case_runs`, so `test_module_runs` is recorded before the latter: the
+  release before recorded no module rows, and a receipt waiting for them
+  would never close.
   """
   def written(nil, _table, _inserted_at, _rows), do: :ok
 
@@ -141,7 +146,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
 
   @doc """
   `status/2` for what the receipts of one test run recorded, under its
-  commit or none: its report's `test_runs` and `test_case_runs`, and its
+  commit or none: its report's `test_runs`, `test_module_runs` and
+  `test_case_runs`, and its
   command event's `xcode_targets`, what `Tuist.Tests.RunSelections` counts.
   A run without receipts (one that stored no coverage) is `:ready`.
   """
@@ -220,7 +226,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   def declared_since?(project_id, sha, since), do: Receipts.opened_since?(project_id, sha, since)
 
   # The tables the gate counts, as `count_query/2` reaches them.
-  @gated_tables ~w(test_runs test_case_runs command_events xcode_targets)
+  @gated_tables ~w(test_runs test_module_runs test_case_runs command_events xcode_targets)
 
   # A receipt as the inserts the gate counts (`table`, `key`, the rows'
   # `inserted_at` as `at`, how many `rows`, and the receipt's `inserted_at`,
@@ -280,9 +286,9 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   # Where each insert's rows are counted, as the count query groups them.
   defp expected(%{table: "test_runs", key: key}), do: {"test_runs", run_id(key), 0}
 
-  defp expected(%{table: "test_case_runs", key: key}) do
+  defp expected(%{table: table, key: key}) when table in ["test_case_runs", "test_module_runs"] do
     [run_id, shard] = String.split(key, "/")
-    {"test_case_runs", run_id, String.to_integer(shard)}
+    {table, run_id, String.to_integer(shard)}
   end
 
   defp expected(%{table: "command_events", key: key}), do: {"command_events", key, 0}
@@ -290,8 +296,8 @@ defmodule Tuist.Tests.Coverage.RunInputs do
   defp expected(%{table: "xcode_targets", key: key} = insert), do: {"xcode_targets", key, DateTime.to_unix(insert.at)}
 
   # One count per table, over the keys its sorting key or projection reaches:
-  # a run's newest `test_runs` version by id, its test case runs by run and shard
-  # (by distinct id, since a run's flaky flag rewrites some), a command event
+  # a run's newest `test_runs` version by id, its test case and module runs by
+  # run and shard (by distinct id, since a run's flaky flag rewrites some), a command event
   # by id, and its targets by event and the `inserted_at` they share.
   defp count_query(project_id, inserts) do
     db = Inserts.database()
@@ -316,6 +322,18 @@ defmodule Tuist.Tests.Coverage.RunInputs do
            AND inserted_at >= {test_case_runs_since:DateTime64(6)}
            AND inserted_at >= arrayElement({test_case_runs_report_since:Array(DateTime64(6))},
              indexOf({test_case_runs_reports:Array(String)}, concat(toString(test_run_id), '/', toString(ifNull(shard_index, 0)))))
+         GROUP BY test_run_id, shard
+         """
+       end},
+      {"test_module_runs",
+       fn ->
+         """
+         SELECT 'test_module_runs', toString(test_run_id), toInt64(ifNull(shard_index, 0)) AS shard, uniqExact(id)
+         FROM #{db}.test_module_runs
+         WHERE test_run_id IN {test_module_runs:Array(UUID)}
+           AND inserted_at >= {test_module_runs_since:DateTime64(6)}
+           AND inserted_at >= arrayElement({test_module_runs_report_since:Array(DateTime64(6))},
+             indexOf({test_module_runs_reports:Array(String)}, concat(toString(test_run_id), '/', toString(ifNull(shard_index, 0)))))
          GROUP BY test_run_id, shard
          """
        end},
@@ -363,16 +381,14 @@ defmodule Tuist.Tests.Coverage.RunInputs do
     # A shard's own report only: rows from before it was declared are an
     # earlier attempt of the shard, which a retry replaces.
     params =
-      case Map.get(by_table, "test_case_runs") do
-        nil ->
-          params
-
-        reports ->
-          Map.merge(params, %{
-            "test_case_runs_reports" => Enum.map(reports, & &1.key),
-            "test_case_runs_report_since" => Enum.map(reports, &DateTime.to_naive(&1.at))
-          })
-      end
+      by_table
+      |> Map.take(["test_case_runs", "test_module_runs"])
+      |> Enum.reduce(params, fn {table, reports}, params ->
+        Map.merge(params, %{
+          "#{table}_reports" => Enum.map(reports, & &1.key),
+          "#{table}_report_since" => Enum.map(reports, &DateTime.to_naive(&1.at))
+        })
+      end)
 
     {sql, params}
   end

@@ -80,6 +80,62 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     assert [%{report_shards: [1], report_inserted_at: [^other_shard_at]}] = totals(run.test_run_id)
   end
 
+  # Shard 1 read the run's files before shard 0's were there, and shard 0
+  # read them before shard 1's: each one's totals cover itself only.
+  test "recomputes totals that left out a shard reporting at the same time", %{project: project} do
+    {_key, run} = run_row(project)
+    shard_0_at = ~N[2026-11-24 10:00:00.000001]
+    shard_1_at = ~N[2026-11-24 10:00:00.000002]
+    insert_report_row(project, run.test_run_id, 0, shard_0_at, executable_lines: 3, path: "Sources/A.swift")
+    insert_report_row(project, run.test_run_id, 1, shard_1_at, executable_lines: 4, path: "Sources/B.swift")
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", shard_0_at, 1)
+    Receipts.put_report(project.id, run.test_run_id, 1, "coverage_run_files", shard_1_at, 1)
+    # A shard that stored no run files, and one a server of the release before recorded without a count.
+    Receipts.put_report(project.id, run.test_run_id, 2, "coverage_run_files", shard_1_at, 0)
+    Receipts.put_report(project.id, run.test_run_id, 3, "coverage_run_files", shard_1_at)
+
+    run = %{
+      run
+      | covered_lines: 0,
+        executable_lines: 4,
+        files: 1,
+        partial: true,
+        version: 2 ** 51,
+        report_shards: [1],
+        report_inserted_at: [shard_1_at]
+    }
+
+    TotalsWorker.publish(run, 1, shard_1_at, 1, expected_shards: 2, partial: false)
+
+    assert [%{report_shards: [0, 1], report_inserted_at: [^shard_0_at, ^shard_1_at]} = totals] =
+             totals(run.test_run_id)
+
+    assert %{executable_lines: 7, files: 2, partial: false} = totals
+    assert totals.version > 2 * 2 ** 51
+    assert %{executable_lines: 7, files: 2, version: version} = ledger(run.test_run_id)
+    assert version == totals.version
+  end
+
+  test "waits for a shard the run's receipts name before it recomputes the totals", %{project: project} do
+    {_key, run} = run_row(project)
+    shard_0_at = ~N[2026-11-24 10:00:00.000001]
+    shard_1_at = ~N[2026-11-24 10:00:00.000002]
+    insert_report_row(project, run.test_run_id, 1, shard_1_at, executable_lines: 4, path: "Sources/B.swift")
+    Receipts.put_report(project.id, run.test_run_id, 0, "coverage_run_files", shard_0_at, 1)
+    run = %{run | executable_lines: 4, report_shards: [1], report_inserted_at: [shard_1_at]}
+
+    TotalsWorker.publish(run, 1, shard_1_at, 1, expected_shards: 2, partial: false)
+
+    assert totals(run.test_run_id) == []
+    [job] = all_enqueued(worker: TotalsWorker)
+    assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+
+    insert_report_row(project, run.test_run_id, 0, shard_0_at, executable_lines: 3, path: "Sources/A.swift")
+
+    assert perform_job(TotalsWorker, job.args) == :ok
+    assert [%{report_shards: [0, 1], executable_lines: 7}] = totals(run.test_run_id)
+  end
+
   test "publishes nothing for a report a newer report of the same shard replaced", %{project: project} do
     {_key, run} = run_row(project)
     reported_at = NaiveDateTime.utc_now()
@@ -222,13 +278,13 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     ])
   end
 
-  defp insert_report_row(project, test_run_id, shard_index, inserted_at, executable_lines: executable_lines) do
+  defp insert_report_row(project, test_run_id, shard_index, inserted_at, opts) do
     IngestRepo.insert_all(CoverageRunFile, [
       %{
         project_id: project.id,
         test_run_id: test_run_id,
         shard_index: shard_index,
-        path: "Sources/A.swift",
+        path: Keyword.get(opts, :path, "Sources/A.swift"),
         layout_id: 0,
         build_system: "xcode",
         partial: false,
@@ -237,7 +293,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
         targets: ["App"],
         git_commit_sha: "c1",
         covered_lines: 0,
-        executable_lines: executable_lines,
+        executable_lines: Keyword.fetch!(opts, :executable_lines),
         execution_counts: [],
         function_execution_counts: [],
         function_covered_lines: [],

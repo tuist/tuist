@@ -683,6 +683,7 @@ defmodule Tuist.Tests do
           Map.get(attrs, :run_destinations, [])
         )
 
+      Coverage.RunInputs.written(run_inputs, "test_module_runs", test_case_runs_at, length(test_modules))
       Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
       run_test_followups(test, test_case_runs, shard_plan)
 
@@ -1108,6 +1109,7 @@ defmodule Tuist.Tests do
               )
             end
 
+          Coverage.RunInputs.written(run_inputs, "test_module_runs", test_case_runs_at, length(test_modules))
           Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
 
           # Every shard carries its own errors, and only unattributed issues

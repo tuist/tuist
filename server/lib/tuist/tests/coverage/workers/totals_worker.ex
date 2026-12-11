@@ -5,8 +5,19 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   the row pins (`report_shards`, `report_inserted_at`: this report and the
   other shards' it merged) and, when it stored any, this report's evidence in
   `coverage_files`, recorded in the report's receipt
-  (`Tuist.Tests.Coverage.Receipts.put_report/5`). Readers take each shard's
+  (`Tuist.Tests.Coverage.Receipts.put_report/6`). Readers take each shard's
   rows at the pinned `inserted_at`.
+
+  Shards reporting at the same time can each miss the other's run files when
+  they read them back (`Tuist.Tests.Coverage.publish/4`), as can a shard
+  reading a replica that lacks them, and totals covering one shard would
+  then rank as high as totals covering the other. Every shard records its
+  run files in its receipt (PostgreSQL) before its totals are checked, so the
+  check of the later one finds the earlier one's there: when the run's
+  receipts name a shard report the row doesn't pin (`Receipts.run_reports/2`),
+  the job waits for that report on every replica too and recomputes the
+  totals over every shard (`Tuist.Tests.Coverage.retotal/6`) before it
+  inserts them.
 
   Readers find a run's coverage through the PostgreSQL ledger,
   `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
@@ -44,10 +55,12 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   Inserts `run`, a `coverage_runs` row, once every replica holds the report's
   rows: now when they already do, otherwise from a job. `reported_at` is the
   `inserted_at` of the report's `coverage_run_files` rows, and `files` how
-  many it wrote. The caller schedules the commit's fold as before; a job
-  that inserts later schedules another.
+  many it wrote. `expected_shards:` and `partial:` are how many shards the
+  run's plan has and whether the report itself was partial, for totals that
+  have to be recomputed over more shards. The caller schedules the commit's
+  fold as before; a job that inserts later schedules another.
   """
-  def publish(run, shard_index, reported_at, files) do
+  def publish(run, shard_index, reported_at, files, opts \\ []) do
     args = %{
       run:
         run
@@ -55,7 +68,9 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
         |> Map.update!(:report_inserted_at, &Enum.map(&1, fn at -> NaiveDateTime.to_iso8601(at) end)),
       shard_index: shard_index,
       reported_at: NaiveDateTime.to_iso8601(reported_at),
-      files: files
+      files: files,
+      expected_shards: Keyword.get(opts, :expected_shards),
+      partial: Keyword.get(opts, :partial, false)
     }
 
     published =
@@ -86,23 +101,25 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
 
   defp sync(%{"shard_index" => shard_index} = args, enqueued_at) do
     run = run(args)
-    reported_at = micro(NaiveDateTime.from_iso8601!(args["reported_at"]))
+    reported_at = NaiveDateTime.from_iso8601!(args["reported_at"])
     {stored, legacy} = stored(run, shard_index)
     files = Map.get(stored, "coverage_run_files")
     evidence = Map.get(stored, "coverage_files")
+    pinned = Enum.zip(run.report_shards, run.report_inserted_at)
+    pins = repin(pinned, shard_index, Receipts.run_reports(run.project_id, run.test_run_id))
 
-    # The rows to find on every replica: each pinned report's run files and
+    # The rows to find on every replica: each report the totals cover and
     # the evidence the shard's request stored.
     awaited =
-      Enum.zip_with(run.report_shards, run.report_inserted_at, &{"files", &1, micro(&2)}) ++
+      Enum.map(pins, fn {shard, at} -> {"files", shard, micro(at)} end) ++
         if(evidence, do: [{"evidence", shard_index, micro(evidence)}], else: [])
 
     cond do
-      files && micro(files) != reported_at ->
+      files && micro(files) != micro(reported_at) ->
         :ok
 
       synced?(run, shard_index, awaited) ->
-        publish_synced(run, legacy)
+        run |> covering(pinned, pins, args) |> publish_synced(legacy)
 
       enqueued_at && DateTime.diff(DateTime.utc_now(), enqueued_at) > @give_up_seconds ->
         Logger.warning(
@@ -125,6 +142,29 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
     Inserts.mark_synced(legacy)
     :published
   end
+
+  # The totals over `pins`: recomputed when they cover more than `pinned`.
+  defp covering(run, pinned, pins, args) do
+    if keys(pins) == keys(pinned) do
+      run
+    else
+      reported_at = NaiveDateTime.from_iso8601!(args["reported_at"])
+      Coverage.retotal(run, pins, args["shard_index"], reported_at, args["expected_shards"], args["partial"] || false)
+    end
+  end
+
+  # The reports the totals cover: those they pin, and the newer report of
+  # another shard the run's receipts name, which the totals left out.
+  defp repin(pinned, shard_index, reported) do
+    reported
+    |> Enum.reject(fn {shard, _at} -> shard == shard_index end)
+    |> Enum.reduce(Map.new(pinned), fn {shard, at}, pins ->
+      Map.update(pins, shard, at, &Enum.max([&1, at], NaiveDateTime))
+    end)
+    |> Enum.sort()
+  end
+
+  defp keys(pins), do: pins |> Enum.map(fn {shard, at} -> {shard, micro(at)} end) |> Enum.sort()
 
   # When the report stored its run files and evidence, from its receipt. A
   # server of the release before receipts took them over recorded them in

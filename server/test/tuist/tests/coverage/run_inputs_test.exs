@@ -62,7 +62,10 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
 
     key = "#{run.id}/0"
     receipt = Repo.get_by!(CoverageReceipt, project_id: project.id, key: key)
-    assert %{"test_runs" => %{"rows" => 1}, "test_case_runs" => %{"rows" => _}} = receipt.receipts
+
+    assert %{"test_runs" => %{"rows" => 1}, "test_module_runs" => %{"rows" => _}, "test_case_runs" => %{"rows" => _}} =
+             receipt.receipts
+
     assert receipt.written_at
     assert is_nil(receipt.replicated_at)
 
@@ -98,6 +101,31 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
     assert RunInputs.status(project.id, "c1") == :wait
 
     insert_rows("test_case_runs", [%{id: UUIDv7.generate(), test_run_id: run_id, project_id: project.id, shard_index: 1}])
+    assert RunInputs.status(project.id, "c1") == :ready
+  end
+
+  # The reported figure's carry reads the targets a run executed off its module rows.
+  test "holds the fold until the replica holds every test module run the shard declared", %{project: project} do
+    run_id = UUIDv7.generate()
+    at = NaiveDateTime.utc_now()
+    record("test_module_runs", "#{run_id}/1", project.id, at, sha: "c1", rows: 2)
+
+    module = fn shard ->
+      %{
+        id: UUIDv7.generate(),
+        name: "AppTests",
+        test_run_id: run_id,
+        status: "success",
+        duration: 1,
+        project_id: project.id,
+        shard_index: shard
+      }
+    end
+
+    insert_rows("test_module_runs", [module.(1), module.(0)])
+    assert RunInputs.status(project.id, "c1") == :wait
+
+    insert_rows("test_module_runs", [module.(1)])
     assert RunInputs.status(project.id, "c1") == :ready
   end
 

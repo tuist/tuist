@@ -14,8 +14,10 @@ defmodule Tuist.Tests.Coverage.Receipts do
   counts and marks with `replicated_at`.
 
   A shard's report also records the rows its coverage totals wait for
-  (`put_report/5`: its run files and evidence), which
-  `Tuist.Tests.Coverage.Workers.TotalsWorker` reads back (`report_tables/3`).
+  (`put_report/6`: its run files and evidence), which
+  `Tuist.Tests.Coverage.Workers.TotalsWorker` reads back (`report_tables/3`),
+  along with the other shards' run files (`run_reports/2`): the totals of a
+  shard that reported at the same time as another may have left it out.
 
   Recording is best effort: a failure costs the fold or the totals their
   wait, never the run its data. These rows replaced `clickhouse_inserts`.
@@ -31,9 +33,9 @@ defmodule Tuist.Tests.Coverage.Receipts do
 
   # What a report's receipt records for its commit's fold, which an attempt
   # opening the receipt again replaces.
-  @fold_tables ~w(test_runs test_case_runs)
+  @fold_tables ~w(test_runs test_module_runs test_case_runs)
 
-  # What it records for its run's totals (`put_report/5`), whether or not the
+  # What it records for its run's totals (`put_report/6`), whether or not the
   # report is under a commit. Evidence is stored before the report opens its
   # receipt, so opening keeps them.
   @report_tables ~w(coverage_files coverage_run_files)
@@ -89,10 +91,11 @@ defmodule Tuist.Tests.Coverage.Receipts do
   which its coverage totals wait for on every replica. Without a receipt yet
   (evidence is stored before the report opens one, and a report without a
   commit opens none), it records them in a closed one under no commit.
+  `rows` is how many rows it stored, when known.
   """
-  def put_report(project_id, test_run_id, shard_index, table, at) when table in @report_tables do
+  def put_report(project_id, test_run_id, shard_index, table, at, rows \\ nil) when table in @report_tables do
     shard = shard_index || 0
-    receipt = %{table => %{"at" => micro(at)}}
+    receipt = %{table => if(rows, do: %{"at" => micro(at), "rows" => rows}, else: %{"at" => micro(at)})}
     now = DateTime.utc_now()
 
     row = %{
@@ -117,7 +120,7 @@ defmodule Tuist.Tests.Coverage.Receipts do
   end
 
   @doc """
-  When a shard's report stored the rows its totals wait for (`put_report/5`),
+  When a shard's report stored the rows its totals wait for (`put_report/6`),
   by table, as `DateTime`s.
   """
   def report_tables(project_id, test_run_id, shard_index) do
@@ -132,6 +135,27 @@ defmodule Tuist.Tests.Coverage.Receipts do
             into: %{},
             do: {table, DateTime.from_unix!(at, :microsecond)}
     end
+  end
+
+  @doc """
+  The shard reports of the run that stored run files (`put_report/6` with
+  rows), each as `{shard_index, inserted_at}` (a `NaiveDateTime`): what
+  totals covering every shard reported so far pin. A report recorded without
+  a row count (by the release before) is left out.
+  """
+  def run_reports(project_id, test_run_id) do
+    from(r in CoverageReceipt,
+      where: r.project_id == ^project_id and r.test_run_id == ^test_run_id and r.kind == "report",
+      select: {r.shard_index, r.receipts}
+    )
+    |> Repo.all()
+    |> Enum.flat_map(fn
+      {shard, %{"coverage_run_files" => %{"at" => at, "rows" => rows}}} when rows > 0 ->
+        [{shard, at |> DateTime.from_unix!(:microsecond) |> DateTime.to_naive()}]
+
+      _ ->
+        []
+    end)
   end
 
   @doc """

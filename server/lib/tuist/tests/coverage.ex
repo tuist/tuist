@@ -284,9 +284,14 @@ defmodule Tuist.Tests.Coverage do
       others = other_shards(test.project_id, test.id, shard_index, excluded)
       excluded_regex = ExcludedPaths.compile(excluded)
       folded = insert_files_and_fold(test, coverage, shard_index, reported_at, others, excluded_regex)
-      Receipts.put_report(test.project_id, test.id, shard_index, "coverage_run_files", reported_at)
+      Receipts.put_report(test.project_id, test.id, shard_index, "coverage_run_files", reported_at, folded.files)
       run = totals_row(test, coverage, {shard_index, expected_shards}, reported_at, others, folded)
-      :ok = TotalsWorker.publish(run, shard_index, reported_at, folded.files)
+
+      :ok =
+        TotalsWorker.publish(run, shard_index, reported_at, folded.files,
+          expected_shards: expected_shards,
+          partial: coverage.partial
+        )
 
       {:ok, %{files: folded.files, covered_lines: elem(folded.totals, 0), executable_lines: elem(folded.totals, 1)}}
     end)
@@ -740,8 +745,63 @@ defmodule Tuist.Tests.Coverage do
   defp git_object_format(%{git_blob_id: <<_::binary-size(40)>>}), do: "sha1"
   defp git_object_format(_file), do: ""
 
-  defp other_shards(project_id, test_run_id, shard_index, excluded) do
-    reports = from(f in report_files(project_id, test_run_id), where: f.shard_index != ^shard_index)
+  @doc """
+  `run`, a shard report's `coverage_runs` row (`publish/4`), with its totals
+  recomputed over the shard reports `pins` names (`{shard_index,
+  inserted_at}`), which every replica holds: for totals that left out a shard
+  reporting at the same time, which `Workers.TotalsWorker` finds through the
+  run's receipts. `reported_at` is the report's own, and `expected_shards`
+  and `partial` (whether the report itself was partial) what `publish/4` had;
+  without them the row keeps its `partial`.
+  """
+  def retotal(run, pins, shard_index, reported_at, expected_shards, partial) do
+    excluded = ExcludedPaths.pattern_for_project(run.project_id)
+
+    keys =
+      for {shard, at} <- pins,
+          do: "#{run.test_run_id}/#{shard}/#{NaiveDateTime.diff(at, ~N[1970-01-01 00:00:00], :microsecond)}"
+
+    shards = shard_reports(run.project_id, run.test_run_id, excluded, pinned: keys)
+
+    {covered, executable} =
+      Enum.reduce(shards.files, {0, 0}, fn {_path, evidence}, {covered, executable} ->
+        {path_covered, path_executable} = merge_evidence([evidence])
+        {covered + path_covered, executable + path_executable}
+      end)
+
+    shards_count = pins |> Enum.map(&elem(&1, 0)) |> Enum.concat([shard_index]) |> Enum.uniq() |> length()
+    newest_report_at = Enum.max([reported_at | Enum.map(pins, &elem(&1, 1))], NaiveDateTime)
+
+    partial =
+      if is_nil(expected_shards),
+        do: run.partial,
+        else: partial or shards.partial or shards_count < expected_shards
+
+    %{
+      run
+      | covered_lines: covered,
+        executable_lines: executable,
+        files: shards.files_count,
+        partial: partial,
+        version:
+          shards_count * @shard_count_weight +
+            NaiveDateTime.diff(newest_report_at, ~N[1970-01-01 00:00:00], :microsecond),
+        inserted_at: NaiveDateTime.utc_now(),
+        report_shards: Enum.map(pins, &elem(&1, 0)),
+        report_inserted_at: Enum.map(pins, &elem(&1, 1))
+    }
+  end
+
+  defp other_shards(project_id, test_run_id, shard_index, excluded),
+    do: shard_reports(project_id, test_run_id, excluded, pinned: false, except: shard_index)
+
+  # The run's shard reports `pinned:` names (`report_files_for_runs/3`), but
+  # the one of shard `except:`, as the paths' evidence and a summary.
+  defp shard_reports(project_id, test_run_id, excluded, opts) do
+    pinned = Keyword.fetch!(opts, :pinned)
+    except = Keyword.get(opts, :except)
+    without_shard = fn query -> if except, do: where(query, [f], f.shard_index != ^except), else: query end
+    reports = without_shard.(report_files_for_runs(project_id, [test_run_id], pinned: pinned))
 
     files =
       from(f in without_excluded(reports, excluded),
@@ -764,8 +824,7 @@ defmodule Tuist.Tests.Coverage do
 
     summary =
       ClickHouseRepo.one(
-        from(f in report_files_for_runs(project_id, [test_run_id], lines: false, pinned: false),
-          where: f.shard_index != ^shard_index,
+        from(f in without_shard.(report_files_for_runs(project_id, [test_run_id], lines: false, pinned: pinned)),
           select: %{
             shards_count: fragment("uniqExact(?)", f.shard_index),
             files_count: count(),
@@ -784,6 +843,20 @@ defmodule Tuist.Tests.Coverage do
       newest_report_at: summary.newest_report_at || ~N[1970-01-01 00:00:00],
       reports: summary.reports || []
     }
+  end
+
+  # Each shard's newest report among `rows`.
+  defp newest_reports(rows) do
+    newest =
+      from(f in rows,
+        group_by: [f.test_run_id, f.shard_index],
+        select: %{test_run_id: f.test_run_id, shard_index: f.shard_index, inserted_at: max(f.inserted_at)}
+      )
+
+    from(f in rows,
+      join: r in subquery(newest),
+      on: r.test_run_id == f.test_run_id and r.shard_index == f.shard_index and r.inserted_at == f.inserted_at
+    )
   end
 
   defp file_evidence(%{line_numbers: [], covered_lines: covered, executable_lines: executable}),
@@ -1013,11 +1086,6 @@ defmodule Tuist.Tests.Coverage do
     |> Enum.sort_by(&{&1.line_number, &1.name})
   end
 
-  # The run-scoped rows of each shard's newest report, synced or not: a shard
-  # publishing its totals covers the reports the others made so far, and
-  # `Workers.TotalsWorker` waits for those to reach every replica too.
-  defp report_files(project_id, test_run_id), do: report_files_for_runs(project_id, [test_run_id], pinned: false)
-
   @doc """
   The rows of the given runs' reports their published totals cover, one per
   shard, each with its file version's blob, lines and functions and its
@@ -1032,38 +1100,33 @@ defmodule Tuist.Tests.Coverage do
   was written: a replica that already holds a retried shard's newer report
   keeps serving the pinned one until totals covering the retry are written.
   `pinned: false` reads each shard's newest report instead, synced or not,
-  for the write path, whose totals cover the reports the others made so far.
+  for the write path, whose totals cover the reports the others made so far
+  (`Workers.TotalsWorker` waits for those to reach every replica too), and a
+  list of `report_pins/2` keys reads the reports it names.
   """
   def report_files_for_runs(project_id, test_run_ids, opts \\ []) do
     rows = from(f in CoverageRunFile, where: f.project_id == ^project_id and f.test_run_id in ^test_run_ids)
 
     rows =
-      if Keyword.get(opts, :pinned, true) do
-        # The ledger names each pinned report: one PostgreSQL read instead of
-        # a ClickHouse one that could hit a replica behind the totals.
-        pins = report_pins(project_id, test_run_ids)
+      case Keyword.get(opts, :pinned, true) do
+        false ->
+          newest_reports(rows)
 
-        where(
-          rows,
-          [f],
-          fragment(
-            "concat(toString(?), '/', toString(?), '/', toString(toUnixTimestamp64Micro(?)))",
-            f.test_run_id,
-            f.shard_index,
-            f.inserted_at
-          ) in ^pins
-        )
-      else
-        newest =
-          from(f in rows,
-            group_by: [f.test_run_id, f.shard_index],
-            select: %{test_run_id: f.test_run_id, shard_index: f.shard_index, inserted_at: max(f.inserted_at)}
+        pinned ->
+          # The ledger names each pinned report: one PostgreSQL read instead
+          # of a ClickHouse one that could hit a replica behind the totals.
+          pins = if pinned == true, do: report_pins(project_id, test_run_ids), else: pinned
+
+          where(
+            rows,
+            [f],
+            fragment(
+              "concat(toString(?), '/', toString(?), '/', toString(toUnixTimestamp64Micro(?)))",
+              f.test_run_id,
+              f.shard_index,
+              f.inserted_at
+            ) in ^pins
           )
-
-        from(f in rows,
-          join: r in subquery(newest),
-          on: r.test_run_id == f.test_run_id and r.shard_index == f.shard_index and r.inserted_at == f.inserted_at
-        )
       end
 
     reported =
