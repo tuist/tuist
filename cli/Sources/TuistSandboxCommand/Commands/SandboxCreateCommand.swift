@@ -82,6 +82,16 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var labels: [String] = []
 
+    @Option(
+        name: .long,
+        help: """
+        A snapshot ID (`tuist sandbox snapshots list`) to boot from instead of a template: the sandbox runs the \
+        snapshot's platform, image and workspace with the files it holds, and its processes start afresh. \
+        Leave out --platform, --xcode, --os, --repository, --template and --workspace-gb.
+        """
+    )
+    var snapshot: String?
+
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
 
@@ -153,7 +163,30 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         platform ?? (xcode == nil && os == nil && repository == nil ? .linux : .macos)
     }
 
+    /// The platform to send: none for a snapshot, which fixes its own.
+    var serverPlatform: ServerSandboxPlatform? {
+        snapshot == nil ? resolvedPlatform.server : nil
+    }
+
+    /// The flags a snapshot fixes, which the server refuses next to `snapshot_id`.
+    var snapshotFixedFlags: [String] {
+        [
+            ("--platform", platform != nil), ("--xcode", xcode != nil), ("--os", os != nil),
+            ("--repository", repository != nil), ("--template", template != nil), ("--workspace-gb", workspaceGb != nil),
+        ].filter(\.1).map(\.0)
+    }
+
     public func validate() throws {
+        if let snapshot {
+            guard UUID(uuidString: snapshot) != nil else { throw ValidationError("--snapshot must be a snapshot UUID.") }
+            if let flag = snapshotFixedFlags.first {
+                throw ValidationError("The snapshot fixes the platform, image and workspace; drop \(flag).")
+            }
+            try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+            _ = try SandboxLabels.parse(labels)
+            _ = try waitTimeoutSeconds
+            return
+        }
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
         }
@@ -195,7 +228,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     public func run() async throws {
         try await SandboxCommandService().create(
             options: options.values,
-            platform: resolvedPlatform.server,
+            platform: serverPlatform,
             template: template,
             xcodeVersion: xcode,
             osVersion: os,
@@ -207,6 +240,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             repository: repository,
             name: name,
             labels: try SandboxLabels.parse(labels),
+            snapshotID: snapshot,
             waitTimeout: try waitTimeoutSeconds
         )
     }

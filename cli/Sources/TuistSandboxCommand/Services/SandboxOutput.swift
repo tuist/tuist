@@ -188,6 +188,32 @@ enum SandboxOutput {
         return lines.joined(separator: "\n")
     }
 
+    static func snapshotRow(_ snapshot: SandboxSnapshotsPage.snapshotsPayloadPayload) -> [String] {
+        [
+            snapshot.id, snapshot.name ?? "-", platform(snapshot.platform.rawValue), snapshot.status.capitalized,
+            snapshot.sandbox_id ?? "-", Formatters.formatDate(snapshot.created_at), Formatters.formatDate(snapshot.expires_at),
+        ]
+    }
+
+    static func snapshot(_ snapshot: ServerSandboxSnapshot) -> String {
+        var lines = [
+            "Snapshot".bold(),
+            "ID: \(snapshot.id)",
+            "Name: \(snapshot.name ?? "-")",
+            "Platform: \(platform(snapshot.platform.rawValue))",
+            "Status: \(snapshot.status.capitalized)",
+            "Template: \(snapshot.template)",
+            "Workspace: \(snapshot.workspace_gb) GB",
+            "Sandbox: \(snapshot.sandbox_id ?? "deleted")",
+        ]
+        if let size = snapshot.size_bytes {
+            lines.append("Size: \(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))")
+        }
+        lines.append("Created: \(Formatters.formatDate(snapshot.created_at))")
+        lines.append("Expires: \(Formatters.formatDate(snapshot.expires_at))")
+        return lines.joined(separator: "\n")
+    }
+
     /// The status the dashboard shows, which servers before it was added do not send.
     static func status(_ status: String?, state: String) -> String {
         (status ?? state).capitalized

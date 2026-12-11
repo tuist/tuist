@@ -68,6 +68,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let sandboxesService: SandboxesServicing
     let simulatorsService: SimulatorsServicing
     private let prebuildsService: PrebuildsServicing
+    private let snapshotsService: SandboxSnapshotsServicing
     let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
     private let now: @Sendable () -> Date
@@ -81,6 +82,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         sandboxesService: SandboxesServicing = SandboxesService(),
         simulatorsService: SimulatorsServicing = SimulatorsService(),
         prebuildsService: PrebuildsServicing = PrebuildsService(),
+        snapshotsService: SandboxSnapshotsServicing = SandboxSnapshotsService(),
         commandRunner: CommandRunning = CommandRunner(),
         serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -93,6 +95,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.sandboxesService = sandboxesService
         self.simulatorsService = simulatorsService
         self.prebuildsService = prebuildsService
+        self.snapshotsService = snapshotsService
         self.commandRunner = commandRunner
         self.serverAuthenticationController = serverAuthenticationController
         self.now = now
@@ -265,6 +268,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         repository: String? = nil,
         name: String? = nil,
         labels: [String: String] = [:],
+        snapshotID: String? = nil,
         waitTimeout: TimeInterval? = nil
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
@@ -283,7 +287,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 lifetimeSeconds: lifetimeMinutes.map { $0 * 60 },
                 repository: repository,
                 name: name,
-                labels: labels
+                labels: labels,
+                snapshotID: snapshotID
             )
         }
         // The server waits up to 25 seconds for a host when every one is busy. When they stay busy it answers
@@ -939,6 +944,77 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             buildID: buildID
         )
         try output(build, options: options) { SandboxOutput.build($0) }
+    }
+
+    func createSnapshot(options: SandboxOptions.Values, sandboxID: String, name: String?, expiresInSeconds: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let snapshot = try await step("Saving the sandbox's disks...", done: "Snapshot saved", options: options) {
+            try await snapshotsService.createSnapshot(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                sandboxID: sandboxID,
+                name: name,
+                expiresInSeconds: expiresInSeconds
+            )
+        }
+        try output(snapshot, options: options) { snapshot in
+            SandboxOutput.snapshot(snapshot) + "\n\nCreate a sandbox from it with `tuist sandbox create --snapshot \(snapshot.id)`."
+        }
+    }
+
+    func listSnapshots(options: SandboxOptions.Values, page: Int, pageSize: Int) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let load = { (page: Int) in
+            try await snapshotsService.listSnapshots(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                page: page,
+                pageSize: pageSize
+            )
+        }
+        let response = try await load(page)
+        if options.json {
+            try Noora.current.json(response)
+            return
+        }
+        guard !response.snapshots.isEmpty else {
+            Noora.current.passthrough("No snapshots found on page \(page).\n")
+            return
+        }
+        try await Noora.current.paginatedTable(
+            headers: ["ID", "Name", "Platform", "Status", "Sandbox", "Created", "Expires"],
+            pageSize: pageSize,
+            totalPages: response.pagination_metadata.total_pages,
+            startPage: page - 1,
+            loadPage: { pageIndex in
+                let snapshots = pageIndex == page - 1 ? response.snapshots : try await load(pageIndex + 1).snapshots
+                return snapshots.map(SandboxOutput.snapshotRow)
+            }
+        )
+    }
+
+    func showSnapshot(options: SandboxOptions.Values, snapshotID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let snapshot = try await snapshotsService.getSnapshot(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            snapshotID: snapshotID
+        )
+        try output(snapshot, options: options) { SandboxOutput.snapshot($0) }
+    }
+
+    func deleteSnapshot(options: SandboxOptions.Values, snapshotID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await step("Deleting snapshot...", done: "Deleted snapshot \(snapshotID)", options: options) {
+            try await snapshotsService.deleteSnapshot(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                snapshotID: snapshotID
+            )
+        }
+        if options.json {
+            try Noora.current.json(SandboxDeleted(id: snapshotID, deleted: true))
+        }
     }
 
     /// A spinner while the server works, which can take a while when it boots, restores or waits for a node.
