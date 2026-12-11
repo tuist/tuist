@@ -23,7 +23,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const stateDir = join(homedir(), '.local', 'state', 'amp-tuist-webhooks')
+// Directly under the home directory: in a fresh orb ~/.local/state can be owned by root.
+const stateDir = join(homedir(), '.amp-tuist-webhooks')
 const listeningFile = join(stateDir, 'listening')
 const seenFile = join(stateDir, 'seen-event-ids.json')
 // Readable only by the orb user, so scripts in this orb can configure Tuist without printing it.
