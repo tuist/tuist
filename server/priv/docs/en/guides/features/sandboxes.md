@@ -414,7 +414,34 @@ Compare total charges for the same workload, including running sandbox usage, pr
 
 ## Security {#security}
 
-- Each sandbox is its own virtual machine. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
-- Sandboxes belong to an account, and any of its members can use and manage them, unless an admin [limits access to their creator](#creator-only). Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
-- Credentials you give Tuist to connect an integration, such as an Amp provider token or a Claude environment key, are stored encrypted and never shown again.
+### Isolation {#security-isolation}
+
+- Each sandbox is its own virtual machine with its own kernel. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
+- Sandboxes run on dedicated machines Tuist manages, the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>.
 - A sandbox can reach the internet. Treat what an agent can access from it the way you would treat a CI job.
+
+### Encryption {#security-encryption}
+
+- **In transit:** everything you send to or receive from a sandbox, through the CLI, the API or MCP, travels over TLS.
+- **Disks and memory:** on Linux and macOS, a sandbox's disks and a paused sandbox's memory sit on an encrypted volume on every machine. Each machine has its own key, which Tuist's servers release when the machine starts.
+- **Linux archives and snapshots** are encrypted on the machine with a key for your account before they're uploaded, so they stay encrypted wherever they're stored.
+- **macOS archives and snapshots** follow the storage's own encryption settings. A key for your account is coming, as on Linux.
+- **Integration credentials**, such as an Amp provider token or a Claude environment key, are stored encrypted and never shown again.
+
+If your account stores its artifacts in its own S3 bucket, sandbox archives go there too, encrypted as above, and that bucket's own settings apply on top.
+
+### Data retention {#security-retention}
+
+- **A command's record** (the command, its working directory, status and exit code) is kept for 7 days after it finishes. Tuist doesn't store the environment variables you pass to a command.
+- **A command's stdin, stdout and stderr** stay on the sandbox's own disk and are deleted with the sandbox.
+- **A sandbox paused or errored for 14 days is deleted**, with its disks and archive. Amp orbs follow Amp: Linux orbs are kept until Amp deletes them, and macOS orbs are deleted after 7 days.
+- **A snapshot is kept for a week by default.** See [Snapshots](#snapshots).
+- **Deleting a sandbox deletes its disks, memory and archive.** Delete sandboxes when you're done with them to remove what they hold sooner.
+
+### Access {#security-access}
+
+- Sandboxes belong to an account, and any of its members can use and manage them, unless an admin [limits access to their creator](#creator-only). Account tokens need the `account:sandboxes:write` scope to run commands or read their output.
+- Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
+- A small number of Tuist engineers with infrastructure access can reach sandbox data while operating the service or investigating a problem.
+
+To report a vulnerability, email [incidents@tuist.dev](mailto:incidents@tuist.dev). For other security questions, email [contact@tuist.dev](mailto:contact@tuist.dev).

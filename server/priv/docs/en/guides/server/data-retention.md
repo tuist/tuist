@@ -68,6 +68,8 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | Code coverage totals of each test run | 365 days |
 | Code coverage of a commit (its totals, targets and per-file figures) | 3 years; 90 days for commits only a pull request added |
 | Webhook delivery history | No fixed deletion schedule |
+| Sandbox command records (command, working directory, status and exit code) | 7 days after the command finishes |
+| A sandbox's disks, memory and archive, including its commands' stdin, stdout and stderr | Until the sandbox is deleted. Tuist deletes a sandbox paused or errored for 14 days, with exceptions for Amp orbs. See <.localized_link href="/guides/features/sandboxes#security-retention">sandbox data retention</.localized_link> |
 
 Persistent detail URLs do not depend on a particular build remaining available. Their identity metadata can outlive individual observations, so a detail page may have no history in the selected period. New history is indexed from reports received after the feature is deployed; existing run-level history is not retroactively copied.
 
