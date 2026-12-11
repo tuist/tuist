@@ -7,6 +7,8 @@ defmodule Tuist.MCP.Components.Tools.GetGradleIntegrationGuide do
     name: "get_gradle_integration_guide",
     title: "Get Gradle Integration Guide",
     read_only_hint: true,
+    # Returns Tuist's own setup workflow, which the agent is meant to follow.
+    untrusted_output: false,
     schema: %{
       "type" => "object",
       "properties" => %{

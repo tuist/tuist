@@ -730,6 +730,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
     title: "Get Sandbox Device UI",
     # Not read-only: reading the UI resumes a paused sandbox.
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_ui)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_ui))
@@ -749,6 +750,7 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
     title: "Get Sandbox Screenshot",
     # Not read-only: capturing resumes a paused sandbox.
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:screenshot)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:screenshot))
@@ -872,6 +874,7 @@ defmodule Tuist.MCP.Components.Tools.ReadSandboxCommand do
     title: "Read Sandbox Command",
     # Not read-only: reading resumes a paused sandbox.
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:read_command)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:read_command))
@@ -926,6 +929,7 @@ defmodule Tuist.MCP.Components.Tools.RunSandboxCommand do
     name: "run_sandbox_command",
     title: "Run Sandbox Command",
     read_only_hint: false,
+    untrusted_output: true,
     destructive_hint: true,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:run_command)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:run_command))
