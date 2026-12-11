@@ -1091,7 +1091,7 @@ defmodule Tuist.Sandboxes do
         Logger.warning("sandboxes: restoring an archived sandbox failed",
           sandbox_id: sandbox.id,
           reason: inspect(reason),
-          refusals: restore_refusals(sandbox, reason)
+          refusals: placement_refusals(sandbox, reason)
         )
 
         count_refusal(sandbox, :restore, reason)
@@ -1111,7 +1111,11 @@ defmodule Tuist.Sandboxes do
       # A refusal for room started nothing, so it records no `failed` event,
       # as `create_sandbox/3` records no `created` one (see its docs).
       {:error, :no_capacity} ->
-        Logger.info("sandboxes: no node had room for the sandbox", sandbox_id: sandbox.id)
+        Logger.info("sandboxes: no node had room for the sandbox",
+          sandbox_id: sandbox.id,
+          refusals: placement_refusals(sandbox, :no_capacity)
+        )
+
         count_refusal(sandbox, :create, :no_capacity)
 
         sandbox
@@ -1933,15 +1937,15 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # Why each Linux node refused an archive's restore for room, for its log,
-  # in the disk snapshot refusal's format.
-  defp restore_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
+  # Why each Linux node refused a create or an archive's restore for room,
+  # for its log, in the disk snapshot refusal's format.
+  defp placement_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
     sandbox
     |> Capacity.refusal_reasons(Enum.map(Capacity.ready_nodes(sandbox.template), & &1.name))
     |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
   end
 
-  defp restore_refusals(_sandbox, _reason), do: nil
+  defp placement_refusals(_sandbox, _reason), do: nil
 
   # A create or archive restore every node or host refused for room, for the
   # "Linux sandboxes refused for room fleet-wide" alert. On 2026-12-02 every Linux node refused
