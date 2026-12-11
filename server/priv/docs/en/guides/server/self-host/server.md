@@ -636,7 +636,7 @@ Your Tuist server also needs outbound access to your CI provider's OIDC issuer t
 | --- | --- |
 | GitHub Actions | `token.actions.githubusercontent.com` |
 | CircleCI | `oidc.circleci.com` |
-| Bitrise | `token.builds.bitrise.io` |
+| Bitrise ([trust policy](/guides/server/authentication#bitrise)) | `token.builds.bitrise.io` |
 
 ##### GitHub Enterprise Server {#platform-github-enterprise-server}
 

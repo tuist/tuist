@@ -18,6 +18,12 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
 
   @reserved_claims ~w(iss aud exp nbf iat jti)
 
+  # Bitrise takes `repository_*` claims, `branch` and the like from settings any
+  # Bitrise user can point anywhere. Only the slugs Bitrise assigns, alone or
+  # in `sub` (`app:<app slug>:workflow:<workflow>`), tell its customers apart.
+  @bitrise_issuer "https://token.builds.bitrise.io"
+  @bitrise_tenant_claims ~w(workspace_slug app_slug sub)
+
   schema "account_oidc_trust_policies" do
     field :name, :string
     field :issuer, :string
@@ -35,6 +41,7 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
 
     changeset
     |> profile_requirements(get_field(changeset, :grant_profile))
+    |> validate_bitrise_tenant()
     |> validate_length(:name, max: 100)
     |> validate_length(:issuer, max: 512)
     |> validate_length(:jwks_url, max: 2048)
@@ -62,10 +69,20 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
     |> validate_change(:claims, &validate_claims(&1, &2, 1))
   end
 
+  defp validate_bitrise_tenant(changeset) do
+    claims = get_field(changeset, :claims)
+
+    if get_field(changeset, :issuer) == @bitrise_issuer and is_map(claims) and
+         not Enum.any?(@bitrise_tenant_claims, &Map.has_key?(claims, &1)) do
+      add_error(changeset, :claims, "must name your Bitrise workspace_slug, app_slug or sub")
+    else
+      changeset
+    end
+  end
+
   def reserved_issuer?(issuer) do
     issuer == "https://token.actions.githubusercontent.com" or
       String.starts_with?(issuer, "https://token.actions.githubusercontent.com/") or
-      issuer == "https://token.builds.bitrise.io" or
       String.starts_with?(issuer, "https://oidc.circleci.com/org/")
   end
 

@@ -98,11 +98,32 @@ defmodule Tuist.Accounts.OIDCTrustPolicyTest do
           "https://token.actions.githubusercontent.com",
           "https://token.actions.githubusercontent.com/enterprise",
           "https://token.actions.githubusercontent.com/enterprise/extra",
-          "https://token.builds.bitrise.io",
           "https://oidc.circleci.com/org/tenant"
         ] do
       refute OIDCTrustPolicy.changeset(%{@attrs | issuer: issuer}).valid?
     end
+  end
+
+  test "Bitrise policies must name a workspace or app Bitrise assigned, not a repository any app can claim" do
+    bitrise = %{@attrs | issuer: "https://token.builds.bitrise.io"}
+
+    for claims <- [
+          %{"repository_owner" => "acme", "repository_slug" => "app"},
+          %{"repository_url" => "https://github.com/acme/app", "branch" => "main"}
+        ] do
+      assert %{claims: [_]} = errors_on(OIDCTrustPolicy.changeset(%{bitrise | claims: claims}))
+    end
+
+    for claims <- [
+          %{"workspace_slug" => "a1b2c3"},
+          %{"app_slug" => "d4e5f6", "branch" => "main"},
+          %{"sub" => "app:d4e5f6:workflow:primary"}
+        ] do
+      assert OIDCTrustPolicy.changeset(%{bitrise | claims: claims}).valid?
+    end
+
+    wag = %{name: "Bitrise agents", issuer: bitrise.issuer, grant_profile: :wag}
+    assert %{claims: [_]} = errors_on(OIDCTrustPolicy.changeset(wag))
   end
 
   test "creation, listing, deletion and unique names are account scoped", %{

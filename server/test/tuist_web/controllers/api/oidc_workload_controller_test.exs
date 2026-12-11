@@ -146,13 +146,7 @@ defmodule TuistWeb.API.OIDCWorkloadControllerTest do
          "https://token.actions.githubusercontent.com/.well-known/jwks", %{"repository" => "tuist/oidc-security"}},
         {"CircleCI", "https://oidc.circleci.com/org/tuist-org",
          "https://oidc.circleci.com/org/tuist-org/.well-known/jwks-pub.json",
-         %{"oidc.circleci.com/vcs-origin" => "github.com/tuist/oidc-security"}},
-        {"Bitrise", "https://token.builds.bitrise.io", "https://token.builds.bitrise.io/.well-known/jwks",
-         %{
-           "repository_owner" => "tuist",
-           "repository_slug" => "oidc-security",
-           "repository_url" => "https://github.com/tuist/oidc-security"
-         }}
+         %{"oidc.circleci.com/vcs-origin" => "github.com/tuist/oidc-security"}}
       ] do
     test "#{provider} stays repository-scoped even with a directly inserted reserved-issuer policy", %{
       conn: conn,

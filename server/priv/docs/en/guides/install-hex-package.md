@@ -53,7 +53,7 @@ mix tuist.login --url http://localhost:8080
 
 Keep the hostname spelling consistent. For example, a login stored for `localhost` is separate from one stored for `127.0.0.1`.
 
-On GitHub Actions, CircleCI, and Bitrise, continuous integration needs no login step. The first time a task sends a report, it exchanges the provider's OpenID Connect token for a Tuist token. <.localized_link href="/guides/integrations/gitforge/github">Connect your GitHub repository</.localized_link> to your Tuist project, and on GitHub Actions give the job the `id-token: write` permission:
+On GitHub Actions and CircleCI, and on Bitrise with a <.localized_link href="/guides/server/authentication#bitrise">trust policy</.localized_link> and `TUIST_OIDC_ACCOUNT`, continuous integration needs no login step. The first time a task sends a report, it exchanges the provider's OpenID Connect token for a Tuist token. On GitHub Actions and CircleCI, <.localized_link href="/guides/integrations/gitforge/github">connect your GitHub repository</.localized_link> to your Tuist project, and on GitHub Actions give the job the `id-token: write` permission:
 
 ```yaml
 jobs:
@@ -108,7 +108,7 @@ Environment variables take precedence over `mix.exs`:
 | `TUIST_PROJECT` | The project identifier in `account/project` format. |
 | `TUIST_URL` | The base URL of the Tuist server. |
 | `TUIST_TOKEN` | The token to authenticate with, instead of the stored login. |
-| `TUIST_OIDC_TOKEN` | A freshly minted OpenID Connect identity token, exchanged for a Tuist token. Its audience must be `tuist` for GitHub Actions and Bitrise, or match the account's workload identity for other providers. Used by `mix tuist.login` or as a fallback when no account token or valid stored login is available. |
+| `TUIST_OIDC_TOKEN` | A freshly minted OpenID Connect identity token, exchanged for a Tuist token. Its audience must be `tuist` for GitHub Actions, or match the account's workload identity for other providers. Used by `mix tuist.login` or as a fallback when no account token or valid stored login is available. |
 | `TUIST_OIDC_ACCOUNT` | The Tuist account handle that owns the project. Required when exchanging a token through an account workload identity. It selects among existing workload identities and does not grant access on its own. |
 | `TUIST_TEST_RETRIES` | How many times to retry the tests that failed. |
 | `TUIST_TAGS` | Comma-separated tags to attach to the build. |

@@ -106,7 +106,7 @@ defmodule TuistWeb.API.OIDCController do
         |> put_status(:bad_request)
         |> json(%{
           message:
-            "Unsupported CI provider. Token issuer '#{issuer}' is not supported. Built-in providers: GitHub Actions, CircleCI, and Bitrise. Configure other issuers in account Authentication settings and provide account_handle."
+            "Unsupported CI provider. Token issuer '#{issuer}' is not supported. Built-in providers: GitHub Actions and CircleCI. Configure other issuers, such as Bitrise, in account Authentication settings and provide account_handle."
         })
 
       {:error, :missing_repository_claim} ->
@@ -115,6 +115,14 @@ defmodule TuistWeb.API.OIDCController do
         |> json(%{
           message:
             "OIDC token does not contain required repository information used to verify it with the GitHub project connection."
+        })
+
+      {:error, :bitrise_policy_required} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          message:
+            "Bitrise builds authenticate through a trust policy that names your Bitrise workspace or app, not through the repository connection. Create one in your Tuist account's Authentication settings and set TUIST_OIDC_ACCOUNT to your account handle. See https://tuist.dev/en/docs/guides/server/authentication#bitrise."
         })
 
       {:error, :oidc_account_required} ->

@@ -5,13 +5,17 @@ defmodule Tuist.OIDC do
   Supported providers:
   - GitHub Actions
   - CircleCI
-  - Bitrise
   - Amp orbs, through account-connected Amp workspaces
   - Claude Code cloud sessions, through account-connected Claude Code
     environments (session tokens, `sk-ant-cc-<JWT>`)
   - Commands in member sandboxes, through the identity token Tuist minted
     for each (`Tuist.Sandboxes.CommandCredentials`)
-  - Configured workload identity providers
+  - Configured workload identity providers, including Bitrise: its
+    repository claims come from the app's settings, which any app admin can
+    point at any repository, so an account trusts its own Bitrise workspace
+    or app through a trust policy instead. Until 2027-01-01, a Bitrise token
+    exchanged without an account handle still maps to the GitHub repository
+    it names, so existing builds keep working while customers move over
   """
 
   alias Tuist.Accounts.OIDCTrustPolicy
@@ -27,9 +31,11 @@ defmodule Tuist.OIDC do
   @github_actions_issuer "https://token.actions.githubusercontent.com"
   @github_actions_enterprise_issuer_prefix "https://token.actions.githubusercontent.com/"
   @github_actions_jwks_uri "https://token.actions.githubusercontent.com/.well-known/jwks"
-  @bitrise_issuer "https://token.builds.bitrise.io"
   @circleci_issuer_prefix "https://oidc.circleci.com/org/"
   @amp_issuer "https://ampcode.com/api/workload-identity"
+  # Not a built-in provider: see the module documentation.
+  @bitrise_issuer "https://token.builds.bitrise.io"
+  @bitrise_repository_cutoff ~U[2027-01-01 00:00:00Z]
   @audience "tuist"
   # Amp recommends an audience that names the relying service.
   @amp_audience "https://tuist.dev"
@@ -61,7 +67,11 @@ defmodule Tuist.OIDC do
           builtin_claims(token, issuer, provider)
 
         error ->
-          if OIDCTrustPolicy.reserved_issuer?(issuer), do: error, else: Workload.claims(token, issuer, account_handle)
+          cond do
+            OIDCTrustPolicy.reserved_issuer?(issuer) -> error
+            issuer == @bitrise_issuer and account_handle in [nil, ""] -> legacy_bitrise_claims(token, issuer)
+            true -> Workload.claims(token, issuer, account_handle)
+          end
       end
     end
   end
@@ -213,6 +223,14 @@ defmodule Tuist.OIDC do
     end
   end
 
+  # Existing Bitrise builds keep the repository mapping until customers have
+  # moved to a trust policy; after the cutoff they must use one.
+  defp legacy_bitrise_claims(token, issuer) do
+    if DateTime.before?(Tuist.Time.utc_now(), @bitrise_repository_cutoff),
+      do: builtin_claims(token, issuer, :bitrise),
+      else: {:error, :bitrise_policy_required}
+  end
+
   defp peek_issuer(token) do
     case JOSE.JWT.peek_payload(token) do
       %JOSE.JWT{fields: %{"iss" => issuer}} when is_binary(issuer) and byte_size(issuer) in 1..512 -> {:ok, issuer}
@@ -235,7 +253,6 @@ defmodule Tuist.OIDC do
     end
   end
 
-  defp provider(@bitrise_issuer), do: {:ok, :bitrise}
   defp provider(@amp_issuer), do: {:ok, :amp}
 
   defp provider(@circleci_issuer_prefix <> org_id = issuer) do
@@ -403,9 +420,7 @@ defmodule Tuist.OIDC do
 
   defp validate_audience(claims, :amp), do: audience_includes(claims, @amp_audience)
 
-  defp validate_audience(%{"aud" => @audience}, provider) when provider in [:github_actions, :bitrise] do
-    :ok
-  end
+  defp validate_audience(%{"aud" => @audience}, provider) when provider in [:github_actions, :bitrise], do: :ok
 
   defp validate_audience(%{"aud" => audiences}, provider)
        when is_list(audiences) and provider in [:github_actions, :bitrise] do
@@ -416,9 +431,7 @@ defmodule Tuist.OIDC do
     end
   end
 
-  defp validate_audience(_claims, provider) when provider in [:github_actions, :bitrise] do
-    {:error, :invalid_audience}
-  end
+  defp validate_audience(_claims, provider) when provider in [:github_actions, :bitrise], do: {:error, :invalid_audience}
 
   defp validate_audience(_claims, _provider), do: :ok
 end

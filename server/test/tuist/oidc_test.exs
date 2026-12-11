@@ -117,7 +117,7 @@ defmodule Tuist.OIDCTest do
       assert {:error, :missing_repository_claim} = OIDC.claims(token)
     end
 
-    test "successfully verifies a valid Bitrise OIDC token" do
+    test "maps a Bitrise token to its repository only before the cutoff" do
       {token, jwks} =
         generate_test_token_and_jwks(
           issuer: "https://token.builds.bitrise.io",
@@ -128,31 +128,15 @@ defmodule Tuist.OIDCTest do
           }
         )
 
-      stub(Req, :get, fn url, _opts ->
-        assert url == "https://token.builds.bitrise.io/.well-known/jwks"
+      stub(Req, :get, fn "https://token.builds.bitrise.io/.well-known/jwks", _opts ->
         {:ok, %{status: 200, body: jwks}}
       end)
 
-      assert {:ok, claims} = OIDC.claims(token)
-      assert claims.repository == "tuist/tuist"
-    end
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-31 23:59:59Z] end)
+      assert {:ok, %{repository: "tuist/tuist"}} = OIDC.claims(token)
 
-    test "returns error for Bitrise token with non-GitHub repository" do
-      {token, jwks} =
-        generate_test_token_and_jwks(
-          issuer: "https://token.builds.bitrise.io",
-          claims: %{
-            "repository_owner" => "tuist",
-            "repository_slug" => "tuist",
-            "repository_url" => "https://gitlab.com/tuist/tuist"
-          }
-        )
-
-      stub(Req, :get, fn _url, _opts ->
-        {:ok, %{status: 200, body: jwks}}
-      end)
-
-      assert {:error, :missing_repository_claim} = OIDC.claims(token)
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-01 00:00:00Z] end)
+      assert {:error, :bitrise_policy_required} = OIDC.claims(token)
     end
 
     test "successfully verifies a GitHub Actions token from an enterprise-scoped issuer" do
