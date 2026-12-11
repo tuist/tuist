@@ -1361,7 +1361,8 @@ The archive contains everything needed to understand the account's complete data
 - **Volume identities** (`runner_cache_volumes`, PostgreSQL): UUID, account ID,
   provider, provider instance, immutable scope ID, optional numeric repository/project ID,
   repository or pipeline display name, user-chosen key, platform (Linux or macOS), image format
-  (`sparse`, or `asif` for a macOS volume attached as a USB disk), architecture,
+  (`sparse`, `asif` for a macOS volume attached as a USB disk, or `host` for a Linux volume
+  the host mounts, kept apart from the `sparse` volumes the job's VM mounts), architecture,
   execution UID, generation, published head use UUID,
   a legacy additional writer branch list that is no longer read (empty for every volume),
   the repository's default branch as last reported by GitHub (nullable),

@@ -13,7 +13,8 @@ defmodule Tuist.Runners.CacheVolumes.Volume do
     field(:default_branch, :string)
     field(:key, :string)
     field(:platform, :string, default: "linux")
-    # `asif` for a macOS volume the host hot-plugs as a USB disk, `sparse` otherwise.
+    # `asif` for a macOS volume the host hot-plugs as a USB disk, `host` for a
+    # Linux volume the host kernel mounts, `sparse` otherwise.
     field(:format, :string, default: "sparse")
     field(:architecture, :string)
     field(:uid, :integer)
