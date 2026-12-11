@@ -33,7 +33,9 @@ defmodule TuistCommon.MixProject do
        branch: "codex/experimental-transactions",
        override: true},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:db_connection, "~> 2.0"},
+      # The ch fork asks for db_connection ~> 2.9.0. 2.10.3 fixes
+      # EEF-CVE-2026-133555 and runs with it, as it does in server.
+      {:db_connection, "~> 2.10.3", override: true},
       {:ecto, "~> 3.13"},
       # The ch and ecto_ch forks keep ecto at 3.13, which asks for decimal 2.
       # decimal 3 fixes EEF-CVE-2026-32686 and runs with them, as it does in server.
