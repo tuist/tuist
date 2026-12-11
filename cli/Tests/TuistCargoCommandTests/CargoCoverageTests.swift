@@ -467,6 +467,20 @@ struct CargoCoverageTests {
         #expect(found == [profile.appendingPathComponent("foo").path])
     }
 
+    @Test func executablesAreBuiltOnlyForPackagesWithIntegrationTestsOrBenchmarks() {
+        let built = CargoCoverage.builtPackages([
+            "/t/deps/cli-1": "app::cli",
+            "/t/deps/bench-2": "perf::bench/speed",
+            "/t/deps/core-3": "core",
+            "/t/deps/tool-4": "tools::bin/tool",
+            "/t/deps/demo-5": "docs::example/demo",
+        ])
+
+        // Cargo builds `bin` targets for integration tests and benchmarks (`CARGO_BIN_EXE_<name>`), never for a
+        // library's, a binary's or an example's own tests, which leave an earlier build's executable in place.
+        #expect(built == ["app", "perf"])
+    }
+
     @Test func storedDeflateBlocksSpanLargeInputs() throws {
         let data = Data((0 ..< 150_000).map { UInt8($0 % 251) })
         let deflated = CargoCoverage.deflate(data)
@@ -572,6 +586,34 @@ struct CargoCoverageTests {
         #expect((evidence["scopes"] as! [[String: Any]]).isEmpty)
         let overlapped = (evidence["overlapped_tests"] as? [[String: Any]] ?? []).map { $0["name"] as! String }
         #expect(Set(overlapped) == ["grows", "applies", "adds"])
+
+        // A run that skipped every test of the integration test binaries, as a coverage-based selection does, records
+        // no process for them. Its files keep the full run's executable lines, the code only those binaries reached
+        // with no executions, so a skipped binary never takes lines out of an unchanged file.
+        let processes = coverage.directory.appendingPathComponent("processes")
+        for record in try FileManager.default.contentsOfDirectory(atPath: processes.path) where !record.contains("-") {
+            let binary = try String(contentsOf: processes.appendingPathComponent(record), encoding: .utf8)
+                .split(separator: "\0").first.map { URL(fileURLWithPath: String($0)).lastPathComponent } ?? ""
+            guard binary.hasPrefix("api-") || binary.hasPrefix("cli-") else { continue }
+            for entry in try FileManager.default.contentsOfDirectory(atPath: processes.path)
+                where entry == record || entry.hasPrefix(record + "-")
+            {
+                try FileManager.default.removeItem(at: processes.appendingPathComponent(entry))
+            }
+        }
+        let selective = try #require(await coverage.collect(
+            binaries: report.binaries, tests: [("cov-fixture", "tests", "adds")], packages: packages,
+            workspaceRoot: directory.pathString, repositoryRoot: canonical, workingDirectory: directory.pathString,
+            partial: true
+        ))
+        func layout(_ files: [[String: Any]]) -> [String: [Int]] {
+            Dictionary(uniqueKeysWithValues: files.filter { $0["is_test"] as? Bool == false }
+                .map { ($0["path"] as! String, $0["line_numbers"] as! [Int]) })
+        }
+        #expect(layout(selective.files) == layout(collected.files))
+        let selectiveFiles = Dictionary(uniqueKeysWithValues: selective.files.map { ($0["path"] as! String, $0) })
+        let selectiveMain = try #require(selectiveFiles["src/main.rs"])
+        #expect((selectiveMain["execution_counts"] as! [Int]).allSatisfy { $0 == 0 })
 
         // Nextest: each test runs in its own process, so each test gets evidence of its own.
         guard (try? await process.capture(

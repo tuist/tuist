@@ -476,14 +476,25 @@ extension CargoCoverage {
         let work = directory.appendingPathComponent("work")
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
-        // Without recorded processes, the run's profiles are all there is; the binaries are the ones it reported.
-        let testBinaries = attributes ? Array(Set(processes.map(\.binary))).sorted()
-            : binaries.keys.filter { FileManager.default.fileExists(atPath: $0) }.sorted()
+        // Every test binary the run reported and every executable are objects, whether or not anything ran in them:
+        // `llvm-cov` counts a file's executable lines over the objects it reads, and a binary that ran none of its
+        // tests (all left out by a selection) still holds functions no other binary instantiated or linked, which then
+        // count with zero executions. Reading only what ran would give an unchanged file fewer executable lines in a
+        // run that skipped tests than in one that ran them all.
+        let testBinaries = Array(Set(
+            (binaries.keys.filter { FileManager.default.fileExists(atPath: $0) } + processes.map(\.binary))
+                .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        )).sorted()
+        // Without recorded processes, the run's profiles are all there is.
         let runProfiles = attributes ? processes.flatMap(\.profiles) : Self
             .profiles(in: directory.appendingPathComponent("other"))
-        let executables = (listed ?? Self.executables(beside: testBinaries, packages: packages))
-            .filter(Self.isExecutableFile)
-        let objects = testBinaries + (processes.contains { Self.spawned($0.profiles) } ? executables : [])
+        // Nextest lists the executables of the build it ran; plain `cargo test` finds them in the profile directory,
+        // where another package's can be left from an earlier build and be stale.
+        let built = Self.builtPackages(binaries)
+        let executables = (listed ?? Self.executables(
+            beside: testBinaries, packages: packages.filter { built.contains($0.name) }
+        )).filter(Self.isExecutableFile)
+        let objects = testBinaries + executables
         guard !objects.isEmpty, !runProfiles.isEmpty else {
             // Missing instrumentation explains missing profiles only when a test ran. A run whose tests were all
             // filtered out or ignored, as when coverage-based selection selects nothing that runs, has none either;
@@ -522,6 +533,18 @@ extension CargoCoverage {
     private static func profiles(in directory: URL) -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".profraw") }.sorted().map { directory.appendingPathComponent($0) }
+    }
+
+    /// The packages whose executables Cargo built for the run: those it reported an integration test or a benchmark
+    /// of (`<package>::<name>`, `<package>::bench/<name>`), since Cargo builds a package's `bin` targets only for
+    /// those (`CARGO_BIN_EXE_<name>`). A run of a package's library, binaries' or examples' tests leaves its
+    /// executables as an earlier build left them.
+    static func builtPackages(_ binaries: [String: String]) -> Set<String> {
+        Set(binaries.values.compactMap { module in
+            let parts = module.components(separatedBy: "::")
+            guard parts.count == 2, !parts[1].contains("/") || parts[1].hasPrefix("bench/") else { return nil }
+            return parts[0]
+        })
     }
 
     /// The packages' executables Cargo built for the test binaries: `<profile>/<name>`, the profile directory being

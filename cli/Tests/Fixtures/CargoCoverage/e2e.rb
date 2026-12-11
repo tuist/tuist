@@ -429,6 +429,19 @@ begin
   check(!skipped["only_test_identifiers"].include?("#{api}//grows") && skipped["only_test_identifiers"].include?("#{api}//applies"),
         "cargo-test-skip: #{skipped['only_test_identifiers']}")
 
+  # Only integration tests make Cargo build a package's executables. After `src/main.rs` changes, a run of the
+  # library's tests leaves the executable an earlier run built, whose lines are the old file's: it must not be read
+  # as the changed file's coverage. The change is committed so the checkout stays clean, and dropped afterwards.
+  File.write(File.join(checkout, "src/main.rs"), File.read(File.join(checkout, "src/main.rs")) + "\npub fn added() -> i32 {\n    1\n}\n")
+  git.call("-c", "user.name=E2E", "-c", "user.email=e2e@tuist.dev", "commit", "-q", "-am", "Change the executable")
+  begin
+    stale, = run.call("cargo-test-stale-executable", ["test", "--offline", "--lib"], 0)
+  ensure
+    git.call("reset", "-q", "--hard", "HEAD~1")
+  end
+  check(!files_of.call(stale).key?("src/main.rs"),
+        "cargo-test-stale-executable: reported src/main.rs from a stale executable: #{files_of.call(stale)['src/main.rs']&.slice('line_numbers', 'git_blob_id')}")
+
   # Fail-fast stops at the first failing binary: the run is partial, though its caller selected nothing.
   failed, = run.call("cargo-test-fail-fast", ["test", "--offline"], 101, env: { "TUIST_FIXTURE_FAIL" => "1" })
   check(failed["coverage"]["partial"] == true && !failed.key?("only_test_identifiers"), "cargo-test-fail-fast: partial")
@@ -500,6 +513,11 @@ begin
         "cargo-test-selected: ran #{ran_of.call(selected)}")
   check(tests_of.call(selected) == ran_of.call(selected), "cargo-test-selected: evidence #{tests_of.call(selected)}")
   check(selected["coverage"]["partial"] == true, "cargo-test-selected: a selection's coverage was not partial")
+  # The cli binary ran none of its tests, yet the files keep the full run's executable lines: what only that binary
+  # and the executables it starts reach counts with no executions, so carried coverage keeps one layout per file.
+  layout_of = ->(report) { files_of.call(report).reject { |_, file| file["is_test"] }.transform_values { |file| file["line_numbers"] } }
+  check(layout_of.call(selected) == layout_of.call(full),
+        "cargo-test-selected: executable lines #{layout_of.call(selected)} differ from the full run's #{layout_of.call(full)}")
   check(selected_result[1].include?("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out"),
         "cargo-test-selected: the cli binary's tests were not filtered out\n#{selected_result[1]}")
   check(!selected_result[1].include?("test grows ") && !selected_result[1].include?("shapes::tests::area"),
