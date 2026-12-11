@@ -62,6 +62,8 @@ on:
 permissions:
   contents: read
   packages: write
+  # gh attestation verify in the deploy job.
+  attestations: read
 
 concurrency:
   group: remote-execution-deploy-${{ inputs.environment }}
@@ -106,6 +108,11 @@ jobs:
     name: Publish sandbox template and gateway
     needs: guard
     if: needs.guard.outputs.enabled == 'true' && inputs.template_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandbox-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -114,6 +121,11 @@ jobs:
     name: Publish sandboxd
     needs: guard
     if: needs.guard.outputs.enabled == 'true' && inputs.sandboxd_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandboxd-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -151,6 +163,53 @@ jobs:
               exit 1
             fi
           done
+      # Every sandbox image this deploy rolls out must carry the build
+      # provenance attestation that sandbox-image.yml or sandboxd-image.yml
+      # signed when it pushed it, so an image pushed under the tag by anything
+      # else does not reach the nodes. Overlapping runs reuse a tag before the
+      # run that pushed it has signed it, hence the wait. A tag published
+      # before attestations existed (rollbacks to it) can be allowed in the
+      # SANDBOX_UNATTESTED_IMAGE_TAGS repository variable, space-separated,
+      # which only admins can set. ENFORCE false only reports.
+      - name: Verify sandbox image provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNATTESTED_TAGS: ${{ vars.SANDBOX_UNATTESTED_IMAGE_TAGS }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENFORCE: "false"
+        run: |
+          set -euo pipefail
+          level=$([ "$ENFORCE" = true ] && echo error || echo warning)
+          # Only an enforcing check waits for a late signature: tags published
+          # before attestations existed would hold every reporting deploy.
+          if [ "$ENFORCE" = true ]; then deadline=$((SECONDS + 300)); else deadline=$SECONDS; fi
+          # Production only accepts images signed by a run on main.
+          ref_args=()
+          if [ "$ENVIRONMENT" = production ]; then ref_args=(--source-ref refs/heads/main); fi
+          error_file=$(mktemp)
+          failed=0
+          verify() {
+            local image=ghcr.io/$1 workflow=$2 tag=$3
+            if [[ " ${UNATTESTED_TAGS:-} " == *" $tag "* ]]; then
+              echo "::warning::$image: provenance not checked, $tag is in SANDBOX_UNATTESTED_IMAGE_TAGS"
+              return 0
+            fi
+            until gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$workflow" "${ref_args[@]}" >/dev/null 2>"$error_file"; do
+              if (( SECONDS >= deadline )); then
+                cat "$error_file" >&2
+                echo "::$level::$image has no build provenance attestation signed by $workflow"
+                failed=1
+                return 0
+              fi
+              sleep 20
+            done
+            echo "$image: provenance signed by $workflow"
+          }
+          verify "tuist/tuist-sandbox-template:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
+          verify "tuist/tuist-remote-execution:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
+          verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
+          if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
       - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Load kubeconfig from 1Password
         env:

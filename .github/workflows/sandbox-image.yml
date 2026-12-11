@@ -5,6 +5,12 @@ name: Sandbox Template Image
 # The source-derived immutable tag is reused across unrelated server changes.
 # The production cascade builds once and promotes it through canary/production;
 # staging builds through server-deployment.yml. Manual dispatch remains available.
+#
+# Every image the build job pushes gets a GitHub build provenance attestation
+# from the attest job, signed as this workflow. Deploys verify it before they
+# roll a tag out ("Verify sandbox image provenance" in server-deployment.yml
+# and remote-execution-deployment.yml), so an image pushed under one of these
+# tags by anything else does not reach the nodes.
 
 on:
   pull_request:
@@ -153,6 +159,12 @@ jobs:
     timeout-minutes: 45
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
+      template_digest: ${{ steps.publish.outputs.digest }}
+      ci_digest: ${{ steps.publish-ci.outputs.digest }}
+      imagebuild_digest: ${{ steps.publish-imagebuild.outputs.digest }}
+      gateway_digest: ${{ steps.publish-gateway.outputs.digest }}
+      provider_digest: ${{ steps.publish-provider.outputs.digest }}
+      claude_code_digest: ${{ steps.publish-claude-code.outputs.digest }}
     runs-on: tuist-linux
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -206,7 +218,9 @@ jobs:
           set -euo pipefail
           ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
             bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - name: Publish template
+        id: publish
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         if: steps.existing.outputs.exists != 'true'
         with:
           context: infra/sandbox-image
@@ -240,6 +254,7 @@ jobs:
           ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
             bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
       - name: Publish ci template
+        id: publish-ci
         if: steps.existing-ci.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -259,6 +274,7 @@ jobs:
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-imagebuild")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish account image builder
+        id: publish-imagebuild
         if: steps.existing-imagebuild.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -277,6 +293,7 @@ jobs:
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$GATEWAY_IMAGE_NAME:$IMAGE_TAG")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish execution gateway
+        id: publish-gateway
         if: steps.existing-gateway.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -295,6 +312,7 @@ jobs:
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-provider")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish provider
+        id: publish-provider
         if: steps.existing-provider.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -313,6 +331,7 @@ jobs:
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-claude-code-provider")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
       - name: Publish Claude Code orchestrator
+        id: publish-claude-code
         if: steps.existing-claude-code.outputs.exists != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -322,3 +341,53 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-claude-code-provider
           cache-from: type=gha,scope=claude-code-orchestrator
           cache-to: type=gha,mode=max,scope=claude-code-orchestrator
+
+  # Signs what the build job pushed. A job of its own, so the OIDC token that
+  # signing needs is never available to the build's actions and scripts.
+  # When it fails, re-run it: the images it did not sign stay unattested, and
+  # deploys refuse them, until it succeeds.
+  attest:
+    needs: build
+    if: >-
+      needs.build.outputs.template_digest != '' || needs.build.outputs.ci_digest != '' ||
+      needs.build.outputs.imagebuild_digest != '' || needs.build.outputs.gateway_digest != '' ||
+      needs.build.outputs.provider_digest != '' || needs.build.outputs.claude_code_digest != ''
+    # While deploys only report missing attestations, a signing failure
+    # must not skip the deploy that waits on this workflow.
+    continue-on-error: true
+    permissions:
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - if: needs.build.outputs.template_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.template_digest }}
+      - if: needs.build.outputs.ci_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.ci_digest }}
+      - if: needs.build.outputs.imagebuild_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.imagebuild_digest }}
+      - if: needs.build.outputs.gateway_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.GATEWAY_IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.gateway_digest }}
+      - if: needs.build.outputs.provider_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.provider_digest }}
+      - if: needs.build.outputs.claude_code_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.claude_code_digest }}

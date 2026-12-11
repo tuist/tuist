@@ -457,6 +457,11 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
         needs.check-releases.outputs.kura-changed == 'true'
       )
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandbox-image.yml
     with:
       commit_sha: ${{ github.sha }}
@@ -476,6 +481,11 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
         needs.check-releases.outputs.kura-changed == 'true'
       )
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandboxd-image.yml
     with:
       commit_sha: ${{ github.sha }}
@@ -1025,6 +1035,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/server-canary-stage.yml
     with:
       commit_sha: ${{ github.sha }}
@@ -1069,6 +1080,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/server-production-stage.yml
     with:
       commit_sha: ${{ github.sha }}
@@ -1129,6 +1141,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/server-production-stage.yml
     with:
       commit_sha: ${{ github.sha }}

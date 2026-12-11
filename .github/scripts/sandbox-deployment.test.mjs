@@ -328,6 +328,36 @@ function assertPublisher(name) {
   }
 }
 
+test('publishers attest every image they push, and deploys verify the images they roll out', () => {
+  for (const [name, published] of [['sandbox-image.yml', 6], ['sandboxd-image.yml', 1]]) {
+    const publisher = workflow(name);
+    const pushes = publisher.jobs.build.steps.filter((s) => s.with?.push === true);
+    assert.equal(pushes.length, published, name);
+    const attest = publisher.jobs.attest;
+    assert.deepEqual(attest.needs, 'build');
+    assert.deepEqual(attest.permissions, { 'id-token': 'write', attestations: 'write' });
+    assert.equal(publisher.jobs.build.permissions['id-token'], undefined, `${name} build must not sign`);
+    const subjects = attest.steps.map((s) => s.with['subject-digest']);
+    for (const push of pushes) {
+      const output = Object.entries(publisher.jobs.build.outputs)
+        .find(([, value]) => value === `\${{ steps.${push.id}.outputs.digest }}`)?.[0];
+      assert.ok(output, `${name}: ${push.name ?? push.id} exposes its digest`);
+      assert.ok(subjects.includes(`\${{ needs.build.outputs.${output} }}`), `${name}: ${output} is attested`);
+    }
+  }
+  for (const [name, images] of [
+    ['server-deployment.yml', ['tuist-sandbox-template:', 'sandboxd:']],
+    ['remote-execution-deployment.yml', ['tuist-sandbox-template:', 'tuist-remote-execution:', 'sandboxd:']],
+  ]) {
+    const steps = workflow(name).jobs.deploy.steps;
+    const verify = steps.findIndex((s) => s.name === 'Verify sandbox image provenance');
+    const kubeconfig = steps.findIndex((s) => /kubeconfig/i.test(s.name ?? ''));
+    assert.ok(verify >= 0 && (kubeconfig < 0 || verify < kubeconfig), name);
+    for (const image of images) assert.match(steps[verify].run, new RegExp(`verify "tuist/${image}`), `${name} ${image}`);
+    assert.match(steps[verify].run, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/\$workflow"/);
+  }
+});
+
 test('the template publisher exercises a new guest before pushing it', () => {
   const steps = workflow('sandbox-image.yml').jobs.build.steps;
   const check = steps.findIndex((s) => s.run?.includes('sandbox-image-check-guest.sh'));

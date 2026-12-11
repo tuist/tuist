@@ -79,6 +79,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/server-deployment.yml
     with:
       environment: production
@@ -107,6 +108,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/remote-execution-deployment.yml
     with:
       environment: production

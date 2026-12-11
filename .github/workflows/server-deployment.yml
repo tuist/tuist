@@ -316,6 +316,8 @@ on:
 permissions:
   contents: read
   packages: write
+  # gh attestation verify in the deploy job.
+  attestations: read
 
 env:
   REGISTRY: ghcr.io
@@ -444,6 +446,11 @@ jobs:
     name: Publish sandbox template
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == '' && inputs.sandbox_template_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandbox-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -452,6 +459,11 @@ jobs:
     name: Publish sandboxd
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == '' && inputs.sandboxd_image_tag == ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/sandboxd-image.yml
     with:
       commit_sha: ${{ inputs.commit_sha || github.sha }}
@@ -1207,6 +1219,61 @@ jobs:
           # read every `<component>@<semver>` release tag.
           fetch-depth: 0
           filter: blob:none
+      # Every sandbox image this deploy rolls out must carry the build
+      # provenance attestation that sandbox-image.yml or sandboxd-image.yml
+      # signed when it pushed it, so an image pushed under the tag by anything
+      # else does not reach the nodes. Overlapping runs reuse a tag before the
+      # run that pushed it has signed it, hence the wait. A tag published
+      # before attestations existed (rollbacks to it) can be allowed in the
+      # SANDBOX_UNATTESTED_IMAGE_TAGS repository variable, space-separated,
+      # which only admins can set. ENFORCE false only reports.
+      - name: Verify sandbox image provenance
+        if: env.SANDBOX_TEMPLATE_IMAGE_TAG != '' || env.SANDBOXD_IMAGE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNATTESTED_TAGS: ${{ vars.SANDBOX_UNATTESTED_IMAGE_TAGS }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENFORCE: "false"
+        run: |
+          set -euo pipefail
+          level=$([ "$ENFORCE" = true ] && echo error || echo warning)
+          # Only an enforcing check waits for a late signature: tags published
+          # before attestations existed would hold every reporting deploy.
+          if [ "$ENFORCE" = true ]; then deadline=$((SECONDS + 300)); else deadline=$SECONDS; fi
+          # Production only accepts images signed by a run on main.
+          ref_args=()
+          if [ "$ENVIRONMENT" = production ]; then ref_args=(--source-ref refs/heads/main); fi
+          error_file=$(mktemp)
+          failed=0
+          verify() {
+            local image=ghcr.io/$1 workflow=$2 tag=$3
+            if [[ " ${UNATTESTED_TAGS:-} " == *" $tag "* ]]; then
+              echo "::warning::$image: provenance not checked, $tag is in SANDBOX_UNATTESTED_IMAGE_TAGS"
+              return 0
+            fi
+            until gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$workflow" "${ref_args[@]}" >/dev/null 2>"$error_file"; do
+              if (( SECONDS >= deadline )); then
+                cat "$error_file" >&2
+                echo "::$level::$image has no build provenance attestation signed by $workflow"
+                failed=1
+                return 0
+              fi
+              sleep 20
+            done
+            echo "$image: provenance signed by $workflow"
+          }
+          if [ -n "$SANDBOX_TEMPLATE_IMAGE_TAG" ]; then
+            # The chart pulls the template and, under the same tag, the ci
+            # template and the Amp orb and Claude Code providers.
+            for suffix in "" -ci -provider -claude-code-provider; do
+              verify "tuist/tuist-sandbox-template:$SANDBOX_TEMPLATE_IMAGE_TAG$suffix" sandbox-image.yml "$SANDBOX_TEMPLATE_IMAGE_TAG"
+            done
+          fi
+          if [ -n "$SANDBOXD_IMAGE_TAG" ]; then
+            verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
+          fi
+          if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
       - name: Resolve fleet and runtime image versions from git tags
         # The version of each fleet/runtime image (xcresult-processor, CAPI
         # provider, runners-controller, egress-tree-agent, Kura runtime,
