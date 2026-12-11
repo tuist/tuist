@@ -1117,11 +1117,16 @@ defmodule Tuist.Tests.Coverage.Reported do
     )
   end
 
+  # A test a run reported as skipped didn't execute: Swift Testing reports a
+  # test coverage-based test selection skipped that way, through the
+  # `.coverageAttribution` trait, and it must still be carried.
   defp ran(_project_id, []), do: MapSet.new()
 
   defp ran(project_id, run_ids) do
     from(r in TestCaseRun,
-      where: r.project_id == ^project_id and r.test_run_id in ^run_ids and not is_nil(r.test_case_id),
+      where:
+        r.project_id == ^project_id and r.test_run_id in ^run_ids and not is_nil(r.test_case_id) and
+          r.status != "skipped",
       distinct: true,
       select: r.test_case_id
     )
@@ -1135,7 +1140,9 @@ defmodule Tuist.Tests.Coverage.Reported do
         id <-
           ClickHouseRepo.all(
             from(r in TestCaseRun,
-              where: r.project_id == ^project_id and r.test_run_id in ^run_ids and r.test_case_id in ^ids,
+              where:
+                r.project_id == ^project_id and r.test_run_id in ^run_ids and r.test_case_id in ^ids and
+                  r.status != "skipped",
               distinct: true,
               select: r.test_case_id
             )

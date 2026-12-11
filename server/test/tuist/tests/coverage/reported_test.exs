@@ -1331,6 +1331,36 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
              Reported.compute(project, "head")
   end
 
+  # Swift Testing tests the selection skipped aren't left out: the
+  # `.coverageAttribution` trait cancels them, and the run reports them skipped.
+  test "carries a test coverage-based test selection skipped that the run reported as skipped", %{
+    project: project,
+    account: account
+  } do
+    base_run(project, account)
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(project, %{
+        build_system: "xcode",
+        head_sha: "head",
+        baseline_sha: "base",
+        git_branch: "feature",
+        modules: [%{name: "AppTests", skipped: false}],
+        changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "m2", affected_modules: ["AppTests"]}],
+        xcode: %{scheme: "App"}
+      })
+
+    CoverageFixtures.run_with_coverage(project, account, head_files(), %{
+      git_commit_sha: "head",
+      partial: true,
+      test_impact_run_id: impact_run.id,
+      test_modules: modules([test_case("testAdd()", "MathTests"), test_case("testTrim()", "TextTests", "skipped")])
+    })
+
+    assert %{kind: "reported", covered_lines: 5, skipped_tests_count: 1, carried_tests_count: 1} =
+             Reported.compute(project, "head")
+  end
+
   # A CI job that regenerates Package.resolved, a tracked file, before every
   # run: its dirty runs carry between each other while the regenerated file
   # is alike.
