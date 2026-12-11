@@ -451,7 +451,11 @@ defmodule TuistWeb.Webhooks.GitHubController do
   # actions only to people with write access to the repository, and the
   # build must belong to a project connected to the repository the event
   # comes from, so a check run on one repository can't approve another
-  # project's build.
+  # project's build. The press must also be signed by the installation the
+  # build's project is connected through: a GitHub Enterprise Server delivery is
+  # signed with its own installation's secret and its body, `external_id`
+  # and repository included, is whatever that server sends, so it speaks
+  # only for that installation's builds.
   defp handle_check_run(
          conn,
          %{
@@ -463,7 +467,8 @@ defmodule TuistWeb.Webhooks.GitHubController do
        )
        when action in ["approve_snapshots", "reject_snapshots"] do
     with {:ok, build} <- Snapshots.get_build_by_id(build_id),
-         %{repository_full_handle: handle} <- build.project.vcs_connection,
+         %{repository_full_handle: handle} = vcs_connection <- build.project.vcs_connection,
+         true <- signed_by_installation?(conn, vcs_connection.github_app_installation),
          true <- String.downcase(handle) == String.downcase(repository_full_name) do
       reviewer = [github_handle: sender_from_params(params).handle]
 
@@ -482,6 +487,18 @@ defmodule TuistWeb.Webhooks.GitHubController do
     |> put_status(:ok)
     |> json(%{status: "ok"})
   end
+
+  # `resolve_webhook_secret/1` assigns the row whose own secret verified the
+  # delivery; with none assigned, the Tuist App's secret did, which signs for
+  # exactly the installations that have no secret of their own.
+  defp signed_by_installation?(conn, %VCS.GitHubAppInstallation{} = installation) do
+    case conn.assigns[:github_installation] do
+      nil -> is_nil(installation.webhook_secret)
+      signer -> signer.id == installation.id
+    end
+  end
+
+  defp signed_by_installation?(_conn, _installation), do: false
 
   defp sender_from_params(%{"sender" => %{"id" => id, "login" => login}}), do: %{id: to_string(id), handle: login}
   defp sender_from_params(_params), do: %{id: nil, handle: nil}

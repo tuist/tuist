@@ -11,7 +11,9 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
   alias Tuist.Runners.Workers.RecordWorkflowRunWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Snapshots.Build
   alias Tuist.VCS
+  alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BundlesFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -255,7 +257,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       installation_id = "fresh-install-id"
       html_url = "https://github.example.com/organizations/x/settings/installations/fresh-install-id"
 
-      pending_row = %Tuist.VCS.GitHubAppInstallation{
+      pending_row = %GitHubAppInstallation{
         id: "00000000-0000-0000-0000-000000000001",
         account_id: user.account.id,
         installation_id: nil,
@@ -1133,7 +1135,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       %{attacker: attacker, victim: victim, victim_installation_id: victim_installation_id}
     end
 
-    defp ghes_installation_fixture(account, installation_id) do
+    defp ghes_installation_fixture(account, installation_id, webhook_secret \\ "s") do
       app_id = System.unique_integer([:positive])
 
       VCSFixtures.github_app_installation_fixture(
@@ -1145,7 +1147,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
         client_id: "Iv1.x",
         client_secret: "csec",
         private_key: "-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----",
-        webhook_secret: "s"
+        webhook_secret: webhook_secret
       )
     end
 
@@ -1415,6 +1417,87 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       run_dispatch_jobs()
 
       assert queued_count(tenant) == 1
+    end
+
+    defp reviewable_snapshot_build(account, repository_full_handle) do
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: repository_full_handle, provider: :github]
+        )
+
+      Repo.insert!(%Build{
+        project_id: project.id,
+        set_name: "phone",
+        git_commit_sha: "abc123",
+        git_branch: "feature",
+        state: "processed",
+        changed_count: 1
+      })
+    end
+
+    defp snapshot_press(installation, build, repository_full_handle) do
+      %{
+        "action" => "requested_action",
+        "installation" => installation,
+        "check_run" => %{"id" => 77, "name" => "tuist/snapshots (phone)", "external_id" => build.id},
+        "requested_action" => %{"identifier" => "approve_snapshots"},
+        "repository" => %{"full_name" => repository_full_handle},
+        "sender" => %{"id" => 1, "login" => "trusted-reviewer"}
+      }
+    end
+
+    defp approved_by(build), do: Repo.get!(Build, build.id).approved_by_github_handle
+
+    test "a GHES tenant cannot approve another tenant's snapshot build",
+         %{conn: conn, attacker: attacker, victim: victim, victim_installation_id: victim_installation_id} do
+      attacker_installation = ghes_installation_fixture(attacker, "1008")
+      attacker_press = %{"id" => 1008, "app_id" => String.to_integer(attacker_installation.app_id)}
+
+      # A github.com-connected victim, whose check run lives on github.com.
+      github_com_build = reviewable_snapshot_build(victim, "victim/repo")
+
+      conn
+      |> post_signed_webhook("check_run", snapshot_press(attacker_press, github_com_build, "victim/repo"), "s")
+      |> assert_signature_accepted()
+
+      # A victim on another GHES host, with its own App and secret.
+      ghes_victim = AccountsFixtures.organization_fixture().account
+      ghes_installation_fixture(ghes_victim, "1009", "victim-secret")
+      ghes_build = reviewable_snapshot_build(ghes_victim, "victim/ghes-repo")
+
+      build_conn()
+      |> post_signed_webhook("check_run", snapshot_press(attacker_press, ghes_build, "victim/ghes-repo"), "s")
+      |> assert_signature_accepted()
+
+      assert approved_by(github_com_build) == nil
+      assert approved_by(ghes_build) == nil
+
+      # The same presses, delivered by each build's own installation, approve.
+      build_conn()
+      |> post_signed_webhook(
+        "check_run",
+        snapshot_press(%{"id" => victim_installation_id, "app_id" => 1}, github_com_build, "victim/repo"),
+        "github-com-env-secret"
+      )
+      |> assert_signature_accepted()
+
+      ghes_victim_installation = Repo.get_by!(GitHubAppInstallation, account_id: ghes_victim.id)
+
+      build_conn()
+      |> post_signed_webhook(
+        "check_run",
+        snapshot_press(
+          %{"id" => 1009, "app_id" => String.to_integer(ghes_victim_installation.app_id)},
+          ghes_build,
+          "victim/ghes-repo"
+        ),
+        "victim-secret"
+      )
+      |> assert_signature_accepted()
+
+      assert approved_by(github_com_build) == "trusted-reviewer"
+      assert approved_by(ghes_build) == "trusted-reviewer"
     end
   end
 
