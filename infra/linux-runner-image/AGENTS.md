@@ -301,6 +301,8 @@ its version bumps are not automerged: update each `*_SHA256*` ARG next
 to the bumped version from the release's published checksums before
 merging. A missing update fails the build at `sha256sum -c`. Base and
 builder images and the `# syntax=` frontend are pinned by digest.
+Land a change to these checks as `fix(linux-runner-image)`: a `chore`
+commit cuts no release, so the fleet keeps running the previous image.
 
 ## CI
 
