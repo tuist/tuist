@@ -577,7 +577,7 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:346
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:38
 #: lib/tuist_web/controllers/github_connect_html/show.html.heex:46
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:38
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:39
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:46
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189
@@ -699,17 +699,17 @@ msgstr ""
 msgid "Choose an organization"
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_controller.ex:93
+#: lib/tuist_web/controllers/integration_installation_controller.ex:98
 #, elixir-autogen, elixir-format
 msgid "Choose an organization · Tuist"
 msgstr ""
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:47
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr ""
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:48
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Personal account"
 msgstr ""
@@ -719,7 +719,7 @@ msgstr ""
 msgid "Select the Tuist organization to connect to %{provider}."
 msgstr ""
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:56
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:57
 #, elixir-autogen, elixir-format
 msgid "You need administrator access to connect an integration."
 msgstr ""
@@ -1364,12 +1364,12 @@ msgstr ""
 msgid "Sign in to %{client}?"
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:56
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Create an organization"
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:44
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Don't see your organization?"
 msgstr ""
@@ -1379,7 +1379,7 @@ msgstr ""
 msgid "Select the Tuist organization to connect to the %{github_organization} GitHub organization."
 msgstr ""
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:47
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Only organizations you administer are listed. Create one, or ask an admin to promote you."
 msgstr ""

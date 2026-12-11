@@ -1,9 +1,10 @@
 defmodule TuistWeb.IntegrationInstallationController do
-  @moduledoc "Organization selection for verified, provider-initiated installations."
+  @moduledoc "Organization selection for verified, provider-initiated installations and Entire installs started on entire.com."
   use TuistWeb, :controller
 
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias Tuist.EntireTrails
   alias Tuist.GitHub.Installations
   alias Tuist.Origin
   alias Tuist.Origin.Signatures
@@ -15,7 +16,7 @@ defmodule TuistWeb.IntegrationInstallationController do
   Stores verified provider proof for the chooser. `github_account` is the GitHub account that owns
   the installation, as verified by `Tuist.GitHub.InstallationAuthorization`.
   """
-  def select(conn, provider, proof, github_account \\ nil) when provider in [:github, :origin] do
+  def select(conn, provider, proof, github_account \\ nil) when provider in [:github, :origin, :entire] do
     user = Authentication.current_user(conn)
 
     conn
@@ -32,7 +33,7 @@ defmodule TuistWeb.IntegrationInstallationController do
   def show(conn, _params) do
     pending = pending!(conn)
     user = Authentication.current_user(conn)
-    accounts = eligible_accounts(user)
+    accounts = eligible_accounts(user, pending.provider)
 
     conn =
       conn
@@ -72,19 +73,23 @@ defmodule TuistWeb.IntegrationInstallationController do
 
   @doc """
   The accounts the user can connect an installation to: the organizations they administer and their
-  personal account. Shared with `TuistWeb.IntegrationInstallationAccountsLive`, which refreshes the
-  list when the user's organization memberships change.
+  personal account, limited for Entire to accounts with Trail insights enabled. Shared with
+  `TuistWeb.IntegrationInstallationAccountsLive`, which refreshes the list when the user's
+  organization memberships change.
   """
-  def eligible_accounts(user) do
+  def eligible_accounts(user, provider \\ nil) do
     {:ok, account} = Accounts.get_account_by_id(user.account.id)
 
     user
     |> Accounts.get_user_organization_accounts()
     |> Enum.map(& &1.account)
     |> Enum.concat([account])
-    |> Enum.filter(&(Authorization.authorize(:account_update, user, &1) == :ok))
+    |> Enum.filter(&(Authorization.authorize(:account_update, user, &1) == :ok and installable?(&1, provider)))
     |> Enum.sort_by(&String.downcase(&1.name))
   end
+
+  defp installable?(account, :entire), do: EntireTrails.enabled?(account)
+  defp installable?(_account, _provider), do: true
 
   defp render_chooser(conn, pending) do
     conn
@@ -92,8 +97,17 @@ defmodule TuistWeb.IntegrationInstallationController do
     |> render(:show,
       head_title: dgettext("dashboard_auth", "Choose an organization · Tuist"),
       provider: provider_name(pending.provider),
+      provider_id: pending.provider,
       github_account: Map.get(pending, :github_account)
     )
+  end
+
+  # Entire installs continue on entire.com; the start action rechecks authorization and binds the
+  # callback to this browser session.
+  defp complete_installation(conn, %{provider: :entire}, _user, account) do
+    conn
+    |> delete_session(:integration_installation)
+    |> redirect(to: ~p"/integrations/entire/start?#{%{account_handle: account.name}}")
   end
 
   defp complete_installation(conn, pending, user, account) do
@@ -117,7 +131,7 @@ defmodule TuistWeb.IntegrationInstallationController do
 
     case get_session(conn, :integration_installation) do
       %{user_id: user_id, issued_at: issued_at, provider: provider} = pending
-      when user_id == user.id and provider in [:github, :origin] and is_integer(issued_at) ->
+      when user_id == user.id and provider in [:github, :origin, :entire] and is_integer(issued_at) ->
         if (System.system_time(:second) - issued_at) in -60..600, do: pending, else: invalid_request!()
 
       _ ->
@@ -137,6 +151,7 @@ defmodule TuistWeb.IntegrationInstallationController do
 
   defp provider_name(:github), do: "GitHub"
   defp provider_name(:origin), do: "Cursor Origin"
+  defp provider_name(:entire), do: "Entire"
 
   defp invalid_request! do
     raise BadRequestError, dgettext("dashboard", "Invalid installation request. Please try again.")
