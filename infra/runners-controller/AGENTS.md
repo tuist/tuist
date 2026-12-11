@@ -165,7 +165,10 @@ cancellable and leaves the reserve intact. See
     whichever seat frees, and on those hosts its job clones the image
     instead of pulling it. A runner still
     booting, just warm and about to claim, running a job, or on a stale
-    template is never chosen. Unbound idle Pods within the victim's
+    template is never chosen, nor on Linux one on a host no starved pool
+    may use (`poolMayUseNode`, `keepPreemptionOnStarvedPoolsHosts`):
+    retiring a 16 vCPU warm runner on a large-shape host frees nothing for
+    an 8 vCPU pool, and the runner boots again at once. Unbound idle Pods within the victim's
     surplus go too, since they would race the starved Pods for the
     freed seats.
   - The autoscaler annotates the chosen Pods (`tuist.dev/preempted-for`,
