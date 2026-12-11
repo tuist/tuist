@@ -5,6 +5,7 @@ defmodule Tuist.Ops.DatabaseTest do
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Ops.Database
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   describe "execute/2 grammar gate" do
@@ -104,13 +105,26 @@ defmodule Tuist.Ops.DatabaseTest do
       assert {:error, msg} = Database.execute("SELECT pg_sleep(10)")
       assert msg =~ "canceling statement" or msg =~ "statement timeout"
     end
+
+    test "session settings changed by the statement do not stay on the connection" do
+      settings = "SELECT current_setting('statement_timeout'), current_setting('default_transaction_read_only')"
+      %{rows: [before]} = Repo.query!(settings)
+
+      assert {:ok, %{rows: [_]}} =
+               Database.execute(
+                 "SELECT set_config('statement_timeout', '4321', false), " <>
+                   "set_config('default_transaction_read_only', 'on', false)"
+               )
+
+      assert %{rows: [^before]} = Repo.query!(settings)
+    end
   end
 
   describe "preview_table_rows/3" do
     test "redacts credentials while timestamps in credential-named columns stay visible" do
       user = AccountsFixtures.user_fixture()
       revoked_at = ~U[2026-01-02 03:04:05Z]
-      Tuist.Repo.query!("UPDATE users SET credentials_revoked_at = $1 WHERE id = $2", [revoked_at, user.id])
+      Repo.query!("UPDATE users SET credentials_revoked_at = $1 WHERE id = $2", [revoked_at, user.id])
       by_id = %{id: "id", operator: :==, value: user.id}
 
       assert {:ok, %{rows: [row]}} = Database.preview_table_rows("public", "users", filters: [by_id])
@@ -125,11 +139,11 @@ defmodule Tuist.Ops.DatabaseTest do
       first = AccountsFixtures.user_fixture()
       second = AccountsFixtures.user_fixture()
       # The later user revoked earlier, so the two orders differ.
-      Tuist.Repo.query!("UPDATE users SET credentials_revoked_at = '2026-01-02' WHERE id = $1", [first.id])
-      Tuist.Repo.query!("UPDATE users SET credentials_revoked_at = '2026-01-01' WHERE id = $1", [second.id])
+      Repo.query!("UPDATE users SET credentials_revoked_at = '2026-01-02' WHERE id = $1", [first.id])
+      Repo.query!("UPDATE users SET credentials_revoked_at = '2026-01-01' WHERE id = $1", [second.id])
       # Make the password order the reverse of the ID order.
-      Tuist.Repo.query!("UPDATE users SET encrypted_password = 'b' WHERE id = $1", [first.id])
-      Tuist.Repo.query!("UPDATE users SET encrypted_password = 'a' WHERE id = $1", [second.id])
+      Repo.query!("UPDATE users SET encrypted_password = 'b' WHERE id = $1", [first.id])
+      Repo.query!("UPDATE users SET encrypted_password = 'a' WHERE id = $1", [second.id])
       both = %{id: "id", operator: :>=, value: first.id}
 
       ids = fn sort_column ->
@@ -169,7 +183,7 @@ defmodule Tuist.Ops.DatabaseTest do
           project_ids: [project.id]
         )
 
-      Tuist.Repo.query!(
+      Repo.query!(
         """
         INSERT INTO user_mfa (user_id, secret, enrollment_session_hash, enrollment_expires_at, recovery_code_hashes)
         VALUES ($1, 'secret', 'hash', now(), ARRAY['\\\\x01'::bytea])
