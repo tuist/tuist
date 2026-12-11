@@ -28,6 +28,7 @@ func TestLVMMigrationPreservesDonorAndHonorsGates(t *testing.T) {
 		sourceOrdinal                             int
 		otherLegacy, colocated                    bool
 		thin                                      bool
+		inPlace, sourceNotThin                    bool
 	}{
 		{name: "same class legacy file rebuilds one replica", colocated: true, backing: "file", cycle: backfillCycleComplete, wantDelete: true},
 		{name: "thin migration advances with overhead backed reservation", thin: true, colocated: true, backing: "file", cycle: backfillCycleComplete, wantDelete: true},
@@ -43,6 +44,8 @@ func TestLVMMigrationPreservesDonorAndHonorsGates(t *testing.T) {
 		{name: "source must be cordoned", backing: "file", cycle: backfillCycleComplete, uncordoned: true},
 		{name: "multiple sources fail closed", backing: "file", cycle: backfillCycleComplete, multiple: true},
 		{name: "skip unselected ordinal and migrate selected host only", backing: "file", cycle: backfillCycleComplete, sourceOrdinal: 1, wantDelete: true},
+		{name: "in-place source rebuilds onto its own thin capacity", thin: true, backing: "lvm", cycle: backfillCycleComplete, inPlace: true, noLanding: true, wantDelete: true},
+		{name: "in-place source must be thin ready", thin: true, backing: "lvm", cycle: backfillCycleComplete, inPlace: true, noLanding: true, sourceNotThin: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scheme := runtime.NewScheme()
@@ -63,7 +66,7 @@ func TestLVMMigrationPreservesDonorAndHonorsGates(t *testing.T) {
 			}
 			sts.Spec.VolumeClaimTemplates[0].Spec.StorageClassName = ptr(f.instance.Spec.StorageClassName)
 			sts.Spec.Template.Spec.Containers[0].Resources.Requests[kuraDiskResource] = diskReservation(f.instance)
-			templateHeld := tc.skipMark || tc.noLanding || tc.uncordoned || tc.multiple
+			templateHeld := tc.skipMark || (tc.noLanding && !tc.inPlace) || tc.uncordoned || tc.multiple || tc.sourceNotThin
 			if templateHeld {
 				delete(sts.Spec.Template.Spec.Containers[0].Resources.Requests, kuraDiskResource)
 				sts.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceEphemeralStorage] = resource.MustParse("32Gi")
@@ -90,6 +93,16 @@ func TestLVMMigrationPreservesDonorAndHonorsGates(t *testing.T) {
 				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: pod.Spec.NodeName}, Spec: corev1.NodeSpec{Unschedulable: !tc.uncordoned}}
 				if !tc.skipMark && (i == tc.sourceOrdinal || tc.multiple) {
 					node.Annotations = map[string]string{lvmMigrationNodeAnnotation: "true"}
+				}
+				if tc.inPlace && i == tc.sourceOrdinal {
+					// A rack site: the source is the only storage node its replica may use.
+					node.Spec.Unschedulable = false
+					node.Annotations[lvmMigrationNodeAnnotation] = lvmMigrationInPlace
+					node.Labels = map[string]string{"node.cluster.x-k8s.io/pool": "kura"}
+					if !tc.sourceNotThin {
+						node.Labels["tuist.dev/kura-thin-ready"] = "true"
+					}
+					node.Status = corev1.NodeStatus{Allocatable: corev1.ResourceList{kuraDiskResource: resource.MustParse("64Gi")}, Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}
 				}
 				pv := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: claim.Spec.VolumeName}, Spec: corev1.PersistentVolumeSpec{PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "kura-volumes.tuist.dev", VolumeHandle: claim.Spec.VolumeName, VolumeAttributes: map[string]string{"backing": tc.backing}}}}}
 				pv.Spec.NodeAffinity = &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: encryptedLocalTopologyKey, Operator: corev1.NodeSelectorOpIn, Values: []string{node.Name}}}}}}}
