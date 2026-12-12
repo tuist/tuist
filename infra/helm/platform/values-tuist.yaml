@@ -318,6 +318,13 @@ ipv4OptionsTcpDrop:
 kuraGatewayNetworkPolicy:
   enabled: true
 
+# After canary and staging ran it without blocking legitimate Kura traffic.
+kuraEgressFence:
+  enabled: true
+  namespaces:
+    - kura
+  serverNamespace: tuist
+
 clusterPortsHostPolicy:
   enabled: true
 
