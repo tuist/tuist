@@ -53,6 +53,49 @@ enum NativeWorkspace {
 }
 
 extension SwifterPM {
+    /// The environment for a native `swift package resolve` or `update` run directly, including when SwifterPM
+    /// is disabled. SwiftPM would send `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host, so it is
+    /// passed as host-scoped inline netrc, as in SwifterPM's own native resolutions. `request` describes the run's
+    /// package and registry settings and is only evaluated when the token is set; when it throws, for example
+    /// on arguments SwifterPM does not parse, the settings are unknown and the token is withheld.
+    public func nativeResolutionEnvironment(
+        _ environment: [String: String],
+        request: () async throws -> SwifterPMResolutionRequest
+    ) async throws -> [String: String] {
+        guard let token = environment["SWIFTPM_SOURCE_CONTROL_TOKEN"], !token.isEmpty else { return environment }
+        let parsed: SwifterPMResolutionRequest?
+        do {
+            parsed = try await request()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            parsed = nil
+        }
+        return try await Environment.withManifestEnvironment(parsed?.manifestEnvironment) {
+            try await HTTPAuthorization.nativeEnvironment(
+                environment,
+                registryConfig: parsed.map { request in
+                    {
+                        try await RegistryConfig.loadForNativeResolution(
+                            packageDir: request.packageDirectory,
+                            configPath: request.registryConfigurationPath,
+                            defaultRegistryURL: request.defaultRegistryURL
+                        )
+                    }
+                },
+                mayUseRegistries: {
+                    guard let parsed else { return true }
+                    // A manifest that cannot be evaluated here is native SwiftPM's to report.
+                    return (try? await NativeRegistryAuthentication.mayResolveRegistryDependencies(
+                        packageDir: parsed.packageDirectory,
+                        disableSandbox: parsed.disableSandbox,
+                        scmToRegistryTransformation: parsed.scmToRegistryTransformation
+                    )) ?? true
+                }
+            ) ?? environment
+        }
+    }
+
     /// Use when delegating directly to native SwiftPM, including when SwifterPM is disabled.
     public func withNativeWorkspace<T>(
         packageDirectory: URL,

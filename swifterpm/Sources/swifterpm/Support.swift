@@ -508,9 +508,10 @@ enum HTTPAuthorization {
     /// registry provider and replaces the keychain and netrc file there, so when the package may use a
     /// configured registry and no other environment credential already selects that provider, the token
     /// is withheld with a warning rather than changing registry credentials. Registry hosts never get it.
+    /// A nil `registryConfig` means the registry settings are unknown, so the token is withheld.
     static func nativeEnvironment(
         _ environment: [String: String]?,
-        registryConfig: () async throws -> RegistryConfig,
+        registryConfig: (() async throws -> RegistryConfig)?,
         mayUseRegistries: () async throws -> Bool
     ) async throws -> [String: String]? {
         var child = environment ?? Environment.current
@@ -521,6 +522,10 @@ enum HTTPAuthorization {
 
         func isSet(_ key: String) -> Bool {
             !(child[key] ?? "").isEmpty
+        }
+        guard let registryConfig else {
+            warnWithheldSourceControlToken()
+            return child
         }
         let registryHosts = Set(try await registryConfig().registryURLs.compactMap { $0.host?.lowercased() })
         let registryProviderIsEnvironment = isSet("SWIFTPM_REGISTRY_TOKEN") || isSet("SWIFTPM_NETRC_DATA")
@@ -539,16 +544,20 @@ enum HTTPAuthorization {
             // Prepended, so these hosts keep the token's precedence over the developer's own entries.
             child["SWIFTPM_NETRC_DATA"] = entries + (child["SWIFTPM_NETRC_DATA"] ?? "")
         } else {
-            Environment.warningHandler?(
-                "SWIFTPM_SOURCE_CONTROL_TOKEN was not passed to native SwiftPM, which would send it to every "
-                    + "binary artifact host, and it could not be scoped to github.com, api.github.com and "
-                    + "\(sourceControlTokenHostsVariable) as inline netrc without replacing the registry credentials "
-                    + "or exposing an unrepresentable value. If a binary "
-                    + "artifact needs it, add a netrc or keychain entry for its host, or set "
-                    + "\(sourceControlTokenHostsVariable)=* to send it to every host, as SwiftPM does."
-            )
+            warnWithheldSourceControlToken()
         }
         return child
+    }
+
+    private static func warnWithheldSourceControlToken() {
+        Environment.warningHandler?(
+            "SWIFTPM_SOURCE_CONTROL_TOKEN was not passed to native SwiftPM, which would send it to every "
+                + "binary artifact host, and it could not be scoped to github.com, api.github.com and "
+                + "\(sourceControlTokenHostsVariable) as inline netrc: the registry credentials would change, "
+                + "the registry settings could not be read from the SwiftPM arguments, or the value cannot be "
+                + "represented. If a binary artifact needs it, add a netrc or keychain entry for its host, or set "
+                + "\(sourceControlTokenHostsVariable)=* to send it to every host, as SwiftPM does."
+        )
     }
 
     /// Whether `SWIFTPM_SOURCE_CONTROL_TOKEN` is set but not sent to `url`, so a failed

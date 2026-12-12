@@ -143,7 +143,7 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
             extraArguments: arguments + ["resolve"]
         )
 
-        let environment = resolutionEnvironment ?? environmentVariables()
+        let environment = try await nativeEnvironment(command: "resolve", packagePath: path, arguments: arguments)
         let directories = try await nativeWorkspaceDirectories(packagePath: path, arguments: arguments)
         try await SwifterPM().withNativeWorkspace(
             packageDirectory: directories.package, scratchDirectory: directories.scratch
@@ -173,7 +173,7 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
             extraArguments: arguments + ["update"]
         )
 
-        let environment = resolutionEnvironment ?? environmentVariables()
+        let environment = try await nativeEnvironment(command: "update", packagePath: path, arguments: arguments)
         let directories = try await nativeWorkspaceDirectories(packagePath: path, arguments: arguments)
         try await SwifterPM().withNativeWorkspace(
             packageDirectory: directories.package, scratchDirectory: directories.scratch
@@ -320,6 +320,16 @@ public struct SwiftPackageManagerController: SwiftPackageManagerControlling {
             index += 1
         }
         return (package, scratch)
+    }
+
+    /// Native SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host; SwifterPM scopes it to
+    /// the hosts its own downloads use, also when SwifterPM is disabled.
+    private func nativeEnvironment(command: String, packagePath: AbsolutePath, arguments: [String]) async throws
+        -> [String: String]
+    {
+        try await SwifterPM().nativeResolutionEnvironment(resolutionEnvironment ?? environmentVariables()) {
+            try await swifterPMRequest(command: command, packagePath: packagePath, arguments: arguments, printOutput: false)
+        }
     }
 
     private var swifterPMIsEnabled: Bool {

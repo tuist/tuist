@@ -429,6 +429,53 @@ final class SwiftPackageManagerControllerTests: TuistUnitTestCase {
         )
     }
 
+    func test_resolve_when_swifterpm_is_disabled_scopesTheSourceControlToken() async throws {
+        // Given
+        let path = try temporaryPath()
+        // An empty configuration directory, so no registry the machine has configured applies.
+        let configuration = path.appending(component: "configuration").pathString
+        subject = SwiftPackageManagerController(
+            fileSystem: fileSystem,
+            commandRunner: { self.mockCommandRunner },
+            swifterPM: swifterPM,
+            environmentVariables: { ["TUIST_USE_SWIFTERPM": "0", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"] }
+        )
+        mockCommandRunner.succeedCommand([
+            "swift", "package", "--package-path", path.pathString, "--config-path", configuration, "resolve",
+        ])
+
+        // When
+        try await subject.resolve(at: path, arguments: ["--config-path", configuration], printOutput: false)
+
+        // Then
+        XCTAssertEqual(
+            mockCommandRunner.env,
+            [
+                "TUIST_USE_SWIFTERPM": "0",
+                "SWIFTPM_NETRC_DATA": "machine api.github.com login token password s3cret\n"
+                    + "machine github.com login token password s3cret\n",
+            ]
+        )
+    }
+
+    func test_update_when_swifterpm_is_disabled_and_arguments_are_not_parsable_withholdsTheSourceControlToken() async throws {
+        // Given
+        let path = try temporaryPath()
+        subject = SwiftPackageManagerController(
+            fileSystem: fileSystem,
+            commandRunner: { self.mockCommandRunner },
+            swifterPM: swifterPM,
+            environmentVariables: { ["TUIST_USE_SWIFTERPM": "0", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"] }
+        )
+        mockCommandRunner.succeedCommand(["swift", "package", "--package-path", path.pathString, "--unsupported", "update"])
+
+        // When
+        try await subject.update(at: path, arguments: ["--unsupported"], printOutput: false)
+
+        // Then
+        XCTAssertEqual(mockCommandRunner.env, ["TUIST_USE_SWIFTERPM": "0"])
+    }
+
     func test_setToolsVersion_specificVersion() async throws {
         // Given
         let path = try temporaryPath()
