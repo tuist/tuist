@@ -392,16 +392,28 @@ net.ipv4.conf.machines0.rp_filter = 2
 // rackClusterHealthRules hands Cilium's health probe to the public address.
 // The edge forwards it to the host's own address, and the responder listens
 // on the public one only.
+//
+// It also sends the host's VXLAN from the public address. The kernel picks
+// the tunnel's outer source by route, which is the host's own address, and
+// the edge's masquerade made that the public one on the way out. With
+// WireGuard on, Cilium hands that packet to cilium_wg0 whole, and a peer
+// accepts from it only the node's InternalIP and pod CIDRs, so it dropped
+// every packet from the host (production, 2026-12: every pair to and from
+// the rack storage nodes). The edge forwards it as it is (rackEdgeFiles).
 func rackClusterHealthRules(cn infrav1.RackLinuxHostClusterNetwork) string {
 	return fmt.Sprintf(`table ip tuist_cluster_health
 delete table ip tuist_cluster_health
 table ip tuist_cluster_health {
   chain prerouting {
     type nat hook prerouting priority dstnat; policy accept;
-    ip daddr %s tcp dport %d dnat to %s
+    ip daddr %[1]s tcp dport %[3]d dnat to %[2]s
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr %[1]s udp dport %[4]d snat to %[2]s
   }
 }
-`, cn.Address, ciliumHealthPort, cn.PublicAddress)
+`, cn.Address, cn.PublicAddress, ciliumHealthPort, ciliumTunnelPort)
 }
 
 // rackClusterForwardsRules forwards the cluster's ports on the site's public

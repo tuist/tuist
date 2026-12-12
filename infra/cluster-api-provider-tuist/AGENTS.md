@@ -2216,6 +2216,13 @@ configuration (`rack_linux_converge.go`):
 - holds that address on the `tuist-cluster` dummy (networkd);
 - maps `<address>:4240` to it (`tuist_cluster_health`) for Cilium's health
   responder, which binds the node IP;
+- SNATs its 8472/udp from `<address>` to it (`tuist_cluster_health`
+  postrouting), so the VXLAN Cilium hands to `cilium_wg0` carries the
+  InternalIP a WireGuard peer accepts. The site's edges then forward packets
+  from their own WAN address on `machines0` (`accept_local`, loose rp_filter,
+  `/etc/sysctl.d/99-tuist-cluster-tunnel.conf`, only on edges with
+  cluster-network hosts); the masquerade matches only the machines prefix, so
+  it leaves them alone;
 - sets the Cilium nodes' `lxc*` rp_filter sysctl.
 
 The operator removes the Cilium exclusion from an existing Node itself, since a

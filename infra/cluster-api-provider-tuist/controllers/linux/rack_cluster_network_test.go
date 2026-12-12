@@ -68,6 +68,11 @@ func TestRackNodeConfigPutsAClusterNetworkHostOnCilium(t *testing.T) {
 	if !slices.Contains(cfg.Nftables, rackClusterHealthPath) {
 		t.Error("the health rules are never loaded")
 	}
+	// A peer's WireGuard accepts the tunnel only from the InternalIP.
+	if !strings.Contains(health, "type nat hook postrouting priority srcnat;") ||
+		!strings.Contains(health, "ip saddr 10.10.0.11 udp dport 8472 snat to 149.6.170.31") {
+		t.Errorf("the tunnel does not leave from the public address:\n%s", health)
+	}
 	if written(cfg, rackEdgeClusterSysctlPath) || absent(cfg, rackEdgeClusterSysctlPath) {
 		t.Error("only an edge sets or clears the edge's machines0 sysctls")
 	}
