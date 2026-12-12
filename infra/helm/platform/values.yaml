@@ -529,9 +529,8 @@ kuraGatewayNetworkPolicy:
   peerPort: 7443
 
 # Denies managed Kura pods the API server, metadata and other off-cluster
-# private addresses, node ports other than the peer port and NodePorts, and
-# every pod except DNS, the Tuist server, the OTLP receiver, the Pulse
-# frontend and their own peers. Deny-only, so all other egress is unchanged;
+# private addresses, and every pod except DNS, the Tuist server, the OTLP
+# receiver, the Pulse frontend and their own peers. Deny-only, so all other egress is unchanged;
 # see templates/kura-egress-fence.yaml.
 kuraEgressFence:
   enabled: false
@@ -540,8 +539,8 @@ kuraEgressFence:
   # kura-spec98). Pods in an unlisted namespace are not fenced.
   namespaces:
     - kura
-  # kura-controller's `peerPort`, the only node port peers dial outside the
-  # NodePort range.
+  # kura-controller's `peerPort`, the only port Kura pods dial on their peers
+  # and the peer demux.
   peerPort: 7443
   # The tuist release's namespace, where the server pods run: `tuist` in
   # production, `tuist-<env>` elsewhere (server-deployment.yml).
