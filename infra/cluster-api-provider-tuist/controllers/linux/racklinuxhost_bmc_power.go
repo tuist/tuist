@@ -92,8 +92,11 @@ func (r *RackLinuxHostReconciler) reconcileBMCPower(ctx context.Context, host *i
 	var state string
 	via, err := r.withBMC(ctx, host, func(bmc *redfish.Client) error {
 		var err error
-		state, err = readBMCPowerState(ctx, bmc)
-		return err
+		if state, err = readBMCPowerState(ctx, bmc); err != nil {
+			return err
+		}
+		host.Status.BMC.BIOS = checkBIOS(ctx, bmc, r.now())
+		return nil
 	})
 	record.Via = via
 	if err != nil {
@@ -102,6 +105,21 @@ func (r *RackLinuxHostReconciler) reconcileBMCPower(ctx context.Context, host *i
 	}
 	host.Status.BMC.PowerState = state
 	return amtPowerCheckInterval
+}
+
+// checkBIOS compares the host's BIOS settings with the rack's baseline. A
+// failed read is recorded on the check and leaves the power read standing.
+func checkBIOS(ctx context.Context, bmc *redfish.Client, now time.Time) *infrav1.RackLinuxHostBIOSCheck {
+	check := &infrav1.RackLinuxHostBIOSCheck{At: metav1.NewTime(now)}
+	drift, err := bmc.Check(ctx, redfish.Baseline)
+	if err != nil {
+		check.Error = fmt.Sprintf("read the BIOS settings: %v", err)
+		return check
+	}
+	for _, d := range drift {
+		check.Drift = append(check.Drift, fmt.Sprintf("%s: have %v", d.What, d.Have))
+	}
+	return check
 }
 
 // readBMCPowerState is the host's power state as On or Off. Redfish's

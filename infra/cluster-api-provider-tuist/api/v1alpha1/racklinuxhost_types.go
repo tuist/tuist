@@ -562,6 +562,29 @@ type RackLinuxHostBMCStatus struct {
 	// a minute after a read that failed.
 	// +optional
 	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
+
+	// BIOS is the operator's last comparison of the host's BIOS settings,
+	// as of its last POST, with the rack's baseline. It is read with the
+	// power state, in the same BMC session.
+	// +optional
+	BIOS *RackLinuxHostBIOSCheck `json:"bios,omitempty"`
+}
+
+// RackLinuxHostBIOSCheck is one read of a host's BIOS settings against the
+// rack's baseline. It only reads: nothing is written to the BIOS.
+type RackLinuxHostBIOSCheck struct {
+	// At is when the operator read the settings.
+	At metav1.Time `json:"at"`
+
+	// Drift lists each setting that differs from the baseline, as
+	// "<setting>: have <value>", for example "IPv4 PXE Support: Enabled:
+	// have Disabled". It is empty when the BIOS matches the baseline.
+	// +optional
+	Drift []string `json:"drift,omitempty"`
+
+	// Error is why the settings could not be read.
+	// +optional
+	Error string `json:"error,omitempty"`
 }
 
 // RackLinuxHostAMTPowerAction is one power change asked of a host's AMT, or

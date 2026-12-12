@@ -109,8 +109,21 @@ func (h *installHarness) bmcSecret(t *testing.T, name string) *corev1.Secret {
 func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
 	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
 	link.bmc.PowerOn = true
+	link.bmc.BIOS["NWSK001"] = "Disabled"
 
 	got := h.reconcile(t, edgeUUID)
+
+	// The BIOS is read in the same session and compared with the baseline,
+	// without writing anything to it.
+	wantDrift := []string{
+		"Restore AC Power Loss: Power On: have Last State",
+		"IPv4 PXE Support: Enabled: have Disabled",
+		"Console Redirection on COM2 (SOL): Enabled: have false",
+		"Secure Boot: Enabled, factory keys: have false",
+	}
+	if bios := got.Status.BMC.BIOS; bios == nil || bios.Error != "" || !slices.Equal(bios.Drift, wantDrift) || len(link.bmc.Pending) != 0 {
+		t.Fatalf("BIOS check %+v, pending %v; want drift %q and nothing written", bios, link.bmc.Pending, wantDrift)
+	}
 
 	if !slices.Equal(link.links, []string{"ber1-edge-b 192.168.60.21"}) {
 		t.Fatalf("links %v, want the BMC reached through the other edge", link.links)

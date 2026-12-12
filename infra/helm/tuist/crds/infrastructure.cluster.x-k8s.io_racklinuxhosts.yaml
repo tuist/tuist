@@ -490,6 +490,30 @@ spec:
                 bmc:
                   description: BMC is what the operator last read from the host's BMC.
                   properties:
+                    bios:
+                      description: |-
+                        BIOS is the operator's last comparison of the host's BIOS settings,
+                        as of its last POST, with the rack's baseline. It is read with the
+                        power state, in the same BMC session.
+                      properties:
+                        at:
+                          description: At is when the operator read the settings.
+                          format: date-time
+                          type: string
+                        drift:
+                          description: |-
+                            Drift lists each setting that differs from the baseline, as
+                            "<setting>: have <value>", for example "IPv4 PXE Support: Enabled:
+                            have Disabled". It is empty when the BIOS matches the baseline.
+                          items:
+                            type: string
+                          type: array
+                        error:
+                          description: Error is why the settings could not be read.
+                          type: string
+                      required:
+                        - at
+                      type: object
                     lastPowerRead:
                       description: |-
                         LastPowerRead is the operator's last read of the host's power state

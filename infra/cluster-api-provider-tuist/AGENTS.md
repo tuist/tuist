@@ -2104,6 +2104,10 @@ over Redfish through an edge on the management segment:
   it failed, `BMCLoginRefused` when the BMC took no password the operator
   knows, which is tried again only after an hour so the account is not
   locked).
+- Each successful power read also compares the BIOS settings as of the last
+  POST with `redfish.Baseline`, in the same session, into `status.bmc.bios`
+  (`drift`, or `error` when they could not be read). It only reads; applying
+  the baseline stays with `cmd/rack-bmc apply`.
 - It logs in as `admin` with a password derived from the rack power cards'
   root key (`rackcard.BMCPassword`, 20 characters, the most the BMC takes, for
   the BMC's MAC). A BMC that refuses it is adopted with the password a person
