@@ -8,8 +8,11 @@ defmodule TuistEx.Analytics.TestSelection do
   # endpoints (`…/tests/selective-testing/coverage/baseline` and `…/runs`).
   #
   # The project opts in with `tuist: [selective_testing: [strategy:
-  # :coverage]]`; any run selects, with or without coverage, and never with
-  # `--no-selective-testing` or `TUIST_TEST_SELECTIVE_TESTING=0`. Only a run
+  # :coverage]]`; a run on CI selects, with or without coverage, and never with
+  # `--no-selective-testing` or `TUIST_TEST_SELECTIVE_TESTING=0`. A local run,
+  # which the `mix test` alias makes of every developer's and agent's
+  # `mix test`, selects only when the project sets `local: true` or
+  # `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1` (`selects_here?/2`). Only a run
   # with coverage scoped to tests (`Coverage.coverage_scope/2`) records evidence, so a
   # project selects from what such runs, on the default branch say, recorded. Its
   # `tracked_files` adds files a change to which runs every test
@@ -35,6 +38,7 @@ defmodule TuistEx.Analytics.TestSelection do
   @baseline_timeout 5_000
   @runs_timeout 30_000
   @falsy ["0", "false", "FALSE", "no", "NO"]
+  @truthy ["1", "true", "TRUE", "yes", "YES"]
 
   @doc "Whether the project opts into the coverage strategy."
   def configured?(config \\ Mix.Project.config()) do
@@ -44,6 +48,21 @@ defmodule TuistEx.Analytics.TestSelection do
   @doc "Whether `TUIST_TEST_SELECTIVE_TESTING` turns selection off for the run."
   def disabled_by_environment?(environment \\ &System.get_env/1) do
     environment.("TUIST_TEST_SELECTIVE_TESTING") in @falsy
+  end
+
+  @doc """
+  Whether a run selects where it runs: on CI always, locally only when the
+  project sets `selective_testing: [local: true]` or
+  `TUIST_TEST_SELECTIVE_TESTING_LOCAL` is true. The variable overrides the
+  project either way.
+  """
+  def selects_here?(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    Env.ci?(environment) or
+      case environment.("TUIST_TEST_SELECTIVE_TESTING_LOCAL") do
+        value when value in @truthy -> true
+        value when value in @falsy -> false
+        _unset -> get_in(config, [:tuist, :selective_testing, :local]) == true
+      end
   end
 
   @doc """
@@ -637,6 +656,10 @@ defmodule TuistEx.Analytics.TestSelection do
         shell.info(
           "Tuist: coverage-based test selection: #{counts["selected"] || 0} of #{counts["requested"] || 0} tests selected, " <>
             "#{counts["skipped"] || 0} skipped" <>
+            if((counts["skipped"] || 0) > 0,
+              do: " (TUIST_TEST_SELECTIVE_TESTING=0 runs every test)",
+              else: ""
+            ) <>
             if(modules == [],
               do: "",
               else:

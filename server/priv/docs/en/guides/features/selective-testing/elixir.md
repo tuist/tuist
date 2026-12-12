@@ -39,7 +39,21 @@ Then run your tests:
 mix test
 ```
 
-Every run selects, with or without coverage, except one whose arguments already pick its tests, such as `mix test test/cart_test.exs:12`, `--only` or `--failed`: it runs exactly those. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+Every run on CI selects, with or without coverage.
+
+A local `mix test` runs every test, as it would without Tuist. To select locally too, set `local: true`:
+
+```elixir
+def project do
+  [
+    tuist: [selective_testing: [strategy: :coverage, local: true]]
+  ]
+end
+```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL=1` turns local selection on for one run, and `TUIST_TEST_SELECTIVE_TESTING_LOCAL=0` turns it off, whatever the project says. A run that skips tests says how many in its output.
+
+Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
 ### Recording what each test executed {#recording-what-each-test-executed}
 

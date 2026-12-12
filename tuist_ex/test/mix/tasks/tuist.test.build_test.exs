@@ -11,7 +11,7 @@ defmodule Mix.Tasks.Tuist.Test.BuildTest do
     Mix.env(:test)
 
     config = [
-      tuist: [selective_testing: [strategy: :coverage]],
+      tuist: [selective_testing: [strategy: :coverage, local: true]],
       test_coverage: [tool: :custom]
     ]
 

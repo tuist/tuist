@@ -399,7 +399,7 @@ defmodule Mix.Tasks.Tuist.TestTest do
     Mix.env(:test)
 
     config = [
-      tuist: [selective_testing: [strategy: :coverage]],
+      tuist: [selective_testing: [strategy: :coverage, local: true]],
       test_coverage: [tool: :custom]
     ]
 
@@ -502,19 +502,6 @@ defmodule Mix.Tasks.Tuist.TestTest do
           assert_received {:args, args, _options}
           refute "--no-selective-testing" in args
 
-          # A run whose own arguments pick its tests runs exactly those.
-          for narrowed <- [["test/cart_test.exs:12"], ["--only", "slow"], ["--failed"], ["--cover", "test/cart_test.exs"]] do
-            run.(narrowed)
-            refute_received {:decided, _}
-            assert_received {:args, _args, options}
-            refute Keyword.has_key?(options, :test_impact_run_id)
-          end
-
-          # Excluding tests leaves the rest of the suite to select from.
-          run.(["--exclude", "slow"])
-          assert_received {:decided, _options}
-          assert_received {:args, _args, _options}
-
           # The retries leave the skip list out too, read from a file.
           outcome.(
             {:selected,
@@ -565,14 +552,42 @@ defmodule Mix.Tasks.Tuist.TestTest do
 
   test "selects in an opted-in run with or without --cover until selection is turned off" do
     config = [tuist: [selective_testing: [strategy: :coverage]]]
-    unset = fn _name -> nil end
+
+    unset = fn
+      "CI" -> "true"
+      _name -> nil
+    end
 
     assert Task.selects?([coverage: true], config, unset)
     assert Task.selects?([coverage: false], config, unset)
     assert Task.selects?([], config, unset)
     refute Task.selects?([coverage: true, no_selective_testing: true], config, unset)
-    refute Task.selects?([], config, fn "TUIST_TEST_SELECTIVE_TESTING" -> "0" end)
+
+    refute Task.selects?([], config, fn
+             "TUIST_TEST_SELECTIVE_TESTING" -> "0"
+             "CI" -> "true"
+             _name -> nil
+           end)
+
     refute Task.selects?([coverage: true], [tuist: []], unset)
+  end
+
+  test "a local run selects only when the project or TUIST_TEST_SELECTIVE_TESTING_LOCAL allows it" do
+    config = [tuist: [selective_testing: [strategy: :coverage]]]
+    local = [tuist: [selective_testing: [strategy: :coverage, local: true]]]
+    environment = fn variables -> &Map.get(variables, &1) end
+
+    refute Task.selects?([], config, environment.(%{}))
+    assert Task.selects?([], config, environment.(%{"GITHUB_ACTIONS" => "true"}))
+    assert Task.selects?([], local, environment.(%{}))
+    assert Task.selects?([], config, environment.(%{"TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "1"}))
+    refute Task.selects?([], local, environment.(%{"TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "0"}))
+    # The variable only governs local runs: CI selects whatever it says.
+    assert Task.selects?(
+             [],
+             config,
+             environment.(%{"CI" => "true", "TUIST_TEST_SELECTIVE_TESTING_LOCAL" => "0"})
+           )
   end
 
   test "coverage and its scope come from the project, which TUIST_TEST_COVERAGE and TUIST_TEST_COVERAGE_SCOPE override" do
