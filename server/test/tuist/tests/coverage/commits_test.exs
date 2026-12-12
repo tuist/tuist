@@ -4,7 +4,6 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
   import Ecto.Query
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Baseline
@@ -16,7 +15,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageReceipt
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.CoverageRunFile
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -243,6 +242,33 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
     back = Commits.run_cursor_page(project.id, commit, page_size: 3, before: second.start_cursor)
     assert Enum.map(back.runs, & &1.test_run_id) == [snapshots.id, acceptance.id, partial.id]
+  end
+
+  test "pages through skipped runs that ran at the same instant, as a sharded run's shards do", %{
+    project: project,
+    account: account
+  } do
+    ran_at = NaiveDateTime.utc_now()
+
+    # ClickHouse orders these two the other way round: it compares a UUID's second half first.
+    [first_id, second_id] = ["a70488b9-573b-4ef6-95fa-f2278925e4e3", "605c7354-91e1-441a-bd00-bc0d04a591d8"]
+
+    for id <- [first_id, second_id] do
+      CoverageFixtures.run_with_coverage(project, account, [], %{
+        id: id,
+        xcode_coverage: nil,
+        recompute: false,
+        coverage_enabled: true,
+        ran_at: ran_at
+      })
+    end
+
+    first = Commits.run_cursor_page(project.id, {:commit, "abc123"}, page_size: 1)
+    second = Commits.run_cursor_page(project.id, {:commit, "abc123"}, page_size: 1, after: first.end_cursor)
+    back = Commits.run_cursor_page(project.id, {:commit, "abc123"}, page_size: 1, before: second.start_cursor)
+
+    assert Enum.map([first, second, back], &{Enum.map(&1.runs, fn run -> run.test_run_id end), &1.has_next_page?}) ==
+             [{[first_id], true}, {[second_id], false}, {[first_id], true}]
   end
 
   test "a scheme only runs from a dirty checkout measured counts, and its runs are listed as dirty",
@@ -946,12 +972,11 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     defp report_days_ago(run, days) do
       inserted_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -days * 86_400)
 
-      [totals] =
-        ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^run.id, order_by: [desc: c.version], limit: 1))
+      totals = Repo.get_by!(CoverageReport, test_run_id: run.id)
 
-      CoverageFixtures.coverage_runs([
+      CoverageFixtures.coverage_reports([
         %{
-          Map.take(totals, CoverageRun.__schema__(:fields))
+          Map.take(totals, CoverageReport.__schema__(:fields))
           | version: totals.version + 1,
             report_shards: totals.report_shards ++ [1],
             report_inserted_at: totals.report_inserted_at ++ [inserted_at]

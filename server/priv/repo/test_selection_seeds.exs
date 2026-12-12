@@ -48,6 +48,7 @@ alias Tuist.TestImpactAnalysis.DiffRecord
 alias Tuist.TestImpactAnalysis.Run
 alias Tuist.TestImpactAnalysis.RunRecord
 alias Tuist.TestImpactAnalysis.Storage
+alias Tuist.Tests.CoverageReport
 
 defmodule TestSelectionSeed do
   @moduledoc false
@@ -138,17 +139,26 @@ for table <- ~w(test_evidence_versions test_evidence_confirmations test_evidence
 end
 
 # Every commit a run measured coverage for, with its branch and first run.
+measured_shas =
+  Repo.all(
+    from(r in CoverageReport,
+      where: r.project_id == ^project.id and r.git_commit_sha != "",
+      distinct: true,
+      select: r.git_commit_sha
+    )
+  )
+
 commits =
   """
   SELECT t.git_commit_sha, any(t.git_branch), min(t.ran_at)
   FROM test_runs AS t
   WHERE t.project_id = {project_id:Int64} AND t.git_commit_sha != ''
-    AND t.git_commit_sha IN (SELECT git_commit_sha FROM coverage_runs WHERE project_id = {project_id:Int64})
+    AND t.git_commit_sha IN {shas:Array(String)}
     AND t.ran_at >= now() - INTERVAL 60 DAY
   GROUP BY t.git_commit_sha
   ORDER BY min(t.ran_at)
   """
-  |> TestSelectionSeed.query(%{"project_id" => project.id})
+  |> TestSelectionSeed.query(%{"project_id" => project.id, "shas" => measured_shas})
   |> Enum.map(fn [sha, branch, ran_at] -> %{sha: sha, branch: branch, ran_at: ran_at} end)
 
 main_commits = Enum.filter(commits, &(&1.branch == project.default_branch))
@@ -322,12 +332,12 @@ fallbacks = %{0 => "baseline_too_old", 1 => "history_unavailable", 2 => "diff_un
 
 # The baseline runs of a scheme, which a run that selects against it records.
 baseline_runs = fn sha, scheme ->
-  """
-  SELECT DISTINCT toString(test_run_id) FROM coverage_runs
-  WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String} AND scheme = {scheme:String}
-  """
-  |> TestSelectionSeed.query(%{"project_id" => project.id, "sha" => sha, "scheme" => scheme})
-  |> Enum.map(&hd/1)
+  Repo.all(
+    from(r in CoverageReport,
+      where: r.project_id == ^project.id and r.git_commit_sha == ^sha and r.scheme == ^scheme,
+      select: r.test_run_id
+    )
+  )
 end
 
 # The baseline run's tests of a scheme: what a run that selects against it
@@ -337,13 +347,10 @@ baseline_tests = fn sha, scheme ->
   SELECT toString(assumeNotNull(c.test_case_id)), any(c.module_name), any(c.suite_name), any(c.name)
   FROM test_case_runs AS c
   WHERE c.project_id = {project_id:Int64} AND c.test_case_id IS NOT NULL
-    AND c.test_run_id IN (
-      SELECT test_run_id FROM coverage_runs
-      WHERE project_id = {project_id:Int64} AND git_commit_sha = {sha:String} AND scheme = {scheme:String}
-    )
+    AND c.test_run_id IN {run_ids:Array(UUID)}
   GROUP BY assumeNotNull(c.test_case_id)
   """
-  |> TestSelectionSeed.query(%{"project_id" => project.id, "sha" => sha, "scheme" => scheme})
+  |> TestSelectionSeed.query(%{"project_id" => project.id, "run_ids" => baseline_runs.(sha, scheme)})
   |> Enum.map(fn [id, module, suite, name] -> %{test_case_id: id, module: module, suite: suite, name: name} end)
 end
 

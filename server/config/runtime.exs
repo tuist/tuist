@@ -907,6 +907,9 @@ base_queues = [
   # worker for.
   coverage_totals: 10,
   coverage_reports_backfill: 1,
+  # Fills the ledger's run fields and retires ClickHouse's `coverage_runs`
+  # once its totals are all in the ledger. New queue, as above.
+  coverage_ledger_runs: 1,
   # Copies where each commit's coverage deltas were written from ClickHouse
   # into `coverage_commits`, once. New queue, as above.
   coverage_delta_markers: 1,

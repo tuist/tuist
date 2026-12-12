@@ -415,9 +415,10 @@ defmodule Tuist.Environment do
   }
 
   @doc """
-  How long coverage rows are kept in ClickHouse, in days: `files` for the
-  per-file detail (`coverage_files`, 31 by default) and `runs` for the run
-  totals the trend reads (`coverage_runs`, 365 by default). A commit's totals
+  How long coverage rows are kept, in days: `files` for the per-file detail
+  in ClickHouse (`coverage_files`, 31 by default) and `runs` for the run
+  totals in the PostgreSQL ledger (`coverage_reports`, 365 by default,
+  pruned daily). A commit's totals
   and per-file figures (`coverage_commits`, `coverage_file_deltas`) outlive
   the detail. The tables' time-to-live is set from these when
   they are created, or when `mix tuist.coverage.retention` (in a release,

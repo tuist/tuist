@@ -1,7 +1,8 @@
 defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   @moduledoc """
-  Inserts a shard report's totals into `coverage_runs` once every replica
-  holds the rows they cover: the `coverage_run_files` of every shard report
+  Records a shard report's totals in the PostgreSQL ledger,
+  `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), once every
+  ClickHouse replica holds the rows they cover: the `coverage_run_files` of every shard report
   the row pins (`report_shards`, `report_inserted_at`: this report and the
   other shards' it merged) and, when it stored any, this report's evidence in
   `coverage_files`, recorded in the report's receipt
@@ -17,20 +18,20 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   receipts name a shard report the row doesn't pin (`Receipts.run_reports/2`),
   the job waits for that report on every replica too and recomputes the
   totals over every shard (`Tuist.Tests.Coverage.retotal/6`) before it
-  inserts them.
+  records them.
 
-  Readers find a run's coverage through the PostgreSQL ledger,
-  `coverage_reports` (`Tuist.Tests.Coverage.record_reports/1`), written right
-  after the ClickHouse row, so a run shows up there only with all of its
-  rows on every replica, whichever one a reader hits. `coverage_runs` keeps
-  the analytics copy, which only the run lists read, inserted without a
-  quorum: waiting on one held a connection while the replicas' Keeper
-  confirmed it.
+  Every reader finds a run's coverage through the ledger, so a run shows up
+  there only with all of its rows on every replica, whichever one a reader
+  hits. The totals are not written to ClickHouse: its `coverage_runs` held a
+  copy until this release (`Workers.ReportsBackfillWorker` copies what it
+  still gets into the ledger; a later release drops it), and a
+  server of the release before it, running beside this one during a rollout,
+  still inserts there.
 
   `publish/4` checks at once, which on a single server always succeeds, and
   otherwise leaves the check to this job, which snoozes until the replicas
-  caught up. Past ten minutes it inserts the totals anyway, records them in
-  the ledger, and logs that a replica lagged. A report replaced by a newer
+  caught up. Past ten minutes it records the totals in the ledger anyway,
+  and logs that a replica lagged. A report replaced by a newer
   report of the same shard publishes nothing: the newer one's totals rank
   above it.
   """
@@ -43,22 +44,21 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Receipts
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
 
   require Logger
 
   @snooze_seconds 5
   @give_up_seconds 600
-  @fields CoverageRun.__schema__(:fields)
+  @fields CoverageReport.__schema__(:fields)
 
   @doc """
-  Inserts `run`, a `coverage_runs` row, once every replica holds the report's
-  rows: now when they already do, otherwise from a job. `reported_at` is the
+  Records `run`, a ledger row, once every replica holds the report's rows: now when they already do, otherwise from a job. `reported_at` is the
   `inserted_at` of the report's `coverage_run_files` rows, and `files` how
   many it wrote. `expected_shards:` and `partial:` are how many shards the
   run's plan has and whether the report itself was partial, for totals that
   have to be recomputed over more shards. The caller schedules the commit's
-  fold as before; a job that inserts later schedules another.
+  fold as before; a job that records later schedules another.
   """
   def publish(run, shard_index, reported_at, files, opts \\ []) do
     args = %{
@@ -127,7 +127,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
             "before every replica holds its rows"
         )
 
-        IngestRepo.insert_all(CoverageRun, [run])
         Coverage.record_reports([run])
         :published
 
@@ -137,7 +136,6 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
   end
 
   defp publish_synced(run, legacy) do
-    IngestRepo.insert_all(CoverageRun, [run])
     Coverage.record_reports([run])
     Inserts.mark_synced(legacy)
     :published
@@ -243,7 +241,8 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
       | inserted_at: NaiveDateTime.from_iso8601!(run.inserted_at),
         paths: run.paths || [],
         report_shards: run.report_shards || [],
-        report_inserted_at: Enum.map(run.report_inserted_at || [], &NaiveDateTime.from_iso8601!/1)
+        report_inserted_at: Enum.map(run.report_inserted_at || [], &NaiveDateTime.from_iso8601!/1),
+        ran_at: run.ran_at && NaiveDateTime.from_iso8601!(run.ran_at)
     }
   end
 

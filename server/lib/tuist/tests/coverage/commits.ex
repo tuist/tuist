@@ -43,6 +43,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.Test
   alias Tuist.VCS
 
@@ -997,7 +998,7 @@ defmodule Tuist.Tests.Coverage.Commits do
         group_by: t.id,
         having: fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted",
         select: %{
-          id: t.id,
+          id: fragment("toString(?)", t.id),
           scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
           build_system: fragment("any(?)", t.build_system),
           git_commit_sha: fragment("any(?)", t.git_commit_sha),
@@ -1054,10 +1055,12 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   `search` keeps the schemes containing it, ignoring case; `scheme` as
   `{:== | :!=, name}` and `kind` as `{:== | :!=, :full | :partial}` narrow
-  them further, an unmeasured run being partial. Pages
-  are read from a cursor (`after`, `before`) of `page_size` runs (20 by
-  default) along the order `test_runs` is stored in, so a page costs the same
-  however long the period.
+  them further, an unmeasured run being partial. Pages are read from a
+  cursor (`after`, `before`) of `page_size` runs (20 by default): the runs
+  that gathered coverage from the `coverage_reports` ledger along its
+  indexes on a branch's and a pull request's runs by when they ran, and
+  the unmeasured ones from `test_runs` along the order it is stored in, so
+  a page costs the same however long the period.
   """
   def run_cursor_page(project_id, scope, opts \\ []) do
     size = Keyword.get(opts, :page_size, 20)
@@ -1094,14 +1097,22 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp newer_runs?({:older, _}, _more?, above?), do: above?.()
   defp newer_runs?(nil, _more?, _above?), do: false
 
+  @skipped_batch 100
+  @skipped_batch_max 3_200
+
+  # A page is the newest `limit` runs of two disjoint sets merged: the runs
+  # that gathered coverage, from the ledger (`gathered_page/6`), and the runs
+  # set up to collect it that gathered none, from `test_runs`
+  # (`skipped_page/7`), which are never full.
   defp read_run_page(project_id, scope, opts, keyset, order, limit) do
-    ClickHouseRepo.all(
-      from(r in subquery(run_page_query(project_id, scope, opts)),
-        where: ^keyset,
-        order_by: ^order,
-        limit: ^limit
-      )
-    )
+    gathered = gathered_page(project_id, scope, opts, keyset, order, limit)
+
+    skipped =
+      if full_only?(Keyword.get(opts, :kind)),
+        do: [],
+        else: skipped_page(project_id, scope, opts, {keyset, order, limit}, gathered, @skipped_batch)
+
+    merge_runs(gathered ++ skipped, order, limit)
   end
 
   @doc """
@@ -1110,31 +1121,132 @@ defmodule Tuist.Tests.Coverage.Commits do
   what its Scheme filter offers, the schemes of runs skipped whole included.
   """
   def run_schemes(project_id, scope, opts \\ []) do
-    query = run_page_query(project_id, scope, Keyword.drop(opts, [:search, :scheme, :kind]))
+    opts = Keyword.drop(opts, [:search, :scheme, :kind])
+    gathered = from(r in subquery(gathered_runs_query(project_id, scope, opts)), distinct: true, select: r.scheme)
+    collecting = from(r in subquery(collecting_runs_query(project_id, scope, opts)), distinct: true, select: r.scheme)
 
-    ClickHouseRepo.all(
-      from(r in subquery(query), where: r.scheme != "", distinct: true, select: r.scheme, order_by: r.scheme)
-    )
+    (Repo.all(gathered) ++ ClickHouseRepo.all(collecting))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.sort()
   end
+
+  defp merge_runs(rows, order, limit), do: rows |> Enum.sort_by(&run_key/1, run_sorter(order)) |> Enum.take(limit)
+
+  defp run_sorter(@newest_run_first), do: &(compare_run_keys(&1, &2) != :lt)
+  defp run_sorter(_oldest_first), do: &(compare_run_keys(&1, &2) != :gt)
+
+  defp compare_run_keys({at, id}, {other_at, other_id}) do
+    case NaiveDateTime.compare(at, other_at) do
+      :eq when id == other_id -> :eq
+      :eq when id < other_id -> :lt
+      :eq -> :gt
+      order -> order
+    end
+  end
+
+  # The runs that gathered coverage (a product line measured, or a file
+  # listed: what `Coverage.gathered_reports/2` keeps), narrowed by the run's
+  # own fields the ledger keeps, its indexes serving the order.
+  defp gathered_page(project_id, scope, opts, keyset, order, limit) do
+    query = gathered_runs_query(project_id, scope, opts)
+
+    from(r in subquery(query), where: ^keyset, order_by: ^order, limit: ^limit)
+    |> Repo.all()
+    |> Enum.map(&%{&1 | ran_at: DateTime.to_naive(&1.ran_at)})
+  end
+
+  defp gathered_runs_query(project_id, scope, opts) do
+    from(r in CoverageReport,
+      where: r.project_id == ^project_id and (r.executable_lines > 0 or r.files > 0) and not is_nil(r.ran_at),
+      select: %{
+        id: r.test_run_id,
+        ran_at: r.ran_at,
+        git_dirty: coalesce(r.git_dirty, false),
+        scheme: r.scheme,
+        build_system: r.build_system,
+        git_commit_sha: r.git_commit_sha
+      }
+    )
+    |> gathered_kind(Keyword.get(opts, :kind))
+    |> run_scope(scope)
+    |> run_period(opts)
+    |> gathered_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
+  end
+
+  # Full when its totals say so; partial otherwise, as is every run that
+  # gathered nothing.
+  defp full_only?(nil), do: false
+  defp full_only?({operator, kind}), do: operator == :== == (kind == :full)
+
+  defp gathered_kind(query, nil), do: query
+
+  defp gathered_kind(query, kind) do
+    if full_only?(kind), do: where(query, [r], not r.partial), else: where(query, [r], r.partial)
+  end
+
+  defp gathered_scheme(query, search, scheme) do
+    query =
+      if search == "",
+        do: query,
+        else: where(query, [r], fragment("strpos(lower(?), lower(?)) > 0", r.scheme, ^search))
+
+    case scheme do
+      {:==, name} -> where(query, [r], r.scheme == ^name)
+      {:!=, name} -> where(query, [r], r.scheme != ^name)
+      nil -> query
+    end
+  end
+
+  # The runs in `test_runs` that said they collected coverage
+  # (`collecting_run_condition/0`), less those the ledger holds as gathered,
+  # which `gathered_page/6` lists. Those are most of them, so the runs are
+  # read a batch at a time, from where the last batch ended, until no unread
+  # run could still make the page. A run selective testing skipped whole has
+  # no ledger row at all.
+  defp skipped_page(project_id, scope, opts, {keyset, order, limit}, gathered, batch_size, skipped \\ []) do
+    query = collecting_runs_query(project_id, scope, opts)
+    batch = ClickHouseRepo.all(from(r in subquery(query), where: ^keyset, order_by: ^order, limit: ^batch_size))
+    held = project_id |> Coverage.gathered_reports(ids: Enum.map(batch, & &1.id)) |> MapSet.new(& &1.test_run_id)
+    skipped = skipped ++ Enum.reject(batch, &MapSet.member?(held, &1.id))
+    page = merge_runs(gathered ++ skipped, order, limit)
+
+    cond do
+      length(batch) < batch_size ->
+        skipped
+
+      length(page) == limit and ranks_by?(run_key(List.last(page)), run_key(List.last(batch)), order) ->
+        skipped
+
+      true ->
+        next = dynamic(^keyset and ^beyond(run_key(List.last(batch)), order))
+        next_size = min(batch_size * 2, @skipped_batch_max)
+        skipped_page(project_id, scope, opts, {next, order, limit}, gathered, next_size, skipped)
+    end
+  end
+
+  # Whether `key` comes no later than `last` in the page's order: every run
+  # after `last` then comes after it too.
+  defp ranks_by?(key, last, @newest_run_first), do: compare_run_keys(key, last) != :lt
+  defp ranks_by?(key, last, _oldest_first), do: compare_run_keys(key, last) != :gt
+
+  defp beyond(key, @newest_run_first), do: older_run(key)
+  defp beyond(key, _oldest_first), do: newer_run(key)
 
   # One row per run, however many times it was written; the period and the
   # subject narrow the rows before they are grouped, along the table's order.
-  # A run is listed when it gathered coverage or, measured or not, when it
-  # belongs to its commit's coverage (`clean_run_condition/0`) and said it
-  # collected coverage: a run selective testing skipped whole has no coverage
-  # row at all, and only its `coverage_enabled` tells it from a run with
-  # coverage off. That condition reads the grouped run, so it is selected
-  # and filtered on above the grouping, where the set the run is in can be
-  # read too.
-  defp run_page_query(project_id, scope, opts) do
-    gathered = gathered_run_ids(project_id, scope, opts)
-
+  # Whether it said it collected coverage reads the grouped run, so it is
+  # selected and filtered on above the grouping. The id is read as text:
+  # ClickHouse orders UUIDs by their second half first, and runs that ran at
+  # the same instant (a sharded run's shards) must order, and compare with a
+  # cursor, as the ledger and `merge_runs/3` order them.
+  defp collecting_runs_query(project_id, scope, opts) do
     runs =
       from(t in Test.query(),
         where: t.project_id == ^project_id,
         group_by: t.id,
         select: %{
-          id: t.id,
+          id: fragment("toString(?)", t.id),
           ran_at: min(t.ran_at),
           git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at),
           scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
@@ -1143,25 +1255,11 @@ defmodule Tuist.Tests.Coverage.Commits do
         }
       )
       |> select_merge(^%{collecting: collecting_run_condition()})
-      |> run_kind(gathered, Keyword.get(opts, :kind))
       |> run_scope(scope)
       |> run_period(opts)
       |> run_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
 
-    from(r in subquery(runs), where: r.collecting or r.id in subquery(gathered))
-  end
-
-  # The runs that gathered coverage (`Coverage.gathered_runs_query/1`, the
-  # rule `runs/2` reads them by), published no earlier than the period
-  # starts, since a run's coverage lands after it.
-  defp gathered_run_ids(project_id, scope, opts) do
-    query = project_id |> Coverage.gathered_runs_query() |> select([c], c.test_run_id)
-
-    case {scope, Keyword.get(opts, :since)} do
-      {{:commit, sha}, _since} -> where(query, [c], c.git_commit_sha == ^sha)
-      {_scope, nil} -> query
-      {_scope, since} -> where(query, [c], c.inserted_at >= ^since)
-    end
+    from(r in subquery(runs), where: r.collecting)
   end
 
   defp collecting_run_condition do
@@ -1171,21 +1269,12 @@ defmodule Tuist.Tests.Coverage.Commits do
     )
   end
 
-  # A listed run is full when its totals say so and partial otherwise, an
-  # unmeasured run included, so both kinds read the one set of full runs.
-  defp run_kind(query, _gathered, nil), do: query
-
-  defp run_kind(query, gathered, {operator, kind}) do
-    full = having(gathered, [c], fragment("argMax(?, ?)", c.partial, c.version) == false)
-
-    if operator == :== == (kind == :full),
-      do: where(query, [t], t.id in subquery(full)),
-      else: where(query, [t], t.id not in subquery(full))
-  end
-
   defp run_scope(query, {:commit, sha}), do: where(query, [t], t.git_commit_sha == ^sha)
   defp run_scope(query, {:branch, branch}), do: where(query, [t], t.git_branch == ^branch)
-  defp run_scope(query, {:pull_request, number}), do: where(query, [t], t.pull_request_number == ^number)
+  # `> 0` lets PostgreSQL use the ledger's partial index on a prepared,
+  # generic plan, where it can't tell the number is positive.
+  defp run_scope(query, {:pull_request, number}),
+    do: where(query, [t], t.pull_request_number == ^number and t.pull_request_number > 0)
 
   defp run_period(query, opts) do
     query = if since = Keyword.get(opts, :since), do: where(query, [t], t.ran_at >= ^since), else: query

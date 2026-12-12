@@ -308,7 +308,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       )
     end
 
-    CoverageFixtures.coverage_runs([
+    CoverageFixtures.coverage_reports([
       %{
         project_id: project_id,
         test_run_id: test_run.id,

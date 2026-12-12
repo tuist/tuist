@@ -137,7 +137,7 @@ defmodule Tuist.Release do
 
   @doc """
   Sets the coverage tables' time-to-live to the retention now configured
-  (`TUIST_COVERAGE_FILE_RETENTION_DAYS`, `TUIST_COVERAGE_RUN_RETENTION_DAYS`).
+  (`TUIST_COVERAGE_FILE_RETENTION_DAYS`, `TUIST_COVERAGE_COMMIT_RETENTION_DAYS`).
   The tables take it when they are created, so a change made afterwards only
   applies once this runs:
 

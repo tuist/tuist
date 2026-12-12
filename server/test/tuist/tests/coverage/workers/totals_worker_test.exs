@@ -13,7 +13,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
   alias Tuist.Tests.Coverage.Receipts
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Coverage.Workers.TotalsWorker
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.CoverageRunFile
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -222,7 +222,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     # Totals that pin nothing: no report of the run is read.
     unpinned_run_id = UUIDv7.generate()
     {_key, row} = run_row(project)
-    CoverageFixtures.coverage_runs([%{row | test_run_id: unpinned_run_id}])
+    CoverageFixtures.coverage_reports([%{row | test_run_id: unpinned_run_id}])
     insert_report_row(project, unpinned_run_id, 0, ~N[2026-11-24 10:00:01.000000], executable_lines: 9)
 
     run_ids = [run.id, unpinned_run_id]
@@ -328,7 +328,15 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     {Coverage.report_key(test_run_id, 0), run}
   end
 
-  defp totals(test_run_id), do: ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^test_run_id))
+  # The run's published totals, in the ledger, with the pins as the job
+  # args carry them.
+  defp totals(test_run_id) do
+    from(r in CoverageReport, where: r.test_run_id == ^test_run_id)
+    |> Repo.all()
+    |> Enum.map(fn report ->
+      %{report | report_inserted_at: Enum.map(report.report_inserted_at, &DateTime.to_naive/1)}
+    end)
+  end
 
-  defp ledger(test_run_id), do: Repo.one(from(r in Tuist.Tests.CoverageReport, where: r.test_run_id == ^test_run_id))
+  defp ledger(test_run_id), do: Repo.one(from(r in CoverageReport, where: r.test_run_id == ^test_run_id))
 end
