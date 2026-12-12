@@ -36,7 +36,7 @@ const (
 	// bmcBootTimeout bounds a power cycle into the network boot: a graceful
 	// shutdown, a forced one when that does not take, the one-time boot and
 	// the power-on.
-	bmcBootTimeout = 6 * time.Minute
+	bmcBootTimeout  = 6 * time.Minute
 	bmcShutdownWait = 3 * time.Minute
 	bmcForceOffWait = time.Minute
 	bmcPollInterval = 5 * time.Second
