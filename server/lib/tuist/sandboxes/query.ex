@@ -116,23 +116,6 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
   end
 
-  def run(:expose_port, account, params) do
-    with {:ok, sandbox} <- find(account, params),
-         {:ok, port} <-
-           Ports.expose(sandbox, params["port"],
-             visibility: params["visibility"],
-             rotate_token: params["rotate_token"] == true
-           ) do
-      {:ok, Ports.serialize(port)}
-    end
-  end
-
-  def run(:list_ports, account, params) do
-    with {:ok, sandbox} <- find(account, params) do
-      {:ok, %{ports: Enum.map(Ports.list(sandbox), &Ports.serialize/1)}}
-    end
-  end
-
   def run(:unexpose_port, account, params) do
     with {:ok, sandbox} <- find(account, params),
          :ok <- Ports.unexpose(sandbox, params["port"]) do
@@ -422,6 +405,25 @@ defmodule Tuist.Sandboxes.Query do
 
   # Installing on a cloud simulator takes the app from a Preview the caller
   # may read or from an upload, never from a path or URL the caller names.
+  # `viewer` is who gets the access tokens, as `Ports.serialize/2` says.
+  def run(:expose_port, account, params, viewer) do
+    with {:ok, sandbox} <- find(account, params),
+         {:ok, port} <-
+           Ports.expose(sandbox, params["port"],
+             visibility: params["visibility"],
+             rotate_token: params["rotate_token"] == true,
+             by: viewer
+           ) do
+      {:ok, Ports.serialize(port, viewer)}
+    end
+  end
+
+  def run(:list_ports, account, params, viewer) do
+    with {:ok, sandbox} <- find(account, params) do
+      {:ok, %{ports: Enum.map(Ports.list(sandbox), &Ports.serialize(&1, viewer))}}
+    end
+  end
+
   def run({:simulator, :install}, account, params, subject) do
     source =
       case params do

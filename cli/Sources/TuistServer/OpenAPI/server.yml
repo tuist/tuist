@@ -14753,7 +14753,7 @@ components:
             additionalProperties: false
             properties:
               access_token:
-                description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                 type: string
                 x-struct:
                 x-validate:
@@ -19266,7 +19266,7 @@ components:
       additionalProperties: false
       properties:
         access_token:
-          description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+          description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
           type: string
           x-struct:
           x-validate:
@@ -33597,7 +33597,7 @@ paths:
         - Sandbox ports
     put:
       callbacks: {}
-      description: Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+      description: Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Each caller gets their own token, which works only while the caller still has access to the sandbox. Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
       operationId: exposeSandboxPort
       parameters:
         - description: ''
@@ -33638,7 +33638,7 @@ paths:
             type: string
             x-struct:
             x-validate:
-        - description: Revoke the exposure's access token and return a new one.
+        - description: Revoke every access token of the exposure and return a new one.
           in: query
           name: rotate_token
           required: false
@@ -33654,7 +33654,7 @@ paths:
                 additionalProperties: false
                 properties:
                   access_token:
-                    description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                    description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                     type: string
                     x-struct:
                     x-validate:
@@ -84728,7 +84728,7 @@ paths:
                       additionalProperties: false
                       properties:
                         access_token:
-                          description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                          description: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                           type: string
                           x-struct:
                           x-validate:

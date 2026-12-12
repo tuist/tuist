@@ -278,7 +278,7 @@ public protocol APIProtocol: Sendable {
     func revokeProjectToken(_ input: Operations.revokeProjectToken.Input) async throws -> Operations.revokeProjectToken.Output
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Each caller gets their own token, which works only while the caller still has access to the sandbox. Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
@@ -2718,7 +2718,7 @@ extension APIProtocol {
     }
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Each caller gets their own token, which works only while the caller still has access to the sandbox. Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
@@ -29428,7 +29428,7 @@ public enum Components {
         public struct SandboxExposedPorts: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload`.
             public struct portsPayloadPayload: Codable, Hashable, Sendable {
-                /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxExposedPorts/portsPayload/access_token`.
                 public var access_token: Swift.String
@@ -29456,7 +29456,7 @@ public enum Components {
                 /// Creates a new `portsPayloadPayload`.
                 ///
                 /// - Parameters:
-                ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                 ///   - access_url: `url` with `access_token` as its query parameter.
                 ///   - id:
                 ///   - port:
@@ -36592,7 +36592,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SandboxExposedPort`.
         public struct SandboxExposedPort: Codable, Hashable, Sendable {
-            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxExposedPort/access_token`.
             public var access_token: Swift.String
@@ -36620,7 +36620,7 @@ public enum Components {
             /// Creates a new `SandboxExposedPort`.
             ///
             /// - Parameters:
-            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
             ///   - access_url: `url` with `access_token` as its query parameter.
             ///   - id:
             ///   - port:
@@ -69007,7 +69007,7 @@ public enum Operations {
     }
     /// Expose a port over HTTPS.
     ///
-    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+    /// Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Each caller gets their own token, which works only while the caller still has access to the sandbox. Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
@@ -69056,7 +69056,7 @@ public enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/visibility`.
                 public var visibility: Operations.exposeSandboxPort.Input.Query.visibilityPayload?
-                /// Revoke the exposure's access token and return a new one.
+                /// Revoke every access token of the exposure and return a new one.
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/query/rotate_token`.
                 public var rotate_token: Swift.Bool?
@@ -69064,7 +69064,7 @@ public enum Operations {
                 ///
                 /// - Parameters:
                 ///   - visibility: `members` (the default for a new exposure) or `public`; omitted keeps the current one.
-                ///   - rotate_token: Revoke the exposure's access token and return a new one.
+                ///   - rotate_token: Revoke every access token of the exposure and return a new one.
                 public init(
                     visibility: Operations.exposeSandboxPort.Input.Query.visibilityPayload? = nil,
                     rotate_token: Swift.Bool? = nil
@@ -69108,7 +69108,7 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                        /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/PUT/responses/200/content/json/access_token`.
                         public var access_token: Swift.String
@@ -69136,7 +69136,7 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
-                        ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                        ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                         ///   - access_url: `url` with `access_token` as its query parameter.
                         ///   - id:
                         ///   - port:
@@ -215799,7 +215799,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload`.
                         public struct portsPayloadPayload: Codable, Hashable, Sendable {
-                            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                            /// Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/GET/responses/200/content/json/portsPayload/access_token`.
                             public var access_token: Swift.String
@@ -215827,7 +215827,7 @@ public enum Operations {
                             /// Creates a new `portsPayloadPayload`.
                             ///
                             /// - Parameters:
-                            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it.
+                            ///   - access_token: Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one.
                             ///   - access_url: `url` with `access_token` as its query parameter.
                             ///   - id:
                             ///   - port:

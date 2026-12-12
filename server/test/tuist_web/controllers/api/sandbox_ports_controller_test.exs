@@ -29,8 +29,9 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     assert conn |> put(path <> "/3200") |> json_response(200) == port
     assert %{"ports" => [^port]} = conn |> get(path) |> json_response(200)
     args = %{"account_handle" => account.name, "sandbox_id" => sandbox.id, "port" => 3200}
-    assert {:ok, %{url: url}} = SandboxTools.execute(:expose_port, conn, args)
+    assert {:ok, %{url: url, access_token: mcp_token}} = SandboxTools.execute(:expose_port, conn, args)
     assert url == port["url"]
+    assert {:ok, _} = Ports.validate_access(port["id"], mcp_token)
     assert {:ok, %{revoked: true}} = SandboxTools.execute(:unexpose_port, conn, args)
     assert %{"ports" => []} = conn |> get(path) |> json_response(200)
     assert conn |> delete(path <> "/3200") |> response(204) == ""
@@ -108,6 +109,33 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     assert is_binary(expires_at)
     :ok = Ports.unexpose(sandbox, 3200)
     gateway |> post("/_internal/sandboxes/ports", connect) |> response(401)
+  end
+
+  test "a member's API token reaches the port through the gateway only while they keep access", %{user: user} do
+    owner = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(creator: owner, preload: [:account])
+    :ok = Tuist.Accounts.add_user_to_organization(user, organization, role: :user)
+    sandbox = SandboxesFixtures.sandbox_fixture(account: organization.account, created_by_user_id: owner.id)
+    {:ok, _} = Ports.expose(sandbox, 3000, by: owner)
+    member = build_conn() |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+    assert %{"ports" => [%{"id" => id, "access_token" => token}]} =
+             member
+             |> get("/api/accounts/#{organization.account.name}/sandboxes/#{sandbox.id}/ports")
+             |> json_response(200)
+
+    stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
+    stub(Client, :create_bound_token_review, fn _, _, _ -> {:ok, %{username: "system:serviceaccount:tuist:ports"}} end)
+
+    gateway =
+      build_conn()
+      |> put_req_header("authorization", "Bearer gateway")
+      |> put_req_header("content-type", "application/json")
+
+    validate = %{id: id, operation: "validate", access_token: token}
+    gateway |> post("/_internal/sandboxes/ports", validate) |> json_response(200)
+    :ok = Tuist.Accounts.remove_user_from_organization(user, organization)
+    gateway |> post("/_internal/sandboxes/ports", validate) |> response(401)
   end
 
   test "untrusted gateways and foreign browsers cannot authorize", %{sandbox: sandbox} do

@@ -34,7 +34,7 @@ defmodule Tuist.Sandboxes.Schemas do
       access_token: %Schema{
         type: :string,
         description:
-          "Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter. A secret; `rotate_token` revokes it."
+          "Admits a program to a members URL as the `X-Tuist-Port-Token` header or `tuist_port_token` query parameter, while the caller who received it keeps access to the sandbox. A secret; `rotate_token` revokes every one."
       },
       access_url: %Schema{type: :string, description: "`url` with `access_token` as its query parameter."}
     })
@@ -973,7 +973,10 @@ defmodule Tuist.Sandboxes.Schemas do
         enum: ["members", "public"],
         description: "`members` (the default for a new exposure) or `public`; omitted keeps the current one."
       },
-      rotate_token: %Schema{type: :boolean, description: "Revoke the exposure's access token and return a new one."}
+      rotate_token: %Schema{
+        type: :boolean,
+        description: "Revoke every access token of the exposure and return a new one."
+      }
     })
   end
 

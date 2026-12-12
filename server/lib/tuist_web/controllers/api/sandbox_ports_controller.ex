@@ -40,24 +40,30 @@ defmodule TuistWeb.API.SandboxPortsController do
     rotate_token: [
       in: :query,
       type: :boolean,
-      description: "Revoke the exposure's access token and return a new one."
+      description: "Revoke every access token of the exposure and return a new one."
     ]
   ]
 
   operation :expose,
     summary: "Expose a port over HTTPS.",
     description:
-      "Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.",
+      "Idempotent for one sandbox and port. HTTP and WebSockets are supported, on macOS and Linux sandboxes. The CLI need not remain running. A `members` URL admits a signed-in browser with guest access, or a program that sends `access_token` as the `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter (`access_url` carries it; a browser that opens it keeps it in a cookie for an hour). Each caller gets their own token, which works only while the caller still has access to the sandbox. Treat both as secrets. A `public` URL admits anyone. Only running sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.",
     operation_id: "exposeSandboxPort",
     parameters: @parameters ++ @port_parameter ++ @expose_parameters,
     responses: Map.put(@errors, :ok, {"Exposed port", "application/json", @port_schema})
 
   def expose(conn, _params) do
     with_sandbox(conn, fn sandbox ->
-      opts = [visibility: Map.get(conn.params, :visibility), rotate_token: Map.get(conn.params, :rotate_token, false)]
+      viewer = Authentication.authenticated_subject(conn)
+
+      opts = [
+        visibility: Map.get(conn.params, :visibility),
+        rotate_token: Map.get(conn.params, :rotate_token, false),
+        by: viewer
+      ]
 
       case Ports.expose(sandbox, conn.params.port, opts) do
-        {:ok, port} -> json(conn, Ports.serialize(port))
+        {:ok, port} -> json(conn, Ports.serialize(port, viewer))
         {:error, reason} -> error(conn, reason)
       end
     end)
@@ -70,7 +76,8 @@ defmodule TuistWeb.API.SandboxPortsController do
     responses: Map.put(@errors, :ok, {"Exposed ports", "application/json", Schemas.response(:list_ports)})
 
   def index(conn, _params) do
-    with_sandbox(conn, &json(conn, %{ports: Enum.map(Ports.list(&1), fn port -> Ports.serialize(port) end)}))
+    viewer = Authentication.authenticated_subject(conn)
+    with_sandbox(conn, &json(conn, %{ports: Enum.map(Ports.list(&1), fn port -> Ports.serialize(port, viewer) end)}))
   end
 
   operation :delete,

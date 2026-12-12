@@ -5,19 +5,27 @@ defmodule Tuist.Sandboxes.Ports do
 
   A `members` exposure admits a signed-in browser with guest access (a grant
   backed by the viewer's original browser session) or a program presenting
-  the exposure's access token, an HMAC of its ID and `token_generation`
-  under a key derived from the server secret. `rotate_token` bumps the
-  generation, which revokes the old token; unexposing revokes everything.
-  A `public` exposure admits anyone with the URL.
+  an access token. Each viewer who lists or exposes the port gets their own
+  token: an HMAC of the exposure's ID, its `token_generation` and the
+  viewer, under a key derived from the server secret. Every request
+  rechecks that the viewer still has access to the sandbox (`authorize/2`),
+  as browser grants do, so leaving the organization, creator-only access or
+  a narrower `guest_grant` shuts their token out at once. `rotate_token`
+  bumps the generation, which revokes every token; unexposing revokes
+  everything. A `public` exposure admits anyone with the URL.
   """
   import Ecto.Query
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
   alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
@@ -28,8 +36,8 @@ defmodule Tuist.Sandboxes.Ports do
 
   @doc """
   Exposes `port`, idempotently. Options: `visibility` (`"members"` or
-  `"public"`, kept when omitted) and `rotate_token: true`, which revokes the
-  previous access token.
+  `"public"`, kept when omitted), `rotate_token: true`, which revokes every
+  access token, and `by`, the subject logged as changing either.
   """
   def expose(sandbox, port, opts \\ [])
 
@@ -47,11 +55,22 @@ defmodule Tuist.Sandboxes.Ports do
         {:error, :invalid_parameters}
 
       true ->
-        upsert(sandbox, port, visibility, Keyword.get(opts, :rotate_token, false))
+        rotate_token = Keyword.get(opts, :rotate_token, false)
+
+        with {:ok, exposed} <- upsert(sandbox, port, visibility, rotate_token) do
+          if visibility, do: log_change(sandbox, "HTTPS port #{port} visibility #{visibility}", opts)
+          if rotate_token, do: log_change(sandbox, "HTTPS port #{port} access token rotation", opts)
+          {:ok, exposed}
+        end
     end
   end
 
   def expose(_sandbox, _port, _opts), do: {:error, :invalid_port}
+
+  defp log_change(sandbox, kind, opts), do: Sandboxes.log_guest_action(sandbox, kind, plain(Keyword.fetch!(opts, :by)))
+
+  defp plain({:mcp_user, subject}), do: subject
+  defp plain(subject), do: subject
 
   defp upsert(sandbox, port, visibility, rotate_token) do
     now = DateTime.truncate(Tuist.Time.utc_now(), :second)
@@ -86,8 +105,12 @@ defmodule Tuist.Sandboxes.Ports do
 
   def url(port), do: "https://#{port.id}.#{Environment.sandbox_ports_domain()}/"
 
-  def serialize(port) do
-    token = access_token(port)
+  @doc """
+  The exposure as `viewer`, the subject `authorize/2` admitted, sees it,
+  with an access token of their own.
+  """
+  def serialize(port, viewer) do
+    token = access_token(port, viewer)
 
     %{
       id: port.id,
@@ -100,12 +123,31 @@ defmodule Tuist.Sandboxes.Ports do
   end
 
   @doc """
-  The exposure's access token, which a program sends as the
+  `viewer`'s access token for the exposure, which a program sends as the
   `X-Tuist-Port-Token` header or the `tuist_port_token` query parameter.
+  It names the viewer, whose access every request rechecks.
   """
-  def access_token(%ExposedPort{id: id, token_generation: generation}) do
+  def access_token(%ExposedPort{} = port, viewer) do
+    holder = holder(viewer)
+    "#{holder}.#{mac(port, holder)}"
+  end
+
+  # Who the token was issued to, and how to recheck them: `u` a user, `m` a
+  # user through MCP's device tools (`CommandCredentials.guest_access?/2`),
+  # `t` an account token, `x` a credential with no record to reload, such as
+  # an Amp orb's or Claude Code's exchanged token.
+  defp holder({:mcp_user, %User{id: id}}), do: "m#{id}"
+  defp holder({:mcp_user, %AuthenticatedAccount{issued_by: %User{id: id}}}), do: "m#{id}"
+  # A claimed `auth.md` registration's token names no user of its own.
+  defp holder({:mcp_user, subject}), do: holder(subject)
+  defp holder(%User{id: id}), do: "u#{id}"
+  defp holder(%AuthenticatedAccount{issued_by: %User{id: id}}), do: "u#{id}"
+  defp holder(%AuthenticatedAccount{token_id: id}) when is_binary(id), do: "t#{id}"
+  defp holder(_subject), do: "x"
+
+  defp mac(port, holder) do
     :hmac
-    |> :crypto.mac(:sha256, access_key(), "#{id}:#{generation}")
+    |> :crypto.mac(:sha256, access_key(), "#{port.id}:#{port.token_generation}:#{holder}")
     |> Base.url_encode64(padding: false)
   end
 
@@ -113,25 +155,116 @@ defmodule Tuist.Sandboxes.Ports do
   defp access_key, do: :crypto.mac(:hmac, :sha256, Environment.secret_key_base(), "tuist sandbox port access")
 
   @doc """
-  Admits a gateway request without a browser grant: one presenting the
-  exposure's current access token, or any request to a public exposure.
-  The account must still have sandboxes enabled.
+  Admits a gateway request without a browser grant: one presenting a
+  current access token whose holder `authorize/2` still admits,
+  or any request to a public exposure. The account must still have
+  sandboxes enabled.
   """
   def validate_access(id, token) do
     with domain when is_binary(domain) <- Environment.sandbox_ports_domain(),
          {:ok, port} <- get(id),
          true <- FeatureFlags.sandboxes_enabled?(port.sandbox.account),
-         true <- admits?(port, token) do
+         :ok <- admit(port, token) do
       {:ok, port}
     else
       _ -> {:error, :unauthorized}
     end
   end
 
-  defp admits?(port, token) when is_binary(token), do: Plug.Crypto.secure_compare(token, access_token(port))
-  defp admits?(%ExposedPort{visibility: "public"}, nil), do: true
-  defp admits?(_port, _token), do: false
+  defp admit(%ExposedPort{visibility: "public"}, nil), do: :ok
 
+  defp admit(port, token) when is_binary(token) do
+    with [holder, mac] <- String.split(token, ".", parts: 2),
+         true <- Plug.Crypto.secure_compare(mac, mac(port, holder)),
+         {:ok, subject} <- reload(holder, port.sandbox.account),
+         :ok <- recheck(subject, port.sandbox) do
+      log_token_use(port, holder, subject)
+    else
+      _ -> {:error, :unauthorized}
+    end
+  end
+
+  defp admit(_port, _token), do: {:error, :unauthorized}
+
+  defp reload("u" <> id, _account), do: user(id)
+
+  defp reload("m" <> id, _account) do
+    with {:ok, user} <- user(id), do: {:ok, {:mcp_user, user}}
+  end
+
+  # The same subject `Tuist.Authentication` builds from the token, while it
+  # still exists and has not expired.
+  defp reload("t" <> id, account) do
+    now = now()
+
+    case Repo.one(
+           from t in AccountToken,
+             where: t.id == ^id and t.account_id == ^account.id and (is_nil(t.expires_at) or t.expires_at > ^now),
+             preload: [:account_token_projects]
+         ) do
+      %AccountToken{} = token ->
+        {:ok,
+         %AuthenticatedAccount{
+           account: account,
+           scopes: token.scopes,
+           all_projects: token.all_projects,
+           project_ids: Enum.map(token.account_token_projects, & &1.project_id),
+           token_id: token.id,
+           created_by_account_id: token.created_by_account_id
+         }}
+
+      nil ->
+        {:error, :unauthorized}
+    end
+  end
+
+  defp reload("x", account), do: {:ok, {:unrecorded, account}}
+  defp reload(_holder, _account), do: {:error, :unauthorized}
+
+  defp user(id) do
+    with {id, ""} <- Integer.parse(id),
+         %User{} = user <- Accounts.get_user_by_id(id) do
+      {:ok, user}
+    else
+      _ -> {:error, :unauthorized}
+    end
+  end
+
+  # A credential with nothing to reload keeps only the checks that don't
+  # depend on who holds it; rotating the token revokes the rest.
+  defp recheck({:unrecorded, account}, sandbox) do
+    if Sandboxes.creator_access?(%AuthenticatedAccount{account: account, scopes: []}, sandbox),
+      do: :ok,
+      else: {:error, :creator_only}
+  end
+
+  defp recheck(subject, sandbox), do: authorize(subject, sandbox)
+
+  # The gateway asks on every HTTP request; one line per holder and
+  # exposure every ten minutes records who used a token without one per
+  # asset. Never log the token.
+  defp log_token_use(port, holder, subject) do
+    KeyValueStore.get_or_update(
+      [__MODULE__, :token_use, port.id, port.token_generation, holder],
+      [ttl: to_timeout(minute: 10)],
+      fn ->
+        Sandboxes.log_guest_action(port.sandbox, "HTTPS port #{port.port} access token use", token_actor(subject))
+        true
+      end
+    )
+
+    :ok
+  end
+
+  defp token_actor({:mcp_user, user}), do: user
+  defp token_actor({:unrecorded, account}), do: %AuthenticatedAccount{account: account, scopes: []}
+  defp token_actor(subject), do: subject
+
+  @doc """
+  Whether `subject` may reach the sandbox's ports. `{:mcp_user, user}` is a
+  user through MCP, judged as `SandboxTools` judges the call that gave them
+  a token.
+  """
   def authorize(subject, sandbox) do
     account = Repo.preload(sandbox, :account).account
 
@@ -139,13 +272,14 @@ defmodule Tuist.Sandboxes.Ports do
       not FeatureFlags.sandboxes_enabled?(account) ->
         {:error, :forbidden}
 
-      Authorization.authorize(:sandboxes_write, subject, account) != :ok ->
+      Authorization.authorize(:sandboxes_write, plain(subject), account) != :ok ->
         {:error, :forbidden}
 
       not Sandboxes.creator_access?(subject, sandbox) ->
         {:error, :creator_only}
 
-      not Sandboxes.member_sandbox?(sandbox) and Authorization.authorize(:account_update, subject, account) != :ok ->
+      not Sandboxes.member_sandbox?(sandbox) and
+          Authorization.authorize(:account_update, plain(subject), account) != :ok ->
         {:error, :integration_sandbox}
 
       Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->

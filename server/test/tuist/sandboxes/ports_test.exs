@@ -2,7 +2,10 @@ defmodule Tuist.Sandboxes.PortsTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
   alias Tuist.FeatureFlags
@@ -11,6 +14,8 @@ defmodule Tuist.Sandboxes.PortsTest do
   alias Tuist.Sandboxes.Ports
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
+
+  require Logger
 
   setup do
     stub(Environment, :tuist_hosted?, fn -> true end)
@@ -130,38 +135,123 @@ defmodule Tuist.Sandboxes.PortsTest do
 
   test "access tokens admit programs until rotated or unexposed; public URLs admit anyone", %{user: user} do
     sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :linux)
-    assert {:ok, port} = Ports.expose(sandbox, 3000)
+    assert {:ok, port} = Ports.expose(sandbox, 3000, by: user)
     assert port.visibility == "members"
-    token = Ports.access_token(port)
-    assert %{access_token: ^token, access_url: access_url} = Ports.serialize(port)
+    token = Ports.access_token(port, user)
+    assert %{access_token: ^token, access_url: access_url} = Ports.serialize(port, user)
     assert access_url == "https://#{port.id}.ports.example.net/?tuist_port_token=#{token}"
 
     assert {:ok, _} = Ports.validate_access(port.id, token)
     assert {:error, :unauthorized} = Ports.validate_access(port.id, nil)
     assert {:error, :unauthorized} = Ports.validate_access(port.id, token <> "x")
     # An exposure's token never opens another exposure.
-    {:ok, other} = Ports.expose(sandbox, 3001)
+    {:ok, other} = Ports.expose(sandbox, 3001, by: user)
     assert {:error, :unauthorized} = Ports.validate_access(other.id, token)
+    # The holder is signed: naming another user breaks the token.
+    [_holder, mac] = String.split(token, ".")
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, "u#{user.id + 1}.#{mac}")
 
     # Exposing again keeps the token; rotating revokes it.
-    assert {:ok, same} = Ports.expose(sandbox, 3000)
-    assert Ports.access_token(same) == token
-    assert {:ok, rotated} = Ports.expose(sandbox, 3000, rotate_token: true)
+    assert {:ok, _same} = Ports.expose(sandbox, 3000, by: user)
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+    assert {:ok, rotated} = Ports.expose(sandbox, 3000, rotate_token: true, by: user)
     assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
-    assert {:ok, _} = Ports.validate_access(port.id, Ports.access_token(rotated))
+    assert {:ok, _} = Ports.validate_access(port.id, Ports.access_token(rotated, user))
 
-    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000, visibility: "public")
+    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000, visibility: "public", by: user)
     assert {:ok, _} = Ports.validate_access(port.id, nil)
     # Omitting visibility keeps it.
-    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000)
-    assert {:ok, %{visibility: "members"}} = Ports.expose(sandbox, 3000, visibility: "members")
+    assert {:ok, %{visibility: "public"}} = Ports.expose(sandbox, 3000, by: user)
+    assert {:ok, %{visibility: "members"}} = Ports.expose(sandbox, 3000, visibility: "members", by: user)
     assert {:error, :unauthorized} = Ports.validate_access(port.id, nil)
 
     stub(FeatureFlags, :sandboxes_enabled?, fn _account -> false end)
-    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated))
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated, user))
     reject(&FeatureFlags.sandboxes_enabled?/1)
     :ok = Ports.unexpose(sandbox, 3000)
-    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated))
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, Ports.access_token(rotated, user))
+  end
+
+  test "a member's access token stops working once they lose access to the sandbox", %{user: user} do
+    owner = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(creator: owner, preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    sandbox = SandboxesFixtures.sandbox_fixture(account: organization.account, created_by_user_id: owner.id)
+    {:ok, port} = Ports.expose(sandbox, 3000, by: owner)
+
+    # The member is allowed to list the exposure and gets its access token.
+    assert :ok = Ports.authorize(user, sandbox)
+    %{access_token: token} = Ports.serialize(port, user)
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+
+    # Creator-only access shuts the member out of the API...
+    account = organization.account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+    assert {:error, :creator_only} = Ports.authorize(user, Repo.reload!(sandbox))
+    # ...and out of the port, while the creator's own token keeps working.
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+    assert {:ok, _} = Ports.validate_access(port.id, Ports.access_token(port, owner))
+
+    account |> Ecto.Changeset.change(sandbox_creator_only_access: false) |> Repo.update!()
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+    :ok = Accounts.remove_user_from_organization(user, organization)
+    assert {:error, :forbidden} = Ports.authorize(user, Repo.reload!(sandbox))
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+  end
+
+  test "account tokens' access tokens follow the account token; exchanged ones follow creator-only access", %{
+    user: user
+  } do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, created_by_user_id: user.id)
+    {:ok, port} = Ports.expose(sandbox, 3000, by: user)
+    account_token = AccountsFixtures.account_token_fixture(account: user.account, scopes: ["account:sandboxes:write"])
+
+    holder = %AuthenticatedAccount{
+      account: user.account,
+      scopes: account_token.scopes,
+      all_projects: true,
+      token_id: account_token.id
+    }
+
+    exchanged = %AuthenticatedAccount{account: user.account, scopes: ["account:sandboxes:write"], all_projects: true}
+    assert :ok = Ports.authorize(holder, sandbox)
+    token = Ports.access_token(port, holder)
+    exchanged_token = Ports.access_token(port, exchanged)
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+    assert {:ok, _} = Ports.validate_access(port.id, exchanged_token)
+
+    account = user.account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, exchanged_token)
+    # The account token didn't create the sandbox either.
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+    account |> Ecto.Changeset.change(sandbox_creator_only_access: false) |> Repo.update!()
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+
+    Repo.delete!(account_token)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+  end
+
+  test "token use, visibility changes and rotations are logged with who did them, never the token", %{user: user} do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account)
+    Logger.put_module_level(Sandboxes, :info)
+    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+    log =
+      capture_log([level: :info], fn ->
+        {:ok, port} = Ports.expose(sandbox, 3000, visibility: "public", rotate_token: true, by: user)
+        token = Ports.access_token(port, user)
+        {:ok, _} = Ports.validate_access(port.id, token)
+        {:ok, _} = Ports.validate_access(port.id, token)
+        send(self(), {:token, token})
+      end)
+
+    assert_received {:token, token}
+    by = "in #{sandbox.id} of account #{sandbox.account_id} by user #{user.id}"
+    assert log =~ "HTTPS port 3000 visibility public #{by}"
+    assert log =~ "HTTPS port 3000 access token rotation #{by}"
+    # Once per holder and exposure, not per request.
+    assert [_] = Regex.scan(~r/HTTPS port 3000 access token use #{by}/, log)
+    refute log =~ token
+    refute log =~ token |> String.split(".") |> List.last()
   end
 
   defp challenge(nonce), do: Base.encode16(:crypto.hash(:sha256, nonce), case: :lower)

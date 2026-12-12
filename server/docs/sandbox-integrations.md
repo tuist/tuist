@@ -94,7 +94,9 @@ unblocks.
    program sends the token as the `X-Tuist-Port-Token` header or opens
    `access_url` (the URL with `tuist_port_token`), so ComputeSDK's `getUrl`
    can return `access_url`. `PUT .../ports/:port?visibility=public` makes a
-   share link anyone can open, and `rotate_token=true` revokes the old token.
+   share link anyone can open, and `rotate_token=true` revokes every token.
+   Each token belongs to the caller that listed the ports and is admitted
+   only while that caller keeps access to the sandbox.
    Adapters still declare these unsupported until they adopt them, and
    Linux nodes without the relay still answer `ports_unsupported`.
 3. **Snapshots of any sandbox** (six). Shipped on the server, not yet in
