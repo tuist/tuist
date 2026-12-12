@@ -71,6 +71,10 @@ does not repair embedded/native verification or qualify running processes.
   never trigger this delay. Preserve legacy canonical discovery semantics.
   Reuse a status response as private health only when discovery queried the actual
   private origin; an equal advertised node URL behind a gateway is insufficient.
+  Every peer client comes from `PeerClientFactory`, which applies the managed
+  dial policy (`crates/kura-core/src/peer_dial.rs`, TUIST-X8-06) through its
+  resolver; a new dial path must also call `check_url`, because reqwest skips
+  the resolver for IP-literal hosts.
   Analytics outbox delivery uses its own control-plane client, independent of
   peer certificates, proxy suppression and redirect policy.
   Rollout gates and unresolved provider setup are in

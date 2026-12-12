@@ -248,6 +248,7 @@ pub struct MetricsInner {
     promotion_queue_depth: Gauge,
     promotion_failures: Counter,
     peer_connection_failures: Counter,
+    peer_dial_refusals: Family<PeerDialRefusalLabels, Counter>,
     promotion_drops: Family<RefreshTriggerLabels, Counter>,
 }
 
@@ -989,6 +990,7 @@ impl Metrics {
         let promotion_queue_depth = Gauge::default();
         let promotion_failures = Counter::default();
         let peer_connection_failures = Counter::default();
+        let peer_dial_refusals = Family::<PeerDialRefusalLabels, Counter>::default();
         let promotion_drops = Family::<RefreshTriggerLabels, Counter>::default();
         let process_start_time_seconds = Gauge::<i64>::default();
         process_start_time_seconds.set(
@@ -1959,6 +1961,11 @@ impl Metrics {
             peer_connection_failures.clone(),
         );
         registry.register(
+            "kura_peer_dial_refusals_total",
+            "Peer dials the managed dial policy refused (mode=enforce) or would refuse (mode=audit), by reason",
+            peer_dial_refusals.clone(),
+        );
+        registry.register(
             "kura_promotion_drops_total",
             "Promotions dropped for lack of queue room, by the trigger that queued them",
             promotion_drops.clone(),
@@ -2184,6 +2191,7 @@ impl Metrics {
                 promotion_queue_depth,
                 promotion_failures,
                 peer_connection_failures,
+                peer_dial_refusals,
                 promotion_drops,
             }),
         };
@@ -2570,6 +2578,15 @@ impl Metrics {
         if result == "error" {
             self.note_peer_connection_failure();
         }
+    }
+
+    pub fn record_peer_dial_refusal(&self, mode: &'static str, reason: &'static str) {
+        self.peer_dial_refusals
+            .get_or_create(&PeerDialRefusalLabels {
+                mode: mode.to_owned(),
+                reason: reason.to_owned(),
+            })
+            .inc();
     }
 
     pub fn note_peer_connection_failure(&self) {
@@ -3924,6 +3941,12 @@ struct MemoryPressureTransitionLabels {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct BackgroundWorkerLabels {
     worker: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct PeerDialRefusalLabels {
+    mode: String,
+    reason: String,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]

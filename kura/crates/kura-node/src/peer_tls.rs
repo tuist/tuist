@@ -1,11 +1,12 @@
 use std::{
+    collections::HashMap,
     future::Future,
     io::BufReader,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use arc_swap::ArcSwapOption;
@@ -25,6 +26,8 @@ use tokio_rustls::server::TlsStream;
 
 use crate::certificate_trust::{self, Roots};
 use crate::config::{Config, PeerTlsConfig, PublicTlsConfig};
+use crate::metrics::Metrics;
+use crate::peer_dial::{PeerDialMode, PeerDialPolicy};
 
 struct PeerIdentity {
     identity_pem: Vec<u8>,
@@ -44,6 +47,7 @@ enum PeerClientTimeouts {
 pub struct PeerClientFactory {
     identity: Arc<ArcSwapOption<PeerIdentity>>,
     topology_routing: bool,
+    dial_guard: Option<PeerDialGuard>,
 }
 
 impl PeerClientFactory {
@@ -51,6 +55,35 @@ impl PeerClientFactory {
         Self {
             identity: Arc::new(ArcSwapOption::const_empty()),
             topology_routing: false,
+            dial_guard: None,
+        }
+    }
+
+    /// Applies the managed dial policy (TUIST-X8-06) to every client this
+    /// factory builds. A no-op without a policy.
+    pub fn with_dial_policy(mut self, policy: Option<PeerDialPolicy>, metrics: Metrics) -> Self {
+        self.dial_guard = policy.map(|policy| PeerDialGuard {
+            policy: Arc::new(policy),
+            metrics,
+            last_logged: Arc::new(Mutex::new(HashMap::new())),
+        });
+        self
+    }
+
+    /// Checks a URL whose host is an IP literal, which reqwest connects to
+    /// without asking the resolver. Names are checked when they resolve.
+    pub fn check_url(&self, url: &str) -> Result<(), String> {
+        let Some(guard) = &self.dial_guard else {
+            return Ok(());
+        };
+        let parsed =
+            reqwest::Url::parse(url).map_err(|error| format!("invalid peer URL: {error}"))?;
+        let Some(host) = parsed.host_str() else {
+            return Ok(());
+        };
+        match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+            Ok(ip) => guard.check(host, ip),
+            Err(_) => Ok(()),
         }
     }
 
@@ -111,6 +144,9 @@ impl PeerClientFactory {
     }
 
     pub fn build_resolving(&self, host: &str, address: SocketAddr) -> Result<Client, String> {
+        if let Some(guard) = &self.dial_guard {
+            guard.check(host, address.ip())?;
+        }
         self.builder(PeerClientTimeouts::Download)?
             .resolve_to_addrs(host, &[address])
             .build()
@@ -128,6 +164,9 @@ impl PeerClientFactory {
             .redirect(reqwest::redirect::Policy::none());
         if self.topology_routing {
             builder = builder.no_proxy();
+        }
+        if let Some(guard) = &self.dial_guard {
+            builder = builder.dns_resolver(Arc::new(guard.clone()));
         }
         if timeouts == PeerClientTimeouts::Download {
             // Idle/read timeout, NOT a total request timeout. A backfill
@@ -157,6 +196,76 @@ impl PeerClientFactory {
         .map_err(|_| "failed to configure peer TLS trust".to_string())?;
         builder = builder.tls_backend_preconfigured(tls);
         Ok(builder)
+    }
+}
+
+/// Enforces (or audits) a [`PeerDialPolicy`] on the addresses a peer client
+/// connects to, counting every refusal and logging each host at most every
+/// ten minutes.
+#[derive(Clone)]
+struct PeerDialGuard {
+    policy: Arc<PeerDialPolicy>,
+    metrics: Metrics,
+    last_logged: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+impl PeerDialGuard {
+    fn check(&self, host: &str, ip: IpAddr) -> Result<(), String> {
+        if self.policy.permits(host, ip) {
+            return Ok(());
+        }
+        let mode = self.policy.mode;
+        self.metrics
+            .record_peer_dial_refusal(mode.label(), "non_public_address");
+        let log = {
+            let mut last_logged = self.last_logged.lock().expect("dial log lock");
+            let now = Instant::now();
+            last_logged.retain(|_, at| now.duration_since(*at) < Duration::from_secs(600));
+            let first = !last_logged.contains_key(host);
+            if first && last_logged.len() < 256 {
+                last_logged.insert(host.to_owned(), now);
+            }
+            first
+        };
+        if log {
+            tracing::warn!(
+                event.name = "kura.peer.dial_refused",
+                mode = mode.label(),
+                peer.host = host,
+                peer.address = %ip,
+                "peer dial to a non-public address outside this deployment"
+            );
+        }
+        match mode {
+            PeerDialMode::Audit => Ok(()),
+            PeerDialMode::Enforce => Err(format!(
+                "peer {host} resolves to non-public address {ip}, which managed nodes may not dial"
+            )),
+        }
+    }
+}
+
+impl reqwest::dns::Resolve for PeerDialGuard {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let guard = self.clone();
+        Box::pin(async move {
+            let host = name.as_str().to_owned();
+            let addresses = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .take(32)
+                .collect::<Vec<_>>();
+            if addresses.is_empty() {
+                return Err(std::io::Error::other("peer DNS returned no addresses").into());
+            }
+            // Reject the whole answer if any address is refused, so a mixed
+            // public/private answer cannot reach the private one on retry.
+            for address in &addresses {
+                guard
+                    .check(&host, address.ip())
+                    .map_err(std::io::Error::other)?;
+            }
+            Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)
+        })
     }
 }
 
@@ -404,6 +513,82 @@ mod tests {
 
         assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    // TUIST-X8-06: in enforce mode a managed node never connects to a non-public
+    // address unless its own deployment configured the name it dialled; audit
+    // mode connects anyway and counts the dial.
+    #[tokio::test]
+    async fn managed_dial_policy_refuses_private_peers_outside_the_deployment() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let port = address.port();
+        let counter = hits.clone();
+        let app = Router::new().fallback(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "ok" }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let sibling = "kura-acme-1.kura-acme-headless.kura.svc.cluster.local";
+        let metrics = Metrics::new("eu-west".into(), "tenant".into());
+        let enforce = PeerClientFactory::plain().with_dial_policy(
+            Some(PeerDialPolicy::new(
+                PeerDialMode::Enforce,
+                ["https://kura-acme-0.kura-acme-headless.kura.svc.cluster.local:7443"],
+            )),
+            metrics.clone(),
+        );
+
+        // A peer-advertised name that resolves to loopback.
+        let refused = enforce
+            .build()
+            .unwrap()
+            .get(format!("http://localhost:{port}/_internal/status"))
+            .send()
+            .await;
+        assert!(refused.is_err());
+        // An IP literal, which skips the resolver, and a pinned discovery address.
+        assert!(
+            enforce
+                .check_url(&format!("https://127.0.0.1:{port}/"))
+                .is_err()
+        );
+        assert!(enforce.build_resolving("evil.example", address).is_err());
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A sibling in the pod's own namespace still connects to its pod address.
+        enforce
+            .build_resolving(sibling, address)
+            .unwrap()
+            .get(format!("http://{sibling}:{port}/_internal/status"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let audit = PeerClientFactory::plain().with_dial_policy(
+            Some(PeerDialPolicy::new(PeerDialMode::Audit, [])),
+            metrics.clone(),
+        );
+        audit
+            .build()
+            .unwrap()
+            .get(format!("http://localhost:{port}/_internal/status"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let rendered = metrics.render();
+        // Audit counts every refused address `localhost` resolves to.
+        assert!(rendered.contains(
+            r#"kura_peer_dial_refusals_total_total{mode="audit",reason="non_public_address"} "#
+        ));
+        assert!(rendered.contains(
+            r#"kura_peer_dial_refusals_total_total{mode="enforce",reason="non_public_address"} 3"#
+        ));
     }
 
     // End-to-end proof that the internal mTLS listener surfaces the verified

@@ -50,6 +50,7 @@ func main() {
 	var connectivityDiagnosticsInstances string
 	var connectivityDiagnosticsExpiresAt string
 	var connectivityDiagnosticsPrepare bool
+	var peerDialPolicy string
 	var serverCAConfigMap string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
@@ -69,6 +70,8 @@ func main() {
 	flag.StringVar(&connectivityDiagnosticsExpiresAt, "connectivity-diagnostics-expires-at", "", "Absolute RFC3339 expiry, at most 24 hours ahead; missing or invalid disables diagnostics")
 	flag.BoolVar(&connectivityDiagnosticsPrepare, "connectivity-diagnostics-prepare", false, "Prepare restart-free diagnostics on new StatefulSets and normal runtime image changes; requires the compatible controller rollback floor")
 
+	flag.StringVar(&peerDialPolicy, "peer-dial-policy", "", "KURA_PEER_DIAL_POLICY (audit or enforce) managed pods adopt on new StatefulSets and normal runtime image changes; empty leaves it off")
+
 	flag.StringVar(&serverCAConfigMap, "server-ca-configmap", "", "ConfigMap in watch-namespace with the server's internal CA (ca.crt), mounted by instances whose control-plane URL is https in the cluster")
 
 	flag.StringVar(&stableZone, "stable-dns-zone-id", "", "Delegated cache.tuist.dev Route53 hosted zone; empty disables stable DNS")
@@ -80,6 +83,10 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if !controllers.ValidPeerDialPolicy(peerDialPolicy) {
+		setupLog.Info("peer dial policy disabled: --peer-dial-policy must be empty, audit or enforce", "value", peerDialPolicy)
+		peerDialPolicy = ""
+	}
 	probeInstances := splitNames(connectivityDiagnosticsInstances)
 	probeExpiry, expiryErr := time.Parse(time.RFC3339, connectivityDiagnosticsExpiresAt)
 	if len(probeInstances) != 0 {
@@ -147,6 +154,7 @@ func main() {
 		ConnectivityDiagnosticsInstances: probeInstances,
 		ConnectivityDiagnosticsExpiresAt: probeExpiry,
 		ConnectivityDiagnosticsPrepare:   connectivityDiagnosticsPrepare,
+		PeerDialPolicy:                   peerDialPolicy,
 		ServerCAConfigMap:                serverCAConfigMap,
 	}
 	if stableZone != "" {

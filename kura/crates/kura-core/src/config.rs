@@ -195,6 +195,9 @@ pub struct Config {
     pub peers: Vec<String>,
     pub discovery_dns_name: Option<String>,
     pub global_discovery_dns_name: Option<String>,
+    /// Where a managed pod may open peer connections (`KURA_PEER_DIAL_POLICY`,
+    /// set by kura-controller). Unset on self-hosted nodes.
+    pub peer_dial_policy: Option<crate::peer_dial::PeerDialPolicy>,
     pub peer_tls: Option<PeerTlsConfig>,
     pub public_tls: Option<PublicTlsConfig>,
     /// TLS port for the co-hosted HTTP+gRPC surface, active when `public_tls` is set.
@@ -815,6 +818,28 @@ impl Config {
         let global_discovery_dns_name = lookup(KURA_GLOBAL_DISCOVERY_DNS_NAME)
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let peer_dial_policy = optional_parsed_value(
+            &mut lookup,
+            "KURA_PEER_DIAL_POLICY",
+            &mut invalid,
+            crate::peer_dial::PeerDialMode::parse,
+        )
+        .map(|mode| {
+            let private_url = peer_topology
+                .as_ref()
+                .and_then(|topology| topology.private_url.as_deref());
+            crate::peer_dial::PeerDialPolicy::new(
+                mode,
+                node_url
+                    .as_deref()
+                    .into_iter()
+                    .chain(peer_gateway_url.as_deref())
+                    .chain(private_url)
+                    .chain(discovery_dns_name.as_deref())
+                    .chain(global_discovery_dns_name.as_deref())
+                    .chain(peers.iter().map(String::as_str)),
+            )
+        });
         let accelerated_file_serving_enabled = optional_parsed_value(
             &mut lookup,
             KURA_ACCELERATED_FILE_SERVING_ENABLED,
@@ -2087,6 +2112,7 @@ impl Config {
             node_url: node_url.expect("node_url should be present when configuration is valid"),
             peer_gateway_url,
             peer_topology,
+            peer_dial_policy,
             peers,
             discovery_dns_name,
             global_discovery_dns_name,

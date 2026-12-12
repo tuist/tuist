@@ -395,6 +395,9 @@ spec:
             - --health-probe-bind-address=:8081
             - --watch-namespace={{ $namespace }}
             - --connectivity-diagnostics-prepare={{ $connectivityDiagnostics.prepare | default false }}
+            {{- with .Values.kuraController.peerDialPolicy }}
+            - --peer-dial-policy={{ . }}
+            {{- end }}
             - {{ printf "--connectivity-diagnostics-expires-at=%s" ($connectivityDiagnostics.expiresAt | default "") | quote }}
             {{- if $connectivityDiagnostics.existingSecret }}
             - "--connectivity-diagnostics-instances=$(KURA_CONNECTIVITY_DIAGNOSTICS_INSTANCES)"

@@ -106,6 +106,7 @@ async fn membership_task_loop(state: SharedState) {
             let app = &state;
             async move {
                 let result = async {
+                    app.peer_client_factory.check_url(&url)?;
                     let response = client?
                         .get(url)
                         .send()
@@ -207,6 +208,10 @@ async fn probe_private_path(
     // may advertise the same private/node URL without ever reaching that URL.
     if reqwest::Url::parse(discovered_at).ok() == reqwest::Url::parse(private).ok() {
         return true;
+    }
+    if let Err(error) = state.peer_client_factory.check_url(private) {
+        warn!(peer = %peer.node_url, private, %error, "peer private route refused");
+        return false;
     }
     let result = async {
         let status = state

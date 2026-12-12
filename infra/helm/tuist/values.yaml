@@ -309,6 +309,12 @@ kuraController:
       enabled: false
       storeName: onepassword
       item: ""
+  # KURA_PEER_DIAL_POLICY for managed Kura pods (TUIST-X8-06): audit counts
+  # peer dials to non-public addresses outside the pod's own deployment
+  # (kura_peer_dial_refusals_total), enforce refuses them. Pods adopt it on a
+  # new StatefulSet or their next runtime image change, never by a roll of
+  # their own. Needs a controller and Kura runtime that know the setting.
+  peerDialPolicy: ""
   # Fixed, locally expiring timing observations in the existing Kura logs.
   # Activation only patches live Pod annotations; it never rolls runtimes.
   connectivityDiagnostics:

@@ -34,6 +34,7 @@ pub mod metrics;
 pub mod mmap;
 pub mod multipart;
 pub mod node_location;
+pub mod peer_dial;
 pub mod peer_topology;
 pub mod request_observability;
 pub mod runtime;
