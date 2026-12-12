@@ -55,14 +55,23 @@ defmodule Condukt.MCP.ClientTest do
 
   defp default_reply(_), do: {:ok, 202, [], ""}
 
-  test "auto is initialize-first; pins select one era; inline tools keep the remote name and effect safety" do
+  test "auto is discover-first; pins select one era; inline tools keep the remote name and effect safety" do
     for {protocol, legacy?, methods} <- [
-          {:auto, true, ["initialize", "notifications/initialized", "tools/list"]},
-          {"2025-03-26", true, ["initialize", "notifications/initialized", "tools/list"]},
-          {:auto, false, ["initialize", "server/discover", "tools/list"]},
-          {"2026-07-28", false, ["server/discover", "tools/list"]}
+          {:auto, false, ["server/discover", "tools/list"]},
+          {"2026-07-28", false, ["server/discover", "tools/list"]},
+          {:auto, true, ["server/discover", "initialize", "notifications/initialized", "tools/list"]},
+          {"2025-03-26", true, ["initialize", "notifications/initialized", "tools/list"]}
         ] do
-      overrides = if legacy?, do: %{"initialize" => fn e -> response(e["id"], @legacy) end}, else: %{}
+      overrides =
+        if legacy? do
+          %{
+            "server/discover" => fn e -> rejection(e["id"], -32_601, 404) end,
+            "initialize" => fn e -> response(e["id"], @legacy) end
+          }
+        else
+          %{}
+        end
+
       assert {:ok, registry} = MCP.start_all([server(protocol)], http_request: fake(self(), overrides))
       for method <- methods, do: assert_receive({:request, ^method, _, _})
       [tool] = MCP.tools(registry)
@@ -74,27 +83,34 @@ defmodule Condukt.MCP.ClientTest do
     end
   end
 
-  test "a stateless-selected initialize moves to discovery, never initialized" do
+  test "fallback initialize rejecting or returning stateless version does not loop back to discover" do
     request =
-      fake(self(), %{"initialize" => fn e -> response(e["id"], Map.put(@legacy, "protocolVersion", @version)) end})
+      fake(self(), %{
+        "server/discover" => fn e -> rejection(e["id"], -32_601, 404) end,
+        "initialize" => fn e -> response(e["id"], Map.put(@legacy, "protocolVersion", @version)) end
+      })
 
-    assert {:ok, client} = Client.start_link(server(), http_request: request)
-    assert_receive {:request, "initialize", _, _}
+    assert {:error, :initialize_invalid} = Client.start_link(server(), http_request: request)
     assert_receive {:request, "server/discover", _, _}
-    assert_receive {:request, "tools/list", _, _}
+    assert_receive {:request, "initialize", _, _}
+    refute_receive {:request, "server/discover", _, _}, 10
     refute_receive {:request, "notifications/initialized", _, _}, 10
-    Client.stop(client)
   end
 
   test "only a correlated valid RPC rejection triggers fallback, never auth, network, timeout or malformed success" do
-    for code <- [-32_601, -32_020, -32_021, -32_022] do
+    for code <- [-32_601, -32_600, -32_000, -32_022] do
       assert {:ok, client} =
                Client.start_link(server(),
-                 http_request: fake(self(), %{"initialize" => fn e -> rejection(e["id"], code, 200) end})
+                 http_request:
+                   fake(self(), %{
+                     "server/discover" => fn e -> rejection(e["id"], code, 200) end,
+                     "initialize" => fn e -> response(e["id"], @legacy) end
+                   })
                )
 
-      assert_receive {:request, "initialize", _, _}
       assert_receive {:request, "server/discover", _, _}
+      assert_receive {:request, "initialize", _, _}
+      assert_receive {:request, "notifications/initialized", _, _}
       assert_receive {:request, "tools/list", _, _}
       Client.stop(client)
     end
@@ -115,12 +131,22 @@ defmodule Condukt.MCP.ClientTest do
 
     for failure <- failures do
       assert {:error, reason} =
-               Client.start_link(%{server() | init_timeout: 30}, http_request: fake(self(), %{"initialize" => failure}))
+               Client.start_link(%{server() | init_timeout: 30},
+                 http_request: fake(self(), %{"server/discover" => failure})
+               )
 
       refute inspect(reason) =~ "secret"
-      assert_receive {:request, "initialize", _, _}
-      refute_receive {:request, "server/discover", _, _}, 10
+      assert_receive {:request, "server/discover", _, _}
+      refute_receive {:request, "initialize", _, _}, 10
     end
+
+    assert {:error, {:discover_failed, %{"code" => -32_601}}} =
+             Client.start_link(server(@version),
+               http_request: fake(self(), %{"server/discover" => fn e -> rejection(e["id"], -32_601, 404) end})
+             )
+
+    assert_receive {:request, "server/discover", _, _}
+    refute_receive {:request, "initialize", _, _}, 10
 
     assert {:error, {:initialize_failed, %{"code" => -32_022}}} =
              Client.start_link(server("2025-03-26"), http_request: fake(self()))
@@ -129,23 +155,23 @@ defmodule Condukt.MCP.ClientTest do
     refute_receive {:request, "server/discover", _, _}, 10
   end
 
-  test "one initialization deadline spans rejection, discovery and listing" do
+  test "one initialization deadline spans rejection, fallback initialize and listing" do
     overrides = %{
-      "initialize" => fn e ->
-        Process.sleep(60)
-        rejection(e["id"])
-      end,
       "server/discover" => fn e ->
+        Process.sleep(60)
+        rejection(e["id"], -32_601, 404)
+      end,
+      "initialize" => fn e ->
         Process.sleep(300)
-        response(e["id"], @discover)
+        response(e["id"], @legacy)
       end
     }
 
     start = System.monotonic_time(:millisecond)
     assert {:error, _} = Client.start_link(%{server() | init_timeout: 100}, http_request: fake(self(), overrides))
     assert System.monotonic_time(:millisecond) - start < 250
-    assert_receive {:request, "initialize", _, _}
     assert_receive {:request, "server/discover", _, _}
+    assert_receive {:request, "initialize", _, _}
     refute_receive {:request, "tools/list", _, _}, 20
   end
 

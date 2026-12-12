@@ -53,7 +53,7 @@ defmodule Condukt.MCP.Transport.StreamableHttp do
   @impl true
   def handle_call({:send, envelope, extra}, _from, state) do
     stateless = get_in(envelope, ["params", "_meta", "io.modelcontextprotocol/protocolVersion"]) == "2026-07-28"
-    state = if stateless, do: %{state | stateless: true, session_id: nil}, else: state
+    state = %{state | stateless: stateless, session_id: if(!stateless, do: state.session_id)}
 
     case request_headers(state, envelope, extra) do
       {:ok, headers} ->

@@ -25,16 +25,18 @@ in maps), `"2025-03-26"`, or `"2026-07-28"`. Unknown revisions are rejected.
 The legacy pin requests 2025-03-26 and also accepts the older 2024-11-05
 revision. HTTP+SSE remains legacy-only.
 
-Auto mode sends `initialize` first. A valid JSON-RPC rejection, including
-one returned with HTTP 400, permits one `server/discover` attempt. An
-initialize result selecting 2026-07-28 also switches to discovery. Working
-legacy servers receive no extra probe. Authentication failures, timeouts,
-network errors and malformed successes do not trigger fallback. All startup
-phases share `init_timeout`; fallback does not renew that deadline.
+Auto mode sends 2026-07-28 `server/discover` first on stdio and Streamable
+HTTP. A valid correlated JSON-RPC rejection (including one returned with HTTP
+4xx other than 401/403) permits one fallback to legacy `initialize`. Servers
+that support 2026-07-28 receive no legacy probe. Authentication failures,
+timeouts, network errors and malformed successes do not trigger fallback. All
+startup phases share `init_timeout`; fallback does not renew that deadline.
 
-Pin 2026-07-28 to skip initialize, including on dual-era servers or stdio
-servers that exit when they receive legacy requests. Condukt never restarts
-a configured executable to negotiate a different protocol.
+Pin 2025-03-26 to skip `server/discover`, including on legacy servers that
+reject unknown methods with non-JSON-RPC errors, require custom `MCP-*`
+headers on the first request, or exit when they receive stateless requests.
+Pin 2026-07-28 to disable legacy fallback. Condukt never restarts a configured
+executable to negotiate a different protocol.
 
 The stateless client supports discovery and tools only. It advertises empty
 client capabilities, not roots, sampling, elicitation, subscriptions or tasks.

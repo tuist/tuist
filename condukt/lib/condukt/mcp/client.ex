@@ -33,7 +33,7 @@ defmodule Condukt.MCP.Client do
     :transport_pid,
     :server_info,
     :init_timer,
-    :init_rejection,
+    :discover_rejection,
     :owner_monitor,
     :catalog,
     generation: 0,
@@ -182,11 +182,10 @@ defmodule Condukt.MCP.Client do
 
         state = %{state | transport_mod: transport_mod, transport_pid: transport_pid}
 
-        if state.server.protocol == @stateless_version do
+        if discover_first?(state) do
           {:noreply, send_discover(state)}
         else
-          state = send_initialize(state)
-          {:noreply, %{state | status: :initializing}}
+          {:noreply, send_initialize(state)}
         end
 
       {:error, reason} ->
@@ -334,12 +333,12 @@ defmodule Condukt.MCP.Client do
         {:noreply, state}
 
       {_kind, state} ->
-        init_failed(state, discovery_error(state, :init_timeout))
+        init_failed(state, :init_timeout)
     end
   end
 
   def handle_info(:mcp_init_timeout, %{status: :ready} = state), do: {:noreply, state}
-  def handle_info(:mcp_init_timeout, state), do: init_failed(state, discovery_error(state, :init_timeout))
+  def handle_info(:mcp_init_timeout, state), do: init_failed(state, :init_timeout)
 
   def handle_info({:mcp_request_error, id, reason}, state) do
     case take_pending(state, id) do
@@ -354,7 +353,7 @@ defmodule Condukt.MCP.Client do
         {:noreply, catalog_failed(state, reason)}
 
       {_, state} ->
-        init_failed(state, discovery_error(state, reason))
+        init_failed(state, reason)
     end
   end
 
@@ -436,6 +435,8 @@ defmodule Condukt.MCP.Client do
   end
 
   defp send_initialize(state) do
+    state = %{state | protocol: @protocol_version, status: :initializing}
+
     params = %{
       "protocolVersion" => @protocol_version,
       "capabilities" => %{},
@@ -452,6 +453,10 @@ defmodule Condukt.MCP.Client do
     timer = Process.send_after(self(), {:mcp_request_timeout, id}, 10_000)
     %{state | timers: Map.put(state.timers, id, timer)}
   end
+
+  defp discover_first?(%{server: %{protocol: @stateless_version}}), do: true
+  defp discover_first?(%{server: %{protocol: :auto, transport: {kind, _}}}) when kind != :http_sse, do: true
+  defp discover_first?(_), do: false
 
   defp send_request(state, method, params, kind, headers \\ []) do
     id = state.next_id
@@ -482,11 +487,8 @@ defmodule Condukt.MCP.Client do
 
   defp handle_response(:init, {:ok, info}, state) do
     case {valid_initialize(info), is_map(info) && info["protocolVersion"]} do
-      {true, @stateless_version} when state.server.protocol == :auto and elem(state.server.transport, 0) != :http_sse ->
-        {:noreply, send_discover(state)}
-
       {true, version} when version in [@protocol_version, "2024-11-05"] ->
-        state = send_notification(%{state | server_info: info}, "notifications/initialized")
+        state = send_notification(%{state | server_info: info, discover_rejection: nil}, "notifications/initialized")
         list_tools(state, %{})
 
       _ ->
@@ -495,12 +497,7 @@ defmodule Condukt.MCP.Client do
   end
 
   defp handle_response(:init, {:error, error}, state) do
-    if state.server.protocol == :auto and elem(state.server.transport, 0) != :http_sse and valid_error?(error) do
-      rejection = {:initialize_failed, safe_error(error)}
-      {:noreply, send_discover(%{state | init_rejection: rejection})}
-    else
-      init_failed(state, {:initialize_failed, safe_error(error)})
-    end
+    init_failed(state, fallback_error(state, {:initialize_failed, safe_error(error)}))
   end
 
   defp handle_response(:discover, {:ok, result}, state) do
@@ -517,16 +514,21 @@ defmodule Condukt.MCP.Client do
       identity = if valid_identity?(identity), do: identity, else: %{"name" => "", "version" => ""}
       info = %{"protocolVersion" => @stateless_version, "capabilities" => capabilities, "serverInfo" => identity}
       info = if result["instructions"], do: Map.put(info, "instructions", result["instructions"]), else: info
-      state = %{state | server_info: info, init_rejection: nil}
+      state = %{state | server_info: info, discover_rejection: nil}
 
       if Map.has_key?(capabilities, "tools"), do: list_tools(state, %{}), else: ready(state)
     else
-      _ -> init_failed(state, discovery_error(state, :discover_invalid))
+      _ -> init_failed(state, :discover_invalid)
     end
   end
 
   defp handle_response(:discover, {:error, error}, state) do
-    init_failed(state, discovery_error(state, {:discover_failed, safe_error(error)}))
+    if state.server.protocol == :auto and elem(state.server.transport, 0) != :http_sse and valid_error?(error) do
+      rejection = {:discover_failed, safe_error(error)}
+      {:noreply, send_initialize(%{state | discover_rejection: rejection})}
+    else
+      init_failed(state, {:discover_failed, safe_error(error)})
+    end
   end
 
   defp handle_response(:tools_list, {:ok, %{"tools" => tools}}, %{protocol: protocol} = state)
@@ -721,12 +723,12 @@ defmodule Condukt.MCP.Client do
   defp valid_error?(_), do: false
   defp safe_error(%{"code" => code}) when is_integer(code), do: %{"code" => code, "message" => "MCP request rejected"}
   defp safe_error(_), do: :invalid_rpc_error
-  defp stateless_rejection?({:initialize_failed, %{"code" => code}}), do: code in [-32_020, -32_021, -32_022]
+  defp stateless_rejection?({:discover_failed, %{"code" => code}}), do: code in [-32_020, -32_021, -32_022]
   defp stateless_rejection?(_), do: false
 
-  defp discovery_error(state, reason) do
-    if state.init_rejection && not stateless_rejection?(state.init_rejection),
-      do: state.init_rejection,
+  defp fallback_error(state, reason) do
+    if stateless_rejection?(state.discover_rejection),
+      do: state.discover_rejection,
       else: reason
   end
 
