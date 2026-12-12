@@ -48,7 +48,7 @@ base64 < "$jpg"
 `;
 
 // A booted device of that name (or UDID) is reused. Otherwise the shut-down one on the newest
-// runtime boots: the image has a device of each name per runtime, so booting by name is
+// runtime of its platform (iOS, tvOS, watchOS or visionOS) boots: the image has a device of each name per runtime, so booting by name is
 // ambiguous. Without a device, the newest Pro iPhone, as the server's background boot picks.
 const bootScript = `${prelude}
 if [ -z "\${TUIST_DEVICE:-}" ]; then
@@ -56,7 +56,7 @@ if [ -z "\${TUIST_DEVICE:-}" ]; then
   [ -n "$TUIST_DEVICE" ] || exit ${deviceNotFound}
 fi
 pick() { xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg s "$1" \\
-  '.devices | to_entries | map(select(.key | test("SimRuntime.iOS-"))) | sort_by(.key | split("iOS-") | last | split("-") | map(tonumber)) | reverse
+  '.devices | to_entries | map(select(.key | test("SimRuntime.(iOS|tvOS|watchOS|xrOS)-"))) | sort_by(.key | sub("^.*SimRuntime.[A-Za-z]+-"; "") | split("-") | map(tonumber)) | reverse
    | .[].value[] | select((.name == $n or .udid == $n) and .state == $s) | "\\(.udid) \\(.name)"' | head -1; }
 device="$(pick Booted)"
 if [ -z "$device" ]; then
@@ -140,8 +140,8 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
   return [
     {
       name: 'sim_boot',
-      description: 'Boot an iOS simulator in the macOS sandbox, or return the booted one of that name. Without a device, boots the newest Pro iPhone on the newest runtime. The result includes a link that shows the simulator live in a browser; share it with the user.',
-      parameters: { device: { type: 'string', optional: true, description: 'Device type name, such as "iPhone 17 Pro", or a UDID' } },
+      description: 'Boot an iOS, iPadOS, tvOS, watchOS or visionOS simulator in the macOS sandbox, or return the booted one of that name. Without a device, boots the newest Pro iPhone on the newest runtime. The result includes a link that shows the simulator live in a browser; share it with the user.',
+      parameters: { device: { type: 'string', optional: true, description: 'Device name, such as "iPhone 17 Pro", "iPad Pro 13-inch (M5)", "Apple TV 4K (3rd generation)", "Apple Watch Series 11 (46mm)" or "Apple Vision Pro", or a UDID' } },
       async execute(sandbox, args, call) {
         const booted = await runDeviceScript(sandbox, bootScript, args.device ? { TUIST_DEVICE: String(args.device) } : {}, call.signal);
         const [udid, name] = [booted.slice(0, 36), booted.slice(37)];
@@ -159,7 +159,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_screenshot',
-      description: `Capture a booted iOS simulator's screen in the sandbox as an image, scaled to at most ${maxSide} pixels on its longer side. Taps take points, not pixels: use sim_describe for element frames.`,
+      description: `Capture a booted simulator's screen in the sandbox as an image, scaled to at most ${maxSide} pixels on its longer side. Taps take points, not pixels: use sim_describe for element frames.`,
       parameters: { device },
       async execute(sandbox, args, call) {
         const output = await runDeviceScript(sandbox, screenshotScript, { TUIST_DEVICE: (args.device as string) || 'booted' }, call.signal);
@@ -173,7 +173,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_describe',
-      description: 'List the accessibility elements on a booted iOS simulator\'s screen, one per line: type, label, id, value and frame as @x,y wxh in points (origin top-left). Use it to find targets for sim_tap.',
+      description: 'List the accessibility elements on a booted simulator\'s screen, one per line: type, label, id, value and frame as @x,y wxh in points (origin top-left). Use it to find targets for sim_tap.',
       parameters: { device },
       async execute(sandbox, args, call) {
         const output = await runDeviceScript(sandbox, describeScript, { TUIST_DEVICE: (args.device as string) || 'booted' }, call.signal);
@@ -182,7 +182,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_tap',
-      description: 'Tap on a booted iOS simulator: the element with an accessibility id or label (waits up to 5 seconds for it), or the point x,y in points as sim_describe reports them. Check the result with sim_describe or sim_screenshot.',
+      description: 'Tap on a booted simulator: the element with an accessibility id or label (waits up to 5 seconds for it), or the point x,y in points as sim_describe reports them. Check the result with sim_describe or sim_screenshot.',
       parameters: {
         id: { type: 'string', optional: true, description: 'Accessibility identifier' },
         label: { type: 'string', optional: true, description: 'Accessibility label' },
@@ -200,7 +200,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_swipe',
-      description: 'Swipe on a booted iOS simulator from x,y to end_x,end_y, in points. Swipe up to scroll down.',
+      description: 'Swipe on a booted simulator from x,y to end_x,end_y, in points. Swipe up to scroll down.',
       parameters: { x: { type: 'number' }, y: { type: 'number' }, end_x: { type: 'number' }, end_y: { type: 'number' }, device },
       async execute(sandbox, args, call) {
         await input(sandbox, { TUIST_INPUT: 'swipe', TUIST_X: `${args.x}`, TUIST_Y: `${args.y}`, TUIST_END_X: `${args.end_x}`, TUIST_END_Y: `${args.end_y}` }, call, args.device);
@@ -209,7 +209,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_type',
-      description: 'Type text into the focused field of a booted iOS simulator. Tap the field first.',
+      description: 'Type text into the focused field of a booted simulator. Tap the field first.',
       parameters: { text: { type: 'string' }, device },
       async execute(sandbox, args, call) {
         await input(sandbox, { TUIST_INPUT: 'type', TUIST_TEXT: String(args.text) }, call, args.device);
@@ -218,7 +218,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_button',
-      description: 'Press a hardware button on a booted iOS simulator: home, lock, side-button, siri or apple-pay.',
+      description: 'Press a hardware button on a booted simulator: home, lock, side-button, siri or apple-pay.',
       parameters: { button: { type: 'string', enum: ['home', 'lock', 'side-button', 'siri', 'apple-pay'] }, device },
       async execute(sandbox, args, call) {
         await input(sandbox, { TUIST_INPUT: 'button', TUIST_BUTTON: String(args.button) }, call, args.device);
@@ -227,7 +227,7 @@ export function simulatorTools(options: { view: boolean }): SimulatorTool[] {
     },
     {
       name: 'sim_launch',
-      description: 'Launch an app on a booted iOS simulator, terminating a running copy: an installed app by bundle_id, or an .app built in the sandbox by app_path, which installs it first.',
+      description: 'Launch an app on a booted simulator, terminating a running copy: an installed app by bundle_id, or an .app built in the sandbox by app_path, which installs it first.',
       parameters: {
         bundle_id: { type: 'string', optional: true, description: 'Bundle identifier, such as com.example.app' },
         app_path: { type: 'string', optional: true, description: 'Path of an .app in the sandbox, such as a Debug-iphonesimulator build product' },

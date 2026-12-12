@@ -7,7 +7,7 @@
 ---
 # OpenCode {#opencode}
 
-Use a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link> as the workspace for [OpenCode](https://opencode.ai). OpenCode keeps its interface, conversations and model credentials on your machine. Its coding tools read, edit and search files and run commands in the sandbox. A macOS sandbox includes Xcode, so OpenCode can build and test Apple-platform code from any machine.
+Use a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link> as the workspace for [OpenCode](https://opencode.ai). OpenCode keeps its interface, conversations and model credentials on your machine. Its coding tools read, edit and search files and run commands in the sandbox, on Linux or on macOS. Use a Linux sandbox for most projects, and a macOS sandbox, which includes Xcode and simulators, to build, test and run Apple-platform apps from any machine.
 
 ## Install the plugin {#install}
 
@@ -17,9 +17,7 @@ On OpenCode 2:
 
 ```json
 {
-  "plugins": [
-    { "package": "@tuist/opencode-sandbox", "options": { "platform": "macos" } }
-  ]
+  "plugins": [{ "package": "@tuist/opencode-sandbox" }]
 }
 ```
 
@@ -27,13 +25,23 @@ On OpenCode 1:
 
 ```json
 {
-  "plugin": [
-    ["@tuist/opencode-sandbox", { "platform": "macos" }]
+  "plugin": ["@tuist/opencode-sandbox"]
+}
+```
+
+Start OpenCode and ask it to run `uname -a`. The first tool call creates a Linux sandbox, which takes a few seconds.
+
+To use macOS sandboxes by default, set the `platform` option. They take up to a minute to start.
+
+```json
+{
+  "plugins": [
+    { "package": "@tuist/opencode-sandbox", "options": { "platform": "macos" } }
   ]
 }
 ```
 
-Leave out the options for a Linux sandbox. Start OpenCode and ask it to run `xcodebuild -version`. The first tool call creates the sandbox, which takes seconds on Linux and up to a minute on macOS.
+On OpenCode 1, the entry is `["@tuist/opencode-sandbox", { "platform": "macos" }]`. Either way, `/tuist-sandbox macos` or `/tuist-sandbox linux` switches a single session.
 
 ## Sign in {#sign-in}
 
@@ -56,9 +64,9 @@ Each OpenCode session keeps its own sandbox. When you continue a session later, 
 
 Run `/tuist-sandbox` to pick the session's sandbox. On OpenCode 2 it opens a picker with the current sandbox, a new macOS or Linux sandbox, your account's recent sandboxes, and a field for any sandbox ID. On OpenCode 1 the agent lists the same choices and asks you which one to use. You can also skip the picker with `/tuist-sandbox macos`, `/tuist-sandbox linux` or `/tuist-sandbox <id>`. The plugin only disconnects from sandboxes you attach to and never pauses them.
 
-## iOS simulators {#simulators}
+## Simulators {#simulators}
 
-In a macOS sandbox, the agent drives iOS simulators with `sim_boot`, `sim_screenshot`, `sim_describe` (the accessibility tree), `sim_tap`, `sim_swipe`, `sim_type`, `sim_button` and `sim_launch`. Screenshots reach the model as images.
+In a macOS sandbox, the agent drives iOS, iPadOS, tvOS, watchOS and visionOS simulators with `sim_boot`, `sim_screenshot`, `sim_describe` (the accessibility tree), `sim_tap`, `sim_swipe`, `sim_type`, `sim_button` and `sim_launch`. `sim_boot` takes a device name, such as `Apple TV 4K (3rd generation)` or `Apple Vision Pro`, and boots it on the newest runtime of its platform. Without one, it boots the newest Pro iPhone. Screenshots reach the model as images. The simulator tools need a macOS sandbox; in a Linux sandbox they ask you to switch.
 
 OpenCode's terminal interface can't draw the simulator, so `sim_boot` returns a link that shows it live in your browser, where you can also tap and type. The link points to a port on your machine that the Tuist API forwards to the sandbox, and works while OpenCode runs. Run `/tuist-sim` to boot a simulator and get its link. Set the `simulatorView` option to `false` to turn the link off.
 

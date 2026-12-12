@@ -210,7 +210,7 @@ async function setup(ctx: V2Context) {
     });
     editor.add({
       name: 'tuist-sim',
-      description: 'Open a link to watch and control the sandbox\'s booted iOS simulator in a browser',
+      description: 'Open a link to watch and control the sandbox\'s booted simulator in a browser',
       async execute({ sessionID, prompt }) {
         // sim_boot reuses a booted device of that name, or boots it; the default is the newest Pro iPhone.
         const device = prompt.text.trim() || undefined;
@@ -368,8 +368,8 @@ async function server(input: V1Input, pluginOptions?: Record<string, unknown>) {
           template: 'Call the tuist_sandbox tool with target \"$ARGUMENTS\" (leave target out if that is empty). If it lists sandboxes, ask me which one to use, or whether to create a macOS or Linux one, then call tuist_sandbox again with my answer. Tell me the result in one sentence.',
         },
         'tuist-sim': {
-          description: 'Get a link to watch and control the sandbox\'s iOS simulator in a browser',
-          template: 'Call sim_boot to boot or find the iOS simulator in the sandbox, then give me its live view link.',
+          description: 'Get a link to watch and control the sandbox\'s simulator in a browser',
+          template: 'Call sim_boot to boot or find the simulator in the sandbox, then give me its live view link.',
         },
         ...config.command,
       };
