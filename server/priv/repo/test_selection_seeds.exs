@@ -41,6 +41,7 @@ import Ecto.Query
 alias Tuist.ClickHouseRepo
 alias Tuist.IngestRepo
 alias Tuist.Projects
+alias Tuist.Repo
 alias Tuist.Shards.ShardPlan
 alias Tuist.Shards.ShardPlanTestSuite
 alias Tuist.TestImpactAnalysis.Decision
@@ -129,8 +130,8 @@ end
 {:ok, project} = Projects.get_project_by_slug("tuist/tuist")
 now = NaiveDateTime.utc_now()
 
-Tuist.Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
-Tuist.Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
+Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
+Repo.delete_all(from(d in DiffRecord, where: d.project_id == ^project.id))
 
 for table <- ~w(test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
   IngestRepo.query!("ALTER TABLE #{table} DELETE WHERE project_id = {project_id:Int64} SETTINGS mutations_sync = 2", %{
@@ -140,25 +141,25 @@ end
 
 # Every commit a run measured coverage for, with its branch and first run.
 measured_shas =
-  Repo.all(
-    from(r in CoverageReport,
-      where: r.project_id == ^project.id and r.git_commit_sha != "",
-      distinct: true,
-      select: r.git_commit_sha
-    )
+  from(r in CoverageReport,
+    where: r.project_id == ^project.id and r.git_commit_sha != "",
+    distinct: true,
+    select: r.git_commit_sha
   )
+  |> Repo.all()
+  |> MapSet.new()
 
 commits =
   """
   SELECT t.git_commit_sha, any(t.git_branch), min(t.ran_at)
   FROM test_runs AS t
   WHERE t.project_id = {project_id:Int64} AND t.git_commit_sha != ''
-    AND t.git_commit_sha IN {shas:Array(String)}
     AND t.ran_at >= now() - INTERVAL 60 DAY
   GROUP BY t.git_commit_sha
   ORDER BY min(t.ran_at)
   """
-  |> TestSelectionSeed.query(%{"project_id" => project.id, "shas" => measured_shas})
+  |> TestSelectionSeed.query(%{"project_id" => project.id})
+  |> Enum.filter(fn [sha | _] -> MapSet.member?(measured_shas, sha) end)
   |> Enum.map(fn [sha, branch, ran_at] -> %{sha: sha, branch: branch, ran_at: ran_at} end)
 
 main_commits = Enum.filter(commits, &(&1.branch == project.default_branch))
@@ -230,7 +231,7 @@ measured =
     where: c.project_id == ^project.id and c.complete,
     select: {c.git_commit_sha, c.partial_schemes}
   )
-  |> Tuist.Repo.all()
+  |> Repo.all()
   |> Map.new()
 
 baselines =
@@ -584,7 +585,7 @@ seeded
   run |> Storage.record(decision) |> Map.from_struct() |> Map.delete(:__meta__)
 end)
 |> Enum.chunk_every(500)
-|> Enum.each(&Tuist.Repo.insert_all(RunRecord, &1))
+|> Enum.each(&Repo.insert_all(RunRecord, &1))
 
 # The evidence of each baseline a selected run decided against: a version
 # and a passing confirmation per test with evidence there, with the files
