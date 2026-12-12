@@ -335,6 +335,14 @@
       "include_paths": ["pi-sandbox/**/*"]
     },
     {
+      "name": "rex",
+      "tag_prefix": "rex@",
+      "tag_regex": "^rex@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "rex/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["rex/**/*"]
+    },
+    {
       "name": "orca-sandbox",
       "tag_prefix": "orca-sandbox@",
       "tag_regex": "^orca-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",

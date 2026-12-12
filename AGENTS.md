@@ -13,6 +13,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [server/](server/AGENTS.md) | Phoenix application, analytics, and native build/test processors |
 | [codebase-search/](codebase-search/AGENTS.md) | Bounded hosted source-code search |
 | [registry/](registry/AGENTS.md) | Stateless package registry read frontend |
+| [rex/](rex/AGENTS.md) | Rex terminal plugin: Tuist sandboxes and a live simulator in a pane |
 | [pulse/](pulse/AGENTS.md) | Pulse, Tuist's observability database |
 | [kura/](kura/AGENTS.md) | Rust distributed cache mesh |
 | [cas-plugin/](cas-plugin/AGENTS.md) | Xcode CAS plugin and per-machine proxy |
@@ -69,7 +70,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 Use conventional commits with the affected subsystem as scope, for example
 `fix(cli): resolve cache artifact upload issue`. Established scopes are `app`,
 `android`, `server`, `atlas`, `codebase-search`, `registry`, `code`,
-`slack`, `pulse`, `kura`, `luft-server`, `cli`, `tuist-ex`, `noora`, `condukt`, `ai-sdk-sandbox`, `opencode-sandbox`, `mastra-sandbox`, `smolagents-sandbox`, `claude-agent-sdk-sandbox`, `deepagents-sandbox`, `skills`, `search`, `status`,
+`slack`, `pulse`, `kura`, `luft-server`, `rex`, `cli`, `tuist-ex`, `noora`, `condukt`, `ai-sdk-sandbox`, `opencode-sandbox`, `mastra-sandbox`, `smolagents-sandbox`, `claude-agent-sdk-sandbox`, `deepagents-sandbox`, `skills`, `search`, `status`,
 `grafana-datasource`, `docs`, and `handbook`.
 
 PR descriptions must explain what changed, why, the root cause for fixes, relevant

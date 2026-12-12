@@ -1,0 +1,60 @@
+name: Tuist Rex
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - rex/**
+      - .github/workflows/tuist-rex*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - rex/**
+      - .github/workflows/tuist-rex*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tuist-rex-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: rex
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: sh -n install.sh
+      # Installs this checkout into a throwaway home, as `curl | sh` would install the
+      # published package, and runs the program it installed.
+      - name: Install from the checkout
+        run: |
+          set -eu
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$home/.claude"
+          HOME="$home" npm_config_prefix="$RUNNER_TEMP/npm" PATH="$RUNNER_TEMP/npm/bin:$PATH" sh install.sh --from .
+          grep -q 'tuist-rex/app/lua/tuist-rex/init.lua' "$home/.config/rex/init.lua"
+          test -f "$home/.claude/skills/tuist-rex/SKILL.md"
+          node "$home/.local/share/tuist-rex/app/bin/tuist-rex.js" version
