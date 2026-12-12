@@ -18,7 +18,9 @@ jq -e '
   ($p.spec.egress[3].to[0].podSelector.matchLabels["app.kubernetes.io/component"] == "vector") and
   ($p.spec.egress[4].ports == [{"protocol":"TCP","port":80},{"protocol":"TCP","port":443}]) and
   ((["10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.168.0.0/16"] - $p.spec.egress[4].to[0].ipBlock.except) == []) and
-  ((["::1/128","::ffff:0:0/96","fc00::/7","fe80::/10"] - $p.spec.egress[4].to[1].ipBlock.except) == [])
+  ((["::1/128","fc00::/7","fe80::/10"] - $p.spec.egress[4].to[1].ipBlock.except) == []) and
+  # The API rejects an IPv4-mapped except entry under ::/0.
+  ($p.spec.egress[4].to[1].ipBlock.except | all(startswith("::ffff:") | not))
 ' "$work/managed.json" > /dev/null
 
 helm template atlas "$chart" > "$work/standalone.yaml"

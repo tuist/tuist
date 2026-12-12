@@ -72,9 +72,11 @@ egressPolicy:
     - 198.18.0.0/15
     - 224.0.0.0/4
     - 240.0.0.0/4
+  # No IPv4-mapped range (::ffff:0:0/96): Kubernetes parses it as IPv4, so it
+  # is never a subset of ::/0 and the API rejects the policy. Mapped addresses
+  # leave as IPv4, which excludedIPv4 already covers.
   excludedIPv6:
     - ::1/128
-    - ::ffff:0:0/96
     - 64:ff9b::/96
     - fc00::/7
     - fe80::/10
