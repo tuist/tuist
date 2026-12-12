@@ -55,6 +55,9 @@ type Image struct {
 	loaded  chan struct{}
 
 	faulted, filled atomic.Int64
+	// faultWait sums how long reads and writes waited for their chunks,
+	// across concurrent ones.
+	faultWait atomic.Int64
 }
 
 // New fills file, which it truncates to the image's size, from src until
@@ -90,6 +93,10 @@ func (im *Image) Err() error {
 func (im *Image) Stats() (chunks int, faulted, filled int64) {
 	return len(im.state), im.faulted.Load(), im.filled.Load()
 }
+
+// FaultWait is how long reads and writes have waited for their chunks to
+// arrive, summed across concurrent ones.
+func (im *Image) FaultWait() time.Duration { return time.Duration(im.faultWait.Load()) }
 
 // Close stops fetching; reads and writes of chunks not fetched yet fail.
 func (im *Image) Close() {
@@ -136,6 +143,8 @@ func (im *Image) ensureRange(off, length int64) error {
 	if length <= 0 {
 		return nil
 	}
+	started := time.Now()
+	defer func() { im.faultWait.Add(int64(time.Since(started))) }()
 	size := im.src.ChunkSize()
 	for i := off / size; i <= (off+length-1)/size && i < int64(len(im.state)); i++ {
 		if err := im.ensure(int(i), &im.faulted); err != nil {

@@ -715,6 +715,15 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	}
 	setTime := lap()
 	m.observePhase("agent_ready", started)
+	// A restore whose disks still arrive from its archive: what configure
+	// waits on from them.
+	sb.mu.Lock()
+	lazy := sb.lazy
+	sb.mu.Unlock()
+	var disksBefore []diskFaults
+	if lazy != nil {
+		disksBefore = lazy.faults()
+	}
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
 		if formatWorkspace || !rootfsFull(err) {
@@ -732,6 +741,10 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	}
 	m.observePhase("guest_configure", started)
 	configure := lap()
+	var configureDisks []any
+	if lazy != nil {
+		configureDisks = lazy.faultsSince("configure", disksBefore)
+	}
 	m.useKVMClock(ctx, agent, meta.ID)
 	kvmClock := lap()
 	if _, err := agent.Ping(ctx); err != nil {
@@ -739,8 +752,8 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	}
 	ping := lap()
 	reinflated := m.holdBalloon(ctx, inst.API(), meta, meta.reinflateBudget())
-	m.log.Info("guest attached after its agent answered", "sandbox", meta.ID, "elapsed", time.Since(answered),
-		"set_time", setTime, "configure", configure, "kvm_clock", kvmClock, "ping", ping, "balloon", lap())
+	m.log.Info("guest attached after its agent answered", append([]any{"sandbox", meta.ID, "elapsed", time.Since(answered),
+		"set_time", setTime, "configure", configure, "kvm_clock", kvmClock, "ping", ping, "balloon", lap()}, configureDisks...)...)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch

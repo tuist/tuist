@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -220,6 +221,34 @@ func (ld *lazyDisks) close() {
 		}
 		disk.remote.Close()
 	}
+}
+
+// faults counts, per disk, the chunks fetched for the guest's reads and
+// writes and how long those waited.
+func (ld *lazyDisks) faults() []diskFaults {
+	var out []diskFaults
+	for _, disk := range ld.disks {
+		_, faulted, _ := disk.image.Stats()
+		out = append(out, diskFaults{disk.name, faulted, disk.image.FaultWait()})
+	}
+	return out
+}
+
+type diskFaults struct {
+	name   string
+	chunks int64
+	waited time.Duration
+}
+
+// faultsSince logs what the guest faulted on each disk since before, as
+// <prefix>_<disk>_faults and <prefix>_<disk>_wait.
+func (ld *lazyDisks) faultsSince(prefix string, before []diskFaults) []any {
+	var out []any
+	for i, now := range ld.faults() {
+		key := prefix + "_" + strings.TrimSuffix(strings.TrimPrefix(now.name, "/"), ".ext4")
+		out = append(out, key+"_faults", now.chunks-before[i].chunks, key+"_wait", now.waited-before[i].waited)
+	}
+	return out
 }
 
 func (ld *lazyDisks) stats() []any {

@@ -119,7 +119,7 @@ func TestWritesDuringTheFillKeepTheRestOfTheirChunks(t *testing.T) {
 
 func TestReadsFetchOnlyTheirChunks(t *testing.T) {
 	want := image(t)
-	src := &source{data: want, chunk: 65536, fail: -1}
+	src := &source{data: want, chunk: 65536, delay: 20 * time.Millisecond, fail: -1}
 	im := newImage(t, src)
 	got := make([]byte, 10)
 	if _, err := im.ReadAt(got, 7*65536-5); err != nil {
@@ -127,6 +127,14 @@ func TestReadsFetchOnlyTheirChunks(t *testing.T) {
 	}
 	if !bytes.Equal(got, want[7*65536-5:7*65536+5]) || src.fetches.Load() != 2 {
 		t.Fatalf("a read across two chunks fetched %d", src.fetches.Load())
+	}
+	// The read waited for both fetches; reading them again waits for none.
+	waited := im.FaultWait()
+	if waited < 40*time.Millisecond {
+		t.Fatalf("a read of two 20 ms fetches waited %v", waited)
+	}
+	if _, err := im.ReadAt(got, 7*65536-5); err != nil || im.FaultWait()-waited > 10*time.Millisecond {
+		t.Fatalf("a read of fetched chunks waited %v more (%v)", im.FaultWait()-waited, err)
 	}
 	// Complete chunks still read once the image is closed.
 	im.Close()
