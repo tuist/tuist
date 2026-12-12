@@ -11,7 +11,9 @@ defmodule TuistWeb.API.AuthController do
   alias Tuist.Environment
   alias Tuist.OAuth.Apple
   alias TuistWeb.API.Schemas.AuthenticationTokens
+  alias TuistWeb.DeviceCodeHTML
   alias TuistWeb.RemoteIp
+  alias TuistWeb.WarningsHeaderPlug
 
   require Logger
 
@@ -149,13 +151,47 @@ defmodule TuistWeb.API.AuthController do
         |> put_status(:accepted)
         |> json(%{})
 
+      link_code_polled_elsewhere?(conn, device_code) ->
+        Logger.warning(
+          "Device code poll refused: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
+            "approver_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+        )
+
+        conn
+        |> put_link_sign_in_deprecation(device_code)
+        |> put_status(:bad_request)
+        |> json(%{
+          message:
+            "This sign-in was approved on a different network than the one finishing it. Update Tuist to its latest version and sign in again."
+        })
+
       Accounts.device_code_used?(device_code) ->
         device_code_already_used(conn)
 
       true ->
-        issue_device_code_tokens(conn, device_code)
+        conn
+        |> put_link_sign_in_deprecation(device_code)
+        |> issue_device_code_tokens(device_code)
     end
   end
+
+  # Codes without a user code come from the link flow, which old clients
+  # (CLI 4.216 and earlier) open with a code they chose. Anyone who sent the
+  # link can poll that code too, so only the approving browser's network gets
+  # the tokens. The flow is retired once those clients leave the documented
+  # support window (https://docs.tuist.dev/en/cli/compatibility).
+  defp link_code_polled_elsewhere?(conn, device_code) do
+    is_nil(device_code.user_code) and device_code.requester_ip != RemoteIp.get(conn)
+  end
+
+  defp put_link_sign_in_deprecation(conn, %{user_code: nil}) do
+    WarningsHeaderPlug.put_warning(
+      conn,
+      "This version of Tuist signs in through a link that stops working on #{DeviceCodeHTML.link_sign_in_end_date()}. Update Tuist to keep signing in through the browser."
+    )
+  end
+
+  defp put_link_sign_in_deprecation(conn, _device_code), do: conn
 
   # Consuming the code first means only one poll receives the tokens. A later
   # or losing concurrent poll gets a 400, which ends the CLI's polling with a

@@ -4,8 +4,8 @@ defmodule Tuist.Repo.Migrations.AddRequesterToDeviceCodes do
   the IP address and user agent of that request. The approval page offers the
   one-click confirmation of a prefilled link only to a browser on the same IP
   address, and shows the address and the code's age; approvals log both
-  addresses. Nullable: codes created before this, and by the link-based flow,
-  have no requester.
+  addresses. Link-based codes record the approving browser's IP address
+  instead. Nullable: codes created before this have no requester.
   """
   use Ecto.Migration
 

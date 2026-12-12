@@ -727,7 +727,12 @@ defmodule TuistWeb.AuthController do
   end
 
   def confirm_device_code(conn, %{"device_code" => code} = params) do
-    case Accounts.authenticate_device_code(code, conn.assigns.current_user, conn.assigns[:current_user_session]) do
+    case Accounts.authenticate_device_code(
+           code,
+           conn.assigns.current_user,
+           conn.assigns[:current_user_session],
+           RemoteIp.get(conn)
+         ) do
       {:ok, device_code} ->
         log_device_code_approval(conn, device_code)
 

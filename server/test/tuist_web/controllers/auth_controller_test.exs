@@ -147,6 +147,26 @@ defmodule TuistWeb.AuthControllerTest do
       assert json_response(poll, :accepted) == %{}
     end
 
+    test "a link's tokens go only to a poll from the network that approved it", %{conn: conn} do
+      conn = log_in_user(conn, AccountsFixtures.user_fixture())
+      Accounts.create_device_code("CLI-CODE")
+      post(conn, "/auth/device_codes/CLI-CODE", %{"type" => "cli"})
+
+      # Whoever sent the link knows the code and polls from their own network.
+      refused = get(%{build_conn() | remote_ip: {203, 0, 113, 7}}, "/api/auth/device_code/CLI-CODE")
+      assert %{"message" => message} = json_response(refused, :bad_request)
+      assert message =~ "different network"
+
+      assert json_response(get(build_conn(), "/api/auth/device_code/CLI-CODE"), :ok)["access_token"]
+    end
+
+    test "the confirmation page says when link sign-in stops working", %{conn: conn} do
+      conn = conn |> log_in_user(AccountsFixtures.user_fixture()) |> get("/auth/device_codes/CLI-CODE?type=cli")
+
+      [notice] = conn |> html_response(200) |> Floki.parse_document!() |> Floki.find("#device-code-link-deprecated")
+      assert Floki.text(notice) =~ "stops working on February 22, 2027"
+    end
+
     test "the confirmation page posts the code back to approve it", %{conn: conn} do
       conn = conn |> log_in_user(AccountsFixtures.user_fixture()) |> get("/auth/device_codes/CLI-CODE?type=app")
 

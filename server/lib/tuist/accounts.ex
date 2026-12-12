@@ -421,9 +421,18 @@ defmodule Tuist.Accounts do
   `user`. Codes issued with a user code (`create_device_authorization/0`) can
   only be approved by entering that code (`approve_device_code_by_user_code/3`),
   so a link alone cannot approve them.
+
+  Whoever wrote the link knows its code and can poll for it, so the approving
+  browser's IP becomes the code's `requester_ip` and only a poll from that IP
+  receives the tokens.
   """
-  def authenticate_device_code(code, %User{} = user, session \\ nil) do
-    approve_pending_device_code(from(d in DeviceCode, where: d.code == ^code and is_nil(d.user_code)), user, session)
+  def authenticate_device_code(code, %User{} = user, session \\ nil, approver_ip \\ nil) do
+    approve_pending_device_code(
+      from(d in DeviceCode, where: d.code == ^code and is_nil(d.user_code)),
+      user,
+      session,
+      requester_ip: approver_ip
+    )
   end
 
   @doc """
@@ -469,7 +478,7 @@ defmodule Tuist.Accounts do
   # The single conditional update means a code can only be approved once, so a
   # second approval (by the same or another user) cannot replace the account
   # the code signs in to.
-  defp approve_pending_device_code(query, user, session) do
+  defp approve_pending_device_code(query, user, session, extra_set \\ []) do
     query =
       from(d in query,
         where: not coalesce(d.authenticated, false) and d.created_at >= ^device_code_cutoff(),
@@ -486,7 +495,7 @@ defmodule Tuist.Accounts do
                auth_provider_organization_id: session && session.auth_provider_organization_id,
                auth_organization_id: session && session.auth_organization_id,
                updated_at: NaiveDateTime.utc_now()
-             ]
+             ] ++ extra_set
            ) do
         {1, [device_code]} -> {:ok, device_code}
         {0, []} -> {:error, :not_pending}

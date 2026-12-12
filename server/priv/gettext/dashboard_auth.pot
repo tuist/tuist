@@ -447,7 +447,7 @@ msgstr ""
 msgid "No SSO organization is configured for this email. Check the address and ask your organization admin to verify the SSO domain setup."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:855
+#: lib/tuist_web/controllers/auth_controller.ex:860
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Please log in instead."
 msgstr ""
@@ -575,7 +575,7 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:212
 #: lib/tuist_web/components/user_security.ex:293
 #: lib/tuist_web/components/user_security.ex:346
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:38
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:51
 #: lib/tuist_web/controllers/github_connect_html/show.html.heex:46
 #: lib/tuist_web/controllers/integration_installation_html/show.html.heex:39
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57
@@ -643,7 +643,7 @@ msgstr ""
 msgid "This identity provider account is already linked to another Tuist account."
 msgstr ""
 
-#: lib/tuist_web/controllers/device_code_html.ex:19
+#: lib/tuist_web/controllers/device_code_html.ex:26
 #: lib/tuist_web/controllers/sso_link_html.ex:35
 #, elixir-autogen, elixir-format
 msgid "Tuist logo"
@@ -977,7 +977,7 @@ msgstr ""
 msgid "Only enter a code from a terminal you are using. Never enter a code someone sent you."
 msgstr ""
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:32
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:45
 #: lib/tuist_web/live/device_authorization_live.ex:117
 #, elixir-autogen, elixir-format
 msgid "Sign in"
@@ -1004,18 +1004,18 @@ msgstr ""
 msgid "Sign in to the Tuist app?"
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:795
+#: lib/tuist_web/controllers/auth_controller.ex:800
 #: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
 #, elixir-autogen, elixir-format
 msgid "Sign-in link expired"
 msgstr ""
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:46
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:59
 #, elixir-autogen, elixir-format
 msgid "Signing in gives whoever started it access to your Tuist account. If you did not start it, cancel."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:762
+#: lib/tuist_web/controllers/auth_controller.ex:767
 #, elixir-autogen, elixir-format
 msgid "That code is incorrect or has expired. Check it and try again."
 msgstr ""
@@ -1025,7 +1025,7 @@ msgstr ""
 msgid "This sign-in link has expired or was already used. Start the sign-in again."
 msgstr ""
 
-#: lib/tuist_web/controllers/auth_controller.ex:768
+#: lib/tuist_web/controllers/auth_controller.ex:773
 #, elixir-autogen, elixir-format
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr ""
@@ -1742,4 +1742,9 @@ msgstr ""
 #: lib/tuist_web/live/device_authorization_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "less than a minute ago"
+msgstr ""
+
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:26
+#, elixir-autogen, elixir-format
+msgid "This version of Tuist signs in through a link that stops working on %{date}. Update Tuist to keep signing in through the browser."
 msgstr ""
