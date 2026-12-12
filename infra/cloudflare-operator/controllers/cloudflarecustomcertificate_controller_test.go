@@ -37,6 +37,9 @@ type fakeCustomCerts struct {
 	replaces  map[string]int
 	deletes   []string
 	deleteErr error
+	// missingErr is what GET returns for an id the zone doesn't hold;
+	// nil means a 404 (nil, nil).
+	missingErr error
 }
 
 func newFakeCustomCerts(existing ...cloudflare.CustomCertificate) *fakeCustomCerts {
@@ -59,7 +62,7 @@ func (f *fakeCustomCerts) ListCustomCertificates(_ context.Context, _ string) ([
 func (f *fakeCustomCerts) GetCustomCertificate(_ context.Context, _, id string) (*cloudflare.CustomCertificate, error) {
 	c, ok := f.certs[id]
 	if !ok {
-		return nil, nil
+		return nil, f.missingErr
 	}
 	cp := *c
 	return &cp, nil
@@ -362,5 +365,32 @@ func TestCustomCertificate_DeleteFinishesWhenThePackWentFirst(t *testing.T) {
 	gone := &cfv1alpha1.CloudflareCustomCertificate{}
 	if err := h.client.Get(context.Background(), types.NamespacedName{Name: "edge"}, gone); err == nil {
 		t.Fatalf("CR still held by its finalizer although Cloudflare no longer lists %s", id)
+	}
+}
+
+func TestCustomCertificate_PackExpiryDriftDoesNotReplace(t *testing.T) {
+	certPEM, keyPEM := issue(t, stagingHosts, certTestNow.AddDate(0, 0, 90), true)
+	h := newCertHarness(t, edgeCR(cfv1alpha1.ReconcileModeActive), certPEM, keyPEM, newFakeCustomCerts())
+	id := h.reconcile().Status.CertificateID
+	// Cloudflare reports the pack's expiry: its ECDSA sibling was issued
+	// four seconds later.
+	h.cf.certs[id].ExpiresOn = certTestNow.AddDate(0, 0, 90).Add(4 * time.Second).UTC().Format(time.RFC3339)
+	h.reconcile()
+	if h.cf.replaces[id] != 0 || len(h.cf.creates) != 1 {
+		t.Fatalf("a pack expiry seconds off must not re-upload: creates=%d replaces=%v", len(h.cf.creates), h.cf.replaces)
+	}
+}
+
+func TestCustomCertificate_ReuploadsWhenItsIDLeftThePack(t *testing.T) {
+	certPEM, keyPEM := issue(t, stagingHosts, certTestNow.AddDate(0, 0, 90), false)
+	h := newCertHarness(t, edgeCR(cfv1alpha1.ReconcileModeActive), certPEM, keyPEM, newFakeCustomCerts())
+	old := h.reconcile().Status.CertificateID
+	// Replacing the RSA sibling dropped this certificate from the pack;
+	// Cloudflare answers 400 for its id and no longer lists it.
+	delete(h.cf.certs, old)
+	h.cf.missingErr = fmt.Errorf("cloudflare api 400: Invalid certificate")
+	got := h.reconcile()
+	if len(h.cf.creates) != 2 || got.Status.CertificateID == old || got.Status.CertificateID == "" {
+		t.Fatalf("must upload a new certificate: creates=%d id=%q (old %q)", len(h.cf.creates), got.Status.CertificateID, old)
 	}
 }
