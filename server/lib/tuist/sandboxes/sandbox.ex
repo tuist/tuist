@@ -53,6 +53,9 @@ defmodule Tuist.Sandboxes.Sandbox do
   # for a LangGraph thread id or a ComputeSDK name, and leave out spaces and
   # `/` so a name works as an SSH user (`ssh <name>@tuist.run`).
   @name_format ~r/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
+  # What `ssh <target>@tuist.run` reads as an id prefix, so no name takes this
+  # form: another member's sandbox would answer to the prefix of yours.
+  @id_like ~r/\A[0-9a-f-]+\z/i
   @max_name_length 128
   @label_key_format ~r/\A[A-Za-z0-9]([A-Za-z0-9._\/-]*[A-Za-z0-9])?\z/
   @max_label_key_length 63
@@ -335,12 +338,18 @@ defmodule Tuist.Sandboxes.Sandbox do
 
   def name_valid?(name), do: is_binary(name) and String.length(name) in 1..@max_name_length and name =~ @name_format
 
+  @doc "Whether `target` could be (part of) a sandbox id: only hex digits and `-`."
+  def id_like?(target), do: is_binary(target) and target =~ @id_like
+
   defp validate_name(changeset) do
     changeset
     |> validate_length(:name, min: 1, max: @max_name_length)
     |> validate_format(:name, @name_format,
       message: "must start with a letter or digit and hold only letters, digits, `.`, `_` and `-`"
     )
+    |> validate_change(:name, fn :name, name ->
+      if id_like?(name), do: [name: "must not look like a sandbox id: use a letter after f, `.` or `_`"], else: []
+    end)
   end
 
   @doc "Whether `labels` is a map of label keys to label values, at most `max_labels/0` of them."

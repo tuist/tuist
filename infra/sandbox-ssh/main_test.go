@@ -644,7 +644,8 @@ func TestMacOSSandboxRunsThroughTheGuestSSHD(t *testing.T) {
 // guest lists the laptop's key through it without the key leaving the laptop.
 func TestMacOSSandboxReachesTheForwardedAgent(t *testing.T) {
 	member := newSigner(t)
-	control := &fakeControl{known: keyLine(member.PublicKey()), mac: true}
+	calls := make(chan map[string]string, 32)
+	control := &fakeControl{known: keyLine(member.PublicKey()), mac: true, calls: calls}
 	control.relay = fakeMacGuest(t, control)
 	addr := startGateway(t, control, time.Minute)
 
@@ -672,6 +673,20 @@ func TestMacOSSandboxReachesTheForwardedAgent(t *testing.T) {
 	// Without -A the guest gets no agent.
 	if out, _ := run(t, dial(t, addr, "abcd", member), "ssh-add -l", ""); !strings.Contains(out, "no agent") {
 		t.Fatalf("output %q", out)
+	}
+
+	// The server's audit log learns what each connect was typed as, from
+	// where, and whether it forwarded the member's agent.
+	var connects []map[string]string
+	for len(calls) > 0 {
+		if call := <-calls; call["operation"] == "connect" {
+			connects = append(connects, call)
+		}
+	}
+	if len(connects) != 2 ||
+		connects[0]["target"] != "abcd" || connects[0]["client_ip"] != "127.0.0.1" || connects[0]["agent_forwarding"] != "true" ||
+		connects[1]["agent_forwarding"] != "" {
+		t.Fatalf("connects %v", connects)
 	}
 }
 

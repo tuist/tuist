@@ -410,8 +410,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   before the create waits for room and maps a losing race on the index to the
   same `name_taken` (409). Its form leaves out spaces and `/` so it works as an
   SSH user: `SSH.resolve/2` tries an account handle, then a name (exact case),
-  then an id prefix. List filters by `name` and by label containment
-  (`labels @> ...`, `labels[key]=value` in the query).
+  then an id prefix. A name of only hex digits and `-` is refused: as a target
+  it is only ever an id prefix (ambiguous when an account handle matches too),
+  or another member could name a sandbox after your sandbox's prefix and take
+  your `ssh`, and with `-A` your agent. `connect` logs the typed target, the
+  client IP and agent forwarding with the actor. List filters by `name` and
+  by label containment (`labels @> ...`, `labels[key]=value` in the query).
 - `Tuist.Sandboxes.Workers.PauseSandboxWorker`: Oban job scheduled by
   `end_residency/1`; `Sandboxes.pause_idle/2` pauses only when the
   sandbox is still running, has no residency and the epoch it was

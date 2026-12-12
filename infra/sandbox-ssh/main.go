@@ -385,14 +385,16 @@ type request struct {
 	command    string
 	// agent is the member's connection when they asked to forward their
 	// SSH agent (ssh -A): agent channels the sandbox opens go back on it.
-	agent   ssh.Conn
-	resizes chan [2]uint32
-	signals chan string
+	agent ssh.Conn
+	// clientIP is the member's address, for the server's audit log.
+	clientIP string
+	resizes  chan [2]uint32
+	signals  chan string
 }
 
 func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan *ssh.Request) {
 	defer channel.Close()
-	req := &request{resizes: make(chan [2]uint32, 8), signals: make(chan string, 8)}
+	req := &request{resizes: make(chan [2]uint32, 8), signals: make(chan string, 8), clientIP: remoteIP(conn)}
 	started := make(chan struct{})
 	go func() {
 		once := sync.Once{}
@@ -489,7 +491,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 	}
 	switch resolved.Result {
 	case "sandbox":
-		return g.attach(ctx, key, resolved.Sandbox.ID, channel, req, out)
+		return g.attach(ctx, key, resolved.Sandbox.ID, targetOf(conn.User()), channel, req, out)
 	case "none":
 		if !req.pty {
 			fmt.Fprintf(out, "%s has no running or paused sandbox. Create one with: ssh tuist.run new --account %s\n", resolved.Account, resolved.Account)
@@ -505,7 +507,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		if err != nil {
 			return 1
 		}
-		return g.attach(ctx, key, created.ID, channel, req, out)
+		return g.attach(ctx, key, created.ID, targetOf(conn.User()), channel, req, out)
 	}
 	return g.lobby(ctx, conn, key, channel, req, out)
 }
@@ -728,7 +730,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
 				continue
 			}
-			return g.attach(ctx, key, resolved.Sandbox.ID, channel, req, &lineWriter{w: channel, crlf: true})
+			return g.attach(ctx, key, resolved.Sandbox.ID, target, channel, req, &lineWriter{w: channel, crlf: true})
 		}
 		code = g.lobbyCommand(ctx, conn, key, args, channel, req, out)
 	}
@@ -979,12 +981,17 @@ func (g *gateway) sshKeyCommand(key string, args []string, asJSON bool, channel 
 }
 
 // attach opens a terminal in the sandbox and carries the session there
-// until either side ends it.
-func (g *gateway) attach(ctx context.Context, key, id string, channel ssh.Channel, req *request, out io.Writer) int {
+// until either side ends it. via is what the member typed to reach it,
+// which the server logs with their address and whether they forward their
+// agent.
+func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.Channel, req *request, out io.Writer) int {
 	if req.pty {
 		fmt.Fprintf(out, "Connecting to %s...\n", short(id))
 	}
-	values := map[string]string{"id": id}
+	values := map[string]string{"id": id, "target": via, "client_ip": req.clientIP}
+	if req.agent != nil {
+		values["agent_forwarding"] = "true"
+	}
 	var signer ssh.Signer
 	// A macOS guest takes the session through its own sshd with a key made
 	// here for this session alone; the server installs its public half.

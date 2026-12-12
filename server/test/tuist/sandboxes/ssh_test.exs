@@ -2,6 +2,8 @@ defmodule Tuist.Sandboxes.SSHTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.FeatureFlags
@@ -11,6 +13,8 @@ defmodule Tuist.Sandboxes.SSHTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
+
+  require Logger
 
   @line "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8"
 
@@ -68,20 +72,25 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert :lobby = SSH.resolve(key, "marek")
   end
 
-  test "a sandbox's name picks it, before an id prefix", %{user: user, key: key} do
+  test "a sandbox's name picks it; a target of hex digits is only an id prefix", %{user: user, key: key} do
     named =
-      SandboxesFixtures.sandbox_fixture(account: user.account, name: "aaaa", id: "cccc1111-0000-4000-8000-000000000000")
+      SandboxesFixtures.sandbox_fixture(account: user.account, name: "brisk", id: "cccc1111-0000-4000-8000-000000000000")
 
     prefixed = SandboxesFixtures.sandbox_fixture(account: user.account, id: "aaaa1111-0000-4000-8000-000000000000")
+    # Named before names of that form were refused.
+    SandboxesFixtures.sandbox_fixture(account: user.account, name: "aaaa", id: "dddd1111-0000-4000-8000-000000000000")
     SandboxesFixtures.sandbox_fixture(account: user.account, name: "gone", state: :deleted)
 
-    assert {:ok, %{id: id, name: "aaaa"}} = SSH.resolve(key, "aaaa")
+    assert {:ok, %{id: id, name: "brisk"}} = SSH.resolve(key, "brisk")
     assert id == named.id
-    assert %{name: "aaaa"} = SSH.serialize(%{named | account: user.account})
-    # Names are case-sensitive, so this is the id prefix; a deleted sandbox's name is free.
-    assert {:ok, %{id: prefixed_id}} = SSH.resolve(key, "AAAA")
-    assert prefixed_id == prefixed.id
+    assert %{name: "brisk"} = SSH.serialize(%{named | account: user.account})
+    # Names are case-sensitive; a deleted sandbox's name is free.
+    assert :lobby = SSH.resolve(key, "Brisk")
     assert :lobby = SSH.resolve(key, "gone")
+
+    assert {:ok, %{id: prefixed_id}} = SSH.resolve(key, "aaaa")
+    assert prefixed_id == prefixed.id
+    assert {:ok, %{id: ^prefixed_id}} = SSH.resolve(key, "AAAA")
   end
 
   test "organizations follow membership, integration sandboxes and the key's sign-in", %{user: user, key: key} do
@@ -147,7 +156,17 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:ok, %{kind: "ssh", relay_host: "relay.mac", relay_port: 7443, ticket: "t1", user: "runner"}} =
              SSH.connect(key, mac.id, session_key)
 
-    assert {:ok, %{kind: "pty", relay_host: "10.0.0.9", ticket: "t2"}} = SSH.connect(key, linux.id)
+    # Who reached which sandbox, through what they typed, from where and
+    # with their agent.
+    expect(Sandboxes, :log_guest_action, fn %{id: id}, kind, %{id: user_id} ->
+      assert {id, user_id} == {linux.id, user.id}
+      assert kind == ~s(ssh with key #{key.fingerprint} as "brisk" from 203.0.113.7 forwarding its SSH agent)
+      :ok
+    end)
+
+    assert {:ok, %{kind: "pty", relay_host: "10.0.0.9", ticket: "t2"}} =
+             SSH.connect(key, linux.id, nil, target: "brisk", client_ip: "203.0.113.7", agent_forwarding: true)
+
     assert %{last_used_at: %DateTime{}} = Repo.get!(UserSSHKey, key.id)
 
     # An open session keeps its sandbox from the idle pause.
@@ -171,5 +190,40 @@ defmodule Tuist.Sandboxes.SSHTest do
 
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "acme/other")
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "not a repository")
+  end
+
+  test "another member's sandbox or account named after a sandbox's id prefix does not take its place", %{
+    user: user,
+    key: key
+  } do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(member, organization, role: :user)
+
+    mine = SandboxesFixtures.sandbox_fixture(account: user.account, created_by_user_id: user.id)
+    prefix = String.slice(mine.id, 0, 8)
+
+    # No new sandbox takes a name of that form, in any case.
+    for name <- [prefix, String.upcase(prefix), mine.id, "dead-beef"] do
+      assert %{errors: [name: {"must not look like a sandbox id" <> _, _}]} =
+               %Sandboxes.Sandbox{}
+               |> Sandboxes.Sandbox.create_changeset(%{name: name})
+               |> Map.update!(:errors, &Keyword.take(&1, [:name]))
+    end
+
+    assert %{errors: errors} = Sandboxes.Sandbox.create_changeset(%Sandboxes.Sandbox{}, %{name: "dead-beef-2g"})
+    refute errors[:name]
+
+    # One named so before still does not answer to the prefix.
+    _lure =
+      SandboxesFixtures.sandbox_fixture(account: organization.account, name: prefix, created_by_user_id: member.id)
+
+    assert {:ok, %{id: id}} = SSH.resolve(key, prefix)
+    assert id == mine.id
+
+    # Nor does an account whose handle is the prefix: that is ambiguous.
+    organization.account |> Ecto.Changeset.change(name: prefix) |> Repo.update!()
+    assert {:error, :ambiguous} = SSH.resolve(key, prefix)
   end
 end

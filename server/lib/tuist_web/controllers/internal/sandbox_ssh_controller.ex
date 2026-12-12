@@ -66,7 +66,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
         json(conn, %{result: "none", account: account.name})
 
       {:error, :ambiguous} ->
-        refuse(conn, :conflict, "ambiguous", "Several sandboxes start with that; type more of the id.")
+        refuse(conn, :conflict, "ambiguous", "Several sandboxes or accounts match that; type more of the id.")
 
       {:error, _} ->
         refuse(conn, :not_found, "not_found", "No sandbox or account you can reach matches that.")
@@ -81,7 +81,13 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp run(conn, "connect", key, %{"id" => id} = params) when is_binary(id) do
-    case SSH.connect(key, id, params["session_public_key"]) do
+    audit = [
+      target: params["target"],
+      client_ip: client_ip(params["client_ip"]),
+      agent_forwarding: params["agent_forwarding"] == "true"
+    ]
+
+    case SSH.connect(key, id, params["session_public_key"], audit) do
       {:ok, relay} -> json(conn, %{relay | sandbox: SSH.serialize(relay.sandbox)})
       {:error, reason} -> sandbox_error(conn, reason)
     end

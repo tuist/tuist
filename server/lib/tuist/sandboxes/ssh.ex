@@ -11,7 +11,9 @@ defmodule Tuist.Sandboxes.SSH do
 
   The SSH user picks the target: none opens the lobby, an account handle
   the newest running or paused sandbox there, a sandbox's name that sandbox,
-  and an id prefix that sandbox.
+  and an id prefix that sandbox. A target of hex digits and `-` is only ever
+  an id prefix (no name takes that form), and ambiguous when an account
+  handle matches it too.
   """
   alias Tuist.Accounts
   alias Tuist.Accounts.UserSSHKey
@@ -77,10 +79,12 @@ defmodule Tuist.Sandboxes.SSH do
 
   def resolve(%UserSSHKey{} = key, target) when is_binary(target) do
     accounts = accounts(key)
+    account = Enum.find(accounts, &(String.downcase(&1.name) == String.downcase(target)))
 
-    case Enum.find(accounts, &(String.downcase(&1.name) == String.downcase(target))) do
-      nil -> by_name(key, accounts, target) || by_prefix(key, accounts, String.downcase(target))
+    cond do
+      Sandbox.id_like?(target) -> by_prefix(key, accounts, account, String.downcase(target))
       account -> newest(key, account)
+      true -> by_name(key, accounts, target) || :lobby
     end
   end
 
@@ -112,15 +116,22 @@ defmodule Tuist.Sandboxes.SSH do
     end
   end
 
-  defp by_prefix(key, accounts, target) do
-    if String.length(target) >= @min_prefix and target =~ ~r/\A[0-9a-f-]+\z/ do
-      case accounts |> Enum.flat_map(&reachable(key, &1)) |> Enum.filter(&String.starts_with?(&1.id, target)) do
-        [sandbox] -> {:ok, sandbox}
-        [] -> {:error, :not_found}
-        _ -> {:error, :ambiguous}
-      end
-    else
-      :lobby
+  # A target that could be an id prefix never picks a sandbox by its name,
+  # which another member chooses, and an account handle it also matches
+  # makes it ambiguous: either could be a lure for the prefix of yours.
+  defp by_prefix(key, accounts, account, prefix) do
+    long? = String.length(prefix) >= @min_prefix
+
+    matches =
+      if long?,
+        do: accounts |> Enum.flat_map(&reachable(key, &1)) |> Enum.filter(&String.starts_with?(&1.id, prefix)),
+        else: []
+
+    case {matches, account} do
+      {[], nil} -> if(long?, do: {:error, :not_found}, else: :lobby)
+      {[], account} -> newest(key, account)
+      {[sandbox], nil} -> {:ok, sandbox}
+      _ -> {:error, :ambiguous}
     end
   end
 
@@ -175,12 +186,22 @@ defmodule Tuist.Sandboxes.SSH do
   On macOS the gateway signs in to the guest with `session_key`, an Ed25519
   key it made for this session alone: it is authorized for the guest user
   through exec, and only for logins in the next few minutes.
+
+  `audit` is what the gateway saw, for the log line: the `:target` the
+  member typed, their `:client_ip`, and `:agent_forwarding` when they
+  forward their SSH agent, which lends the guest their keys while connected.
   """
-  def connect(%UserSSHKey{} = key, id, session_key \\ nil) do
+  def connect(%UserSSHKey{} = key, id, session_key \\ nil, audit \\ []) do
     with {:ok, sandbox} <- authorized(key, id),
          {:ok, relay} <- open(sandbox, session_key) do
       UserSSHKey.touch(key)
-      Sandboxes.log_guest_action(sandbox, "ssh with key #{key.fingerprint}", key.user)
+
+      Sandboxes.log_guest_action(
+        sandbox,
+        "ssh with key #{key.fingerprint} as #{inspect(audit[:target])} from #{audit[:client_ip] || "unknown"}" <>
+          if(audit[:agent_forwarding], do: " forwarding its SSH agent", else: ""),
+        key.user
+      )
 
       {:ok,
        relay
