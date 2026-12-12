@@ -13,18 +13,25 @@ Source: infra/runners-controller/cmd/l3-cache-split.
 {{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
 {{- $imageTag := required "runnersController.image.tag is required for the L3 cache split" .Values.runnersController.image.tag }}
 {{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
+{{- /* `true` splits the cache; `monitor` makes the same groups with no
+owned ways, which records each VM's CPUs, cache occupancy and memory traffic
+and leaves the whole cache shared. */}}
+{{- range $mode, $ways := dict "true" 1 "monitor" 0 }}
+{{- $dsName := ternary $name (printf "%s-monitor" $name) (eq $mode "true") }}
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ $name }}
+  name: {{ $dsName }}
   namespace: {{ $namespace }}
   labels:
-    {{- include "tuist.labels" . | nindent 4 }}
+    {{- include "tuist.labels" $ | nindent 4 }}
     app.kubernetes.io/component: l3-cache-split
 spec:
   selector:
     matchLabels:
       app.kubernetes.io/component: l3-cache-split
+      tuist.dev/l3-cache-split: {{ $mode | quote }}
   updateStrategy:
     rollingUpdate:
       maxUnavailable: 1
@@ -32,6 +39,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/component: l3-cache-split
+        tuist.dev/l3-cache-split: {{ $mode | quote }}
     spec:
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
@@ -41,8 +49,8 @@ spec:
       terminationGracePeriodSeconds: 30
       nodeSelector:
         kubernetes.io/os: linux
-        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" . | quote }}
-        tuist.dev/l3-cache-split: "true"
+        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" $ | quote }}
+        tuist.dev/l3-cache-split: {{ $mode | quote }}
       tolerations:
         - key: tuist.dev/runner-tier
           operator: Exists
@@ -54,7 +62,7 @@ spec:
           operator: Exists
       initContainers:
         - name: mount-resctrl
-          image: "{{ .Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ .Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
+          image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
           command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
           args:
             - mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl
@@ -67,11 +75,12 @@ spec:
             limits: {memory: 64Mi}
       containers:
         - name: agent
-          image: "{{ .Values.runnersController.image.repository }}:{{ $imageTag }}"
-          imagePullPolicy: {{ .Values.runnersController.image.pullPolicy }}
+          image: "{{ $.Values.runnersController.image.repository }}:{{ $imageTag }}"
+          imagePullPolicy: {{ $.Values.runnersController.image.pullPolicy }}
           command: [/usr/local/bin/l3-cache-split]
           args:
             - --resctrl=/host/resctrl
+            - --ways-per-core={{ $ways }}
           securityContext:
             # Privileged: containerd's confinement refuses mkdir in resctrl
             # to an unprivileged root, even on a writable hostPath.
@@ -91,5 +100,6 @@ spec:
           hostPath:
             path: /sys/fs/resctrl
             type: Directory
+{{- end }}
 {{- end }}
 {{- end }}
