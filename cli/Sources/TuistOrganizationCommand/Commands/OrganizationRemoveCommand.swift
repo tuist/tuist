@@ -7,7 +7,7 @@ public struct OrganizationRemoveCommand: ParsableCommand {
         CommandConfiguration(
             commandName: "remove",
             _superCommandName: "organization",
-            abstract: "A set of commands to remove members or cancel pending invitations.",
+            abstract: "Remove members, cancel pending invitations, or remove SSO configuration from an organization.",
             subcommands: [
                 OrganizationRemoveInviteCommand.self,
                 OrganizationRemoveMemberCommand.self,

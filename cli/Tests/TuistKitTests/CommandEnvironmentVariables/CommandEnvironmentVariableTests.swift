@@ -936,7 +936,7 @@ struct CommandEnvironmentVariableTests {
         let commandWithEnvVars = try OrganizationUpdateMemberCommand.parse([])
         #expect(commandWithEnvVars.organizationName == "MyOrganization")
         #expect(commandWithEnvVars.username == "username")
-        #expect(commandWithEnvVars.role == "admin")
+        #expect(commandWithEnvVars.role == .admin)
         #expect(commandWithEnvVars.path == "/path/to/member")
 
         let commandWithArgs = try OrganizationUpdateMemberCommand.parse([
@@ -947,7 +947,7 @@ struct CommandEnvironmentVariableTests {
         ])
         #expect(commandWithArgs.organizationName == "NewOrganization")
         #expect(commandWithArgs.username == "newusername")
-        #expect(commandWithArgs.role == "user")
+        #expect(commandWithArgs.role == .user)
         #expect(commandWithArgs.path == "/new/member/path")
     }
 

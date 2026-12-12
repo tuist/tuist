@@ -6,6 +6,8 @@ import Testing
 import TuistConfig
 import TuistConfigLoader
 import TuistConstants
+import TuistEnvironment
+import TuistEnvironmentTesting
 import TuistNooraTesting
 import TuistOpener
 import TuistServer
@@ -32,8 +34,10 @@ struct ProjectShowServiceTests {
             .willReturn(Constants.URLs.production)
     }
 
-    @Test func run_with_web_when_theFullHandleIsProvided() async throws {
+    @Test(.withMockedEnvironment()) func run_with_web_when_theFullHandleIsProvided() async throws {
         // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardOutputInteractive = true
         var expectedURLComponents = URLComponents(
             url: Constants.URLs.production, resolvingAgainstBaseURL: false
         )!
@@ -50,10 +54,61 @@ struct ProjectShowServiceTests {
         verify(opener).open(url: .value(expectedURLComponents.url!)).called(1)
     }
 
-    @Test(.inTemporaryDirectory) func run_with_web_when_theFullHandleIsNotProvided_and_aConfigWithFullHandleCanBeLoaded()
-        async throws
-    {
+    @Test(.withMockedEnvironment(), .withMockedNoora) func run_with_web_prints_url_when_non_interactive() async throws {
         // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardOutputInteractive = false
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(.test())
+
+        // When
+        try await subject.run(fullHandle: "tuist/tuist", web: true, path: nil)
+
+        // Then
+        verify(opener).open(url: .any).called(0)
+        #expect(logOutput().contains("https://tuist.dev/tuist/tuist"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora) func run_with_json_outputs_project_json() async throws {
+        // Given
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(.test())
+        given(getProjectService)
+            .getProject(
+                fullHandle: .value("tuist/tuist"),
+                serverURL: .any
+            )
+            .willReturn(
+                .test(
+                    fullName: "tuist/tuist",
+                    defaultBranch: "main"
+                )
+            )
+
+        // When
+        try await subject.run(fullHandle: "tuist/tuist", web: false, json: true, path: nil)
+
+        // Then
+        let output = logOutput()
+        #expect(output.contains("tuist/tuist"))
+        #expect(output.contains("\"main\""))
+    }
+
+    @Test func run_with_web_and_json_throws_conflict() async throws {
+        await #expect(throws: ProjectShowServiceError.conflictingWebAndJSON) {
+            try await subject.run(fullHandle: "tuist/tuist", web: true, json: true, path: nil)
+        }
+    }
+
+    @Test(
+        .withMockedEnvironment(),
+        .inTemporaryDirectory
+    ) func run_with_web_when_theFullHandleIsNotProvided_and_aConfigWithFullHandleCanBeLoaded() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.isStandardOutputInteractive = true
         let path = try #require(FileSystem.temporaryTestDirectory)
         var expectedURLComponents = URLComponents(
             url: Constants.URLs.production, resolvingAgainstBaseURL: false

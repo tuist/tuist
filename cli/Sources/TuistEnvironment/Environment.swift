@@ -30,6 +30,12 @@ public protocol Environmenting: Sendable {
     /// True if the program has been started to render the output as JSON.
     var isJSONOutput: Bool { get }
 
+    /// Returns true if standard output is connected to an interactive terminal.
+    var isStandardOutputInteractive: Bool { get }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    var isStandardInputInteractive: Bool { get }
+
     /// Returns the arguments that have been passed to the process.
     var arguments: [String] { get }
 
@@ -258,6 +264,11 @@ public struct Environment: Environmenting {
             return true
         }
         return false
+    }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    public var isStandardInputInteractive: Bool {
+        isatty(fileno(stdin)) != 0
     }
 
     public var isVerbose: Bool {

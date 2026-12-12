@@ -38,6 +38,7 @@ enum RunCommandServiceError: LocalizedError, Equatable {
     case missingPackageName
     case deviceNotFound(String)
     case noDevicesFound
+    case multipleDestinationsFound([String])
     case schemeRunNotSupportedOnLinux
     case invalidExecutablePreview
     case incompatibleDesktopPreview
@@ -68,6 +69,8 @@ enum RunCommandServiceError: LocalizedError, Equatable {
             return "Device '\(device)' not found among available devices or simulators"
         case .noDevicesFound:
             return "No devices found. Connect a device or start a simulator/emulator."
+        case let .multipleDestinationsFound(devices):
+            return "Multiple destinations are available (\(devices.joined(separator: ", "))). Specify one with --device in non-interactive environments."
         case .schemeRunNotSupportedOnLinux:
             return "Running schemes and specifiers is only supported on macOS. Use a preview URL instead."
         case .invalidExecutablePreview:
@@ -435,6 +438,14 @@ struct RunCommandService {
                 preview: preview,
                 previewLink: previewLink
             )
+        } else if destinationDevices.count == 1, let onlyDevice = destinationDevices.first {
+            try await runApp(
+                on: onlyDevice,
+                preview: preview,
+                previewLink: previewLink
+            )
+        } else if !Environment.current.isStandardOutputInteractive || Environment.current.isCI {
+            throw RunCommandServiceError.multipleDestinationsFound(destinationDevices.map(\.description))
         } else {
             let destination = Noora.current.singleChoicePrompt(
                 title: nil,

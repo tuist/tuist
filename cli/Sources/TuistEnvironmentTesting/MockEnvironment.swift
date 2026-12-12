@@ -30,6 +30,7 @@ public final class MockEnvironment: Environmenting, @unchecked Sendable {
     public var queueDirectoryStub: AbsolutePath?
     public var shouldOutputBeColoured: Bool = false
     public var isStandardOutputInteractive: Bool = false
+    public var isStandardInputInteractive: Bool = false
     private var manifestLoadingVariablesOverride: [String: String]?
     public var manifestLoadingVariables: [String: String] {
         get { manifestLoadingVariablesOverride ?? Environment(variables: variables).manifestLoadingVariables }

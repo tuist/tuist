@@ -8,7 +8,7 @@ public struct ProjectUpdateCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "update",
             _superCommandName: "project",
-            abstract: "Update project settings"
+            abstract: "Update project settings."
         )
     }
 
@@ -25,7 +25,7 @@ public struct ProjectUpdateCommand: AsyncParsableCommand {
 
     @Option(
         help:
-        "Set the project's visibility. When private, only project's members have access to the project. Public projects are accessible by anyone."
+        "Set the project's visibility ('private' or 'public'). Private projects are accessible only to members; public projects are accessible by anyone."
     )
     var visibility: ServerProject.Visibility?
 

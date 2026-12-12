@@ -8,8 +8,19 @@ import TuistServer
 public protocol WhoamiServicing {
     func run(
         directory: String?,
-        serverURL: String?
+        serverURL: String?,
+        json: Bool
     ) async throws
+}
+
+private struct WhoamiJSONOutput: Encodable {
+    let account: String
+    let serverURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case account
+        case serverURL = "server_url"
+    }
 }
 
 public struct WhoamiService: WhoamiServicing {
@@ -32,7 +43,8 @@ public struct WhoamiService: WhoamiServicing {
 
     public func run(
         directory: String?,
-        serverURL: String?
+        serverURL: String?,
+        json: Bool = false
     ) async throws {
         let resolvedServerURL: URL
 
@@ -50,7 +62,18 @@ public struct WhoamiService: WhoamiServicing {
         let whoami = try await serverSessionController.authenticatedHandle(serverURL: resolvedServerURL)
         // Print to stdout rather than log: on Linux the logger writes notices only to the session log, so
         // scripts and agents read nothing and take an empty answer for being signed out.
-        write(whoami)
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(
+                WhoamiJSONOutput(account: whoami, serverURL: resolvedServerURL.absoluteString)
+            )
+            if let encoded = String(data: data, encoding: .utf8) {
+                write(encoded)
+            }
+        } else {
+            write(whoami)
+        }
     }
 }
 

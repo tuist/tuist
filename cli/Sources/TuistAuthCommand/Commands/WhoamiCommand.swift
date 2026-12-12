@@ -9,7 +9,7 @@ public struct WhoamiCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "whoami",
             _superCommandName: "auth",
-            abstract: "Display the user's email identity currently authenticated and in use."
+            abstract: "Display the handle of the currently authenticated user or account."
         )
     }
 
@@ -27,10 +27,16 @@ public struct WhoamiCommand: AsyncParsableCommand {
     )
     var url: String?
 
+    @Flag(
+        help: "The output in JSON format."
+    )
+    var json: Bool = false
+
     public func run() async throws {
         try await WhoamiService().run(
             directory: path,
-            serverURL: url
+            serverURL: url,
+            json: json
         )
     }
 }

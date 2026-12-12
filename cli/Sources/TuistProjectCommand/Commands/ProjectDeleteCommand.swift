@@ -8,13 +8,12 @@ public struct ProjectDeleteCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "delete",
             _superCommandName: "project",
-            abstract: "Delete a Tuist project."
+            abstract: "Permanently delete a Tuist project and its data."
         )
     }
 
     @Argument(
         help: "The project to delete. Must be in the format of account-handle/project-handle.",
-        completion: .directory,
         envKey: .projectDeleteFullHandle
     )
     var fullHandle: String
