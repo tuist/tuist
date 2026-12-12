@@ -23,9 +23,9 @@ What stays reachable:
   peer hosts;
 - in-cluster node addresses, for the same reason (CIDR rules skip them, since
   `policy-cidr-match-mode` is not set);
-- Kura pods and the peer demux in the Kura namespaces (the account's own
-  peers, discovered pod to pod), but not the controller or activation pods
-  beside them;
+- Kura pods and the peer demux in the Kura namespaces, on any port (the
+  account's own peers, discovered pod to pod), but not the controller or
+  activation pods beside them;
 - the Tuist server pods (`KURA_CONTROL_PLANE_URL`, `KURA_AUTH_TUIST_URL`,
   `KURA_ANALYTICS_SERVER_URL`), but not the database, Redis, ClickHouse or
   object storage pods beside them;
@@ -152,25 +152,14 @@ spec:
               operator: NotIn
               values:
                 - frontend
-    # Kura peers and the peer demux only on the peer port: every node URL a
-    # pod dials (pod to pod, or through the demux) names it.
-    - toEndpoints:
-        - matchExpressions:
-            - key: k8s:io.kubernetes.pod.namespace
-              operator: In
-              values:
-                {{- range $kura }}
-                - {{ . | quote }}
-                {{- end }}
-            - key: k8s:app.kubernetes.io/name
-              operator: In
-              values:
-                - kura
-                - kura-peer-demux
-      toPorts:
-        - ports:
-            - {port: "1", endPort: {{ sub (int $f.peerPort) 1 }}}
-            - {port: {{ add (int $f.peerPort) 1 | quote }}, endPort: 65535}
+    # Kura peers stay reachable on every port. Never add a port-range rule
+    # whose selector matches every Kura pod: Cilium stores a range as port
+    # prefixes per protocol and per destination identity, so "all but 7443"
+    # costs 81 policy-map entries for each KuraInstance. At production's 235
+    # instances that passes bpf-policy-map-max (16384), and a Kura pod started
+    # after that gets an empty policy map and drops all traffic, probes and
+    # DNS included, while Cilium still reports the endpoint ready. The rules
+    # below stay small because each matches only a few pods.
     # The receiver only on OTLP (4317 gRPC, 4318 HTTP): not its debug UI,
     # Loki push or remote write.
     - toEndpoints:

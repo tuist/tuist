@@ -539,9 +539,6 @@ kuraEgressFence:
   # kura-spec98). Pods in an unlisted namespace are not fenced.
   namespaces:
     - kura
-  # kura-controller's `peerPort`, the only port Kura pods dial on their peers
-  # and the peer demux.
-  peerPort: 7443
   # The tuist release's namespace, where the server pods run: `tuist` in
   # production, `tuist-<env>` elsewhere (server-deployment.yml).
   serverNamespace: tuist
