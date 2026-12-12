@@ -42,12 +42,12 @@ The recipe does the following:
 
 - Creates a macOS sandbox and clones the repository to `~/work/<name>` in it.
 - Authorizes an SSH key that it keeps on your computer, under `~/.local/state/tuist-orca-sandbox`. Orca connects through Tuist's API with your Tuist credentials, so the sandbox needs no public address.
-- For a GitHub repository, stores a GitHub token in the sandbox's Git credential store for github.com, so agents can push. It uses `GH_TOKEN`, `GITHUB_TOKEN`, or the GitHub CLI's token, in that order, and never sends it to another host.
+- For a GitHub repository, clones with a GitHub token passed only to that clone. It uses `GH_TOKEN`, `GITHUB_TOKEN`, or the GitHub CLI's token, in that order, and never sends it to another host. Only when the account turns on **creator-only access** (organization Settings → Sandboxes) does it also store the token in the sandbox's Git credential store for github.com, so agents can push: otherwise any member whose cache access covers the sandbox could run commands in it, or snapshot it, and read the token. Without it, sign in to GitHub inside the sandbox yourself before agents push, ideally with a token limited to the repository.
 - Installs [serve-sim](https://www.npmjs.com/package/serve-sim) for Orca's simulator pane.
 
 ## Run agents in the sandbox {#agents}
 
-Agents run in the sandbox, not on your computer, so each one needs to be installed and signed in there. Open a new tab in the workspace and choose **Install** next to Claude or Codex, then sign in from the agent's terminal. The sandbox stores the agent's credentials and the GitHub token until you delete the workspace.
+Agents run in the sandbox, not on your computer, so each one needs to be installed and signed in there. Open a new tab in the workspace and choose **Install** next to Claude or Codex, then sign in from the agent's terminal. The sandbox stores the agent's credentials, and the GitHub token if it stored one, until you delete the workspace.
 
 ## Use the iOS simulator {#simulator}
 

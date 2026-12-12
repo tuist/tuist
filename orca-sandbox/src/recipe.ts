@@ -101,9 +101,22 @@ cat /etc/ssh/ssh_host_*_key.pub`,
     ROOT: root,
     URL: cloneURL(repoUrl),
     REF_HEAD: process.env.ORCA_REPO_REF_HEAD ?? '',
-    ...(token ? { GIT_TOKEN: token } : {}),
+    ...(token ? gitAuthEnv(token) : {}),
   });
   if (cloned !== 0) throw new Error(`Cloning ${repoUrl} in the sandbox failed with exit code ${cloned}.`);
+
+  if (token) {
+    if (await creatorOnly(api)) {
+      const stored = await api.run(state.sandboxId, storeTokenScript, { GIT_TOKEN: token });
+      if (stored !== 0) log(`Storing the GitHub token failed with exit code ${stored}; agents cannot push from this sandbox.`);
+    } else {
+      log(
+        `Not storing your GitHub token in the sandbox, so agents cannot push from it: ${options.account} lets every member ` +
+          'with the same cache access run commands in and snapshot other members’ sandboxes. An administrator can turn on ' +
+          'creator-only access in the account’s sandbox settings to let agents push.',
+      );
+    }
+  }
 
   // Orca's emulator pane and `orca emulator` run serve-sim on the host of the Orca runtime. Orca
   // bundles it only with the desktop app, so a remote runtime looks for it on PATH.
@@ -221,21 +234,35 @@ function result(state: State, root: string, identityFile: string): object {
   };
 }
 
+/**
+ * Git configuration, as environment variables for one command, that sends a GitHub token to
+ * github.com: the clone authenticates without the token reaching the guest's disk or the remote
+ * URL. The server does not store command environments.
+ */
+function gitAuthEnv(token: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+  };
+}
+
+/**
+ * Whether the account keeps each member sandbox's guest to its creator. Every command shares the
+ * guest's user and home, so off, the account's default, any member whose cache access covers
+ * this sandbox could run a command in it, or snapshot it and boot the copy, and read a token
+ * stored there. Administrators are kept out too when it is on.
+ */
+async function creatorOnly(api: SandboxAPI): Promise<boolean> {
+  const settings = await api.request<{ creator_only_access?: boolean }>('GET', '/settings').catch(() => undefined);
+  return settings?.creator_only_access === true;
+}
+
 // Clones or updates the repository, then makes sure the commit Orca pinned the workspace's base
-// to is there, since Orca creates the workspace's worktree from it. Orca's agents push from the
-// sandbox, so a GitHub token goes in git's credential store for github.com only
-// (~/.git-credentials, mode 600), never in the remote URL. The server does not store command
-// environments.
+// to is there, since Orca creates the workspace's worktree from it. A GitHub token reaches git
+// only through this command's environment (`gitAuthEnv`).
 const cloneScript = `set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-if [ -n "\${GIT_TOKEN:-}" ]; then
-  umask 077
-  touch ~/.git-credentials
-  grep -vF "@github.com" ~/.git-credentials > ~/.git-credentials.new || true
-  printf 'https://x-access-token:%s@github.com\\n' "$GIT_TOKEN" >> ~/.git-credentials.new
-  mv ~/.git-credentials.new ~/.git-credentials
-  git config --global credential.https://github.com.helper store
-fi
 if [ -d "$ROOT/.git" ]; then
   git -C "$ROOT" fetch --quiet origin
 else
@@ -245,6 +272,18 @@ fi
 if [ -n "$REF_HEAD" ] && ! git -C "$ROOT" cat-file -e "$REF_HEAD^{commit}" 2>/dev/null; then
   git -C "$ROOT" fetch --quiet origin -- "$REF_HEAD"
 fi
+`;
+
+// Orca's agents push from the sandbox, so where only its creator reaches inside (`creatorOnly`),
+// the GitHub token goes in git's credential store for github.com only (~/.git-credentials,
+// mode 600), never in the remote URL.
+const storeTokenScript = `set -euo pipefail
+umask 077
+touch ~/.git-credentials
+grep -vF "@github.com" ~/.git-credentials > ~/.git-credentials.new || true
+printf 'https://x-access-token:%s@github.com\\n' "$GIT_TOKEN" >> ~/.git-credentials.new
+mv ~/.git-credentials.new ~/.git-credentials
+git config --global credential.https://github.com.helper store
 `;
 
 async function trustHostKeys(alias: string, hostKeys: string): Promise<void> {

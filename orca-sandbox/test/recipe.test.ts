@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { closeProxies } from '../src/proxy.js';
-import { cloneURL, githubRepository, gitToken, projectRoot, stateDirectory, suspend } from '../src/recipe.js';
+import { cloneURL, create, githubRepository, gitToken, projectRoot, stateDirectory, suspend } from '../src/recipe.js';
 
 let state: string;
 
@@ -93,6 +93,67 @@ test('leaves alone a process that reuses a stale proxy PID', async () => {
   expect(unrelated.exitCode).toBeNull();
   expect(unrelated.signalCode).toBeNull();
   unrelated.kill();
+});
+
+// Creates a workspace against a fake Tuist, then runs every command it sent in a scratch guest
+// home with a git that records its calls and the GitHub header it was configured with.
+async function createWorkspace(creatorOnlyAccess: boolean) {
+  vi.stubEnv('ORCA_VM_INSTANCE_ID', 'orca-1');
+  vi.stubEnv('ORCA_REPO_URL', 'git@github.com:acme/app.git');
+  vi.stubEnv('GH_TOKEN', 'gho_user_token');
+  vi.stubEnv('HOME', state);
+  const sent: { command: string; env: Record<string, string> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+      if (url.endsWith('/sandboxes') && init?.method === 'POST') return json({ id: 'sandbox-a', state: 'running' });
+      if (url.endsWith('/settings')) return json({ creator_only_access: creatorOnlyAccess });
+      if (url.endsWith('/exec')) return json({ exit_code: 0, stdout: 'ssh-ed25519 AAAAkey\n', stderr: '' });
+      if (url.endsWith('/commands')) {
+        sent.push(JSON.parse(init!.body as string));
+        return json({ id: `command-${sent.length}` });
+      }
+      if (url.includes('/logs')) return new Response(`${JSON.stringify({ type: 'exit', exit_code: 0 })}\n`);
+      return json({});
+    }),
+  );
+
+  await create({ server: 'https://tuist.example', account: 'acme' });
+
+  const guest = join(state, 'guest');
+  await mkdir(join(guest, 'bin'), { recursive: true });
+  await writeFile(
+    join(guest, 'bin', 'git'),
+    '#!/bin/sh\nprintf "%s %s\\n" "$*" "$(env | grep ^GIT_CONFIG_VALUE_0= | cut -d" " -f3)" >> "$HOME/git.log"\n',
+    { mode: 0o755 },
+  );
+  await writeFile(join(guest, 'bin', 'serve-sim'), '', { mode: 0o755 });
+  for (const { command, env } of sent) {
+    execFileSync('bash', ['-c', command], {
+      env: { ...env, ROOT: join(guest, 'work', 'app'), HOME: guest, PATH: `${join(guest, 'bin')}:/usr/bin:/bin` },
+    });
+  }
+  const files = await readdir(guest, { recursive: true });
+  const stored = await Promise.all(
+    files.filter(file => !file.startsWith('bin') && file !== 'git.log').map(file => readFile(join(guest, file), 'utf8').catch(() => '')),
+  );
+  return { gitCalls: await readFile(join(guest, 'git.log'), 'utf8'), stored: stored.join('\n') };
+}
+
+test('clones with the GitHub token without storing it where other members reach', async () => {
+  const { gitCalls, stored } = await createWorkspace(false);
+
+  const header = Buffer.from('x-access-token:gho_user_token').toString('base64');
+  expect(gitCalls).toContain(`clone --quiet -- https://github.com/acme/app.git ${join(state, 'guest', 'work', 'app')} ${header}`);
+  expect(stored).not.toContain('gho_user_token');
+  expect(stored).not.toContain(header);
+});
+
+test('stores the GitHub token for pushes when only the creator reaches inside', async () => {
+  const { stored } = await createWorkspace(true);
+
+  expect(stored).toContain('https://x-access-token:gho_user_token@github.com');
 });
 
 test('offers a GitHub token only to github.com remotes', async () => {
