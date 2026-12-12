@@ -88,6 +88,10 @@ capi:
     cidr: 172.30.241.0/24
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
   # Tenant-bound Kura credentials (TUIST-X10-01), staging first.
   managedCredentials:
     enabled: true
