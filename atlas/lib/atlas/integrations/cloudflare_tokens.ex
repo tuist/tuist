@@ -99,7 +99,7 @@ defmodule Atlas.Integrations.CloudflareTokens do
          after_policies = before ++ [new_policy(zone_id, groups)],
          # Pinning the policies and modified_on means an approval covers this
          # token as it was read; a later edit makes the same call file anew.
-         :ok <-
+         {:ok, approval} <-
            approve(conn, %{
              "accountId" => account_id,
              "tokenId" => token["id"],
@@ -113,10 +113,12 @@ defmodule Atlas.Integrations.CloudflareTokens do
          {:ok, _body} <-
            request(conn, account_id, "PUT", "/accounts/#{account_id}/tokens/#{token["id"]}",
              body: update_body(token, after_policies)
-           ),
-         :ok <- confirm(conn, account_id, token["id"], zone_id) do
-      audit(token, account_id, zone, zone_id)
-      {:ok, %{result | changed: true}}
+           ) do
+      # Cloudflare accepted the change, so it is recorded whatever the read-back says.
+      confirmed = confirm(conn, account_id, token["id"], zone_id)
+      audit(token, account_id, zone, zone_id, approval, confirmed == :ok)
+
+      with :ok <- confirmed, do: {:ok, %{result | changed: true}}
     end
   end
 
@@ -175,8 +177,8 @@ defmodule Atlas.Integrations.CloudflareTokens do
 
   defp approve(conn, arguments) do
     case MCP.authorize_tool_call(conn.assigns.current_user, @server, @approval_tool, arguments) do
-      {:ok, _approval} ->
-        :ok
+      {:ok, approval} ->
+        {:ok, approval}
 
       {:approval_required, approval} ->
         {:error,
@@ -244,12 +246,18 @@ defmodule Atlas.Integrations.CloudflareTokens do
     |> Map.put("policies", Enum.map(token["policies"] || [], &policy_body/1))
   end
 
-  defp audit(token, account_id, zone, zone_id) do
+  defp audit(token, account_id, zone, zone_id, approval, confirmed?) do
     Audit.record("cloudflare_token.dns_edit_granted", %{
       target_type: "cloudflare_token",
       target_id: token["id"],
       target_label: token["name"],
-      metadata: %{"account_id" => account_id, "zone" => zone, "zone_id" => zone_id}
+      metadata: %{
+        "account_id" => account_id,
+        "zone" => zone,
+        "zone_id" => zone_id,
+        "approval_id" => approval.id,
+        "confirmed" => confirmed?
+      }
     })
   end
 

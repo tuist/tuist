@@ -52,6 +52,8 @@ defmodule Atlas.MCP.OAuth do
            client_secret: state["client_secret"] || server.client_secret
          },
          {:ok, attrs} <- exchange_code(server, code, state["code_verifier"], redirect_uri, client),
+         # Without a stored refresh token the session ends with its access token.
+         attrs = if(server.discard_refresh_token, do: Map.put(attrs, :refresh_token, nil), else: attrs),
          {:ok, session} <- MCP.upsert_oauth_session(user, server, attrs) do
       {:ok, session, state["return_to"] || "/admin/mcps"}
     else

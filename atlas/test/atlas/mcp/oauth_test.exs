@@ -396,6 +396,49 @@ defmodule Atlas.MCP.OAuthTest do
     end
   end
 
+  # A grant that can rewrite or roll every account API token must not outlive
+  # the hour its access token lasts: Atlas keeps no refresh token for it, so the
+  # refresh worker cannot keep it alive and a copy of the database cannot either.
+  describe "discard_refresh_token" do
+    setup do
+      stub(Config, :get, fn ->
+        [
+          servers: [
+            %{
+              name: "cloudflare",
+              url: "https://cf.example/mcp",
+              auth_type: "oauth2",
+              authorization_url: "https://cf.example/authorize",
+              token_url: "https://cf.example/token",
+              client_id: "atlas",
+              scopes: ["user:read", "offline_access", "account-api-tokens.write"],
+              max_scopes: ["user:read", "offline_access", "account-api-tokens.write"],
+              discard_refresh_token: true
+            }
+          ]
+        ]
+      end)
+
+      {:ok, server} = MCP.get_server("cloudflare")
+      {:ok, server: server}
+    end
+
+    test "keeps the access token and discards the refresh token", %{user: user, server: server} do
+      expect_token_response(%{"scope" => "user:read offline_access account-api-tokens.write"})
+
+      assert {:ok, session, "/admin/mcps"} = callback(user)
+      assert session.access_token == "cf-token"
+      assert MCP.get_oauth_session(user, "cloudflare").refresh_token == nil
+
+      # The refresh worker has nothing to keep alive.
+      assert {:ok, %{refreshed: 0, failed: 0}} = MCP.refresh_expiring_oauth_sessions(threshold_seconds: 7200)
+
+      # Once the hour is up the person connects again.
+      Repo.update!(Ecto.Changeset.change(session, expires_at: DateTime.add(session.expires_at, -7200, :second)))
+      assert {:error, :authorization_required} = MCP.access_token_for(user, server)
+    end
+  end
+
   defp expect_token_response(extra) do
     expect(Req, :post, fn %Req.Request{} = request ->
       assert URI.to_string(request.url) == "https://cf.example/token"

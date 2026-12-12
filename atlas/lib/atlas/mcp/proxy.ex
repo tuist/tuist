@@ -280,6 +280,7 @@ defmodule Atlas.MCP.Proxy do
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),
           max_scopes: normalize_scopes(get_config(raw, :max_scopes, [])),
+          discard_refresh_token: truthy?(get_config(raw, :discard_refresh_token, false)),
           authorization_params: normalize_map(get_config(raw, :authorization_params, %{})),
           token_headers: normalize_headers(get_config(raw, :token_headers, [])),
           shared_oauth: truthy?(get_config(raw, :shared_oauth, false)),

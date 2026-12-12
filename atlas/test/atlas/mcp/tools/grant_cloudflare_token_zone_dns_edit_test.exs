@@ -2,6 +2,7 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
   use Atlas.MCP.ToolCase
   use Mimic
 
+  alias Atlas.Audit.Activity
   alias Atlas.Integrations.CloudflareTokens
   alias Atlas.MCP
   alias Atlas.MCP.Proxy
@@ -83,6 +84,10 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     assert [@existing, %{"effect" => "allow", "permission_groups" => groups}] = body["policies"]
     assert Enum.map(groups, & &1["id"]) == [@zone_read, @dns_write]
 
+    activity = Atlas.Repo.get_by!(Activity, action: "cloudflare_token.dns_edit_granted", target_id: @token)
+    assert activity.metadata["approval_id"] == approval.id
+    assert activity.metadata["confirmed"] == true
+
     # Granted now, so the same call changes nothing and needs no approval.
     assert {:ok, %{changed: false}} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
     refute_received {:put, _}
@@ -102,6 +107,24 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
     assert message =~ "/approvals/"
     refute message =~ approval.id
     refute_received {:put, _}
+  end
+
+  test "a PUT Cloudflare accepted is audited with its approval even when the read-back does not show the grant" do
+    owner = insert_user!(%{email: "operator@tuist.dev"})
+    cloudflare([@existing])
+    Process.put(:ignore_put, true)
+
+    assert {:error, _} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
+    [approval] = MCP.list_pending_tool_approvals(owner)
+    {:ok, _} = MCP.decide_tool_approval(owner, approval.id, "approved")
+
+    assert {:error, message} = execute_tool(GrantCloudflareTokenZoneDNSEdit, agent_conn(owner), @args)
+    assert message =~ "does not grant DNS Write"
+    assert_received {:put, _}
+
+    activity = Atlas.Repo.get_by!(Activity, action: "cloudflare_token.dns_edit_granted", target_id: @token)
+    assert activity.metadata["approval_id"] == approval.id
+    assert activity.metadata["confirmed"] == false
   end
 
   test "a token already covering every zone in the account is left alone" do
@@ -186,7 +209,7 @@ defmodule Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEditTest do
 
   defp respond(%{"method" => "PUT", "path" => "/accounts/" <> @account <> "/tokens/" <> @token, "body" => body}) do
     send(self(), {:put, body})
-    Process.put(:policies, body["policies"])
+    if !Process.get(:ignore_put), do: Process.put(:policies, body["policies"])
     %{"result" => token()}
   end
 
