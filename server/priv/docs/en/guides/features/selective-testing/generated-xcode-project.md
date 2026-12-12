@@ -101,6 +101,14 @@ let tuist = Tuist(
 )
 ```
 
+Every `tuist test` on CI selects, whether or not it uploads coverage. A local `tuist test` runs every test in scope, as with the default strategy. To select locally too, pass `local: true`:
+
+```swift
+selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
+```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) turns local selection on or off for one run, whatever the manifest says.
+
 The strategy requires:
 
 - **Coverage uploads on some of your runs**, such as your default branch's. Tuist selects tests by the per-test coverage those runs uploaded. Every run selects, including runs that don't upload coverage: see [Recording what each test executed](#recording-what-each-test-executed).

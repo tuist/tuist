@@ -154,7 +154,7 @@ extension TuistConfig.Tuist.TestInsights {
         return Self(
             coverage: .init(upload: manifest.coverage.upload, paths: paths, scope: scope),
             selectiveTesting: manifest.selectiveTesting.map { _ in
-                SelectiveTesting(strategy: strategy, trackedFiles: trackedFiles)
+                SelectiveTesting(strategy: strategy, trackedFiles: trackedFiles, local: manifestStrategy?.local ?? false)
             }
         )
     }

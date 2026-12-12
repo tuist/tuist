@@ -198,25 +198,45 @@ public struct Tuist: Codable, Equatable, Sendable {
                 /// passes keeps being selected until a run that records evidence passes it. `TUIST_TEST_SELECTIVE_TESTING=0`
                 /// turns selection off, as `--no-selective-testing` does.
                 ///
+                /// Coverage selects on CI only: a local `tuist test` runs every test in scope, as with the default.
+                /// Pass `local: true` to select locally too; `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) overrides it
+                /// for one run.
+                ///
                 /// - Parameter trackedFiles: Glob patterns, relative to the project's root, whose change runs every
                 ///   test in scope, on top of Tuist's defaults; `!` excludes. Defaults to none.
                 public static func coverage(trackedFiles: [String] = []) -> Self {
-                    Strategy(kind: .coverage, trackedFiles: trackedFiles)
+                    Strategy(kind: .coverage, trackedFiles: trackedFiles, local: false)
                 }
 
-                private init(kind: Kind, trackedFiles: [String]) {
+                /// Selects tests by the code coverage of earlier runs, as `coverage(trackedFiles:)` does.
+                ///
+                /// - Parameters:
+                ///   - trackedFiles: Glob patterns, relative to the project's root, whose change runs every test in
+                ///     scope, on top of Tuist's defaults; `!` excludes. Defaults to none.
+                ///   - local: Whether runs outside CI select too. `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`)
+                ///     overrides it for one run.
+                public static func coverage(trackedFiles: [String] = [], local: Bool) -> Self {
+                    Strategy(kind: .coverage, trackedFiles: trackedFiles, local: local)
+                }
+
+                /// Whether runs outside CI select too. `false` by default.
+                public let local: Bool
+
+                private init(kind: Kind, trackedFiles: [String], local: Bool) {
                     self.kind = kind
                     self.trackedFiles = trackedFiles
+                    self.local = local
                 }
 
                 private enum CodingKeys: String, CodingKey {
-                    case kind, trackedFiles
+                    case kind, trackedFiles, local
                 }
 
                 public init(from decoder: Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
                     kind = try container.decode(Kind.self, forKey: .kind)
                     trackedFiles = try container.decodeIfPresent([String].self, forKey: .trackedFiles) ?? []
+                    local = try container.decodeIfPresent(Bool.self, forKey: .local) ?? false
                 }
             }
 

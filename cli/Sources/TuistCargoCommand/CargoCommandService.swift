@@ -140,6 +140,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             ),
             // The coverage strategy is the only one.
             selectionTrackedFiles: config?.testInsights.selectiveTesting.flatMap { $0.strategy == nil ? nil : $0.trackedFiles },
+            selectsLocally: config?.testInsights.selectiveTesting?.local ?? false,
             recordsEvidence: CargoCoverage.recordsEvidence(
                 scopedToTests: config?.testInsights.coverage.scope == .test, environment: environment
             ),

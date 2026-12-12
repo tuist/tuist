@@ -913,10 +913,10 @@ public struct TestService { // swiftlint:disable:this type_body_length
     // MARK: - Coverage-based test selection
 
     /// The selector that applies coverage-based test selection while the project is generated, nil
-    /// when the run doesn't select: selective testing is off, the run uploads no coverage (such as with
-    /// `TUIST_COVERAGE_UPLOAD=0`, so it would skip tests without refreshing their evidence), the project
-    /// has no Tuist account, or the run only executes tests built earlier, which read the selection from
-    /// the build.
+    /// when the run doesn't select: selective testing is off, the run is local and local selection isn't on
+    /// (`selectsHere`), the project has no Tuist account, or the run only executes tests built earlier,
+    /// which read the selection from the build. A run that uploads no coverage still selects, from the
+    /// evidence other runs recorded. A run its caller narrowed selects among the tests it names.
     private func testImpactSelector(
         config: Tuist,
         path: AbsolutePath,
@@ -929,7 +929,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
         destinationSimulator: SimulatorDeviceAndRuntime?
     ) throws -> TestImpactSelector? {
         guard Self.selectsTestsByCoverage(config: config),
-              UploadResultBundleService.uploadsCoverage(config: config),
+              Self.selectsHere(config: config, isCI: Environment.current.isCI, environment: Environment.current.variables),
               !ignoreSelectiveTesting,
               action != .testWithoutBuilding,
               let fullHandle = config.fullHandle
@@ -960,6 +960,17 @@ public struct TestService { // swiftlint:disable:this type_body_length
     /// Whether the project selects tests by coverage: `Tuist.swift`'s `.selectiveTesting(strategy: .coverage())`.
     static func selectsTestsByCoverage(config: Tuist) -> Bool {
         config.testInsights.selectiveTesting?.strategy == .coverage
+    }
+
+    /// Whether coverage selects where the run runs: always on CI, and locally only with `.coverage(local: true)` or
+    /// `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1`; `0` turns local selection off whatever the manifest says.
+    static func selectsHere(config: Tuist, isCI: Bool, environment: [String: String]) -> Bool {
+        if isCI { return true }
+        switch environment["TUIST_TEST_SELECTIVE_TESTING_LOCAL"]?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "1", "true", "yes": return true
+        case "0", "false", "no": return false
+        default: return config.testInsights.selectiveTesting?.local ?? false
+        }
     }
 
     /// `recordsEvidence` says whether the run records evidence (`TestCoverageEvidenceService.records(config:)`): a

@@ -91,7 +91,11 @@ public struct ConfigLoader: ConfigLoading {
                 ),
                 // Tracked files stay relative to the workspace root, which the Cargo client resolves them from.
                 selectiveTesting: tomlConfig.selectiveTesting.map {
-                    .init(strategy: $0.strategy == "coverage" ? .coverage : nil, trackedFiles: $0.trackedFiles ?? [])
+                    .init(
+                        strategy: $0.strategy == "coverage" ? .coverage : nil,
+                        trackedFiles: $0.trackedFiles ?? [],
+                        local: $0.local ?? false
+                    )
                 }
             ),
             url: tomlConfig.url ?? Constants.URLs.production,

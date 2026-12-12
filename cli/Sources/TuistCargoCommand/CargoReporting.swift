@@ -48,6 +48,8 @@ struct CargoReporting {
     /// The tracked-file patterns, relative to the workspace root, when the project opts into coverage-based test
     /// selection (`[selective_testing] strategy = "coverage"`); nil when it doesn't.
     var selectionTrackedFiles: [String]?
+    /// Whether selection runs outside CI too (`[selective_testing] local = true`).
+    var selectsLocally = false
     /// Whether a run with coverage records per-test evidence: coverage scoped to tests (`[test_insights.coverage] scope`,
     /// `TUIST_TEST_COVERAGE_SCOPE`).
     var recordsEvidence = false

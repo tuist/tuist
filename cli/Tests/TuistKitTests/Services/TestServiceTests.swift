@@ -1317,7 +1317,7 @@ final class TestServiceTests: TuistUnitTestCase {
             .willReturn(.test(
                 project: .testGeneratedProject(),
                 fullHandle: "tuist/tuist",
-                testInsights: .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage))
+                testInsights: .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage, local: true))
             ))
 
         // When
@@ -1335,6 +1335,63 @@ final class TestServiceTests: TuistUnitTestCase {
         verify(simulatorController)
             .findAvailableDevice(udid: .value("device-id"))
             .called(1)
+    }
+
+    func test_run_tests_selects_by_coverage_on_ci_without_uploading_coverage_and_not_locally_by_default() async throws {
+        for (isCI, selects) in [(true, true), (false, false)] {
+            try await withMockedEnvironment {
+                if isCI { Environment.mocked?.variables["CI"] = "1" }
+                // Given
+                givenGenerator()
+                given(buildGraphInspector)
+                    .workspaceSchemes(graphTraverser: .any)
+                    .willReturn([Scheme.test(name: "ProjectSchemeOne")])
+                let testImpactSelector = LockedValue<TestImpactSelector?>(nil)
+                given(generator)
+                    .generateWithGraph(path: .any, options: .any)
+                    .willProduce { path, _ in
+                        testImpactSelector.mutate { $0 = TestImpactSelector.current }
+                        return (
+                            path,
+                            .test(workspace: .test(schemes: [.test(name: "ProjectSchemeOne")])),
+                            MapperEnvironment()
+                        )
+                    }
+                given(configLoader)
+                    .loadConfig(path: .any)
+                    .willReturn(.test(
+                        project: .testGeneratedProject(),
+                        fullHandle: "tuist/tuist",
+                        testInsights: .init(coverage: .init(upload: false), selectiveTesting: .init(strategy: .coverage))
+                    ))
+
+                // When
+                try await testRun(schemeName: "ProjectSchemeOne", path: try temporaryPath())
+
+                // Then
+                let invocation = await testImpactSelector.value?.invocation
+                XCTAssertEqual(invocation != nil, selects, "CI: \(isCI)")
+                if selects { XCTAssertEqual(invocation?.coverage, false) }
+            }
+        }
+    }
+
+    func test_selectsHere_selects_on_ci_and_locally_only_when_opted_in() throws {
+        let optedOut = Tuist.test(testInsights: .init(selectiveTesting: .init(strategy: .coverage)))
+        let optedIn = Tuist.test(testInsights: .init(selectiveTesting: .init(strategy: .coverage, local: true)))
+
+        XCTAssertTrue(TestService.selectsHere(config: optedOut, isCI: true, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(
+            config: optedOut, isCI: true, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "0"]
+        ))
+        XCTAssertFalse(TestService.selectsHere(config: optedOut, isCI: false, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(config: optedIn, isCI: false, environment: [:]))
+        XCTAssertTrue(TestService.selectsHere(
+            config: optedOut, isCI: false, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "1"]
+        ))
+        XCTAssertFalse(TestService.selectsHere(
+            config: optedIn, isCI: false, environment: ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "0"]
+        ))
     }
 
     func test_run_tests_individual_scheme_with_no_test_actions() async throws {
@@ -5369,7 +5426,7 @@ final class TestServiceTests: TuistUnitTestCase {
                     fullHandle: fullHandle,
                     testInsights: testImpactRunID == nil
                         ? .init()
-                        : .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage))
+                        : .init(coverage: .init(upload: true), selectiveTesting: .init(strategy: .coverage, local: true))
                 ))
             gitController.reset()
             given(gitController)

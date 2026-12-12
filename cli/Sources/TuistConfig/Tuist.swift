@@ -67,9 +67,13 @@ public struct Tuist: Equatable, Hashable, Sendable {
             /// pattern keeps its `!` in front): a change to a file one matches runs every test in scope.
             public let trackedFiles: [String]
 
-            public init(strategy: Strategy? = nil, trackedFiles: [String] = []) {
+            /// Whether the coverage strategy selects outside CI too (`.coverage(local: true)`).
+            public let local: Bool
+
+            public init(strategy: Strategy? = nil, trackedFiles: [String] = [], local: Bool = false) {
                 self.strategy = strategy
                 self.trackedFiles = trackedFiles
+                self.local = local
             }
         }
 

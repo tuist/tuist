@@ -37,15 +37,18 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         let coverage: Coverage?
     }
 
-    /// `[selective_testing]`: `strategy = "coverage"` opts into coverage-based test selection, and `tracked_files` lists
-    /// globs relative to the workspace root a change to which runs every test (Cargo).
+    /// `[selective_testing]`: `strategy = "coverage"` opts into coverage-based test selection, `tracked_files` lists
+    /// globs relative to the workspace root a change to which runs every test, and `local = true` selects outside CI too
+    /// (Cargo).
     struct SelectiveTesting: Equatable, Sendable, Decodable {
         let strategy: String?
         let trackedFiles: [String]?
+        var local: Bool?
 
         private enum CodingKeys: String, CodingKey {
             case strategy
             case trackedFiles = "tracked_files"
+            case local
         }
     }
 

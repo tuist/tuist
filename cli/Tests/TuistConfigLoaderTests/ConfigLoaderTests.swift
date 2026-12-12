@@ -139,14 +139,16 @@ struct ConfigLoaderTests {
         given(loader).loadCargoManifestConfig(at: .any).willReturn(TuistTomlConfig(
             project: "org/cargo-project",
             testInsights: .init(coverage: .init(upload: true)),
-            selectiveTesting: .init(strategy: "coverage", trackedFiles: ["tests/fixtures/**"])
+            selectiveTesting: .init(strategy: "coverage", trackedFiles: ["tests/fixtures/**"], local: true)
         ))
         let config = try await makeConfigLoader(tomlConfigLoader: loader).loadCargoConfig(path: directory)
         #expect(config.fullHandle == "org/cargo-project")
         #expect(config.testInsights.coverage.upload == true)
         // No scope set: the coverage strategy scopes coverage to tests.
         #expect(config.testInsights.coverage.scope == .test)
-        #expect(config.testInsights.selectiveTesting == .init(strategy: .coverage, trackedFiles: ["tests/fixtures/**"]))
+        #expect(config.testInsights.selectiveTesting == .init(
+            strategy: .coverage, trackedFiles: ["tests/fixtures/**"], local: true
+        ))
     }
 
     @Test(.inTemporaryDirectory)

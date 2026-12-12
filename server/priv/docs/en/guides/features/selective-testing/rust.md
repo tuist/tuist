@@ -42,7 +42,15 @@ Then run your tests as usual:
 tuist cargo test --workspace
 ```
 
-Every run selects, with or without coverage. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+Every run on CI selects, with or without coverage. A local run executes every test, as it would without Tuist. To select locally too, add `local = true`:
+
+```toml
+[workspace.metadata.tuist.selective_testing]
+strategy = "coverage"
+local = true
+```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) turns local selection on or off for one run, whatever the configuration says. Turn selection off for the runs that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
 ### Recording what each test executed {#recording-what-each-test-executed}
 

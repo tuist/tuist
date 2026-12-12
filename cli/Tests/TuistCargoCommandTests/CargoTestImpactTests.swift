@@ -6,6 +6,16 @@ import TuistServer
 
 @Suite(.coverageAttribution)
 struct CargoTestImpactTests {
+    @Test func selectsOnCIAndLocallyOnlyWhenOptedIn() {
+        let local = ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "1"]
+        let notLocal = ["TUIST_TEST_SELECTIVE_TESTING_LOCAL": "0"]
+        #expect(CargoTestImpact.selectsHere(locally: false, isCI: true, environment: notLocal))
+        #expect(!CargoTestImpact.selectsHere(locally: false, isCI: false, environment: [:]))
+        #expect(CargoTestImpact.selectsHere(locally: true, isCI: false, environment: [:]))
+        #expect(CargoTestImpact.selectsHere(locally: false, isCI: false, environment: local))
+        #expect(!CargoTestImpact.selectsHere(locally: true, isCI: false, environment: notLocal))
+    }
+
     @Test func skipListBecomesAFiltersetOverTheRunsBinaries() {
         let skipped = [
             SkippedTest(module: "calc", suite: "ops::tests", name: "adds"),

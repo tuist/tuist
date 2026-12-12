@@ -1,6 +1,8 @@
 import Foundation
 import Path
 import TuistAlert
+import TuistCI
+import TuistEnvironment
 import TuistGit
 import TuistServer
 
@@ -50,11 +52,28 @@ struct CargoTestImpact {
     var createRunService: CreateTestImpactRunServicing = CreateTestImpactRunService()
     var gitHistoryService: GitHistoryServicing = GitHistoryService()
 
-    /// Whether the invocation selects: the project opts in, and the switch that turns selective testing off for
-    /// `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. Coverage needn't be on.
+    /// Whether the invocation selects: the project opts in, the switch that turns selective testing off for
+    /// `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false, and the run is one that selects (`selectsHere`).
+    /// Coverage needn't be on.
     static func applies(_ context: CargoExecutionContext) -> Bool {
         context.reporting.selectionTrackedFiles != nil
             && !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
+            && selectsHere(
+                locally: context.reporting.selectsLocally,
+                isCI: CIController().ciInfo() != nil || Environment.current.isCI,
+                environment: context.environment
+            )
+    }
+
+    /// Whether selection runs where the invocation runs, as for `tuist test`: always on CI, and locally only with
+    /// `[selective_testing] local = true` or `TUIST_TEST_SELECTIVE_TESTING_LOCAL=1`; `0` turns local selection off.
+    static func selectsHere(locally: Bool, isCI: Bool, environment: [String: String]) -> Bool {
+        if isCI { return true }
+        switch environment["TUIST_TEST_SELECTIVE_TESTING_LOCAL"]?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "1", "true", "yes": return true
+        case "0", "false", "no": return false
+        default: return locally
+        }
     }
 
     /// Whether the invocation's tests record evidence: each test process recorded under coverage. A shard plan's build
