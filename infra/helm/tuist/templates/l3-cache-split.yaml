@@ -1,0 +1,96 @@
+{{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.l3CacheSplit.enabled }}
+{{- /*
+Splits each L3 cache among the exclusive-CPU runner VMs with resctrl cache
+allocation, on the Linux runner hosts labelled tuist.dev/l3-cache-split=true:
+each VM owns one way per core of its L3 and shares the ways no VM owns, and
+everything else on the host fills only the shared ways. Removing the label
+stops the Pod, which removes its groups and gives the whole cache back. The
+init container mounts resctrl on the host, which needs privilege; the agent
+itself only writes resctrl's root-owned files and reads /proc.
+Source: infra/runners-controller/cmd/l3-cache-split.
+*/}}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "l3-cache-split") }}
+{{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $imageTag := required "runnersController.image.tag is required for the L3 cache split" .Values.runnersController.image.tag }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: l3-cache-split
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: l3-cache-split
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: l3-cache-split
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      # Reads each QEMU process's CPUs and Pod from /proc.
+      hostPID: true
+      # Long enough to remove the groups on SIGTERM.
+      terminationGracePeriodSeconds: 30
+      nodeSelector:
+        kubernetes.io/os: linux
+        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" . | quote }}
+        tuist.dev/l3-cache-split: "true"
+      tolerations:
+        - key: tuist.dev/runner-tier
+          operator: Exists
+        - key: tuist.dev/reserved-for
+          operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
+        - key: tuist.dev/disk-guard
+          operator: Exists
+      initContainers:
+        - name: mount-resctrl
+          image: "{{ .Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ .Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
+          command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          args:
+            - mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: agent
+          image: "{{ .Values.runnersController.image.repository }}:{{ $imageTag }}"
+          imagePullPolicy: {{ .Values.runnersController.image.pullPolicy }}
+          command: [/usr/local/bin/l3-cache-split]
+          args:
+            - --resctrl=/host/resctrl
+          securityContext:
+            # Root only for resctrl's root-owned files; no capabilities.
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: resctrl
+              mountPath: /host/resctrl
+              mountPropagation: HostToContainer
+      volumes:
+        - name: resctrl
+          hostPath:
+            path: /sys/fs/resctrl
+            type: Directory
+{{- end }}
+{{- end }}

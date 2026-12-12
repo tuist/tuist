@@ -1286,6 +1286,9 @@ runnersFleetLinux:
     # budget (kubernetes/kubernetes#143490).
     nri:
       enabled: true
+  # Off on every host until it is labelled tuist.dev/l3-cache-split=true.
+  l3CacheSplit:
+    enabled: true
   # Whole cores per runner Pod on the v1.36 runner host, which carries
   # tuist.dev/pod-level-resource-managers=true. Odd shapes keep shared cores.
   # A kubelet restart with exclusive Pods running leaks their old cores; see

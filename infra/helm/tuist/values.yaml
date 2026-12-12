@@ -3885,6 +3885,13 @@ runnersFleetLinux:
     # `tuist.dev/kvm-containers`, and lets the chart combine the two.
     nri:
       enabled: false
+  # Deploys the l3-cache-split DaemonSet, which splits each L3 cache among the
+  # exclusive-CPU runner VMs with resctrl, on the hosts labelled
+  # `tuist.dev/l3-cache-split=true`. Label a Node to switch it on there;
+  # removing the label gives that host's whole cache back. See
+  # infra/runners-controller/cmd/l3-cache-split.
+  l3CacheSplit:
+    enabled: false
   # Whole physical cores per runner Pod, shared by the runner and its
   # sidecars, so a job does not share cores with another job or an Orb.
   # A pool with `exclusiveCPUs: true` gives its Pods one Guaranteed
