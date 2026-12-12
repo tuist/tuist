@@ -557,12 +557,14 @@ defmodule Tuist.Sandboxes.Query do
            if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template, :workspace_gb])), else: attrs),
          attrs = if(user_snapshot, do: from_snapshot(attrs, user_snapshot), else: attrs),
          {:ok, created} <-
-           name_taken(
-             Sandboxes.create_sandbox(account, attrs,
-               from_disk_snapshot: user_snapshot || (source && source.snapshot),
-               capacity_wait_ms: capacity_wait_ms(params),
-               discard_refused: true
-             ),
+           account
+           |> Sandboxes.create_sandbox(attrs,
+             from_disk_snapshot: user_snapshot || (source && source.snapshot),
+             capacity_wait_ms: capacity_wait_ms(params),
+             discard_refused: true
+           )
+           |> snapshot_refusal(account, user_snapshot)
+           |> name_taken(
              account,
              attrs[:name]
            ) do
@@ -581,6 +583,16 @@ defmodule Tuist.Sandboxes.Query do
       {:ok, sandbox(held)}
     end
   end
+
+  # A snapshot not uploaded yet could only go to the hosts holding it.
+  defp snapshot_refusal({:error, :no_capacity}, account, %DiskSnapshot{id: id}) do
+    case DiskSnapshots.get_user(account.id, id) do
+      %DiskSnapshot{archived_at: nil} -> {:error, :snapshot_host_busy}
+      _archived_or_gone -> {:error, :no_capacity}
+    end
+  end
+
+  defp snapshot_refusal(result, _account, _user_snapshot), do: result
 
   # A name is checked before the create waits for room, and again by the
   # unique index when two creates race for it.
@@ -775,6 +787,19 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:service_unavailable, "host_disk_full",
        "The host this sandbox runs on has no disk for the snapshot right now; the server waited #{div(capacity_wait_ms(), 1000)} seconds while it freed room. The sandbox itself is unchanged. The host keeps freeing room by moving idle sandboxes to storage, so try once more in a few minutes."}
+
+  # Never a sandbox without the snapshot's files: the create fails instead.
+  defp describe({:snapshot_restore_failed, reason}),
+    do:
+      {:bad_gateway, "snapshot_restore_failed",
+       "The sandbox could not be created from the snapshot (#{inspect(reason)}), so no sandbox was created from the template in its place. Retry; if it fails again, the snapshot may be lost: take a new one."}
+
+  # Until its upload completes, a fresh snapshot lives only on the host
+  # that saved it, so a full host is not a busy fleet.
+  defp describe(:snapshot_host_busy),
+    do:
+      {:service_unavailable, "snapshot_host_busy",
+       "The snapshot is only on the host that saved it until its upload to storage completes, usually within a few minutes, and that host has no room right now; the server waited #{div(capacity_wait_ms(), 1000)} seconds for it. Retry in a few minutes, when any host can restore it."}
 
   defp describe(:snapshots_unavailable),
     do:
@@ -1105,7 +1130,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another

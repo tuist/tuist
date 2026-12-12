@@ -2977,6 +2977,41 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert DiskSnapshots.count_user(account.id) == 1
     end
 
+    test "never answers a create from a snapshot with a sandbox booted from the template", %{
+      conn: conn,
+      account: account
+    } do
+      snapshot =
+        disk_snapshot_fixture(account: account, node_name: "node-a", expires_at: DateTime.add(DateTime.utc_now(), 3600))
+
+      # The only node holding it is full and it is not uploaded yet: before
+      # the fix, this booted the template on another node and answered 201.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:error, :no_capacity} end)
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-b"} end)
+      stub(Capacity, :place, fn _sandbox, _filter -> {:ok, "node-b"} end)
+      stub(Nodes, :call, fn node, op, _args, _opts -> flunk("unexpected #{op} on #{node}") end)
+
+      assert %{"code" => "snapshot_host_busy"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:service_unavailable)
+
+      # The node takes it but the clone fails: the create fails too.
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      stub(Nodes, :call, fn
+        "node-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, "clone failed"}
+        "node-a", "delete", _args, _opts -> {:ok, %{}}
+      end)
+
+      assert %{"code" => "snapshot_restore_failed"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot.id})
+               |> json_response(:bad_gateway)
+
+      refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id and s.state == :running))
+    end
+
     test "creating from a snapshot needs the cache access its source's commands could hold", %{
       conn: conn,
       account: account

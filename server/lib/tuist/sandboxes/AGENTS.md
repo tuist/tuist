@@ -548,7 +548,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   sandboxd refuses `save_disks` otherwise) and resumed with `do_resume/1`,
   which keeps its lifetime. A Mac's save stops its VM, so it cold boots. A
   create with `snapshot_id` passes it as `from_disk_snapshot`, so placement,
-  node copies, archive restores and the macOS host paths are the Orb ones;
+  node copies, archive restores and the macOS host paths are the Orb ones,
+  except that a user snapshot never falls back to the template (an Orb's
+  snapshot is only a speed-up): a refusal is `:no_capacity` for the create's
+  wait (`snapshot_host_busy` while it has no archive, since only its holders
+  can take it), a failed clone or restore `{:snapshot_restore_failed, _}`.
+  On 2026-12-11 every restore of a fresh one found its node full, had no
+  archive yet and answered 201 with an empty sandbox;
   the snapshot fixes platform, template and workspace, and the new sandbox's
   `guest_grant` is the snapshot's. Creating from one is checked as reaching
   inside its source (`snapshot_access/3`: `creator_access?/2`, then

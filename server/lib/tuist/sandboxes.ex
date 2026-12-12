@@ -1326,7 +1326,36 @@ defmodule Tuist.Sandboxes do
   # out if it is popular; otherwise, or when that fails too, the template
   # boots. A failed clone of a snapshot without an archive keeps the node's
   # reservation, so the template boot retries on the same node.
+  #
+  # A user snapshot (`expires_at`) is what its caller asked for, not a
+  # speed-up as an Orb's is, so it never falls back to the template: a
+  # refusal waits for room inside the create's capacity wait, anything else
+  # fails the create. Read afresh, since the wait spans its archive's upload.
+  # On 2026-12-11 every restore of a fresh one found its node full, had no
+  # archive yet and booted an empty sandbox that answered 201.
+  defp place_and_create(sandbox, args, %DiskSnapshot{expires_at: %DateTime{}} = disk_snapshot, _prefer) do
+    case Repo.reload(disk_snapshot) do
+      nil -> {:error, :snapshot_not_found}
+      fresh -> place_held_or_archived(sandbox, args, fresh)
+    end
+  end
+
   defp place_and_create(sandbox, args, %DiskSnapshot{} = disk_snapshot, _prefer) do
+    place_held_or_archived(sandbox, args, disk_snapshot)
+  end
+
+  defp user_snapshot?(%DiskSnapshot{expires_at: %DateTime{}}), do: true
+  defp user_snapshot?(_disk_snapshot), do: false
+
+  # A failed restore of a user snapshot ends the create instead of booting
+  # the template; whatever the node made of it goes.
+  defp fail_user_snapshot_restore(sandbox, node_name, reason) do
+    _ = Nodes.call(node_name, "delete", %{sandbox_id: sandbox.id}, [])
+    release_node(sandbox)
+    {:error, {:snapshot_restore_failed, reason}}
+  end
+
+  defp place_held_or_archived(sandbox, args, disk_snapshot) do
     case DiskSnapshots.held_nodes(disk_snapshot) do
       [] -> create_from_disk_snapshot_archive(sandbox, args, disk_snapshot)
       held -> create_from_held_disk_snapshot(sandbox, args, disk_snapshot, held)
@@ -1372,7 +1401,14 @@ defmodule Tuist.Sandboxes do
             |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
         )
 
-        create_from_disk_snapshot_archive(sandbox, args, disk_snapshot)
+        if user_snapshot?(disk_snapshot) and is_nil(disk_snapshot.archived_at) do
+          # Only its holders have it until the upload completes: free room
+          # there and let the create's wait place it again.
+          Archives.make_node_room(held)
+          {:error, :no_capacity}
+        else
+          create_from_disk_snapshot_archive(sandbox, args, disk_snapshot)
+        end
     end
   end
 
@@ -1397,30 +1433,49 @@ defmodule Tuist.Sandboxes do
         {:error, reason} ->
           sandbox = release_node(sandbox)
 
-          if host_refused?(reason) do
-            create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [node_name | refused])
-          else
-            Logger.warning("sandboxes: create from a macOS disk snapshot archive failed, booting the template",
-              sandbox_id: sandbox.id,
-              disk_snapshot_id: disk_snapshot.id,
-              node: node_name,
-              reason: inspect(reason)
-            )
+          cond do
+            host_refused?(reason) ->
+              create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [node_name | refused])
 
-            create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, [node_name | refused])
+            user_snapshot?(disk_snapshot) ->
+              Logger.warning("sandboxes: create from a macOS user snapshot archive failed",
+                sandbox_id: sandbox.id,
+                disk_snapshot_id: disk_snapshot.id,
+                node: node_name,
+                reason: inspect(reason)
+              )
+
+              {:error, {:snapshot_restore_failed, reason}}
+
+            true ->
+              Logger.warning("sandboxes: create from a macOS disk snapshot archive failed, booting the template",
+                sandbox_id: sandbox.id,
+                disk_snapshot_id: disk_snapshot.id,
+                node: node_name,
+                reason: inspect(reason)
+              )
+
+              create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, [node_name | refused])
           end
       end
     else
-      {:error, reason} ->
-        Logger.info("sandboxes: no macOS host can restore the disk snapshot archive, booting the template",
+      {:error, reason} = error ->
+        Logger.info("sandboxes: no macOS host can restore the disk snapshot archive",
           sandbox_id: sandbox.id,
           disk_snapshot_id: disk_snapshot.id,
           reason: inspect(reason)
         )
 
-        create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, refused)
+        if user_snapshot?(disk_snapshot),
+          do: error,
+          else: create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, refused)
     end
   end
+
+  # A user snapshot without an archive yet waits for a host holding it,
+  # inside the create's capacity wait, rather than booting the template.
+  defp create_from_macos_snapshot_archive(_sandbox, _args, %DiskSnapshot{expires_at: %DateTime{}}, _refused),
+    do: {:error, :no_capacity}
 
   defp create_from_macos_snapshot_archive(sandbox, args, %DiskSnapshot{}, refused),
     do: create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, refused)
@@ -1668,6 +1723,9 @@ defmodule Tuist.Sandboxes do
     sandbox |> release_node() |> create_from_disk_snapshot_archive(args, disk_snapshot)
   end
 
+  defp create_after_failed_clone(sandbox, _args, node_name, %DiskSnapshot{expires_at: %DateTime{}}, reason),
+    do: fail_user_snapshot_restore(sandbox, node_name, reason)
+
   defp create_after_failed_clone(sandbox, args, node_name, %DiskSnapshot{}, reason) do
     create_template_after_failure(sandbox, args, node_name, reason)
   end
@@ -1717,26 +1775,33 @@ defmodule Tuist.Sandboxes do
         # The node holds the reservation already, so the template boots there,
         # unless the node itself went away.
         {:error, reason} ->
-          Logger.warning("sandboxes: create from a disk snapshot archive failed, booting the template",
+          Logger.warning("sandboxes: create from a disk snapshot archive failed",
             sandbox_id: sandbox.id,
             disk_snapshot_id: disk_snapshot.id,
             node: node_name,
             reason: inspect(reason)
           )
 
-          create_template_after_failure(sandbox, args, node_name, reason)
+          if user_snapshot?(disk_snapshot),
+            do: fail_user_snapshot_restore(sandbox, node_name, reason),
+            else: create_template_after_failure(sandbox, args, node_name, reason)
       end
     else
-      {:error, reason} ->
-        Logger.info("sandboxes: no node can create the sandbox from the disk snapshot archive, booting the template",
+      # A user snapshot's refusal is the create's to wait out.
+      {:error, reason} = error ->
+        Logger.info("sandboxes: no node can create the sandbox from the disk snapshot archive",
           sandbox_id: sandbox.id,
           disk_snapshot_id: disk_snapshot.id,
           reason: inspect(reason)
         )
 
-        place_and_create(sandbox, args, nil)
+        if user_snapshot?(disk_snapshot), do: error, else: place_and_create(sandbox, args, nil)
     end
   end
+
+  # Neither a node copy nor an archive: a user snapshot is lost.
+  defp create_from_disk_snapshot_archive(_sandbox, _args, %DiskSnapshot{expires_at: %DateTime{}}),
+    do: {:error, {:snapshot_restore_failed, :no_copy}}
 
   defp create_from_disk_snapshot_archive(sandbox, args, %DiskSnapshot{}), do: place_and_create(sandbox, args, nil)
 
