@@ -100,6 +100,9 @@ class TuistCoverageFunctionalTest {
                         val shas = JsonParser.parseString(requests.last().second).asJsonObject.getAsJsonArray("shas")
                         MockResponse().setResponseCode(200).setBody("""{"missing":$shas}""")
                     }
+                    // A server that predates commit files, which gets the listing.
+                    path == "$apiPath/git-history/missing" || path.startsWith("$apiPath/git-history/files") ->
+                        MockResponse().setResponseCode(404)
                     path.startsWith("$apiPath/git-history/") -> MockResponse().setResponseCode(204)
                     path.startsWith("$apiPath/coverage/commits/") && completionPending ->
                         MockResponse().setResponseCode(202).setBody("""{"message":"No run of the commit gathered coverage yet"}""")

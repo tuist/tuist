@@ -661,16 +661,20 @@ abstract class TuistTestInsightsService :
     // Collected during execution, never configuration, so the history is not a configuration input.
     // When coverage-based test selection already published this commit's history in this
     // invocation, the report reuses its collection and upload instead of publishing again.
+    private val gitHistoryService: GitHistoryService by lazy {
+        GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
+    }
+
     private val gitHistoryPublisher: GitHistoryPublisher by lazy {
         testSelection()?.gitHistoryId?.let(GitHistoryHandoff::take)
             ?.takeIf { it.collectedFor(reportGitInfoProvider().commitSha()) }
             ?.let { return@lazy it }
-        val gitHistoryService = GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
         GitHistoryPublisher(
             collect = {
                 gitHistoryService.collect(reportGitInfoProvider(), parameters.projectDir.asFile.get(), ciDetector.isCi(), coverageEnabled())
             },
-            upload = gitHistoryService::upload
+            // A coverage run stores the commit's files with its history, which selection then reads.
+            upload = { gitHistoryService.sync(it, parameters.projectDir.asFile.get(), coverageEnabled(), ciDetector.isCi()) }
         )
     }
 
@@ -781,8 +785,9 @@ abstract class TuistTestInsightsService :
                 runCatching { marker.parentFile.mkdirs(); marker.writeText(response.id) }
                     .onFailure { logger.debug("Tuist: Could not record the shard's report: ${it.message}") }
             }
-            // After the run, as the server reads the listing only for commits it has coverage of.
-            if (coverage != null && !coverage.dirty) uploadCommitListing(gitHistory)
+            // The commit's files unless the history or selection stored them, or, for a server
+            // without them, the listing, which it reads only for commits it has coverage of.
+            if (coverage != null) uploadCommitFiles(gitHistory, coverage.dirty)
         } else {
             logger.warn("Tuist: Failed to report test insights.")
         }
@@ -897,12 +902,11 @@ abstract class TuistTestInsightsService :
         return withCoverage.copy(coverageEvidence = withoutLines)
     }
 
-    private fun uploadCommitListing(gitHistory: CollectedGitHistory?) {
+    private fun uploadCommitFiles(gitHistory: CollectedGitHistory?, dirty: Boolean) {
         try {
-            GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
-                .uploadListing(gitHistory, parameters.projectDir.asFile.get())
+            gitHistoryService.uploadCommitFiles(gitHistory, gitHistoryPublisher, parameters.projectDir.asFile.get(), dirty, ciDetector.isCi())
         } catch (e: Exception) {
-            logger.info("Tuist: The commit's file listing could not be uploaded: ${e.message}")
+            logger.info("Tuist: The commit's files could not be uploaded: ${e.message}")
         }
     }
 

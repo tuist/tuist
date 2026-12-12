@@ -286,6 +286,9 @@ internal data class CheckedOutCommit(val sha: String, val parentShas: List<Strin
 /** [dirty] when the working tree has the file differing from HEAD, not only the commits since the baseline. */
 internal data class ChangedFile(val path: String, val status: String, val blob: String?, val dirty: Boolean = false)
 
+/** A tracked file the working tree changed against HEAD: its blob there, none when deleted, and HEAD's, none when added. */
+internal data class UncommittedFile(val path: String, val status: String, val blob: String?, val headBlob: String?)
+
 internal sealed class ChangedFilesResult {
     data class Changed(val files: List<ChangedFile>, val dirty: Boolean) : ChangedFilesResult()
 
@@ -419,6 +422,28 @@ internal class TestImpactGit(private val repository: File) {
         return ChangedFilesResult.Changed(files.values.sortedBy { it.path }, dirty = workingTree.isNotEmpty())
     }
 
+    /**
+     * A dirty checkout's every uncommitted change to a tracked file against HEAD, with its
+     * working-tree blob (none for a deletion) and HEAD's (none for an addition), in path order:
+     * empty for a clean checkout. Untracked files don't count, as they don't make it dirty.
+     */
+    fun uncommittedFiles(): List<UncommittedFile> {
+        if (!isDirty()) return emptyList()
+        val changes = parseRawDiff(
+            git.capture(listOf("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=dirty", "HEAD"))
+        )
+        // `git diff HEAD` names no blob for a working-tree change that isn't staged.
+        val hashed = hashObjects(changes.filter { it.status != "D" && it.dstBlob == null }.map { it.path })
+        return changes.map { change ->
+            UncommittedFile(
+                path = change.path,
+                status = change.status,
+                blob = if (change.status == "D") null else change.dstBlob ?: hashed[change.path],
+                headBlob = change.srcBlob
+            )
+        }.sortedBy { it.path }
+    }
+
     private fun hasCommit(sha: String): Boolean =
         runCatching { withoutLazyFetch.capture(listOf("cat-file", "-e", "$sha^{commit}")) }.isSuccess
 
@@ -472,8 +497,12 @@ internal sealed class TestImpactOutcome {
         val skippedTests: List<SkippedTest>
     ) : TestImpactOutcome()
 
-    /** Coverage isn't applied, for [reason]: every test runs, under the recorded impact run. */
-    data class Fallback(val runId: String, val reason: String?, val matchedPath: String?) : TestImpactOutcome()
+    /**
+     * Coverage isn't applied, for [reason]: every test runs, under the recorded impact run.
+     * [dirtyPaths] are the tracked files the checkout changed, which the server doesn't echo back,
+     * so a `dirty_checkout` fallback can name what made the checkout dirty.
+     */
+    data class Fallback(val runId: String, val reason: String?, val matchedPath: String?, val dirtyPaths: List<String> = emptyList()) : TestImpactOutcome()
 
     /** The impact run the server recorded, which the run's report names. */
     val recordedRunId: String?
@@ -522,6 +551,16 @@ internal class TestImpactClient(
 
     data class ModulePayload(val name: String, val skipped: Boolean = false)
 
+    data class UncommittedFilePayload(
+        val path: String,
+        val status: String,
+        val blob: String?,
+        @SerializedName("head_blob") val headBlob: String?
+    )
+
+    /** The project or account doesn't select (404). */
+    class NotEnabledException : IOException("coverage-based test selection isn't enabled for this project")
+
     data class RunRequest(
         @SerializedName("build_system") val buildSystem: String = "gradle",
         @SerializedName("head_sha") val headSha: String,
@@ -538,7 +577,14 @@ internal class TestImpactClient(
         @SerializedName("tracked_files") val trackedFiles: List<String> = emptyList(),
         /** The project's coverage paths, repository-relative; absent for the whole repository. */
         val paths: List<String>? = null,
-        val gradle: GradleBlock
+        val gradle: GradleBlock,
+        /**
+         * The server resolves the baseline and diffs the commits' files it stores; no `baseline_sha`
+         * or `changed_files`, and `fallback_reason` says why the checkout's files aren't stored.
+         */
+        @SerializedName("resolve_baseline") val resolveBaseline: Boolean? = null,
+        /** A dirty checkout's every uncommitted change to a tracked file, whatever the basis. */
+        @SerializedName("uncommitted_files") val uncommittedFiles: List<UncommittedFilePayload>? = null
     )
 
     data class Counts(val requested: Int, val selected: Int, val skipped: Int)
@@ -575,6 +621,9 @@ internal class TestImpactClient(
                         HttpURLConnection.HTTP_OK ->
                             BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { Gson().fromJson(it, type) }
                         HttpURLConnection.HTTP_UNAUTHORIZED -> throw TokenExpiredException()
+                        // With `resolve_baseline` there's no baseline request to say `not_enabled` first.
+                        HttpURLConnection.HTTP_NOT_FOUND -> throw if (path == "runs") NotEnabledException() else
+                            IOException("the $path request failed with HTTP $status")
                         else -> throw TuistRetry.statusFailure(connection, status) {
                             IOException("the $path request failed with HTTP $status")
                         }
@@ -587,11 +636,15 @@ internal class TestImpactClient(
 }
 
 /**
- * Coverage-based test selection for one invocation, as the CLI's `TestImpactSelector` decides it:
- * publish the run's history, ask for the baseline (deepening a shallow clone and sending the
- * checkout's ancestors when the server's history doesn't reach the checkout), diff the checkout
- * against it when the server lacks that diff, and record the impact run. It never fails the build:
- * a failed request leaves every test running.
+ * Coverage-based test selection for one invocation, as the CLI's `TestImpactSelector` decides it.
+ * It publishes the run's history first, with the checked-out commit's files on a server that stores
+ * them, so the server's graph has the checkout's commit. A server that stores the commit's files then
+ * resolves the baseline and diffs them itself (`resolve_baseline`); when this run's files couldn't be
+ * stored, the request says why (`commit_files_pending`, `commit_files_unavailable`). Only a server
+ * without commit files (404) gets the baseline request (deepening a shallow clone and sending the
+ * checkout's ancestors when the server's history doesn't reach the checkout) and the plugin's own
+ * diff. A dirty checkout's uncommitted changes go with every request. It never fails the build: a
+ * failed request leaves every test running.
  */
 internal class TestImpactSelector(
     private val client: TestImpactClient,
@@ -599,7 +652,8 @@ internal class TestImpactSelector(
     private val gitInfo: GitInfoProvider,
     private val environment: GitHistoryEnvironment,
     private val publishHistory: () -> Unit,
-    private val deepenBudgetSeconds: () -> Int
+    private val deepenBudgetSeconds: () -> Int,
+    private val storeCommitFiles: (CheckedOutCommit) -> CommitFilesStatus = { CommitFilesStatus.Unsupported }
 ) {
     fun decide(
         rootProject: String,
@@ -615,8 +669,77 @@ internal class TestImpactSelector(
             return TestImpactOutcome.Unavailable("the checkout couldn't be read: ${e.message}")
         }
         publishHistory()
+        val uncommitted = runCatching { git.uncommittedFiles() }.getOrDefault(emptyList())
 
         val gradle = TestImpactClient.GradleBlock(rootProject)
+        var request = TestImpactClient.RunRequest(
+            headSha = gitInfo.commitSha() ?: checkout.sha,
+            commitSha = checkout.sha.takeIf { it != gitInfo.commitSha() },
+            parentShas = checkout.parentShas,
+            ancestorShas = null,
+            baselineSha = null,
+            fallbackReason = null,
+            changedFiles = null,
+            changedFilesCount = null,
+            dirty = uncommitted.isNotEmpty(),
+            modules = modules.map { TestImpactClient.ModulePayload(it) },
+            gitBranch = gitInfo.branch(),
+            trackedFiles = trackedFiles,
+            paths = paths.ifEmpty { null },
+            gradle = gradle,
+            uncommittedFiles = uncommitted.map { TestImpactClient.UncommittedFilePayload(it.path, it.status, it.blob, it.headBlob) }.ifEmpty { null }
+        )
+        // The history upload stored the commit's files when it could; otherwise they go up now, once
+        // per commit, so the server can diff them.
+        request = when (val files = runCatching { storeCommitFiles(checkout) }.getOrElse { CommitFilesStatus.Failed(it.message ?: "") }) {
+            CommitFilesStatus.Stored -> request.copy(resolveBaseline = true)
+            CommitFilesStatus.Pending -> request.copy(resolveBaseline = true, fallbackReason = "commit_files_pending")
+            is CommitFilesStatus.Failed -> {
+                logger.debug("Tuist: Coverage-based test selection could not store the commit's files: ${files.message}")
+                request.copy(resolveBaseline = true, fallbackReason = "commit_files_unavailable")
+            }
+            CommitFilesStatus.Unsupported -> when (val diffed = clientDiffed(request, checkout, gradle, affectedModules)) {
+                is ClientDiff.Request -> diffed.request
+                is ClientDiff.Outcome -> return diffed.outcome
+            }
+        }
+
+        val response = try {
+            client.run(request)
+        } catch (_: TestImpactClient.NotEnabledException) {
+            return TestImpactOutcome.NotEnabled
+        } catch (e: Exception) {
+            return TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName)
+        }
+        return if (response.outcome == "selected") {
+            TestImpactOutcome.Selected(
+                runId = response.id,
+                requested = response.counts?.requested ?: 0,
+                selected = response.counts?.selected ?: 0,
+                skipped = response.counts?.skipped ?: 0,
+                skippedTests = response.skippedTests.orEmpty()
+            )
+        } else {
+            val dirtyPaths = (uncommitted.map { it.path } + request.changedFiles.orEmpty().filter { it.dirty == true }.map { it.path })
+                .distinct()
+                .sorted()
+            // An outcome this plugin doesn't know is a fallback, so a newer server can add one.
+            TestImpactOutcome.Fallback(response.id, response.reason, response.matchedPath, dirtyPaths)
+        }
+    }
+
+    private sealed class ClientDiff {
+        data class Request(val request: TestImpactClient.RunRequest) : ClientDiff()
+        data class Outcome(val outcome: TestImpactOutcome) : ClientDiff()
+    }
+
+    /** Against a server without commit files: the baseline request, then the plugin's own diff from it. */
+    private fun clientDiffed(
+        base: TestImpactClient.RunRequest,
+        checkout: CheckedOutCommit,
+        gradle: TestImpactClient.GradleBlock,
+        affectedModules: (String) -> List<String>
+    ): ClientDiff {
         val remoteAllowed = environment.remoteAccess(coverage = true) != GitHistoryRemoteAccess.NONE
         val refs = listOfNotNull(gitInfo.ref()?.takeIf { it.startsWith("refs/pull/") }, environment.baseBranch() ?: gitInfo.branch())
             .distinct()
@@ -626,7 +749,7 @@ internal class TestImpactSelector(
         var baseline = try {
             client.baseline(TestImpactClient.BaselineRequest(commitSha = checkout.sha, parentShas = checkout.parentShas, ancestorShas = null, gradle = gradle))
         } catch (e: Exception) {
-            return TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName)
+            return ClientDiff.Outcome(TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName))
         }
         // The server's history may reach the checkout only through commits it hasn't seen, when the
         // history couldn't be published or the publish is off: it then walks from the ancestors.
@@ -636,26 +759,15 @@ internal class TestImpactSelector(
             baseline = try {
                 client.baseline(TestImpactClient.BaselineRequest(commitSha = checkout.sha, parentShas = checkout.parentShas, ancestorShas = ancestors, gradle = gradle))
             } catch (e: Exception) {
-                return TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName)
+                return ClientDiff.Outcome(TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName))
             }
         }
-        if (baseline.baselineSha == null && baseline.reason == "not_enabled") return TestImpactOutcome.NotEnabled
+        if (baseline.baselineSha == null && baseline.reason == "not_enabled") return ClientDiff.Outcome(TestImpactOutcome.NotEnabled)
 
-        var request = TestImpactClient.RunRequest(
-            headSha = gitInfo.commitSha() ?: checkout.sha,
-            commitSha = checkout.sha.takeIf { it != gitInfo.commitSha() },
-            parentShas = checkout.parentShas,
+        var request = base.copy(
             ancestorShas = ancestors,
             baselineSha = baseline.baselineSha,
-            fallbackReason = if (baseline.baselineSha == null) baseline.reason ?: "no_baseline" else null,
-            changedFiles = null,
-            changedFilesCount = null,
-            dirty = false,
-            modules = modules.map { TestImpactClient.ModulePayload(it) },
-            gitBranch = gitInfo.branch(),
-            trackedFiles = trackedFiles,
-            paths = paths.ifEmpty { null },
-            gradle = gradle
+            fallbackReason = if (baseline.baselineSha == null) baseline.reason ?: "no_baseline" else null
         )
         val baselineSha = baseline.baselineSha
         if (baselineSha != null) {
@@ -674,29 +786,12 @@ internal class TestImpactSelector(
                             TestImpactClient.ChangedFilePayload(it.path, it.status, it.blob, affectedModules(it.path), dirty = it.dirty.takeIf { dirty -> dirty })
                         },
                         changedFilesCount = result.files.size,
-                        dirty = result.dirty
+                        dirty = result.dirty || request.dirty
                     )
                 }
             }
         }
-
-        val response = try {
-            client.run(request)
-        } catch (e: Exception) {
-            return TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName)
-        }
-        return if (response.outcome == "selected") {
-            TestImpactOutcome.Selected(
-                runId = response.id,
-                requested = response.counts?.requested ?: 0,
-                selected = response.counts?.selected ?: 0,
-                skipped = response.counts?.skipped ?: 0,
-                skippedTests = response.skippedTests.orEmpty()
-            )
-        } else {
-            // An outcome this plugin doesn't know is a fallback, so a newer server can add one.
-            TestImpactOutcome.Fallback(response.id, response.reason, response.matchedPath)
-        }
+        return ClientDiff.Request(request)
     }
 
     companion object {
@@ -707,6 +802,14 @@ internal class TestImpactSelector(
 
         /** How many changed files the server accepts; past that it records `diff_too_large`. */
         const val CHANGED_FILES_LIMIT = 5_000
+
+        /** Up to five of the files that made the checkout dirty, so a CI log shows the cause. */
+        fun dirtyDetail(paths: List<String>): String? {
+            if (paths.isEmpty()) return null
+            val shown = paths.sorted().take(5)
+            val rest = paths.size - shown.size
+            return shown.joinToString(", ") + (if (rest > 0) " and $rest more" else "")
+        }
     }
 }
 
@@ -738,8 +841,9 @@ internal data class TestSelectionInvocation(
                 httpClients = httpClients
             )
             val baseUrl = configurationProvider.resolvedServerUrl.toString()
-            val git = TestImpactGit(rootDirectory)
             val repository = File(ProcessGitRunner(rootDirectory).capture(listOf("rev-parse", "--show-toplevel")).trim())
+            // At the top level, where the paths `git diff` names resolve.
+            val git = TestImpactGit(repository)
             val rootRelative = rootDirectory.canonicalFile.relativeTo(repository.canonicalFile).invariantSeparatorsPath
             val affected = AffectedModules(rootRelative, moduleTestDirectories, modules.toSet())
             val historyClient = TuistHttpClient(configurationProvider, httpClients, connectTimeoutMs = 10_000, readTimeoutMs = 10_000)
@@ -747,7 +851,8 @@ internal data class TestSelectionInvocation(
             val gitInfo = ProcessGitInfoProvider(gitCommandRunner = { args -> ProcessGitRunner(rootDirectory).capture(args).lineSequence().first().trim() })
             val publisher = GitHistoryPublisher(
                 collect = { history.collect(gitInfo, rootDirectory, isCi, coverage = true) },
-                upload = history::upload
+                // With the checked-out commit's files, which the server resolves the baseline and diffs from.
+                upload = { history.sync(it, repository, coverage = true, isCi = isCi) }
             )
             historyPublisher = publisher
             TestImpactSelector(
@@ -762,7 +867,13 @@ internal data class TestSelectionInvocation(
                 environment = GitHistoryEnvironment(System.getenv()),
                 // The report reuses it through `GitHistoryHandoff` instead of publishing again.
                 publishHistory = { runCatching { publisher.publish() } },
-                deepenBudgetSeconds = { history.settings().deepenBudgetSeconds }
+                deepenBudgetSeconds = { history.settings().deepenBudgetSeconds },
+                // Once per commit: the publish may have stored them, and the report won't send them again.
+                storeCommitFiles = { checkout ->
+                    publisher.storeCommitFiles(checkout.sha) {
+                        history.storeCommitFiles(checkout.sha, checkout.parentShas, gitInfo.remoteUrlOrigin(), repository, isCi)
+                    }
+                }
             ).decide(
                 rootProjectName,
                 modules,
@@ -782,10 +893,16 @@ internal data class TestSelectionInvocation(
                 is TestImpactOutcome.Unavailable -> logger.warn(
                     "Tuist: Coverage-based test selection is unavailable, every test runs: ${outcome.message}"
                 )
-                is TestImpactOutcome.Fallback -> logger.lifecycle(
-                    "Tuist: Coverage-based test selection not applied: ${outcome.reason ?: "unknown reason"}" +
-                        (outcome.matchedPath?.let { " ($it)" } ?: "") + "; every test runs."
-                )
+                is TestImpactOutcome.Fallback -> {
+                    // A dirty checkout that turns selection off is easy to miss above the test output,
+                    // so it warns with what made it dirty, unless that's the path the server named.
+                    val dirty = if (outcome.dirtyPaths == listOfNotNull(outcome.matchedPath)) null
+                    else TestImpactSelector.dirtyDetail(outcome.dirtyPaths)
+                    val message = "Tuist: Coverage-based test selection not applied: ${outcome.reason ?: "unknown reason"}" +
+                        (outcome.matchedPath?.let { " ($it)" } ?: "") + "; every test runs." +
+                        (dirty?.let { " Uncommitted changes in the checkout: $it." } ?: "")
+                    if (dirty != null) logger.warn(message) else logger.lifecycle(message)
+                }
                 is TestImpactOutcome.Selected -> {
                     logger.lifecycle(
                         "Tuist: Coverage-based test selection: ${outcome.selected} of ${outcome.requested} tests selected, ${outcome.skipped} skipped."

@@ -49,6 +49,13 @@ class TuistTestSelectionFunctionalTest {
     @Volatile
     private var quarantined = "[]"
 
+    /** Null for a server that predates commit files (404); otherwise what `files/missing` and `missing` say of the head's files. */
+    @Volatile
+    private var commitFiles: String? = null
+
+    /** The commit files uploads the server received, inflated. */
+    private val commitFilesUploads = CopyOnWriteArrayList<ByteArray>()
+
     @Volatile
     private var shard = """{"download_urls":[],"modules":[],"shard_plan_id":"00000000-0000-0000-0000-0000000000b1","suites":{},"skip":[]}"""
 
@@ -58,8 +65,16 @@ class TuistTestSelectionFunctionalTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
+                if (path == "/commit-files-upload") {
+                    commitFilesUploads += java.util.zip.InflaterInputStream(request.body.inputStream(), java.util.zip.Inflater(true)).readBytes()
+                    requests += path to ""
+                    return MockResponse().setResponseCode(200)
+                }
                 requests += path to request.body.readUtf8()
+                val files = commitFiles
                 return when {
+                    path == "$apiPath/git-history" || path == "$apiPath/git-history/missing" || path.startsWith("$apiPath/git-history/files") ->
+                        if (files == null) MockResponse().setResponseCode(404) else commitFilesResponse(path, files)
                     path == "/.well-known/tuist.json" ->
                         MockResponse().setResponseCode(200).setBody("""{"network_trusted_report_publishing":true}""")
                     path == apiPath && request.method == "POST" ->
@@ -67,7 +82,8 @@ class TuistTestSelectionFunctionalTest {
                     path == "$selectionPath/baseline" ->
                         MockResponse().setResponseCode(200).setBody(baseline.replace("BASELINE", head()))
                     path == "$selectionPath/runs" ->
-                        MockResponse().setResponseCode(200).setBody(outcome.replace("RUN_ID", runId))
+                        if (outcome == "NOT_FOUND") MockResponse().setResponseCode(404).setBody("""{"message":"not found"}""")
+                        else MockResponse().setResponseCode(200).setBody(outcome.replace("RUN_ID", runId))
                     path == "$apiPath/coverage/settings" ->
                         MockResponse().setResponseCode(200).setBody("""{"inline_threshold_bytes":5000000}""")
                     path == "$apiPath/git-history/settings" ->
@@ -250,6 +266,86 @@ class TuistTestSelectionFunctionalTest {
         // Untracked files are neither changes nor make the checkout dirty.
         assertFalse("untracked.txt" in changed, changed.toString())
         assertEquals(true, request.get("dirty").asBoolean)
+    }
+
+    @Test
+    fun `a server that stores commit files resolves the baseline from the files the history uploaded`() {
+        commitFiles = "missing"
+
+        val result = runner("test").build()
+
+        // The history upload carried the commit's files, once, so the selection didn't diff.
+        assertEquals(1, commitFilesUploads.size, requests.map { it.first }.toString())
+        val tree = String(commitFilesUploads.single(), Charsets.UTF_8)
+        assertTrue("\tcore/src/main/java/dev/tuist/fixture/Calc.java\u0000" in tree, tree)
+        val upload = body("$apiPath/git-history")
+        assertEquals(head(), upload.getAsJsonObject("files").get("sha").asString, upload.toString())
+        assertEquals(0, requests.count { it.first == "$selectionPath/baseline" }, requests.toString())
+        assertEquals(0, requests.count { it.first.startsWith("$apiPath/git-history/files") }, requests.toString())
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertFalse(request.has("baseline_sha") || request.has("changed_files") || request.has("fallback_reason"), request.toString())
+        assertFalse(request.has("uncommitted_files"), request.toString())
+        assertEquals(runId, run(result).get("test_impact_run_id").asString)
+        // The report sent neither the files nor the old listing again.
+        assertEquals(0, requests.count { it.first.contains("/git-history/listings") }, requests.toString())
+    }
+
+    @Test
+    fun `files still being written let the server decide, saying why`() {
+        commitFiles = "pending"
+
+        runner("test").build()
+
+        assertTrue(commitFilesUploads.isEmpty())
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertEquals("commit_files_pending", request.get("fallback_reason").asString, request.toString())
+    }
+
+    @Test
+    fun `a dirty checkout sends every uncommitted change with both blobs, and its fallback names them`() {
+        commitFiles = "stored"
+        outcome = """{"id":"RUN_ID","outcome":"fallback","reason":"dirty_checkout","matched_path":null}"""
+        val calc = File(projectDir, "core/src/main/java/dev/tuist/fixture/Calc.java")
+        val headBlob = fixture.git(projectDir, "rev-parse", "HEAD:core/src/main/java/dev/tuist/fixture/Calc.java")
+        calc.appendText("\n")
+        File(projectDir, "app/src/test/java/dev/tuist/fixture/app/GreeterTest.java").delete()
+        File(projectDir, "untracked.txt").writeText("Written by the job.\n")
+
+        val result = runner("test").build()
+
+        val request = body("$selectionPath/runs")
+        assertEquals(true, request.get("resolve_baseline").asBoolean, request.toString())
+        assertEquals(true, request.get("dirty").asBoolean, request.toString())
+        assertFalse(request.has("changed_files"), request.toString())
+        val files = request.getAsJsonArray("uncommitted_files").map { it.asJsonObject }.associateBy { it.get("path").asString }
+        assertEquals(setOf("app/src/test/java/dev/tuist/fixture/app/GreeterTest.java", "core/src/main/java/dev/tuist/fixture/Calc.java"), files.keys)
+        val modified = files.getValue("core/src/main/java/dev/tuist/fixture/Calc.java")
+        assertEquals("M", modified.get("status").asString)
+        assertEquals(headBlob, modified.get("head_blob").asString)
+        assertEquals(fixture.git(projectDir, "hash-object", calc.path), modified.get("blob").asString)
+        val deleted = files.getValue("app/src/test/java/dev/tuist/fixture/app/GreeterTest.java")
+        assertEquals("D", deleted.get("status").asString)
+        assertFalse(deleted.has("blob") && !deleted.get("blob").isJsonNull, deleted.toString())
+        assertTrue(
+            result.output.contains(
+                "Tuist: Coverage-based test selection not applied: dirty_checkout; every test runs. Uncommitted changes in the checkout: " +
+                    "app/src/test/java/dev/tuist/fixture/app/GreeterTest.java, core/src/main/java/dev/tuist/fixture/Calc.java."
+            ),
+            result.output
+        )
+    }
+
+    @Test
+    fun `selection off for the project answers 404 to the runs request`() {
+        commitFiles = "stored"
+        outcome = "NOT_FOUND"
+
+        val result = runner("test").build()
+
+        assertFalse(result.output.contains("unavailable"), result.output)
+        assertFalse(run(result).has("test_impact_run_id"))
     }
 
     @Test
@@ -450,6 +546,23 @@ class TuistTestSelectionFunctionalTest {
     }
 
     private fun head(): String = fixture.git(projectDir, "rev-parse", "HEAD")
+
+    /**
+     * A server that stores commit files: [files] is `missing` (offers an upload, which is written),
+     * `pending` (an earlier upload is being written) or `stored`.
+     */
+    private fun commitFilesResponse(path: String, files: String): MockResponse {
+        val target = """[{"sha":"${head()}","bases":[],"storage_key":"key","upload_url":"${server.url("/commit-files-upload")}"}]"""
+        val missing = if (files == "missing") target else "[]"
+        val pending = if (files == "pending") """["${head()}"]""" else "[]"
+        val body = when (path) {
+            "$apiPath/git-history/missing" -> """{"missing_commits":[],"missing_files":$missing,"pending_files":$pending}"""
+            "$apiPath/git-history/files/missing" -> """{"missing":$missing,"pending":$pending}"""
+            "$apiPath/git-history/files" -> """{"status":"written"}"""
+            else -> if (files == "missing") """{"files_status":"written"}""" else "{}"
+        }
+        return MockResponse().setResponseCode(200).setBody(body)
+    }
 
     private fun selectionRequests(): Int = requests.count { it.first.startsWith(selectionPath) }
 

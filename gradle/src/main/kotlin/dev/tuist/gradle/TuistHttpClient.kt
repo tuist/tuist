@@ -60,6 +60,13 @@ class TuistHttpClient(
         return connection
     }
 
+    /**
+     * A connection to a short-lived upload URL the server gave, which carries its own authorization:
+     * no credential, and the read timeout of a large upload.
+     */
+    internal fun openUploadConnection(url: URI): HttpURLConnection =
+        httpClients.openConnection(url, connectTimeoutMs, readTimeoutMs = 120_000)
+
     private val authenticatedCacheClient by lazy { cacheClient(followRedirects = true) }
     private val anonymousCacheClient by lazy { cacheClient(followRedirects = false) }
 
