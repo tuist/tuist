@@ -30,6 +30,11 @@ public struct AuthorizationThrottledError: HTTPStatusCodeError, LocalizedError, 
     public var isRetryable: Bool { false }
 
     public var errorDescription: String? {
-        "The server rejected too many unauthorized requests. Check that you have access to the project you are building against."
+        let wait = switch retryAfterSeconds {
+        case 1: " Try again in 1 second."
+        case let seconds? where seconds > 1: " Try again in \(seconds) seconds."
+        default: ""
+        }
+        return "The server rejected too many unauthorized requests and is throttling them.\(wait) Check that you have access to the account or project you are using: requests you are not authorized to make fail again after the wait."
     }
 }
