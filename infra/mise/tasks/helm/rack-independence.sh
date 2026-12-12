@@ -66,7 +66,7 @@ jq -n -r \
     + [$racks[] | .roles as $roles | .clusterNetworkRoles[]
         | {name: "rack \(.) node on the cluster network", labels: ((base | del(."cilium.io/no-schedule")) + ($roles[.].nodeLabels // {})), taints: ($roles[.].nodeTaints // [])}]
     + [$racks[] | {name: "rack Mac mini",
-        labels: {"kubernetes.io/os": "darwin", "tuist.dev/runtime": "tart", "tuist.dev/fleet": .fleet},
+        labels: {"kubernetes.io/os": "darwin", "tuist.dev/runtime": "tart", "tuist.dev/fleet": .fleet, "tuist.dev/macos-sandbox-host": "v1"},
         taints: [{key: "tuist.dev/macos", value: "true", effect: "NoSchedule"}]}]
     | unique_by(.name + (.labels | tostring) + (.taints | tostring));
 
