@@ -33,6 +33,12 @@ const (
 	// RoleControllerInitial is the password the controller's account is made
 	// with, which the card makes it change at its first login.
 	RoleControllerInitial Role = "controller-initial"
+	// RoleBMCAdmin is a rack server BMC's admin account, the one the
+	// operator logs in with.
+	RoleBMCAdmin Role = "bmc-admin"
+	// RoleBMCAdministrator is the BMC's second factory account,
+	// Administrator.
+	RoleBMCAdministrator Role = "bmc-administrator"
 )
 
 const (
@@ -40,9 +46,14 @@ const (
 	prefix   = "Rc7-"
 	alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	digits   = 20
+	// bmcDigits keeps a BMC password within the 20 characters an AMI
+	// MegaRAC BMC takes.
+	bmcDigits = 16
 
-	// Length is every derived password's length.
+	// Length is every derived card password's length.
 	Length = len(prefix) + digits
+	// BMCLength is every derived BMC password's length.
+	BMCLength = len(prefix) + bmcDigits
 	// MinRootKeyLength is the shortest root key taken, in bytes.
 	MinRootKeyLength = 16
 )
@@ -74,11 +85,22 @@ func Identity(mac, name string) string {
 
 // Password derives one of a card's passwords.
 func Password(rootKey []byte, site, identity string, role Role) string {
+	return derive(rootKey, site, identity, role, digits)
+}
+
+// BMCPassword derives one of a rack server BMC's passwords, a role of
+// RoleBMCAdmin or RoleBMCAdministrator, its identity the BMC's MAC: the same
+// derivation with 16 digits, BMCLength characters.
+func BMCPassword(rootKey []byte, site, identity string, role Role) string {
+	return derive(rootKey, site, identity, role, bmcDigits)
+}
+
+func derive(rootKey []byte, site, identity string, role Role, digits int) string {
 	mac := hmac.New(sha256.New, rootKey)
 	mac.Write([]byte(domain + "|" + site + "|" + identity + "|" + string(role)))
 	n := new(big.Int).SetBytes(mac.Sum(nil))
 	base, digit := big.NewInt(int64(len(alphabet))), new(big.Int)
-	out := make([]byte, 0, Length)
+	out := make([]byte, 0, len(prefix)+digits)
 	out = append(out, prefix...)
 	for range digits {
 		n.DivMod(n, base, digit)

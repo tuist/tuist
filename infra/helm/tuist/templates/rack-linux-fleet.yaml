@@ -17,7 +17,9 @@ published, so setting them on an installed host changes nothing until its
 `reinstallGeneration` is raised.
 An edge takes `spec.edge`, its way out on the first boot of an install, from
 `rack-sites/<site>.yaml`, which `rack:fleet render` writes from the site
-definition.
+definition. Any host takes `spec.bmc` from the same file: its BMC's address,
+recorded on the node's management link there, unless its entry here sets
+`bmc` (address and mac) itself.
 
 The pods that run on these nodes, the rack node agent and the boot server, are
 the rack-nodes chart's (infra/helm/rack-nodes), a release this one's deploy
@@ -33,6 +35,7 @@ does not wait on.
 {{- $role := required (printf "rackLinuxFleet.hosts[%s].role is required" $hostname) $host.role }}
 {{- $site := required (printf "rackLinuxFleet.hosts[%s].site is required; it composes the providerID" $hostname) (coalesce $host.site $.Values.rackLinuxFleet.site) }}
 {{- $edge := dict }}
+{{- $bmc := $host.bmc | default (get ((fromYaml ($.Files.Get (printf "rack-sites/%s.yaml" $site))).bmcs | default dict) $hostname) | default dict }}
 {{- if eq $role "edge" }}
 {{- with $.Files.Get (printf "rack-sites/%s.yaml" $site) }}
 {{- $edges := (fromYaml .).edges | default dict }}
@@ -143,6 +146,13 @@ spec:
     {{- end }}
     {{- with .gateway }}
     gateway: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+  {{- with $bmc.address }}
+  bmc:
+    address: {{ . | quote }}
+    {{- with $bmc.mac }}
+    mac: {{ lower . | quote }}
     {{- end }}
   {{- end }}
   {{- with $edge }}

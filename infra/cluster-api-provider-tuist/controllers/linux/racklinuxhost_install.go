@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/url"
@@ -225,7 +226,7 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "spec.online is false", now)
 		return 0, nil
 	}
-	if !device.Connected && !r.amtCanPower(host) {
+	if !device.Connected && !r.amtCanPower(host) && !r.bmcCanPower(host) {
 		conditions.MarkFalse(host, InstalledCondition, "WaitingForNetboot", clusterv1.ConditionSeverityWarning,
 			"install %s is published, but %s is offline and its AMT is not activated, so the operator cannot reboot it into it; boot its install stick or network entry by hand",
 			inst.KeyID, host.Spec.Hostname)
@@ -238,6 +239,26 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 			inst.KeyID, host.Spec.Hostname, waiting)
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "waiting for the boot server to serve the install", now)
 		return rackBootServerPoll, nil
+	}
+	if r.bmcCanPower(host) {
+		// The firmware ignores a one-time boot set from the running system
+		// (12 Dec 2026, larch-store-a), so the BMC sets it, with the host off.
+		how, err := r.bootNetworkOnceOverBMC(ctx, host)
+		if err != nil {
+			r.Recorder.Eventf(host, corev1.EventTypeWarning, "ReinstallNotStarted", "Could not power-cycle %s through its BMC into its network boot: %v", host.Spec.Hostname, err)
+			conditions.MarkFalse(host, InstalledCondition, "ReinstallNotStarted", clusterv1.ConditionSeverityWarning, "%v", err)
+			if errors.Is(err, errBMCLoginRefused) {
+				return amtPowerCheckInterval, nil
+			}
+			return time.Minute, nil
+		}
+		triggered := metav1.NewTime(now)
+		inst.TriggeredAt = &triggered
+		r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Power-cycled %s through its BMC into its network boot (%s), for install %s", host.Spec.Hostname, how, inst.KeyID)
+		conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
+			"%s was power-cycled through its BMC into its network boot for install %s", host.Spec.Hostname, inst.KeyID)
+		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "power-cycled into the network boot", now)
+		return 0, nil
 	}
 	if !device.Connected {
 		// AMT boots the firmware's first network entry, which finds the install

@@ -77,8 +77,14 @@ type RackLinuxHostReconciler struct {
 
 	// AMT is nil when the operator activates no AMT.
 	AMT *RackAMT
-	// AMTPower is overridden in tests.
-	AMTPower amtPowerFunc
+	// BMCRootKeySecret is the Secret holding the root key BMC passwords are
+	// derived from, the rack power cards' one.
+	BMCRootKeySecret types.NamespacedName
+
+	// AMTPower, BMCLink and BMCPollInterval are overridden in tests.
+	AMTPower        amtPowerFunc
+	BMCLink         bmcLinkFunc
+	BMCPollInterval time.Duration
 
 	CredentialsManager *credentials.Manager
 	EgressNamespace    string
@@ -160,6 +166,9 @@ func (r *RackLinuxHostReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 		r.reconcileReboot(ctx, host)
 		if after := r.reconcileAMT(ctx, host); after > 0 && after < requeue {
+			requeue = after
+		}
+		if after := r.reconcileBMCPower(ctx, host); after > 0 && after < requeue {
 			requeue = after
 		}
 		if after := r.reconcilePower(ctx, host); after > 0 && after < requeue {

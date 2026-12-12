@@ -1,0 +1,251 @@
+package linux
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"maps"
+	"net"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+
+	infrav1 "github.com/tuist/tuist/infra/cluster-api-provider-tuist/api/v1alpha1"
+	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/capiconditions"
+	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/rackcard"
+	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/redfish/redfishtest"
+	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/tailnet"
+)
+
+var testBMCRootKey = []byte("tuist-rack-card-test-root-key-0001")
+
+const testBMCMAC = "A0:AD:9F:25:C7:61"
+
+// fakeBMCLink reaches the fake RS501A BMC through any edge, recording the
+// edge and address asked for.
+type fakeBMCLink struct {
+	bmc         *redfishtest.BMC
+	fingerprint string
+	dial        netDialFunc
+	links       []string
+	err         error
+}
+
+func newFakeBMCLink(t *testing.T) *fakeBMCLink {
+	t.Helper()
+	bmc := redfishtest.New()
+	server := httptest.NewTLSServer(bmc)
+	t.Cleanup(server.Close)
+	sum := sha256.Sum256(server.Certificate().Raw)
+	return &fakeBMCLink{bmc: bmc, fingerprint: hex.EncodeToString(sum[:]),
+		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, server.Listener.Addr().String())
+		}}
+}
+
+func (l *fakeBMCLink) link(_ context.Context, via *infrav1.RackLinuxHost, address string, fn func(netDialFunc) error) error {
+	l.links = append(l.links, via.Name+" "+address)
+	if l.err != nil {
+		return l.err
+	}
+	return fn(l.dial)
+}
+
+func (l *fakeBMCLink) passwords() map[string]string {
+	l.bmc.Mu.Lock()
+	defer l.bmc.Mu.Unlock()
+	return maps.Clone(l.bmc.Passwords)
+}
+
+func bmcRootKeySecret() *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "rack-card-root", Namespace: rackTestNamespace},
+		Data:       map[string][]byte{"key": testBMCRootKey},
+	}
+}
+
+// bmcEdge is an RS501A edge: no AMT, a BMC on the management segment.
+func bmcEdge() *infrav1.RackLinuxHost {
+	h := edgeHost()
+	h.Spec.BMC = &infrav1.RackLinuxHostBMC{Address: "192.168.60.21", MAC: testBMCMAC}
+	return h
+}
+
+func derivedBMCPassword(site, hostname string, role rackcard.Role) string {
+	return rackcard.BMCPassword(testBMCRootKey, site, rackcard.Identity(testBMCMAC, hostname), role)
+}
+
+func newBMCHarness(t *testing.T, objs ...runtime.Object) (*installHarness, *fakeBMCLink) {
+	t.Helper()
+	h, _ := newPowerHarness(t, append(objs, bmcRootKeySecret())...)
+	link := newFakeBMCLink(t)
+	h.r.BMCLink = link.link
+	h.r.BMCRootKeySecret = types.NamespacedName{Namespace: rackTestNamespace, Name: "rack-card-root"}
+	h.r.BMCPollInterval = time.Millisecond
+	return h, link
+}
+
+func (h *installHarness) bmcSecret(t *testing.T, name string) *corev1.Secret {
+	t.Helper()
+	secret := &corev1.Secret{}
+	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: rackTestNamespace, Name: name + "-bmc"}, secret); err != nil {
+		t.Fatal(err)
+	}
+	return secret
+}
+
+// A BMC with primeLine's factory password is adopted at its first read: both
+// accounts move onto passwords derived from the root key, nothing derivable is
+// stored, and the certificate it presented is pinned.
+func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
+	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
+	link.bmc.PowerOn = true
+
+	got := h.reconcile(t, edgeUUID)
+
+	if !slices.Equal(link.links, []string{"ber1-edge-b 192.168.60.21"}) {
+		t.Fatalf("links %v, want the BMC reached through the other edge", link.links)
+	}
+	admin, administrator := derivedBMCPassword("ber1", "ber1-edge", rackcard.RoleBMCAdmin), derivedBMCPassword("ber1", "ber1-edge", rackcard.RoleBMCAdministrator)
+	if p := link.passwords(); p["admin"] != admin || p["Administrator"] != administrator || len(admin) != 20 {
+		t.Fatalf("BMC passwords %v, want admin %q and Administrator %q", p, admin, administrator)
+	}
+	c := conditions.Get(got, PowerReachableCondition)
+	gauge := testutil.ToFloat64(rackLinuxHostPowerReachableGauge.WithLabelValues("ber1-edge", "ber1"))
+	if c == nil || c.Status != "True" || gauge != 1 || got.Status.BMC.PowerState != rackPowerOn || got.Status.BMC.LastPowerRead.Via != "ber1-edge-b" {
+		t.Fatalf("condition %+v, gauge %v, bmc %+v; want reachable and on", c, gauge, got.Status.BMC)
+	}
+	secret := h.bmcSecret(t, edgeUUID)
+	if string(secret.Data[amtTLSPinKey]) != link.fingerprint || len(secret.Data) != 1 {
+		t.Fatalf("Secret data %v, want only the pin %s", secret.Data, link.fingerprint)
+	}
+
+	// An hour on, the derived password is what logs in.
+	h.now = installEpoch.Add(amtPowerCheckInterval)
+	got = h.reconcile(t, edgeUUID)
+	if len(link.links) != 2 || !conditions.IsTrue(got, PowerReachableCondition) || got.Status.BMC.LastPowerRead.Error != "" {
+		t.Fatalf("links %v, read %+v; want a second read with the derived password", link.links, got.Status.BMC.LastPowerRead)
+	}
+}
+
+// A BMC that takes none of the operator's passwords is not tried again for an
+// hour, so its account is not locked. A person leaves the password it holds
+// in the Secret, which the next read adopts it with and removes. An
+// Administrator account a person already changed is left alone.
+func TestRackBMCWaitsAnHourOnARefusedLoginAndAdoptsWithThePersonsPassword(t *testing.T) {
+	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
+	link.bmc.Passwords = map[string]string{"admin": "Someones-Pa55", "Administrator": "Kept-Pa55"}
+
+	got := h.reconcile(t, edgeUUID)
+	if c := conditions.Get(got, PowerReachableCondition); c == nil || c.Reason != "BMCLoginRefused" {
+		t.Fatalf("condition %+v, want BMCLoginRefused", c)
+	}
+
+	h.now = installEpoch.Add(amtPowerCheckInterval - time.Second)
+	h.reconcile(t, edgeUUID)
+	if len(link.links) != 1 {
+		t.Fatalf("tried the BMC %d times within the hour after a refused login", len(link.links))
+	}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: edgeUUID + "-bmc", Namespace: rackTestNamespace},
+		Data:       map[string][]byte{bmcAdoptPasswordKey: []byte("Someones-Pa55")},
+	}
+	if err := h.c.Create(context.Background(), secret); err != nil {
+		t.Fatal(err)
+	}
+	h.now = installEpoch.Add(amtPowerCheckInterval)
+	got = h.reconcile(t, edgeUUID)
+
+	if !conditions.IsTrue(got, PowerReachableCondition) {
+		t.Fatalf("condition %+v, want reachable", conditions.Get(got, PowerReachableCondition))
+	}
+	if p := link.passwords(); p["admin"] != derivedBMCPassword("ber1", "ber1-edge", rackcard.RoleBMCAdmin) || p["Administrator"] != "Kept-Pa55" {
+		t.Fatalf("BMC passwords %v, want admin derived and Administrator kept", p)
+	}
+	if _, ok := h.bmcSecret(t, edgeUUID).Data[bmcAdoptPasswordKey]; ok {
+		t.Fatal("the adopt password stayed in the Secret")
+	}
+}
+
+// A BMC no edge reaches reads as BMCUnreachable and is tried again a minute
+// later.
+func TestRackBMCUnreachableIsRetriedAfterAMinute(t *testing.T) {
+	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
+	link.err = errors.New("read the BMC: dial tcp: i/o timeout")
+
+	got := h.reconcile(t, edgeUUID)
+	if c := conditions.Get(got, PowerReachableCondition); c == nil || c.Reason != "BMCUnreachable" {
+		t.Fatalf("condition %+v, want BMCUnreachable", c)
+	}
+	h.now = installEpoch.Add(amtPowerRetryInterval - time.Second)
+	h.reconcile(t, edgeUUID)
+	link.err = nil
+	h.now = installEpoch.Add(amtPowerRetryInterval)
+	got = h.reconcile(t, edgeUUID)
+	if len(link.links) != 2 || !conditions.IsTrue(got, PowerReachableCondition) {
+		t.Fatalf("links %v, condition %+v; want one retry, reachable", link.links, conditions.Get(got, PowerReachableCondition))
+	}
+}
+
+// A host with activated AMT is read through AMT, whatever spec.bmc says.
+func TestRackPowerPrefersActivatedAMTOverTheBMC(t *testing.T) {
+	host := activatedAMTEdge("")
+	host.Spec.BMC = &infrav1.RackLinuxHostBMC{Address: "192.168.60.21"}
+	h, link := newBMCHarness(t, host, otherConnectedEdge(), amtSecret("Stored-Pa55!"))
+	got := h.reconcile(t, edgeUUID)
+	if len(link.links) != 0 || !conditions.IsTrue(got, PowerReachableCondition) || got.Status.AMT.LastPowerRead == nil {
+		t.Fatalf("BMC links %v, AMT read %+v; want it reachable through AMT alone", link.links, got.Status.AMT.LastPowerRead)
+	}
+}
+
+// A running host with a BMC is reinstalled through it: shut down, a one-time
+// network boot set while it is off, and powered on, with nothing run on the
+// host itself, whose firmware ignored a one-time boot set from there.
+func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
+	host := reinstalling()
+	host.Spec.BMC = &infrav1.RackLinuxHostBMC{Address: "192.168.60.23", MAC: testBMCMAC}
+	h := newInstallHarness(t, host, otherEdge("ber1-edge-b", rackTestNamespace, "ber1", "edge", true), bmcRootKeySecret())
+	link := newFakeBMCLink(t)
+	h.r.BMCLink = link.link
+	h.r.BMCRootKeySecret = types.NamespacedName{Namespace: rackTestNamespace, Name: "rack-card-root"}
+	h.r.BMCPollInterval = time.Millisecond
+	link.bmc.PowerOn = true
+	h.api.devices = []tailnet.Device{svcDevice("old", "2026-09-01T00:00:00Z", true)}
+
+	h.reconcile(t, svcUUID)
+	h.servable(t, svcUUID)
+	resetsBefore := len(link.bmc.Resets)
+	got := h.reconcile(t, svcUUID)
+
+	link.bmc.Mu.Lock()
+	resets, override, on := link.bmc.Resets[resetsBefore:], link.bmc.Override, link.bmc.PowerOn
+	link.bmc.Mu.Unlock()
+	if !slices.Equal(resets, []string{"GracefulShutdown", "On"}) || override != "Pxe" || !on {
+		t.Fatalf("resets %v, one-time boot %q, on %v; want a shutdown, a network boot once, and power on", resets, override, on)
+	}
+	if len(h.runner.runs) != 0 {
+		t.Fatalf("ran %d scripts on the host; the BMC alone reboots it", len(h.runner.runs))
+	}
+	if got.Status.Install.TriggeredAt == nil {
+		t.Fatalf("install %+v, want it triggered", got.Status.Install)
+	}
+
+	h.now = h.now.Add(time.Minute)
+	h.reconcile(t, svcUUID)
+	link.bmc.Mu.Lock()
+	again := len(link.bmc.Resets) - resetsBefore
+	link.bmc.Mu.Unlock()
+	if again != 2 {
+		t.Fatalf("power-cycled the host again: %d resets", again)
+	}
+}

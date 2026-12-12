@@ -85,6 +85,18 @@ type RackLinuxHostSpec struct {
 	// +optional
 	AMT RackLinuxHostAMT `json:"amt,omitempty"`
 
+	// BMC is the host's baseboard management controller, as on the ASUS
+	// RS501A. While the host has no activated AMT, the operator drives it
+	// over Redfish, through an edge: it reads the power state hourly, to keep
+	// PowerReachable current, and power-cycles the host into its network boot
+	// for a reinstall. It logs in as admin with a password derived from the
+	// rack power cards' root key, adopting a BMC that still has a factory
+	// one, or the one a person left in the Secret <name>-bmc as
+	// adopt-password. It pins the certificate the BMC first presents there, as
+	// tls-sha256.
+	// +optional
+	BMC *RackLinuxHostBMC `json:"bmc,omitempty"`
+
 	// Edge is how an edge reaches the internet on its first boot, before its
 	// rack-edge pod runs: through the other edge, over the site's VRRP VLAN.
 	// The chart renders it from the site definition
@@ -191,6 +203,19 @@ type RackLinuxHostNode struct {
 	Taints []corev1.Taint `json:"taints,omitempty"`
 }
 
+// RackLinuxHostBMC is a host's baseboard management controller.
+type RackLinuxHostBMC struct {
+	// Address is the BMC's IPv4 address on the site's management segment.
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,3}\.){3}[0-9]{1,3}$`
+	Address string `json:"address"`
+
+	// MAC is the BMC's MAC address, what its derived passwords are derived
+	// for. Without it they are derived for the host's hostname.
+	// +kubebuilder:validation:Pattern=`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`
+	// +optional
+	MAC string `json:"mac,omitempty"`
+}
+
 // RackLinuxHostAMT is what the operator does with a host's Intel AMT.
 type RackLinuxHostAMT struct {
 	// Activate has the operator activate AMT in admin control mode, with the
@@ -278,6 +303,10 @@ type RackLinuxHostStatus struct {
 	// AMT is the host's Intel AMT as rpc reports it on the host.
 	// +optional
 	AMT *RackLinuxHostAMTStatus `json:"amt,omitempty"`
+
+	// BMC is what the operator last read from the host's BMC.
+	// +optional
+	BMC *RackLinuxHostBMCStatus `json:"bmc,omitempty"`
 
 	// +optional
 	Conditions clusterv1.Conditions `json:"conditions,omitempty"`
@@ -521,7 +550,22 @@ type RackLinuxHostAMTStatus struct {
 	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
 }
 
-// RackLinuxHostAMTPowerAction is one power change asked of a host's AMT.
+// RackLinuxHostBMCStatus is what the operator last read from a host's BMC.
+type RackLinuxHostBMCStatus struct {
+	// PowerState is the host's power state as the BMC last reported it: On
+	// or Off.
+	// +optional
+	PowerState string `json:"powerState,omitempty"`
+
+	// LastPowerRead is the operator's last read of the host's power state
+	// from the BMC, through an edge, as action read. It is read hourly, and
+	// a minute after a read that failed.
+	// +optional
+	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
+}
+
+// RackLinuxHostAMTPowerAction is one power change asked of a host's AMT, or
+// a read of its power state from AMT or the BMC.
 type RackLinuxHostAMTPowerAction struct {
 	// Action is on, off, a tuist.dev/reboot value (cycle, reset or pxe), or
 	// read for a read of the power state.
@@ -530,7 +574,7 @@ type RackLinuxHostAMTPowerAction struct {
 	// At is when the operator asked.
 	At metav1.Time `json:"at"`
 
-	// Via is the host whose SSH session reached AMT.
+	// Via is the host whose SSH session reached AMT or the BMC.
 	// +optional
 	Via string `json:"via,omitempty"`
 

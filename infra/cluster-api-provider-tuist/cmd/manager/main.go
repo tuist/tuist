@@ -1149,6 +1149,7 @@ func main() {
 		Install:            rackInstall,
 		Machines:           rackMachines,
 		AMT:                rackAMT,
+		BMCRootKeySecret:   types.NamespacedName{Namespace: secretsNamespace, Name: rackCardRootSecret},
 		CredentialsManager: credsManager,
 		EgressNamespace:    egressNamespace,
 		EgressProxyGroup:   egressProxyGroup,

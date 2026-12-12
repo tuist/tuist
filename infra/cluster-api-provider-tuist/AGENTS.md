@@ -2093,6 +2093,32 @@ that way now: AMT activated, a link on the management port, and the last read
 through an edge (`status.amt.lastPowerRead`, hourly while the host is on the
 tailnet, a minute after a read that failed) answered. AMT reports no address while it sees no link, so the
 operator falls back to the static one it gave it (`status.amt.assignedAddress`).
+A host with no activated AMT that names its BMC (`spec.bmc`: its address and
+MAC, which the chart takes from `rack-sites/<site>.yaml`, the address recorded
+on the node's management link in the site definition, which the edges reserve
+and route, or from the host's own `bmc` in the values), as the ASUS RS501A's
+at larch, is driven through the BMC instead (`racklinuxhost_bmc_power.go`),
+over Redfish through an edge on the management segment:
+- Its power state is read the same way and on the same intervals, into
+  `status.bmc`, and `PowerReachable` follows that read (`BMCUnreachable` when
+  it failed, `BMCLoginRefused` when the BMC took no password the operator
+  knows, which is tried again only after an hour so the account is not
+  locked).
+- It logs in as `admin` with a password derived from the rack power cards'
+  root key (`rackcard.BMCPassword`, 20 characters, the most the BMC takes, for
+  the BMC's MAC). A BMC that refuses it is adopted with the password a person
+  left in the Secret `<host UUID>-bmc` as `adopt-password`, else primeLine's
+  or ASUS's factory one: `admin` moves onto the derived password, and
+  `Administrator` too while it still has ASUS's factory one. The Secret keeps
+  only the pin of the certificate the BMC first presents (`tls-sha256`).
+  `cmd/rack-card-password` does not derive BMC passwords yet.
+- A reinstall power-cycles the host through the BMC instead of running the
+  installer-once script on it: a graceful shutdown (forced off after three
+  minutes), the one-time network boot (`Pxe`), which the BMC takes only with
+  the host off, and power on. larch-store-a's firmware ignored a one-time boot
+  set from the running system twice (12 Dec 2026).
+`spec.online` and `tuist.dev/reboot` still need AMT. Without either,
+`PowerReachable` is `AMTNotActivated`.
 Nothing powers on an edge while no edge is up: the edges need the firmware's
 Restore On AC Power Loss (see `infra/rack-nodes/AGENTS.md`). The annotation
 takes `cycle` (hard power cycle), `reset`, or `pxe` (a power cycle into the

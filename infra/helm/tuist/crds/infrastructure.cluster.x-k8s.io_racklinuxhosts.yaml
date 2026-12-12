@@ -128,6 +128,31 @@ spec:
                       pattern: ^([0-9]{1,3}\.){3}[0-9]{1,3}$
                       type: string
                   type: object
+                bmc:
+                  description: |-
+                    BMC is the host's baseboard management controller, as on the ASUS
+                    RS501A. While the host has no activated AMT, the operator drives it
+                    over Redfish, through an edge: it reads the power state hourly, to keep
+                    PowerReachable current, and power-cycles the host into its network boot
+                    for a reinstall. It logs in as admin with a password derived from the
+                    rack power cards' root key, adopting a BMC that still has a factory
+                    one, or the one a person left in the Secret <name>-bmc as
+                    adopt-password. It pins the certificate the BMC first presents there, as
+                    tls-sha256.
+                  properties:
+                    address:
+                      description: Address is the BMC's IPv4 address on the site's management segment.
+                      pattern: ^([0-9]{1,3}\.){3}[0-9]{1,3}$
+                      type: string
+                    mac:
+                      description: |-
+                        MAC is the BMC's MAC address, what its derived passwords are derived
+                        for. Without it they are derived for the host's hostname.
+                      pattern: ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$
+                      type: string
+                  required:
+                    - address
+                  type: object
                 bootMAC:
                   description: |-
                     BootMAC is the MAC address of the NIC the host netboots from, on the
@@ -411,7 +436,7 @@ spec:
                           description: Error is why the change was not made.
                           type: string
                         via:
-                          description: Via is the host whose SSH session reached AMT.
+                          description: Via is the host whose SSH session reached AMT or the BMC.
                           type: string
                       required:
                         - action
@@ -437,7 +462,7 @@ spec:
                           description: Error is why the change was not made.
                           type: string
                         via:
-                          description: Via is the host whose SSH session reached AMT.
+                          description: Via is the host whose SSH session reached AMT or the BMC.
                           type: string
                       required:
                         - action
@@ -460,6 +485,40 @@ spec:
                       type: string
                     version:
                       description: Version is the AMT firmware's.
+                      type: string
+                  type: object
+                bmc:
+                  description: BMC is what the operator last read from the host's BMC.
+                  properties:
+                    lastPowerRead:
+                      description: |-
+                        LastPowerRead is the operator's last read of the host's power state
+                        from the BMC, through an edge, as action read. It is read hourly, and
+                        a minute after a read that failed.
+                      properties:
+                        action:
+                          description: |-
+                            Action is on, off, a tuist.dev/reboot value (cycle, reset or pxe), or
+                            read for a read of the power state.
+                          type: string
+                        at:
+                          description: At is when the operator asked.
+                          format: date-time
+                          type: string
+                        error:
+                          description: Error is why the change was not made.
+                          type: string
+                        via:
+                          description: Via is the host whose SSH session reached AMT or the BMC.
+                          type: string
+                      required:
+                        - action
+                        - at
+                      type: object
+                    powerState:
+                      description: |-
+                        PowerState is the host's power state as the BMC last reported it: On
+                        or Off.
                       type: string
                   type: object
                 boot:
