@@ -114,9 +114,12 @@ defmodule Atlas.Integrations.CloudflareTokens do
            request(conn, account_id, "PUT", "/accounts/#{account_id}/tokens/#{token["id"]}",
              body: update_body(token, after_policies)
            ) do
-      # Cloudflare accepted the change, so it is recorded whatever the read-back says.
+      # Cloudflare accepted the change, so it is recorded whatever the read-back
+      # says, and the session that could rewrite every account token ends now
+      # rather than at its access token's expiry.
       confirmed = confirm(conn, account_id, token["id"], zone_id)
       audit(token, account_id, zone, zone_id, approval, confirmed == :ok)
+      _ = MCP.end_oauth_session(conn.assigns.current_user, @server)
 
       with :ok <- confirmed, do: {:ok, %{result | changed: true}}
     end

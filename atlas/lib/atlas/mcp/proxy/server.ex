@@ -12,6 +12,7 @@ defmodule Atlas.MCP.Proxy.Server do
     authorization_url: nil,
     token_url: nil,
     registration_url: nil,
+    revocation_url: nil,
     client_id: nil,
     client_secret: nil,
     scopes: [],

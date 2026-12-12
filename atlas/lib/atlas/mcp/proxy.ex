@@ -276,6 +276,7 @@ defmodule Atlas.MCP.Proxy do
           authorization_url: get_config(raw, :authorization_url),
           token_url: get_config(raw, :token_url),
           registration_url: get_config(raw, :registration_url),
+          revocation_url: get_config(raw, :revocation_url),
           client_id: get_config(raw, :client_id),
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),

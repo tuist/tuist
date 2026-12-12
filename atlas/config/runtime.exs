@@ -809,12 +809,16 @@ case System.get_env("MCP_PROXY_SERVERS") do
             authorization_url: "https://mcp.cloudflare.com/authorize",
             token_url: "https://mcp.cloudflare.com/token",
             registration_url: "https://mcp.cloudflare.com/register",
+            # Cloudflare's metadata names the token endpoint for RFC 7009
+            # revocation; each grant revokes and deletes the session it used.
+            revocation_url: "https://mcp.cloudflare.com/token",
             scopes: cloudflare_token_scopes,
             max_scopes: cloudflare_token_scopes,
             # account-api-tokens.write can update, roll or delete every account
             # token, and Cloudflare's server always adds offline_access. Atlas
-            # keeps no refresh token, so a connection lasts its access token's
-            # hour and the person connects again for each grant.
+            # keeps no refresh token, and a grant ends the session it used, so a
+            # connection lasts at most its access token's hour and the person
+            # connects again for each grant.
             discard_refresh_token: true,
             allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
             tool_allowlist: ["whoami"]

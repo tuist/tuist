@@ -245,6 +245,31 @@ defmodule Atlas.MCP do
     end
   end
 
+  @doc """
+  Ends the user's session with an upstream: revokes its access token there when
+  the upstream has a revocation endpoint, then deletes Atlas's copy whatever
+  the revocation returned, so the stored credential is gone either way.
+  """
+  def end_oauth_session(%User{} = user, server_name) when is_binary(server_name) do
+    with {:ok, %Server{} = server} <- get_server(server_name),
+         %OAuthSession{} = session <- get_oauth_session(user, server_name) do
+      revoked = OAuth.revoke_token(server, session.access_token, client_for(session, server))
+      Repo.delete!(session)
+
+      Audit.record("mcp_oauth_session.ended", %{
+        target_type: "mcp_oauth_session",
+        target_id: session.id,
+        target_label: server_name,
+        metadata: %{"path" => "/admin/mcps", "server_name" => server_name, "revoked" => revoked == :ok}
+      })
+
+      {:ok, revoked == :ok}
+    else
+      nil -> {:ok, false}
+      {:error, _reason} = error -> error
+    end
+  end
+
   def mark_oauth_session_needs_authorization(%OAuthSession{} = session, error) do
     result =
       session
