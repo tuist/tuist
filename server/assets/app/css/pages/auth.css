@@ -502,6 +502,13 @@
     white-space: nowrap;
   }
 
+  & [data-part="requester"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-body-small);
+    text-align: center;
+  }
+
   /* Eight boxes, grouped four and four like the `WDJB-MJHT` the terminal
      shows, shrinking to fit narrow screens. */
   & [data-part="user-code"] .noora-digit-input [data-part="root"] {

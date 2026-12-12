@@ -16,6 +16,7 @@ defmodule TuistWeb.AuthController do
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.GoogleOneTap
   alias TuistWeb.Plugs.OAuthReturnToPlug
+  alias TuistWeb.RemoteIp
   alias Ueberauth.Auth
   alias Ueberauth.Auth.Credentials
   alias Ueberauth.Auth.Extra
@@ -727,7 +728,9 @@ defmodule TuistWeb.AuthController do
 
   def confirm_device_code(conn, %{"device_code" => code} = params) do
     case Accounts.authenticate_device_code(code, conn.assigns.current_user, conn.assigns[:current_user_session]) do
-      {:ok, _device_code} ->
+      {:ok, device_code} ->
+        log_device_code_approval(conn, device_code)
+
         conn
         |> redirect(to: ~p"/auth/device_codes/#{code}/success?type=#{device_code_type(params)}")
         |> halt()
@@ -745,7 +748,9 @@ defmodule TuistWeb.AuthController do
     user = conn.assigns.current_user
 
     case Accounts.approve_device_code_by_user_code(params["user_code"], user, conn.assigns[:current_user_session]) do
-      {:ok, _device_code} ->
+      {:ok, device_code} ->
+        log_device_code_approval(conn, device_code)
+
         conn
         |> redirect(to: ~p"/auth/device/success?type=cli")
         |> halt()
@@ -767,6 +772,17 @@ defmodule TuistWeb.AuthController do
       {:error, :credentials_revoked} ->
         Authentication.log_out_user(conn, return_to: ~p"/auth/device")
     end
+  end
+
+  # An approval hands the code's poll the user's credentials, so it is logged
+  # with both ends: who started the code (the standard flow only) and the
+  # browser that approved it.
+  defp log_device_code_approval(conn, device_code) do
+    Logger.info(
+      "Device code approved: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
+        "requester_ip=#{device_code.requester_ip} requester_user_agent=#{inspect(device_code.requester_user_agent)} " <>
+        "approver_ip=#{RemoteIp.get(conn)}"
+    )
   end
 
   defp device_code_type(%{"type" => type}) when type in ["cli", "app"], do: type

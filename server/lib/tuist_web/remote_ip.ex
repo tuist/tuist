@@ -97,6 +97,13 @@ defmodule TuistWeb.RemoteIp do
   def live_session(conn), do: %{"origin" => origin(conn)}
 
   @doc """
+  `get/1` as LiveView session data, for views that compare the address of the
+  person using them with one recorded earlier. Read from the page's HTTP
+  request, as `live_session/1` reads the origin.
+  """
+  def ip_live_session(conn), do: %{"remote_ip" => get(conn)}
+
+  @doc """
   `origin/1`, with the reason when there is no origin to give.
 
   `:no_location` means the request arrived through a trusted hop and the edge

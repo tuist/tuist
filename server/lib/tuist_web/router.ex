@@ -1975,6 +1975,7 @@ defmodule TuistWeb.Router do
     # The standard device flow (RFC 8628): the person types the code their
     # terminal shows, and the confirmation POST approves it.
     live_session :device_authorization,
+      session: {TuistWeb.RemoteIp, :ip_live_session, []},
       on_mount: [{TuistWeb.Authentication, :ensure_authenticated}] do
       live "/device", DeviceAuthorizationLive, :new
     end

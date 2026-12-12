@@ -8,9 +8,14 @@ defmodule TuistWeb.DeviceAuthorizationLive do
 
   Opened from `verification_uri_complete` (`?code=`), the page shows that
   code instead of the boxes and asks the person to check it against their
-  terminal before signing in (RFC 8628, section 5.4): anyone can send a link
-  with a code in it, so the code is never approved without that confirmation,
-  and only a code still waiting for approval is shown this way.
+  terminal before signing in (RFC 8628, section 5.4), with where and when the
+  sign-in started. Anyone can send a link with a code in it, so the code is
+  never approved without that confirmation, only a code still waiting for
+  approval is shown this way, and only to a browser on the IP address that
+  started it (`DeviceCode.requester_ip`): one person's terminal and browser
+  usually share it, and a phisher's and their target's do not. Any other
+  browser gets the boxes and a warning naming where the sign-in started, so
+  approving takes typing the code from the terminal, never one click.
   """
   use TuistWeb, :live_view
   use Noora
@@ -19,22 +24,24 @@ defmodule TuistWeb.DeviceAuthorizationLive do
 
   alias Tuist.Accounts
 
-  def mount(params, _session, socket) do
+  def mount(params, session, socket) do
     user = socket.assigns.current_user
 
     # Only a code still waiting for approval is shown to confirm; a stale or
     # made-up one gets the empty boxes, with nothing to approve in one click.
-    prefilled_code =
-      with code when is_binary(code) <- params["code"],
-           true <- Accounts.pending_user_code?(code, user) do
-        code |> Accounts.normalize_user_code() |> Accounts.format_user_code()
-      else
-        _ -> nil
-      end
+    pending = if is_binary(params["code"]), do: Accounts.pending_device_code_by_user_code(params["code"], user)
+
+    # A code started from another address, or before addresses were recorded,
+    # is never prefilled: the person types it from their terminal.
+    remote_ip = session["remote_ip"]
+    same_network? = match?(%{requester_ip: ip} when is_binary(ip) and ip == remote_ip, pending)
+    prefilled_code = if same_network?, do: Accounts.format_user_code(pending.user_code)
 
     {:ok,
      assign(socket,
        prefilled_code: prefilled_code,
+       pending: pending,
+       other_network?: not is_nil(pending) and not same_network?,
        user_code: prefilled_code || "",
        email: user.email,
        head_title: dgettext("dashboard_auth", "Sign in to Tuist")
@@ -69,10 +76,24 @@ defmodule TuistWeb.DeviceAuthorizationLive do
         size="small"
         title={error}
       />
+      <.alert
+        :if={@other_network?}
+        id="device-code-other-network"
+        type="secondary"
+        status="warning"
+        size="small"
+        title={other_network_warning(@pending)}
+      />
       <.form for={%{}} as={:device} action={~p"/auth/device"} method="post" data-part="form">
         <div :if={@prefilled_code} id="prefilled-user-code" data-part="prefilled-code">
           {@prefilled_code}
         </div>
+        <p :if={@prefilled_code} id="device-code-requester" data-part="requester">
+          {dgettext("dashboard_auth", "Started from %{ip}, %{age}",
+            ip: @pending.requester_ip,
+            age: requested_age(@pending)
+          )}
+        </p>
         <%!-- The Noora hook owns these inputs; re-rendering them would reset what was typed. --%>
         <div :if={!@prefilled_code} id="user-code-container" phx-update="ignore" data-part="user-code">
           <.digit_input
@@ -123,5 +144,28 @@ defmodule TuistWeb.DeviceAuthorizationLive do
       </div>
     </.device_code_frame>
     """
+  end
+
+  defp other_network_warning(%{requester_ip: nil}) do
+    dgettext(
+      "dashboard_auth",
+      "If you started this sign-in, type the code your terminal shows. If someone sent you this link, close this page."
+    )
+  end
+
+  defp other_network_warning(pending) do
+    dgettext(
+      "dashboard_auth",
+      "This sign-in was started from another network (%{ip}), %{age}. If you started it, type the code your terminal shows. If someone sent you this link, close this page.",
+      ip: pending.requester_ip,
+      age: requested_age(pending)
+    )
+  end
+
+  defp requested_age(%{created_at: created_at}) do
+    case NaiveDateTime.diff(NaiveDateTime.utc_now(), created_at, :minute) do
+      minutes when minutes < 1 -> dgettext("dashboard_auth", "less than a minute ago")
+      minutes -> dngettext("dashboard_auth", "%{count} minute ago", "%{count} minutes ago", minutes)
+    end
   end
 end

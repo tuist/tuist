@@ -72,7 +72,11 @@ defmodule TuistWeb.API.AuthController do
   )
 
   def create_device_code(conn, _params) do
-    {:ok, device_code} = Accounts.create_device_authorization()
+    {:ok, device_code} =
+      Accounts.create_device_authorization(%{
+        ip: RemoteIp.get(conn),
+        user_agent: conn |> get_req_header("user-agent") |> List.first()
+      })
 
     user_code = Accounts.format_user_code(device_code.user_code)
 
@@ -171,6 +175,12 @@ defmodule TuistWeb.API.AuthController do
 
     case Accounts.issue_user_credential(user, fn -> consume_and_sign(device_code, user, claims) end) do
       {:ok, tokens} ->
+        # With the approval's log line, says where a device sign-in's tokens went.
+        Logger.info(
+          "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+            "requester_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+        )
+
         conn
         |> put_status(:ok)
         |> json(tokens)

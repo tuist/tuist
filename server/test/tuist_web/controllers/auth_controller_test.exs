@@ -4,6 +4,7 @@ defmodule TuistWeb.AuthControllerTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   alias Tuist.Accounts
@@ -203,7 +204,8 @@ defmodule TuistWeb.AuthControllerTest do
   describe "standard device flow" do
     setup %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
-      {:ok, device_code} = Accounts.create_device_authorization()
+      # Started from the address test requests come from, as a terminal beside the browser would be.
+      {:ok, device_code} = Accounts.create_device_authorization(%{ip: "127.0.0.1", user_agent: "tuist/4.0"})
       %{conn: log_in_user(conn, user), user: user, device_code: device_code}
     end
 
@@ -234,6 +236,75 @@ defmodule TuistWeb.AuthControllerTest do
 
       assert conn |> post("/auth/device", %{"user_code" => formatted}) |> redirected_to() ==
                "/auth/device/success?type=cli"
+    end
+
+    test "a link with the code shows where and when the sign-in started", %{conn: conn, device_code: device_code} do
+      {:ok, _view, html} = live(conn, "/auth/device?code=#{device_code.user_code}")
+
+      requester = html |> Floki.parse_document!() |> Floki.find("#device-code-requester") |> Floki.text()
+      assert requester =~ "127.0.0.1"
+      assert requester =~ "less than a minute ago"
+    end
+
+    test "a link someone else started from another network is never a one-click approval", %{conn: victim} do
+      # Someone starts a sign-in from their own machine and sends the link.
+      %{"device_code" => device_code, "user_code" => user_code, "verification_uri_complete" => link} =
+        %{build_conn() | remote_ip: {203, 0, 113, 7}}
+        |> post("/api/auth/device_codes")
+        |> json_response(200)
+
+      %URI{path: path, query: query} = URI.parse(link)
+      {:ok, _view, html} = live(victim, path <> "?" <> query)
+
+      document = Floki.parse_document!(html)
+      assert [] = Floki.find(document, "#prefilled-user-code")
+      assert [_] = Floki.find(document, "#user-code")
+      assert document |> Floki.find("#device-code-other-network") |> Floki.text() =~ "203.0.113.7"
+      assert [""] = document |> Floki.find(~s(input[name="user_code"])) |> Floki.attribute("value")
+      refute html =~ user_code
+      refute html =~ "The codes match"
+
+      # Submitting the page as rendered approves nothing.
+      assert victim |> post("/auth/device", %{"user_code" => ""}) |> redirected_to() == "/auth/device"
+      assert json_response(get(build_conn(), "/api/auth/device_code/#{device_code}"), :accepted) == %{}
+    end
+
+    test "a code recorded without a requester is never prefilled", %{conn: conn} do
+      {:ok, legacy} = Accounts.create_device_authorization()
+
+      {:ok, _view, html} = live(conn, "/auth/device?code=#{legacy.user_code}")
+
+      document = Floki.parse_document!(html)
+      assert [] = Floki.find(document, "#prefilled-user-code")
+      assert [_] = Floki.find(document, "#device-code-other-network")
+    end
+
+    test "approving and issuing the tokens log who started, approved and received the sign-in", %{
+      conn: conn,
+      user: user,
+      device_code: device_code
+    } do
+      for module <- [TuistWeb.AuthController, TuistWeb.API.AuthController] do
+        Logger.put_module_level(module, :info)
+        on_exit(fn -> Logger.delete_module_level(module) end)
+      end
+
+      log =
+        capture_log([level: :info], fn ->
+          assert %{conn | remote_ip: {198, 51, 100, 9}}
+                 |> post("/auth/device", %{"user_code" => device_code.user_code})
+                 |> redirected_to() == "/auth/device/success?type=cli"
+
+          get(%{build_conn() | remote_ip: {203, 0, 113, 7}}, "/api/auth/device_code/#{device_code.code}")
+        end)
+
+      assert log =~
+               "Device code approved: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+                 ~s(requester_ip=127.0.0.1 requester_user_agent="tuist/4.0" approver_ip=198.51.100.9)
+
+      assert log =~
+               "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+                 "requester_ip=127.0.0.1 poller_ip=203.0.113.7"
     end
 
     test "a link with a code that isn't waiting for approval asks for the code instead", %{

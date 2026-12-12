@@ -444,17 +444,17 @@ defmodule Tuist.Accounts do
   end
 
   @doc """
-  Whether a user code is waiting for approval, so a link carrying a stale or
-  made-up code doesn't offer a one-click approval. It has a per-account limit
-  of its own, so it can't be used to guess codes, without spending the
-  attempts approving needs: a LiveView page checks once per mount, twice per
-  visit.
+  The device code waiting for approval under a user code, or nil, so a link
+  carrying a stale or made-up code doesn't offer a one-click approval, and the
+  page can tell who started it. It has a per-account limit of its own, so it
+  can't be used to guess codes, without spending the attempts approving needs:
+  a LiveView page checks once per mount, twice per visit.
   """
-  def pending_user_code?(user_code, %User{} = user) do
+  def pending_device_code_by_user_code(user_code, %User{} = user) do
     with {:allow, _count} <-
            RateLimit.hit("device-code:user-code-lookup:#{user.id}", limit: 30, window: to_timeout(minute: 5)),
          user_code when is_binary(user_code) <- normalize_user_code(user_code) do
-      Repo.exists?(
+      Repo.one(
         from(d in DeviceCode,
           where:
             d.user_code == ^user_code and not coalesce(d.authenticated, false) and
@@ -462,7 +462,7 @@ defmodule Tuist.Accounts do
         )
       )
     else
-      _ -> false
+      _ -> nil
     end
   end
 
@@ -502,18 +502,25 @@ defmodule Tuist.Accounts do
   @doc """
   Starts the standard device flow: issues a secret device code for the client
   to poll with and a short user code for the person to type in the browser.
+  `requester` holds the `:ip` and `:user_agent` of the request that started it.
   """
-  def create_device_authorization do
+  def create_device_authorization(requester \\ %{}) do
     device_code = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     user_code = random_user_code()
 
     %DeviceCode{}
-    |> DeviceCode.create_changeset(%{code: device_code, user_code: user_code, created_at: DateTime.utc_now()})
+    |> DeviceCode.create_changeset(%{
+      code: device_code,
+      user_code: user_code,
+      requester_ip: requester[:ip],
+      requester_user_agent: requester[:user_agent] && String.slice(requester[:user_agent], 0, 255),
+      created_at: DateTime.utc_now()
+    })
     |> Repo.insert()
     |> case do
       {:ok, device_code} -> {:ok, device_code}
       # A user code still held by an earlier code; draw another.
-      {:error, %Changeset{errors: [user_code: _]}} -> create_device_authorization()
+      {:error, %Changeset{errors: [user_code: _]}} -> create_device_authorization(requester)
     end
   end
 
