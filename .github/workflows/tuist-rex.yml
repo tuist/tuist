@@ -54,7 +54,7 @@ jobs:
           set -eu
           home="$RUNNER_TEMP/home"
           mkdir -p "$home/.claude"
-          HOME="$home" npm_config_prefix="$RUNNER_TEMP/npm" PATH="$RUNNER_TEMP/npm/bin:$PATH" sh install.sh --from .
+          HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" npm_config_prefix="$RUNNER_TEMP/npm" PATH="$RUNNER_TEMP/npm/bin:$PATH" sh install.sh --from .
           grep -q 'tuist-rex/app/lua/tuist-rex/init.lua' "$home/.config/rex/init.lua"
           test -f "$home/.claude/skills/tuist-rex/SKILL.md"
           node "$home/.local/share/tuist-rex/app/bin/tuist-rex.js" version
