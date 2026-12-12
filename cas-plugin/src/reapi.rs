@@ -1547,13 +1547,22 @@ impl Remote {
     }
 
     /// What a refused credential allows publications right now. A credential
-    /// that cannot be read is `Open`: the publication fails on it by itself.
+    /// the proxy withholds from this endpoint is `Refusing` until the CLI hands
+    /// over a cache token. Any other credential that cannot be read is `Open`:
+    /// the publication fails on it by itself.
     pub fn publication_gate(&self) -> PublicationGate {
         match self.credential() {
             Ok(credential) => self.credentials.publication_gate(
                 credential_fingerprint(credential.as_ref().map(|value| value.as_bytes())),
                 now_ms(),
             ),
+            Err(status)
+                if status
+                    .message()
+                    .starts_with(crate::token::CREDENTIAL_WITHHELD) =>
+            {
+                PublicationGate::Refusing
+            }
             Err(_) => PublicationGate::Open,
         }
     }

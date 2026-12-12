@@ -20,6 +20,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 
+/// Starts the error `current_for_endpoint` returns when it withholds the
+/// credential from a cache Tuist does not operate. That lasts until the CLI
+/// hands over a cache token, so publications stop on it as on a refusal.
+pub const CREDENTIAL_WITHHELD: &str = "credential withheld";
+
 pub struct TokenProvider {
     cached: Mutex<Option<CachedToken>>,
     // Serializes refreshes so a startup burst of resolves runs `tuist` once
@@ -81,9 +86,48 @@ pub struct TokenFetch {
     launch_target: Option<std::path::PathBuf>,
     pub server_url: Option<String>,
     full_handle: Option<String>,
+    /// Whether the proxy was started with TUIST_CACHE_ENDPOINT set: the build
+    /// named its cache, so it is trusted with the credential.
+    cache_endpoint_named: bool,
 }
 
 impl TokenFetch {
+    /// Whether the credential itself may go to the cache at `endpoint` when the
+    /// CLI handed over something other than a cache token. The credential
+    /// outlives the build and reaches every account its owner belongs to, so
+    /// it goes only to an HTTPS `*.tuist.dev`/`*.tuist.io` cache, to any cache
+    /// when TUIST_CACHE_ENDPOINT names one, or to any cache of a self-hosted
+    /// server, whose operator issued the credential. A node a Tuist-hosted
+    /// server lists for an account, such as its own Kura, gets cache tokens
+    /// only (TUIST-X8-07; the CLI's `CacheTokenStore.mayReceiveCredential` and
+    /// the Gradle plugin apply the same rule).
+    fn may_receive_credential(&self, endpoint: &str) -> bool {
+        if let Ok(uri) = endpoint.parse::<tonic::codegen::http::Uri>() {
+            // `Remote::channel` enables TLS only on this exact prefix.
+            if endpoint.starts_with("https://")
+                && uri
+                    .authority()
+                    .is_some_and(|authority| !authority.as_str().contains('@'))
+                && uri
+                    .host()
+                    .and_then(normalized_host)
+                    .is_some_and(|host| is_tuist_host(&host))
+            {
+                return true;
+            }
+        }
+        if self.cache_endpoint_named {
+            return true;
+        }
+        // No server URL means the CLI's default, tuist.dev.
+        self.server_url
+            .as_deref()
+            .and_then(|url| url.parse::<tonic::codegen::http::Uri>().ok())
+            .filter(|uri| uri.authority().is_some_and(|a| !a.as_str().contains('@')))
+            .and_then(|uri| uri.host().and_then(normalized_host))
+            .is_some_and(|host| !is_tuist_host(&host))
+    }
+
     pub fn executable(&self) -> String {
         self.launch_target
             .as_deref()
@@ -128,6 +172,16 @@ impl TokenProvider {
                             .into(),
                     );
                 }
+                if let (Some(fetch), Some(token)) = (&self.fetch, &cached.value) {
+                    if !token.is_empty()
+                        && !is_cache_token(token)
+                        && !fetch.may_receive_credential(endpoint)
+                    {
+                        return Err(format!(
+                            "{CREDENTIAL_WITHHELD}: no cache token is available for the cache at {endpoint}, and Tuist does not send your credential to a cache it does not operate; if you trust it with your credential, set TUIST_CACHE_ENDPOINT to it when you run `tuist setup cache`"
+                        ));
+                    }
+                }
                 Ok(cached.value.clone())
             }
             None => Ok(self.fetch.as_ref().map(|_| String::new())),
@@ -145,6 +199,7 @@ impl TokenProvider {
             launch_target: env_nonempty("TUIST_CAS_PROXY_LAUNCH_TARGET").map(Into::into),
             server_url: env_nonempty("TUIST_CAS_SERVER_URL"),
             full_handle: None,
+            cache_endpoint_named: env_nonempty("TUIST_CACHE_ENDPOINT").is_some(),
         });
         Arc::new(Self {
             cached: Mutex::new(cached),
@@ -167,6 +222,7 @@ impl TokenProvider {
                 launch_target: fetch.launch_target.clone(),
                 server_url: fetch.server_url.clone(),
                 full_handle: Some(full_handle.to_string()),
+                cache_endpoint_named: fetch.cache_endpoint_named,
             }),
         })
     }
@@ -260,6 +316,45 @@ impl TokenProvider {
             state.retry_delay = (state.retry_delay * 2).min(MAX_RETRY_DELAY);
         }
     }
+}
+
+/// The host lowercased, without brackets or trailing dots. `None` when it holds
+/// characters a host name or IP literal cannot, which fails closed.
+fn normalized_host(host: &str) -> Option<String> {
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    (!host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':')))
+    .then_some(host)
+}
+
+fn is_tuist_host(host: &str) -> bool {
+    ["tuist.dev", "tuist.io"].contains(&host)
+        || host.ends_with(".tuist.dev")
+        || host.ends_with(".tuist.io")
+}
+
+/// Whether `token` is a cache token the server minted (`typ: "cache"`), which
+/// carries only its project's grants and expires within half an hour. Any other
+/// bearer is treated as the long-lived credential.
+fn is_cache_token(token: &str) -> bool {
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|payload| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload.trim_end_matches('='))
+                .ok()
+        })
+        .and_then(|payload| serde_json::from_slice::<serde_json::Value>(&payload).ok())
+        .is_some_and(|claims| {
+            claims.get("typ").and_then(serde_json::Value::as_str) == Some("cache")
+        })
 }
 
 fn env_nonempty(name: &str) -> Option<String> {
@@ -417,6 +512,7 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
                     launch_target: None,
                     server_url: Some("https://tuist.dev".into()),
                     full_handle: None,
+                    cache_endpoint_named: false,
                 }),
             })
         }
@@ -510,7 +606,11 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
                 if request
                     .metadata()
                     .get("authorization")
-                    .is_some_and(|value| value.to_str().ok() != Some("Bearer accepted"))
+                    .is_some_and(|value| {
+                        value.to_str().ok() != Some("Bearer accepted")
+                            && value.to_str().ok()
+                                != Some(format!("Bearer {}", cache_jwt()).as_str())
+                    })
                 {
                     return Err(Status::unauthenticated("supplied credential rejected"));
                 }
@@ -595,7 +695,7 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
         let old_endpoint = format!("http://{addr}");
         let new_endpoint = format!("http://{addr}/new");
         let provider = cli.provider().for_instance("acme/ios");
-        configure("accepted", &old_endpoint);
+        configure(&cache_jwt(), &old_endpoint);
         let old = crate::reapi::Remote::new(
             crate::reapi::RemoteConfig {
                 grpc_url: old_endpoint,
@@ -607,7 +707,10 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
         {
             let observed = observed.lock().unwrap();
             assert_eq!(observed.account.as_deref(), Some("acme"));
-            assert_eq!(observed.authorization.as_deref(), Some("Bearer accepted"));
+            assert_eq!(
+                observed.authorization.as_deref(),
+                Some(format!("Bearer {}", cache_jwt()).as_str())
+            );
             assert_eq!(observed.instance, "ios");
         }
 
@@ -903,6 +1006,11 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
         assert!(provider.refreshing.lock().unwrap().retry_at.is_none());
     }
 
+    /// A cache token as the server mints one, which may reach any endpoint.
+    fn cache_jwt() -> String {
+        make_jwt(r#"{"typ":"cache","sub":"1","exp":4102444800}"#)
+    }
+
     fn make_jwt(payload_json: &str) -> String {
         let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"none\"}");
         let payload =
@@ -946,5 +1054,208 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
     #[test]
     fn malformed_payload_has_no_expiry() {
         assert_eq!(jwt_expiry("header.not-base64-!!!.sig"), None);
+    }
+
+    #[test]
+    fn only_caches_tuist_operates_or_the_build_names_may_receive_the_credential() {
+        let fetch = |server_url: Option<&str>, named: bool| TokenFetch {
+            tuist_bin: "/usr/bin/false".into(),
+            launch_target: None,
+            server_url: server_url.map(Into::into),
+            full_handle: None,
+            cache_endpoint_named: named,
+        };
+        let hosted = fetch(Some("https://tuist.dev"), false);
+        for endpoint in [
+            "https://acme.cache.tuist.dev",
+            "https://ACME.Kura.Tuist.Dev.",
+            "https://tuist.dev",
+            "https://acme.kura.tuist.io:443/",
+        ] {
+            assert!(hosted.may_receive_credential(endpoint), "{endpoint}");
+        }
+        for endpoint in [
+            "http://acme.cache.tuist.dev",
+            "https://user@acme.cache.tuist.dev",
+            "https://acme.cache.tuist.dev.evil.example",
+            "https://eviltuist.dev",
+            "https://kura.acme.example",
+            "http://10.0.0.5:50051",
+            "HTTPS://acme.cache.tuist.dev",
+            "not a url",
+        ] {
+            assert!(!hosted.may_receive_credential(endpoint), "{endpoint}");
+        }
+        assert!(!fetch(None, false).may_receive_credential("https://kura.acme.example"));
+        assert!(!fetch(Some("https://Tuist.Dev."), false)
+            .may_receive_credential("https://kura.acme.example"));
+        assert!(!fetch(Some("https://user@tuist.acme.corp"), false)
+            .may_receive_credential("https://kura.acme.example"));
+        assert!(fetch(Some("https://tuist.acme.corp"), false)
+            .may_receive_credential("http://kura.acme.corp:9000"));
+        assert!(
+            fetch(Some("https://tuist.dev"), true).may_receive_credential("http://10.0.0.5:50051")
+        );
+        let direct = TokenProvider {
+            cached: Mutex::new(Some(CachedToken::new("opaque-env-token".into()))),
+            refreshing: Mutex::new(RefreshState::default()),
+            fetch: None,
+        };
+        assert_eq!(
+            direct.current_for_endpoint("http://10.0.0.5:50051"),
+            Ok(Some("opaque-env-token".into())),
+            "an env-only integration keeps the endpoint it was given"
+        );
+        assert!(is_cache_token(&cache_jwt()));
+        assert!(!is_cache_token(&make_jwt(r#"{"typ":"access","exp":1}"#)));
+        assert!(!is_cache_token("opaque-project-token"));
+    }
+
+    /// A cache node of tuist.dev that Tuist does not operate gets cache tokens
+    /// and nothing else, without a request: whatever bearer the CLI hands over
+    /// that is not a cache token is the account credential, which outlives the
+    /// build and reaches every account of its owner (TUIST-X8-07).
+    #[test]
+    fn the_credential_reaches_no_cache_node_tuist_does_not_operate() {
+        use bazel_remote_apis::build::bazel::remote::execution::v2 as reapi;
+        use reapi::action_cache_server::{ActionCache, ActionCacheServer};
+        use tonic::{Request, Response, Status};
+
+        struct Node(Arc<Mutex<Vec<Option<String>>>>);
+        #[tonic::async_trait]
+        impl ActionCache for Node {
+            async fn get_action_result(
+                &self,
+                request: Request<reapi::GetActionResultRequest>,
+            ) -> Result<Response<reapi::ActionResult>, Status> {
+                self.0.lock().unwrap().push(
+                    request
+                        .metadata()
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                );
+                Err(Status::not_found("miss"))
+            }
+
+            async fn update_action_result(
+                &self,
+                _: Request<reapi::UpdateActionResultRequest>,
+            ) -> Result<Response<reapi::ActionResult>, Status> {
+                Err(Status::unimplemented("unused"))
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let node = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let service = Node(seen.clone());
+        let server = runtime.spawn(async move {
+            tonic::transport::Server::builder()
+                .add_service(ActionCacheServer::new(service))
+                .serve_with_incoming_shutdown(
+                    tonic::transport::server::TcpIncoming::from(listener),
+                    async {
+                        let _ = stopped.await;
+                    },
+                )
+                .await
+                .unwrap();
+        });
+
+        let cli = FakeCli::new();
+        let lookup = |token: &str| {
+            std::fs::write(
+                cli.0.join("tuist"),
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+                    serde_json::json!({"token": token, "url": node})
+                ),
+            )
+            .unwrap();
+            crate::reapi::Remote::new(
+                crate::reapi::RemoteConfig {
+                    grpc_url: node.clone(),
+                    instance: "ios".into(),
+                },
+                cli.provider().for_instance("acme/ios"),
+            )
+            .get_action(b"cache-key")
+        };
+
+        let credential = make_jwt(r#"{"typ":"access","sub":"1","exp":4102444800}"#);
+        let refused = lookup(&credential)
+            .err()
+            .expect("the credential must not be sent");
+        let withheld = crate::reapi::Remote::new(
+            crate::reapi::RemoteConfig {
+                grpc_url: node.clone(),
+                instance: "ios".into(),
+            },
+            cli.provider().for_instance("acme/ios"),
+        );
+        assert_eq!(
+            withheld.publication_gate(),
+            crate::reapi::PublicationGate::Refusing,
+            "a withheld credential stops publications before their local work"
+        );
+        assert!(refused.contains("does not operate"), "{refused}");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "a request reached the node: {:?}",
+            seen.lock().unwrap()
+        );
+
+        assert!(lookup(&cache_jwt()).is_ok());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some(format!("Bearer {}", cache_jwt()))]
+        );
+
+        // A cache the build names in TUIST_CACHE_ENDPOINT, and any cache of a
+        // self-hosted server, still receive the credential.
+        std::fs::write(
+            cli.0.join("tuist"),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+                serde_json::json!({"token": credential, "url": node})
+            ),
+        )
+        .unwrap();
+        for (server_url, named) in [
+            ("https://tuist.dev", true),
+            ("https://tuist.acme.corp", false),
+        ] {
+            seen.lock().unwrap().clear();
+            let mut root = cli.provider();
+            let fetch = Arc::get_mut(&mut root).unwrap().fetch.as_mut().unwrap();
+            fetch.server_url = Some(server_url.into());
+            fetch.cache_endpoint_named = named;
+            let result = crate::reapi::Remote::new(
+                crate::reapi::RemoteConfig {
+                    grpc_url: node.clone(),
+                    instance: "ios".into(),
+                },
+                root.for_instance("acme/ios"),
+            )
+            .get_action(b"cache-key");
+            assert!(result.is_ok(), "{server_url}: {:?}", result.err());
+            assert_eq!(
+                *seen.lock().unwrap(),
+                vec![Some(format!("Bearer {credential}"))],
+                "{server_url}"
+            );
+        }
+
+        stop.send(()).unwrap();
+        runtime.block_on(server).unwrap();
     }
 }
