@@ -140,6 +140,7 @@ defmodule Tuist.Sandboxes.Capacity do
   # how long the poller's admission check does before it leaves a work item
   # queued: it must still acknowledge within the queue's five seconds.
   @grow_wait_ms 15_000
+  @applied_poll_ms 50
   @admission_grow_wait_ms 2_500
   # How many growths a placement asks for when a concurrent placement keeps
   # reserving the one that landed (`place_by_growing/4`).
@@ -2038,7 +2039,12 @@ defmodule Tuist.Sandboxes.Capacity do
 
   # The daemon reports a new limit within a second or two; the Pod's status
   # says sooner whether the kubelet applied the resize or deferred it.
+  # A wait that ends on the kubelet's resize reads the Pod every 50 ms: at
+  # the default 250 ms a resume on staging saw the resize applied at 220 ms
+  # but was only admitted at 438 ms (2026-12-11).
   defp await_growth(%{name: node_name, elastic: %{pod_name: pod_name}} = node, limit, wait_ms, until) do
+    poll_ms = if until == :applied, do: @applied_poll_ms, else: Nodes.presence_poll_ms()
+
     Nodes.await(
       fn ->
         latest =
@@ -2066,7 +2072,8 @@ defmodule Tuist.Sandboxes.Capacity do
           end
         end
       end,
-      wait_ms
+      wait_ms,
+      poll_ms
     )
   end
 

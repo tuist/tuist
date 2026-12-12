@@ -138,22 +138,26 @@ defmodule Tuist.Sandboxes.Nodes do
     )
   end
 
+  @doc "How often `await/3` calls its function unless told otherwise."
+  def presence_poll_ms, do: @presence_poll_ms
+
   @doc """
-  Calls `fun` until it returns something other than `{:retry, last}`, for
-  at most `wait_ms`, and then answers `last`.
+  Calls `fun` every `poll_ms` until it returns something other than
+  `{:retry, last}`, for at most `wait_ms`, and then answers `last`.
   """
-  def await(fun, wait_ms) when is_function(fun, 0) and is_integer(wait_ms) do
-    do_await(fun, System.monotonic_time(:millisecond) + wait_ms)
+  def await(fun, wait_ms, poll_ms \\ @presence_poll_ms)
+      when is_function(fun, 0) and is_integer(wait_ms) and is_integer(poll_ms) do
+    do_await(fun, System.monotonic_time(:millisecond) + wait_ms, poll_ms)
   end
 
-  defp do_await(fun, deadline) do
+  defp do_await(fun, deadline, poll_ms) do
     case fun.() do
       {:retry, last} ->
         if System.monotonic_time(:millisecond) >= deadline do
           last
         else
-          Process.sleep(@presence_poll_ms)
-          do_await(fun, deadline)
+          Process.sleep(poll_ms)
+          do_await(fun, deadline, poll_ms)
         end
 
       result ->
