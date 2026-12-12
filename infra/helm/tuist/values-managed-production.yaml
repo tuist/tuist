@@ -2470,9 +2470,12 @@ rackLinuxFleet:
       # alder-store-a. It empties /data: Kura's copies here refill from
       # alder, the image cache from ghcr.io, and the shard store starts
       # empty, so plans stored there before it fail and new ones fall back.
+      # Generation 1 came back on the old install (12 Dec): the firmware
+      # skipped a BootNext to the installer entry outside BootOrder.
+      # Generation 2 retries it with the entry first in BootOrder.
       kuraStorageLayout: lvm-v1
       kuraDataLVSize: 6656G
-      reinstallGeneration: 1
+      reinstallGeneration: 2
   authorizedKeys:
     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB/Y8pQ/HHZ1BKE+DILq/gE7cd8tSiGHcT8pj5wR2f4W marek@tuist.dev"
   preinstall:
