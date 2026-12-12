@@ -165,6 +165,25 @@ spec:
               operator: NotIn
               values:
                 - frontend
+    # Kura peers and the peer demux only on the peer port: every node URL a
+    # pod dials (pod to pod, or through the demux) names it.
+    - toEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                {{- range $kura }}
+                - {{ . | quote }}
+                {{- end }}
+            - key: k8s:app.kubernetes.io/name
+              operator: In
+              values:
+                - kura
+                - kura-peer-demux
+      toPorts:
+        - ports:
+            - {port: "1", endPort: {{ sub (int $f.peerPort) 1 }}}
+            - {port: {{ add (int $f.peerPort) 1 | quote }}, endPort: 65535}
     # The receiver only on OTLP (4317 gRPC, 4318 HTTP): not its debug UI,
     # Loki push or remote write.
     - toEndpoints:
