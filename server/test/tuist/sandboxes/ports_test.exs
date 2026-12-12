@@ -15,8 +15,6 @@ defmodule Tuist.Sandboxes.PortsTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
 
-  require Logger
-
   setup do
     stub(Environment, :tuist_hosted?, fn -> true end)
     stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
