@@ -302,7 +302,7 @@ export default function tuistPiExtension(pi: ExtensionAPI): void {
     },
   });
   pi.registerCommand('sim', {
-    description: 'Show the sandbox\'s iOS simulator live: click to tap, type to type. /sim [device] [--fps N], /sim close, /sim auto on|off',
+    description: 'Show the sandbox\'s simulator live: click to tap, type to type. /sim [device] [--fps N], /sim close, /sim auto on|off',
     async handler(args, ctx) {
       const command = args.trim();
       if (command === 'close') {

@@ -49,7 +49,7 @@ base64 < "$jpg"
 `;
 
 // A booted device of that name (or UDID) is reused. Otherwise the shut-down one on the newest
-// runtime boots: the image has a device of each name per runtime, so booting by name is
+// runtime of its platform (iOS, tvOS, watchOS or visionOS) boots: the image has a device of each name per runtime, so booting by name is
 // ambiguous. Without a device, the newest Pro iPhone, as the server's background boot picks.
 export const bootScript = `${prelude}
 if [ -z "\${TUIST_DEVICE:-}" ]; then
@@ -57,7 +57,7 @@ if [ -z "\${TUIST_DEVICE:-}" ]; then
   [ -n "$TUIST_DEVICE" ] || exit ${deviceNotFound}
 fi
 pick() { xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg s "$1" \\
-  '.devices | to_entries | map(select(.key | test("SimRuntime.iOS-"))) | sort_by(.key | split("iOS-") | last | split("-") | map(tonumber)) | reverse
+  '.devices | to_entries | map(select(.key | test("SimRuntime.(iOS|tvOS|watchOS|xrOS)-"))) | sort_by(.key | sub("^.*SimRuntime.[A-Za-z]+-"; "") | split("-") | map(tonumber)) | reverse
    | .[].value[] | select((.name == $n or .udid == $n) and .state == $s) | "\\(.udid) \\(.name)"' | head -1; }
 device="$(pick Booted)"
 if [ -z "$device" ]; then
@@ -69,11 +69,11 @@ fi
 printf '%s' "$device"
 `;
 
-// A booted iOS simulator as `<udid> <name>`: the one whose whole name or UDID is TUIST_DEVICE, or
+// A booted iOS, tvOS, watchOS or visionOS simulator as `<udid> <name>`: the one whose whole name or UDID is TUIST_DEVICE, or
 // the first one without it. Exits 4 when none matches; it never boots one.
 export const bootedScript = `${prelude}
 device="$(xcrun simctl list devices booted -j | /opt/homebrew/bin/jq -r --arg n "\${TUIST_DEVICE:-}" \\
-  '.devices | to_entries | map(select(.key | test("SimRuntime.iOS-"))) | .[].value[]
+  '.devices | to_entries | map(select(.key | test("SimRuntime.(iOS|tvOS|watchOS|xrOS)-"))) | .[].value[]
    | select(.state == "Booted" and ($n == "" or .name == $n or .udid == $n)) | "\\(.udid) \\(.name)"' | head -1)"
 [ -n "$device" ] || exit ${notBooted}
 printf '%s' "$device"
@@ -160,9 +160,9 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_boot',
     label: 'Boot simulator',
-    description: 'Boot an iOS simulator in the macOS sandbox, or return the booted one of that name. Without a device, boots the newest Pro iPhone on the newest runtime.',
-    promptSnippet: 'Boot an iOS simulator in the sandbox',
-    parameters: Type.Object({ device: Type.Optional(Type.String({ description: 'Device type name, such as "iPhone 17 Pro", or a UDID' })) }),
+    description: 'Boot an iOS, iPadOS, tvOS, watchOS or visionOS simulator in the macOS sandbox, or return the booted one of that name. Without a device, boots the newest Pro iPhone on the newest runtime.',
+    promptSnippet: 'Boot a simulator in the sandbox',
+    parameters: Type.Object({ device: Type.Optional(Type.String({ description: 'Device name, such as "iPhone 17 Pro", "iPad Pro 13-inch (M5)", "Apple TV 4K (3rd generation)", "Apple Watch Series 11 (46mm)" or "Apple Vision Pro", or a UDID' })) }),
     async execute(_id, params, signal) {
       const booted = await run(bootScript, params.device ? { TUIST_DEVICE: params.device } : {}, signal);
       return text(`Booted ${booted.slice(37)} (${booted.slice(0, 36)}).`);
@@ -172,8 +172,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_screenshot',
     label: 'Simulator screenshot',
-    description: `Capture a booted iOS simulator's screen in the sandbox as an image, scaled to at most ${maxSide} pixels on its longer side. Taps take points, not pixels: use sim_describe for element frames.`,
-    promptSnippet: 'See the screen of the sandbox\'s iOS simulator',
+    description: `Capture a booted simulator's screen in the sandbox as an image, scaled to at most ${maxSide} pixels on its longer side. Taps take points, not pixels: use sim_describe for element frames.`,
+    promptSnippet: 'See the screen of the sandbox\'s simulator',
     parameters: Type.Object({ device }),
     async execute(_id, params, signal) {
       const output = await run(screenshotScript, { TUIST_DEVICE: params.device || 'booted' }, signal);
@@ -191,8 +191,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_describe',
     label: 'Simulator UI',
-    description: 'List the accessibility elements on a booted iOS simulator\'s screen, one per line: type, label, id, value and frame as @x,y wxh in points (origin top-left). Use it to find targets for sim_tap.',
-    promptSnippet: 'List the on-screen UI elements of the sandbox\'s iOS simulator',
+    description: 'List the accessibility elements on a booted simulator\'s screen, one per line: type, label, id, value and frame as @x,y wxh in points (origin top-left). Use it to find targets for sim_tap.',
+    promptSnippet: 'List the on-screen UI elements of the sandbox\'s simulator',
     parameters: Type.Object({ device }),
     async execute(_id, params, signal) {
       const output = await run(describeScript, { TUIST_DEVICE: params.device || 'booted' }, signal);
@@ -203,8 +203,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_tap',
     label: 'Simulator tap',
-    description: 'Tap on a booted iOS simulator: the element with an accessibility id or label (waits up to 5 seconds for it), or the point x,y in points as sim_describe reports them.',
-    promptSnippet: 'Tap an element or point on the sandbox\'s iOS simulator',
+    description: 'Tap on a booted simulator: the element with an accessibility id or label (waits up to 5 seconds for it), or the point x,y in points as sim_describe reports them.',
+    promptSnippet: 'Tap an element or point on the sandbox\'s simulator',
     promptGuidelines: ['After sim_tap, sim_swipe or sim_type, check the result with sim_describe or sim_screenshot.'],
     parameters: Type.Object({
       id: Type.Optional(Type.String({ description: 'Accessibility identifier' })),
@@ -225,8 +225,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_swipe',
     label: 'Simulator swipe',
-    description: 'Swipe on a booted iOS simulator from x,y to end_x,end_y, in points. Swipe up to scroll down.',
-    promptSnippet: 'Swipe or scroll on the sandbox\'s iOS simulator',
+    description: 'Swipe on a booted simulator from x,y to end_x,end_y, in points. Swipe up to scroll down.',
+    promptSnippet: 'Swipe or scroll on the sandbox\'s simulator',
     parameters: Type.Object({ x: Type.Number(), y: Type.Number(), end_x: Type.Number(), end_y: Type.Number(), device }),
     async execute(_id, params, signal) {
       await input({ TUIST_INPUT: 'swipe', TUIST_X: `${params.x}`, TUIST_Y: `${params.y}`, TUIST_END_X: `${params.end_x}`, TUIST_END_Y: `${params.end_y}` }, signal, params.device);
@@ -237,8 +237,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_type',
     label: 'Simulator type',
-    description: 'Type text into the focused field of a booted iOS simulator. Tap the field first.',
-    promptSnippet: 'Type text into the sandbox\'s iOS simulator',
+    description: 'Type text into the focused field of a booted simulator. Tap the field first.',
+    promptSnippet: 'Type text into the sandbox\'s simulator',
     parameters: Type.Object({ text: Type.String(), device }),
     async execute(_id, params, signal) {
       await input({ TUIST_INPUT: 'type', TUIST_TEXT: params.text }, signal, params.device);
@@ -249,8 +249,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_button',
     label: 'Simulator button',
-    description: 'Press a hardware button on a booted iOS simulator: home, lock, side-button, siri or apple-pay.',
-    promptSnippet: 'Press a hardware button on the sandbox\'s iOS simulator',
+    description: 'Press a hardware button on a booted simulator: home, lock, side-button, siri or apple-pay.',
+    promptSnippet: 'Press a hardware button on the sandbox\'s simulator',
     parameters: Type.Object({
       button: Type.Union(['home', 'lock', 'side-button', 'siri', 'apple-pay'].map(value => Type.Literal(value))),
       device,
@@ -264,8 +264,8 @@ export function registerSimulatorTools(pi: ExtensionAPI, environment: Env): stri
   pi.registerTool({
     name: 'sim_launch',
     label: 'Simulator launch',
-    description: 'Launch an app on a booted iOS simulator, terminating a running copy: an installed app by bundle_id, or an .app built in the sandbox by app_path, which installs it first.',
-    promptSnippet: 'Install and launch an app on the sandbox\'s iOS simulator',
+    description: 'Launch an app on a booted simulator, terminating a running copy: an installed app by bundle_id, or an .app built in the sandbox by app_path, which installs it first.',
+    promptSnippet: 'Install and launch an app on the sandbox\'s simulator',
     parameters: Type.Object({
       bundle_id: Type.Optional(Type.String({ description: 'Bundle identifier, such as com.example.app' })),
       app_path: Type.Optional(Type.String({ description: 'Path of an .app in the sandbox, such as a Debug-iphonesimulator build product' })),

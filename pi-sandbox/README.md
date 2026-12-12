@@ -23,9 +23,9 @@ Run `/tuist-sandbox` in Pi to create a Mac or Linux sandbox, reconnect to the cu
 
 Other extensions and MCP tools can run on the host. To load only this extension and disable MCP, use `pi --no-extensions --no-mcp -e npm:@tuist/pi-sandbox --tuist-sandbox macos`. Pi still discovers local resources such as skills. The adapter does not mount the local checkout. Clone your repo in the sandbox or attach to one that already contains it.
 
-## iOS simulators
+## Simulators
 
-In a macOS sandbox, the agent drives iOS simulators with `sim_boot`, `sim_screenshot`, `sim_describe` (the accessibility tree), `sim_tap` (by accessibility identifier, label, or point), `sim_swipe`, `sim_type`, `sim_button`, and `sim_launch` (a bundle ID, or an `.app` path in the sandbox, which it installs first). Screenshots reach the model as images. Input uses AXe at `/opt/axe/axe` on the sandbox image.
+In a macOS sandbox, the agent drives iOS, iPadOS, tvOS, watchOS and visionOS simulators with `sim_boot`, `sim_screenshot`, `sim_describe` (the accessibility tree), `sim_tap` (by accessibility identifier, label, or point), `sim_swipe`, `sim_type`, `sim_button`, and `sim_launch` (a bundle ID, or an `.app` path in the sandbox, which it installs first). `sim_boot` takes a device name, such as `Apple TV 4K (3rd generation)` or `Apple Vision Pro`, and boots it on the newest runtime of its platform. Screenshots reach the model as images. Input uses AXe at `/opt/axe/axe` on the sandbox image.
 
 In a terminal with the Kitty graphics protocol, such as Ghostty, kitty, or WezTerm, the simulator also shows live beside the conversation. The view opens by itself once a simulator is booted, after a `sim_*` tool or a bash command that mentions `simctl`, `xcodebuild`, `xcrun`, or `tuist`. It leaves the keyboard with Pi: click the view to tap and type into the simulator, and press Esc to return to Pi. The view closes when the simulator shuts down.
 
