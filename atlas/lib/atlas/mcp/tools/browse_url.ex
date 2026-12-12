@@ -47,13 +47,11 @@ defmodule Atlas.MCP.Tools.BrowseUrl do
   @impl EMCP.Tool
   def description, do: @moduledoc
 
-  # Chrome resolves names itself, so the URL string alone says nothing about
-  # where it connects. Check what the host resolves to before navigating, and
-  # check the page's final address before returning its text, so a redirect to
-  # an internal host is not read either. This is best effort: Chrome's own
-  # lookup is not pinned to the checked address, so a rebinding DNS name and
-  # subresource requests are not covered. Only a pinning egress proxy or a
-  # network policy for Chrome closes that.
+  # Chrome reaches the network only through Atlas.Browser.EgressProxy, which
+  # checks the address it actually connects to for every request, so
+  # redirects, subresources, scripts and rebinding DNS answers cannot reach a
+  # private address. These checks only give a clearer error before and after
+  # navigating.
   def execute(_conn, %{"url" => url}) when is_binary(url) do
     with {:ok, uri} <- public_destination(url),
          {:ok, rendered} <- render(uri),

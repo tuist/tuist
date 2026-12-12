@@ -472,13 +472,12 @@ config :atlas, :licenses,
   mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
 
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
-# CHROME_PATH (typically baked into the Docker image) to enable.
+# CHROME_PATH (typically baked into the Docker image) to enable. Atlas.Browser
+# starts it behind its egress proxy, so do not configure :browse_chrome pools.
 if chrome_path = System.get_env("CHROME_PATH") do
-  config :browse_chrome,
-    default_pool: Atlas.BrowserPool,
-    pools: [
-      {Atlas.BrowserPool, [pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2), chrome_path: chrome_path]}
-    ]
+  config :atlas, Atlas.Browser,
+    chrome_path: chrome_path,
+    pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2)
 end
 
 tax_certificate_profile = Application.get_env(:atlas, :tax_certificate_profile, [])
