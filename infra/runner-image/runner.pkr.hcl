@@ -1166,6 +1166,20 @@ build {
     ]
   }
 
+  # Let runner's first-login Shortcuts index (BackgroundShortcutRunner, App
+  # Intents' ToolKit database) finish here, so a job VM does not rebuild it.
+  # Left to each VM, it keeps three to four vCPUs busy for about 90 s after
+  # boot, which cut an 8 vCPU guest's 1 GB GitHub download from ~510 to
+  # 400-450 MB/s when a job started on a fresh VM.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "busy() { ps -A -o %cpu=,comm= | awk 'tolower($2) ~ /backgroundshortcutrunner/ {t += $1} END {exit !(t >= 10)}'; }",
+      "ran=0; idle=0; for i in $(seq 1 120); do if busy; then ran=1; idle=0; else idle=$((idle + 1)); fi; [ $ran = 1 ] && [ $idle -ge 6 ] && break; sleep 5; done",
+      "if [ $ran = 1 ]; then echo \"Shortcuts index settled after $((i * 5)) s\"; else echo 'WARNING: BackgroundShortcutRunner did not run within 10 minutes of login'; fi"
+    ]
+  }
+
   provisioner "file" {
     source      = "${path.root}/setup-assistant_test.sh"
     destination = "/tmp/setup-assistant_test.sh"
