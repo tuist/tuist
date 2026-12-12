@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SwifterPMCore
 #if canImport(TestCoverageAttribution)
@@ -481,6 +482,87 @@ struct SupportTests {
             }
         }
         #expect(header == (sent ? "Basic " + Data("token:environment-token".utf8).base64EncodedString() : nil))
+    }
+
+    private static func tokenEntry(_ host: String) -> String {
+        "machine \(host) login token password s3cret\n"
+    }
+
+    private static let gitHubTokenEntries = tokenEntry("api.github.com") + tokenEntry("github.com")
+
+    @Test(arguments: [
+        // No registries: GitHub and the listed hosts (netrc has no ports) get the token as inline netrc,
+        // ahead of the developer's own inline entries.
+        (nil, [:], nil, false, gitHubTokenEntries),
+        (
+            "Other.example:8443, artifacts.example.com",
+            ["SWIFTPM_NETRC_DATA": "machine github.com login me password mine"],
+            nil,
+            false,
+            tokenEntry("api.github.com") + tokenEntry("artifacts.example.com") + tokenEntry("github.com")
+                + tokenEntry("other.example") + "machine github.com login me password mine"
+        ),
+        // A registry the package may use, whose provider would be the keychain or a netrc file: inline netrc
+        // would replace it. Login without a password does not select the environment provider.
+        (nil, ["SWIFTPM_REGISTRY_LOGIN": "me"], "https://registry.example.com", true, nil),
+        // A configured registry the package does not use keeps the token for GitHub, minus the registry host.
+        (
+            "registry.example.com",
+            ["NO_REGISTRY_DEPENDENCIES": "1"],
+            "https://registry.example.com",
+            false,
+            gitHubTokenEntries
+        ),
+        // A registry whose provider is already an environment credential keeps it; its host never gets the token.
+        (
+            "registry.example.com",
+            ["SWIFTPM_REGISTRY_TOKEN": "registry"],
+            "https://registry.example.com",
+            false,
+            gitHubTokenEntries
+        ),
+    ] as [(String?, [String: String], String?, Bool, String?)])
+    func nativeSwiftPMGetsTheSourceControlTokenOnlyForGitHubAndListedHosts(
+        hosts: String?, extra: [String: String], registry: String?, warns: Bool, netrcData: String?
+    ) async throws {
+        try await withTemporaryDirectory { root in
+            if let registry {
+                try await fileSystem.atomicWrite(
+                    #"{"version":1,"registries":{"[default]":{"url":"\#(registry)"}}}"#,
+                    to: root.appendingPathComponent("configuration/registries.json")
+                )
+            }
+            var environment = extra.merging(["PATH": "/usr/bin", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"]) { $1 }
+            environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = hosts
+            let warnings = Mutex([String]())
+            let recordWarning: @Sendable (String) -> Void = { message in warnings.withLock { $0.append(message) } }
+            let child = try await Environment.$warningHandler.withValue(recordWarning) {
+                try await HTTPAuthorization.nativeEnvironment(environment) {
+                    try await RegistryConfig.loadForNativeResolution(
+                        packageDir: root, configPath: root.appendingPathComponent("configuration"), defaultRegistryURL: nil
+                    )
+                } mayUseRegistries: { extra["NO_REGISTRY_DEPENDENCIES"] == nil }
+            }
+
+            #expect(child?["SWIFTPM_SOURCE_CONTROL_TOKEN"] == nil)
+            #expect(child?["SWIFTPM_NETRC_DATA"] == netrcData)
+            #expect(child?["PATH"] == "/usr/bin")
+            #expect(child?["SWIFTPM_REGISTRY_LOGIN"] == extra["SWIFTPM_REGISTRY_LOGIN"])
+            let recorded = warnings.withLock { $0 }
+            #expect(recorded.contains { $0.contains("SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS=*") } == warns)
+            #expect(!recorded.contains { $0.contains("s3cret") })
+        }
+    }
+
+    @Test
+    func nativeSwiftPMKeepsTheAllHostTokenWhenOptedIn() async throws {
+        let environment = ["SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret", "SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS": "*"]
+        let child = try await HTTPAuthorization.nativeEnvironment(environment) {
+            RegistryConfig()
+        } mayUseRegistries: {
+            true
+        }
+        #expect(child == environment)
     }
 
     @Test

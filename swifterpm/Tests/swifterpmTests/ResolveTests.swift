@@ -130,6 +130,61 @@ struct ResolveTests {
         }
     }
 
+    /// Native SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host, so a cold resolution must
+    /// hand it only host-scoped netrc entries, as SwifterPM's own downloads scope the token.
+    @Test(.inTemporaryDirectory)
+    func coldResolutionScopesTheSourceControlTokenForNativeSwiftPM() async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let dependency = root.appendingPathComponent("Dependency")
+        try await writeLibraryPackageManifest(at: dependency, name: "Dependency")
+        try await initGitDependency(at: dependency, tags: ["1.0.0"])
+        let package = root.appendingPathComponent("App")
+        try await writeAppPackageManifest(at: package, dependencyURL: dependency.absoluteString)
+
+        let bin = root.appendingPathComponent("bin")
+        let log = root.appendingPathComponent("native-environment")
+        try await fileSystem.atomicWrite(
+            #"""
+            #!/bin/sh
+            case " $* " in
+              *" resolve "*)
+                printf 'token=%s\nnetrc=%s\n' "${SWIFTPM_SOURCE_CONTROL_TOKEN:-}" "${SWIFTPM_NETRC_DATA:-}" >> "$SWIFTERPM_TEST_LOG"
+                ;;
+            esac
+            exec "$SWIFTERPM_TEST_NATIVE_SWIFT" "$@"
+            """#,
+            to: bin.appendingPathComponent("swift")
+        )
+        try await SystemProcess.run("/bin/chmod", ["+x", bin.appendingPathComponent("swift").path])
+        var environment = ProcessInfo.processInfo.environment
+        environment["SWIFTPM_NETRC_DATA"] = nil
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["HOME"] = root.path
+        environment["PATH"] = "\(bin.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
+        environment["SWIFTERPM_TEST_NATIVE_SWIFT"] = try await SystemProcess.output("/usr/bin/which", ["swift"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        environment["SWIFTERPM_TEST_LOG"] = log.path
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = "s3cret"
+
+        _ = try await Environment.$values.withValue(environment) {
+            try await SwifterPM().resolve(SwifterPMResolutionRequest(
+                packageDirectory: package,
+                cacheDirectory: root.appendingPathComponent("cache"),
+                netrc: .init(isEnabled: false, disableKeychain: true),
+                disableSandbox: true,
+                manifestEnvironment: environment,
+                quiet: true
+            ))
+        }
+
+        let received = try await fileSystem.readTextFile(at: log.absolutePath)
+        #expect(
+            received == "token=\nnetrc=machine api.github.com login token password s3cret\n"
+                + "machine github.com login token password s3cret\n\n"
+        )
+    }
+
     @Test(.inTemporaryDirectory)
     func warmValidationReusesManifestsWhenFetchCredentialsRotate() async throws {
         let root = try #require(FileSystem.temporaryTestDirectory).fileURL

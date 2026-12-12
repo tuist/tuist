@@ -481,13 +481,7 @@ enum HTTPAuthorization {
     /// manifest names its binary artifact URLs, and the token goes out before the checksum can
     /// be checked, so any other host would receive it. `*` restores SwiftPM's behaviour.
     static func sourceControlTokenApplies(to url: URL, environment: [String: String]) -> Bool {
-        let hosts = (environment[sourceControlTokenHostsVariable] ?? "")
-            .split(separator: ",")
-            .map { entry -> String in
-                let entry = entry.trimmingCharacters(in: .whitespaces).lowercased()
-                return entry.hasSuffix(":443") ? String(entry.dropLast(4)) : entry
-            }
-            .filter { !$0.isEmpty }
+        let hosts = sourceControlTokenHosts(environment)
         if hosts.contains("*") { return true }
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
               url.user == nil, url.password == nil
@@ -495,6 +489,66 @@ enum HTTPAuthorization {
         // A listed host covers the default port; another port must be listed as `host:port`.
         let origin = url.port.map { $0 == 443 ? host : "\(host):\($0)" } ?? host
         return defaultSourceControlTokenHosts.union(hosts).contains(origin)
+    }
+
+    private static func sourceControlTokenHosts(_ environment: [String: String]) -> [String] {
+        (environment[sourceControlTokenHostsVariable] ?? "")
+            .split(separator: ",")
+            .map { entry -> String in
+                let entry = entry.trimmingCharacters(in: .whitespaces).lowercased()
+                return entry.hasSuffix(":443") ? String(entry.dropLast(4)) : entry
+            }
+            .filter { !$0.isEmpty }
+    }
+
+    /// The environment for a native SwiftPM child. SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to
+    /// every binary artifact host, so unless `SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS` is `*`, the child
+    /// gets the token as inline netrc entries for GitHub and the listed hosts instead. Netrc matches
+    /// hosts, not ports, and SwiftPM accepts only HTTPS artifact URLs. Inline netrc is also SwiftPM's
+    /// registry provider and replaces the keychain and netrc file there, so when the package may use a
+    /// configured registry and no other environment credential already selects that provider, the token
+    /// is withheld with a warning rather than changing registry credentials. Registry hosts never get it.
+    static func nativeEnvironment(
+        _ environment: [String: String]?,
+        registryConfig: () async throws -> RegistryConfig,
+        mayUseRegistries: () async throws -> Bool
+    ) async throws -> [String: String]? {
+        var child = environment ?? Environment.current
+        let listed = sourceControlTokenHosts(child)
+        guard let token = child["SWIFTPM_SOURCE_CONTROL_TOKEN"], !token.isEmpty, !listed.contains("*")
+        else { return environment }
+        child["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+
+        func isSet(_ key: String) -> Bool {
+            !(child[key] ?? "").isEmpty
+        }
+        let registryHosts = Set(try await registryConfig().registryURLs.compactMap { $0.host?.lowercased() })
+        let registryProviderIsEnvironment = isSet("SWIFTPM_REGISTRY_TOKEN") || isSet("SWIFTPM_NETRC_DATA")
+            || (isSet("SWIFTPM_REGISTRY_LOGIN") && isSet("SWIFTPM_REGISTRY_PASSWORD"))
+        let listedHosts = listed.compactMap { $0.split(separator: ":").first.map(String.init) }
+        let hosts = defaultSourceControlTokenHosts.union(listedHosts).subtracting(registryHosts)
+        var replacesRegistryCredentials = !registryHosts.isEmpty && !registryProviderIsEnvironment
+        if replacesRegistryCredentials {
+            replacesRegistryCredentials = try await mayUseRegistries()
+        }
+        if !replacesRegistryCredentials,
+           let entries = try? NativeRegistryAuthentication.serializedInlineNetrc(
+               hosts.sorted().map { NetrcMachine(name: $0, login: "token", password: token) }
+           )
+        {
+            // Prepended, so these hosts keep the token's precedence over the developer's own entries.
+            child["SWIFTPM_NETRC_DATA"] = entries + (child["SWIFTPM_NETRC_DATA"] ?? "")
+        } else {
+            Environment.warningHandler?(
+                "SWIFTPM_SOURCE_CONTROL_TOKEN was not passed to native SwiftPM, which would send it to every "
+                    + "binary artifact host, and it could not be scoped to github.com, api.github.com and "
+                    + "\(sourceControlTokenHostsVariable) as inline netrc without replacing the registry credentials "
+                    + "or exposing an unrepresentable value. If a binary "
+                    + "artifact needs it, add a netrc or keychain entry for its host, or set "
+                    + "\(sourceControlTokenHostsVariable)=* to send it to every host, as SwiftPM does."
+            )
+        }
+        return child
     }
 
     /// Whether `SWIFTPM_SOURCE_CONTROL_TOKEN` is set but not sent to `url`, so a failed

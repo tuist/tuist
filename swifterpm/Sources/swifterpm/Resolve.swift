@@ -206,6 +206,16 @@ enum PackageResolver {
             forceResolvedVersions: forceResolvedVersions,
             netrcArguments: bridged ? (Environment.netrc.keychainDisabled ? ["--disable-keychain"] : []) : nil
         )
+        let environment = try await HTTPAuthorization.nativeEnvironment(environment) {
+            try await RegistryConfig.loadForNativeResolution(
+                packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
+            )
+        } mayUseRegistries: {
+            try await NativeRegistryAuthentication.mayResolveRegistryDependencies(
+                packageDir: packageDir, disableSandbox: disableSandbox,
+                scmToRegistryTransformation: scmToRegistryTransformation
+            )
+        }
         try await SystemProcess.run(
             bridged ? "/bin/sh" : "swift",
             bridged ? ["-c", NativeRegistryAuthentication.credentialOwnerScript, "swifterpm-netrc", "swift"] + arguments :
