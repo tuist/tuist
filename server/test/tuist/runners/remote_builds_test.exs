@@ -10,10 +10,13 @@ defmodule Tuist.Runners.RemoteBuildsTest do
   alias Tuist.Runners.APIJobs.Job
   alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.Dispatch
+  alias Tuist.Runners.Jobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -280,5 +283,95 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     refute use.can_publish
     volume = Repo.get!(Tuist.Runners.CacheVolumes.Volume, Repo.get!(Tuist.Runners.CacheVolumes.Usage, use.id).volume_id)
     assert {volume.provider, volume.scope_id, volume.repository_id} == {"github", "4242", 4242}
+  end
+
+  describe "the uploaded patch" do
+    setup %{account: account, project: project} do
+      stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+      {:ok, source} = RemoteBuilds.create_source(account)
+      {:ok, job, :created} = RemoteBuilds.create(project, attrs(%{source_id: source.source_id}))
+
+      test_pid = self()
+
+      stub(Storage, :delete_object, fn key, actor ->
+        send(test_pid, {:deleted, key, actor.id})
+        :ok
+      end)
+
+      %{job: job, key: "runner-remote-builds/#{account.id}/#{source.source_id}.patch"}
+    end
+
+    test "is deleted once its job completes, and not before", %{account: account, job: job, key: key} do
+      Oban.drain_queue(queue: :default)
+      refute_received {:deleted, ^key, _}
+
+      {:ok, _completed} = Jobs.complete(job.workflow_job_id, "success")
+      Oban.drain_queue(queue: :default)
+
+      account_id = account.id
+      assert_received {:deleted, ^key, ^account_id}
+    end
+
+    test "is deleted once no job could still apply it, even when no build used it", %{account: account} do
+      {:ok, %{source_id: source_id}} = RemoteBuilds.create_source(account)
+      key = RemoteBuilds.source_key(account.id, source_id)
+
+      # The upload window, a day in the queue and the job's timeout have to pass first.
+      assert_enqueued(
+        worker: DeleteRemoteBuildSourceWorker,
+        args: %{account_id: account.id, source_id: source_id},
+        scheduled_at: {DateTime.add(DateTime.utc_now(), 26 * 60 * 60 + 600, :second), delta: 60}
+      )
+
+      Oban.drain_queue(queue: :default, with_scheduled: true)
+
+      account_id = account.id
+      assert_received {:deleted, ^key, ^account_id}
+    end
+
+    test "is kept for a build queued after its upload's retention began, until the build's own passes", %{
+      account: account,
+      job: job,
+      key: key
+    } do
+      account_id = account.id
+      source_id = Path.basename(key, ".patch")
+
+      # The reservation's deletion leaves it to the build that applies it.
+      assert :ok =
+               perform_job(DeleteRemoteBuildSourceWorker, %{
+                 account_id: account_id,
+                 source_id: source_id,
+                 unless_used: true
+               })
+
+      refute_received {:deleted, ^key, _}
+
+      # The build's own deletion is counted from the build: a day in the queue,
+      # the job's timeout and an hour.
+      assert_enqueued(
+        worker: DeleteRemoteBuildSourceWorker,
+        args: %{account_id: account_id, source_id: source_id},
+        scheduled_at: {DateTime.add(job.inserted_at, 26 * 60 * 60, :second), delta: 60}
+      )
+
+      Oban.drain_queue(queue: :default, with_scheduled: true)
+      assert_received {:deleted, ^key, ^account_id}
+    end
+
+    test "cannot be applied by a second build", %{project: project, key: key} do
+      source_id = Path.basename(key, ".patch")
+
+      assert {:error, {:invalid, "source_id"}} =
+               RemoteBuilds.create(project, attrs(%{source_id: source_id, idempotency_key: "another"}))
+    end
+
+    test "is deleted with its project", %{account: account, project: project, key: key} do
+      Tuist.Projects.delete_project(project)
+      Oban.drain_queue(queue: :default)
+
+      account_id = account.id
+      assert_received {:deleted, ^key, ^account_id}
+    end
   end
 end

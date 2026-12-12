@@ -9,6 +9,7 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.Projects.Project
 
   @primary_key {:workflow_job_id, :integer, autogenerate: false}
@@ -21,16 +22,30 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
     # uploads its Preview (`RemoteBuilds.preview_upload/1`).
     field :token_id, Ecto.UUID
     field :preview_id, Ecto.UUID
+    # Who queued it: the user, and the account token when one authenticated
+    # the request. The token's ID outlives the token.
+    field :created_by_token_id, Ecto.UUID
 
     belongs_to :account, Account
     belongs_to :project, Project
+    belongs_to :created_by_user, User
 
     timestamps(type: :utc_datetime)
   end
 
   def changeset(remote_build, attrs) do
     remote_build
-    |> cast(attrs, [:workflow_job_id, :account_id, :project_id, :action, :scheme, :repository_id, :source_id])
+    |> cast(attrs, [
+      :workflow_job_id,
+      :account_id,
+      :project_id,
+      :action,
+      :scheme,
+      :repository_id,
+      :source_id,
+      :created_by_user_id,
+      :created_by_token_id
+    ])
     |> validate_required([:workflow_job_id, :account_id, :project_id, :action, :scheme])
     |> validate_inclusion(:action, ["build", "test"])
   end

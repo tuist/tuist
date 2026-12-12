@@ -6,6 +6,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds
 
   def authorize_account(arguments, assigns) do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, :read, :runners),
@@ -479,10 +480,14 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
     %{line_number: line.line_number, ts: Formatter.iso8601(line.ts), message: line.message}
   end
 
-  def with_job(account, workflow_job_id, fun) do
-    case Tuist.Runners.Jobs.get_for_account(account.id, workflow_job_id) do
-      {:ok, job} -> fun.(job)
-      {:error, :not_found} -> {:error, "Runner job not found: #{workflow_job_id}"}
+  # A public account's remote builds are its members' only
+  # (`RemoteBuilds.job_readable?/3`); others get the error a missing job gets.
+  def with_job(assigns, account, workflow_job_id, fun) do
+    with true <- RemoteBuilds.job_readable?(MCPTool.authenticated_subject(assigns), account, workflow_job_id),
+         {:ok, job} <- Tuist.Runners.Jobs.get_for_account(account.id, workflow_job_id) do
+      fun.(job)
+    else
+      _ -> {:error, "Runner job not found: #{workflow_job_id}"}
     end
   end
 
@@ -621,7 +626,6 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
   alias Tuist.MCP.Components.Tools.RunnerTools
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.JobMetrics
-  alias Tuist.Runners.Jobs
 
   @impl EMCP.Tool
   def description,
@@ -631,13 +635,12 @@ defmodule Tuist.MCP.Components.Tools.GetRunnerJob do
   def call(conn, %{"workflow_job_id" => workflow_job_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
-         {:ok, job} <- Jobs.get_for_account(account.id, workflow_job_id) do
+         {:ok, job} <- RunnerTools.with_job(conn.assigns, account, workflow_job_id, &{:ok, &1}) do
       job
       |> RunnerTools.serialize_job()
       |> Map.put(:out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id))
       |> MCPTool.json_response(__MODULE__)
     else
-      {:error, :not_found} -> EMCP.Tool.error("Runner job not found: #{workflow_job_id}")
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
@@ -1016,7 +1019,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobSteps do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              {:ok, %{steps: Enum.map(JobSteps.list_for_job(job.workflow_job_id), &RunnerTools.serialize_job_step/1)}}
            end) do
       MCPTool.json_response(response, __MODULE__)
@@ -1067,7 +1070,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobMetrics do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              {:ok,
               %{metrics: Enum.map(JobMetrics.list_for_job(job.workflow_job_id), &RunnerTools.serialize_job_metric/1)}}
            end) do
@@ -1121,7 +1124,7 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobLogs do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- RunnerTools.authorize_account(arguments, conn.assigns),
          {:ok, response} <-
-           RunnerTools.with_job(account, workflow_job_id, fn job ->
+           RunnerTools.with_job(conn.assigns, account, workflow_job_id, fn job ->
              limit = arguments |> Map.get("limit", 200) |> max(1) |> min(500)
              offset = arguments |> Map.get("offset", 0) |> max(0)
 

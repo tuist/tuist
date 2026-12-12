@@ -19,6 +19,7 @@ defmodule Tuist.Projects do
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -443,6 +444,9 @@ defmodule Tuist.Projects do
       |> Ecto.Multi.run(:delete_command_events, fn _repo, _changes ->
         CommandEvents.delete_project_events(project.id)
         {:ok, :deleted}
+      end)
+      |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
+        {:ok, RemoteBuilds.delete_project_sources(project.id)}
       end)
       |> Ecto.Multi.delete(:delete_project, project)
       |> Repo.transaction()

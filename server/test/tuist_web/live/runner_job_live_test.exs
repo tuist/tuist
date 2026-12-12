@@ -1511,6 +1511,49 @@ defmodule TuistWeb.RunnerJobLiveTest do
     assert has_element?(lv, ~s{#request-vnc-session-button})
   end
 
+  test "keeps a public account's remote builds from visitors who aren't its members", %{conn: conn, account: account} do
+    {:ok, account} = Accounts.update_account_visibility(account, :public)
+
+    project =
+      ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/app"])
+
+    stub(Tuist.Runners.Allowance, :exhausted?, fn _ -> false end)
+    stub(Tuist.Sandboxes.RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+    stub(Tuist.GitHub.Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+    stub(Tuist.Runners.Dispatch, :resolve_dispatch_target, fn _, [label] ->
+      {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+    end)
+
+    Repo.insert!(%Tuist.Runners.Profile{
+      account_id: account.id,
+      name: "remote-macos",
+      platform: :macos,
+      vcpus: 6,
+      memory_gb: 14,
+      xcode_version: "27.1"
+    })
+
+    {:ok, job, :created} =
+      Tuist.Runners.RemoteBuilds.create(project, %{action: "build", scheme: "App", commit_sha: String.duplicate("a", 40)})
+
+    flush_outbox!()
+    {:ok, runner_job} = Jobs.get_for_account(account.id, job.workflow_job_id)
+    path = ~p"/#{account.name}/runners/runs/#{runner_job.workflow_run_id}/jobs/#{job.workflow_job_id}"
+
+    outsider = log_in_user(build_conn(), AccountsFixtures.user_fixture())
+
+    assert {:ok, _lv, _html} = live(conn, path)
+    assert_raise NotFoundError, fn -> live(build_conn(), path) end
+    assert_raise NotFoundError, fn -> live(outsider, path) end
+
+    stub(Jobs, :archive_available?, fn _job -> true end)
+    stub(Tuist.Storage, :generate_download_url, fn _key, _account, _opts -> "https://storage.test/log.gz" end)
+
+    assert conn |> get(path <> "/logs/download") |> redirected_to(302) == "https://storage.test/log.gz"
+    assert_raise NotFoundError, fn -> get(outsider, path <> "/logs/download") end
+  end
+
   test "does not let a signed-out visitor on a public account close an open VNC session", %{
     account: account,
     user: user

@@ -440,6 +440,23 @@ defmodule Tuist.Authorization do
       ])
     end
 
+    # Queuing a remote build hands the job a clone token for the project's
+    # repository and a token that writes its Previews, builds and tests, and
+    # runs an uploaded patch, so a token restricted to other projects may not.
+    action :remote_build do
+      desc("Allows the admin of a project's account to build it on the account's runners.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows users with ops write access to build any project on its account's runners.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:runners:write"])
+    end
+
     action :delete do
       desc("Allows the admin of an account to delete a project.")
       allow([:authenticated_as_user, user_role: :admin])
@@ -566,6 +583,27 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_user, :ops_access])
 
       desc("Allows an account token with account:runners:read or account:runners:write scope to read runner state.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+    end
+
+    # A remote build runs a working tree's uncommitted changes, so its job and
+    # logs stay with the account's members even when the account is public,
+    # as its Preview does.
+    action :remote_build_read do
+      desc("Allows users of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :user])
+
+      desc("Allows the admin of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows read-only viewers of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :viewer])
+
+      desc("Allows users with ops access to read any remote build's job and logs.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc("Allows an account token with account:runners:read or account:runners:write scope to read remote builds.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
     end

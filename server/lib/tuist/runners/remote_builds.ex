@@ -25,6 +25,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   The clone token and the account token that uploads the Preview are minted
   when a runner claims the job (`put_acquisition/2`), because a job can wait
   in the queue longer than an installation token lives.
+
+  The patch is customer source, so it is deleted once its job completes
+  (`job_completed/1`), with its project (`delete_project_sources/1`) and
+  account (`source_prefix/1`), and in any case once no job could still apply
+  it, which also removes an upload no build used.
   """
 
   import Ecto.Query
@@ -34,6 +39,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
+  alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -41,6 +47,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Storage
   alias Tuist.VCS.GitHubAppInstallation
@@ -52,6 +59,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   @max_value_bytes 255
   @max_only_testing 100
   @source_upload_seconds 600
+  # How long a queued build can still apply its patch: a day in the queue
+  # (`APIJobs`' queue TTL) and the job's timeout, with an hour to spare. An
+  # upload no build uses is deleted this long after its upload window.
+  @build_source_retention_seconds 24 * 60 * 60 + @timeout_minutes * 60 + 60 * 60
+  @source_retention_seconds @source_upload_seconds + @build_source_retention_seconds
   # The account token outlives the job's timeout by the time a Preview
   # upload of a large app can take after it.
   @token_grace_minutes 30
@@ -110,7 +122,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   optionally `ref`, `configuration` (Debug by default), `destination`,
   `workspace` or `project_path` (a path relative to the repository root),
   `only_testing` (test only), `source_id` (from `create_source/1`),
-  `preview` (false skips the Preview) and `idempotency_key`.
+  `preview` (false skips the Preview) and `idempotency_key`, and who queued
+  it: `created_by_user_id` and `created_by_token_id`.
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
@@ -121,6 +134,7 @@ defmodule Tuist.Runners.RemoteBuilds do
     project = Repo.preload(project, [:account, vcs_connection: :github_app_installation])
 
     with {:ok, request} <- validate(attrs),
+         :ok <- source_unused(request.source_id),
          {:ok, repository, installation} <- repository(project),
          {:ok, setup} <- setup(project.account, repository),
          {:ok, profile} <- profile(project.account, setup) do
@@ -144,9 +158,20 @@ defmodule Tuist.Runners.RemoteBuilds do
             action: request.action,
             scheme: request.scheme,
             repository_id: repository_id(installation, repository),
-            source_id: request.source_id
+            source_id: request.source_id,
+            created_by_user_id: attrs[:created_by_user_id],
+            created_by_token_id: attrs[:created_by_token_id]
           })
           |> Repo.insert!()
+
+          # Counted from the build rather than the upload, which a build can
+          # name long after reserving it.
+          if request.source_id do
+            {:ok, _job} =
+              %{account_id: project.account.id, source_id: request.source_id}
+              |> DeleteRemoteBuildSourceWorker.new(schedule_in: @build_source_retention_seconds)
+              |> Oban.insert()
+          end
         end
       })
     end
@@ -157,8 +182,15 @@ defmodule Tuist.Runners.RemoteBuilds do
   `{:ok, %{source_id: id, upload_url: url}}`. The URL takes one `PUT` for
   ten minutes.
   """
+  # The reservation's own deletion skips a patch a build applies: that build
+  # deletes it when it completes or its own retention passes.
   def create_source(%Account{} = account) do
     source_id = Ecto.UUID.generate()
+
+    {:ok, _job} =
+      %{account_id: account.id, source_id: source_id, unless_used: true}
+      |> DeleteRemoteBuildSourceWorker.new(schedule_in: @source_retention_seconds)
+      |> Oban.insert()
 
     {:ok,
      %{
@@ -168,11 +200,63 @@ defmodule Tuist.Runners.RemoteBuilds do
      }}
   end
 
-  defp source_key(account_id, source_id), do: "runner-remote-builds/#{account_id}/#{source_id}.patch"
+  @doc "Whether a remote build applies the patch."
+  def source_used?(source_id) do
+    Repo.exists?(from(r in RemoteBuild, where: r.source_id == ^source_id))
+  end
+
+  # One build per patch: the first to complete deletes it.
+  defp source_unused(nil), do: :ok
+  defp source_unused(source_id), do: if(source_used?(source_id), do: {:error, {:invalid, "source_id"}}, else: :ok)
+
+  @doc "The object key of an uploaded patch."
+  def source_key(account_id, source_id), do: source_prefix(account_id) <> "#{source_id}.patch"
+
+  @doc "The prefix of all of an account's uploaded patches."
+  def source_prefix(account_id), do: "runner-remote-builds/#{account_id}/"
+
+  @doc "Deletes the patch of a completed job, when it is a remote build that uploaded one."
+  def job_completed(workflow_job_id) do
+    from(r in RemoteBuild,
+      where: r.workflow_job_id == ^workflow_job_id and not is_nil(r.source_id),
+      select: %{account_id: r.account_id, source_id: r.source_id}
+    )
+    |> Repo.all()
+    |> delete_sources()
+  end
+
+  @doc """
+  Deletes the patches of a project's remote builds. Call it before deleting
+  the project, whose deletion cascades the rows that name them.
+  """
+  def delete_project_sources(project_id) do
+    from(r in RemoteBuild,
+      where: r.project_id == ^project_id and not is_nil(r.source_id),
+      select: %{account_id: r.account_id, source_id: r.source_id}
+    )
+    |> Repo.all()
+    |> delete_sources()
+  end
+
+  defp delete_sources(sources) do
+    sources |> Enum.map(&DeleteRemoteBuildSourceWorker.new/1) |> Oban.insert_all()
+    :ok
+  end
 
   @doc "The remote build of the account's job, or nil."
   def get(account_id, workflow_job_id) do
     Repo.one(from(r in RemoteBuild, where: r.account_id == ^account_id and r.workflow_job_id == ^workflow_job_id))
+  end
+
+  @doc """
+  Whether `subject` may read the account's job and its logs, as far as remote
+  builds go: a job that is not a remote build is left to the runners read
+  policy. A remote build runs a working tree's uncommitted changes, so even a
+  public account's remote builds are its members' only, as their Previews are.
+  """
+  def job_readable?(subject, %{id: _} = account, workflow_job_id) do
+    is_nil(get(account.id, workflow_job_id)) or
+      Authorization.authorize(:runners_remote_build_read, subject, account) == :ok
   end
 
   @doc """

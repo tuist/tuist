@@ -8,7 +8,10 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
   alias Tuist.MCP.Components.Tools.GetRunnerCatalog
   alias Tuist.MCP.Components.Tools.GetRunnerJob
   alias Tuist.MCP.Components.Tools.GetWebhookEndpoint
+  alias Tuist.MCP.Components.Tools.ListRunnerJobLogs
+  alias Tuist.MCP.Components.Tools.ListRunnerJobMetrics
   alias Tuist.MCP.Components.Tools.ListRunnerJobs
+  alias Tuist.MCP.Components.Tools.ListRunnerJobSteps
   alias Tuist.MCP.Components.Tools.ListRunnerProfiles
   alias Tuist.MCP.Components.Tools.ListWebhookEndpoints
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
@@ -99,6 +102,53 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
                "isError" => true
              } =
                GetRunnerJob.call(conn, %{"account_handle" => "acme", "workflow_job_id" => "42"})
+    end
+  end
+
+  describe "a public account's remote builds" do
+    test "are readable by its members only, through every job tool" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, account} = Accounts.update_account_visibility(user.account, :public)
+      outsider = AccountsFixtures.user_fixture()
+
+      project =
+        TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "acme/app"]
+        )
+
+      stub(Tuist.Runners.Allowance, :exhausted?, fn _ -> false end)
+      stub(Tuist.Sandboxes.RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
+      stub(Tuist.GitHub.Client, :get_repository, fn _, _ -> {:error, :unavailable} end)
+
+      stub(Tuist.Runners.Dispatch, :resolve_dispatch_target, fn _, [label] ->
+        {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
+      end)
+
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "remote-macos",
+        platform: :macos,
+        vcpus: 6,
+        memory_gb: 14,
+        xcode_version: "27.1"
+      })
+
+      {:ok, job, :created} =
+        Tuist.Runners.RemoteBuilds.create(project, %{
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+
+      arguments = %{"account_handle" => account.name, "workflow_job_id" => job.workflow_job_id}
+
+      for tool <- [GetRunnerJob, ListRunnerJobSteps, ListRunnerJobMetrics, ListRunnerJobLogs] do
+        assert %{"isError" => true, "content" => [%{"text" => "Runner job not found: " <> _}]} =
+                 tool.call(%Plug.Conn{assigns: %{current_user: outsider}}, arguments)
+
+        refute Map.has_key?(tool.call(%Plug.Conn{assigns: %{current_user: user}}, arguments), "isError")
+      end
     end
   end
 

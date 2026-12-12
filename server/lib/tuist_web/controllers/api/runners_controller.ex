@@ -3,6 +3,8 @@ defmodule TuistWeb.API.RunnersController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -18,6 +20,7 @@ defmodule TuistWeb.API.RunnersController do
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
+  alias TuistWeb.Authentication
 
   plug(TuistWeb.Plugs.LoaderPlug)
 
@@ -51,6 +54,9 @@ defmodule TuistWeb.API.RunnersController do
               :index_profiles,
               :catalog
             ]
+
+  plug :authorize_remote_build_read
+       when action in [:show_remote_build, :show_job, :index_job_steps, :index_job_metrics, :index_job_logs]
 
   tags ["Runners"]
 
@@ -762,8 +768,25 @@ defmodule TuistWeb.API.RunnersController do
         :idempotency_key
       ])
 
+    subject = Authentication.authenticated_subject(conn)
+
+    attrs =
+      Map.merge(attrs, %{
+        created_by_user_id:
+          case Authentication.attributed_user(conn) do
+            %{id: id} -> id
+            nil -> nil
+          end,
+        created_by_token_id:
+          case subject do
+            %AuthenticatedAccount{token_id: id} -> id
+            _subject -> nil
+          end
+      })
+
     with true <- Environment.runners_available?(),
          %Project{} = project <- Projects.get_project_by_account_and_project_handles(account.name, body.project),
+         :ok <- Authorization.authorize(:project_remote_build, subject, project),
          {:ok, job, outcome} <- RemoteBuilds.create(project, attrs),
          {:ok, runner_job} <- Jobs.get_for_account(account.id, job.workflow_job_id) do
       conn
@@ -775,6 +798,11 @@ defmodule TuistWeb.API.RunnersController do
 
       nil ->
         conn |> put_status(:not_found) |> json(%{message: "The account has no project #{body.project}."})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The authenticated subject can't build the project #{body.project} remotely."})
 
       {:error, :repository_not_connected} ->
         conn
@@ -891,6 +919,18 @@ defmodule TuistWeb.API.RunnersController do
     else
       false -> runners_unavailable(conn)
       _ -> conn |> put_status(:not_found) |> json(%{message: "Remote build not found."})
+    end
+  end
+
+  # Others get the 404 a missing job gets.
+  defp authorize_remote_build_read(
+         %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
+         _opts
+       ) do
+    if RemoteBuilds.job_readable?(Authentication.authenticated_subject(conn), account, workflow_job_id) do
+      conn
+    else
+      conn |> put_status(:not_found) |> json(%{message: "Runner job not found."}) |> halt()
     end
   end
 

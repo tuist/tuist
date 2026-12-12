@@ -52,6 +52,7 @@ defmodule Tuist.Runners.Jobs do
   alias Tuist.Runners.GitLab.Job, as: GitLabJob
   alias Tuist.Runners.Job
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
@@ -1492,7 +1493,10 @@ defmodule Tuist.Runners.Jobs do
     completed = %{row | status: WorkflowJobs.terminal_status(conclusion), conclusion: conclusion, completed_at: now}
 
     # Only the first completion notifies; the terminal guard makes the rest no-ops.
-    if row.status not in ["completed", "cancelled"], do: APIJobs.dispatch_event(completed, "runner_job.completed")
+    if row.status not in ["completed", "cancelled"] do
+      APIJobs.dispatch_event(completed, "runner_job.completed")
+      if row.provider == "api", do: RemoteBuilds.job_completed(row.workflow_job_id)
+    end
 
     {:ok, completed}
   end

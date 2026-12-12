@@ -51,6 +51,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.Profiles, as: RunnerProfiles
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
   alias Tuist.ThreatIndicators
 
@@ -3796,6 +3797,23 @@ defmodule Tuist.Accounts do
     purge_account_cache_masters(account)
     purge_account_gitlab_caches(account)
     purge_account_sandbox_archives(account)
+    purge_account_remote_build_sources(account)
+  end
+
+  # Remote builds' uploaded patches, customer source, live under an
+  # account_id-keyed prefix, and their rows cascade with the account, so the
+  # jobs that would delete them can no longer resolve its storage.
+  # Best-effort, like the cache-master purge.
+  defp purge_account_remote_build_sources(account) do
+    Tuist.Storage.delete_all_objects(RemoteBuilds.source_prefix(account.id), account)
+    :ok
+  rescue
+    e ->
+      Logger.warning(
+        "failed to purge remote build patches on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
+      )
+
+      :ok
   end
 
   # The runner cache-volume master archive is customer-derived build cache
