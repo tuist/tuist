@@ -395,10 +395,12 @@ func ReadL3(dir string) (string, error) {
 	return FormatL3(parseL3(string(schemata))), nil
 }
 
-func parseL3(schemata string) map[int]uint64 {
+func parseL3(schemata string) map[int]uint64 { return parseLine(schemata, "L3:", 16) }
+
+func parseLine(schemata, prefix string, base int) map[int]uint64 {
 	masks := map[int]uint64{}
 	for _, line := range strings.Split(schemata, "\n") {
-		value, ok := strings.CutPrefix(strings.TrimSpace(line), "L3:")
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), prefix)
 		if !ok {
 			continue
 		}
@@ -408,7 +410,7 @@ func parseL3(schemata string) map[int]uint64 {
 				continue
 			}
 			domain, err1 := strconv.Atoi(id)
-			parsed, err2 := strconv.ParseUint(mask, 16, 64)
+			parsed, err2 := strconv.ParseUint(mask, base, 64)
 			if err1 == nil && err2 == nil {
 				masks[domain] = parsed
 			}
@@ -427,6 +429,81 @@ func writeL3(dir string, masks map[int]uint64) (bool, error) {
 		}
 		return true
 	})
+}
+
+// ReadMB returns a group's memory-bandwidth limit per MB domain, in
+// resctrl's units (on AMD, eighths of a GB/s).
+func ReadMB(dir string) (map[int]uint64, error) {
+	schemata, err := os.ReadFile(filepath.Join(dir, "schemata"))
+	if err != nil {
+		return nil, err
+	}
+	limits := parseLine(string(schemata), "MB:", 10)
+	if len(limits) == 0 {
+		return nil, errors.New("no MB line in schemata: memory bandwidth allocation unavailable")
+	}
+	return limits, nil
+}
+
+// FormatMB renders limits as a schemata line, such as "MB:0=64;1=64".
+func FormatMB(limits map[int]uint64) string {
+	domains := make([]int, 0, len(limits))
+	for domain := range limits {
+		domains = append(domains, domain)
+	}
+	sort.Ints(domains)
+	parts := make([]string, len(domains))
+	for i, domain := range domains {
+		parts[i] = fmt.Sprintf("%d=%d", domain, limits[domain])
+	}
+	return "MB:" + strings.Join(parts, ";")
+}
+
+// ApplyMB sets the default group's memory-bandwidth limit to shared and every
+// group this package owns to runner, in every MB domain of uncapped, where
+// they differ. It returns the groups it changed.
+func ApplyMB(resctrl string, uncapped map[int]uint64, shared, runner uint64) ([]string, error) {
+	limit := func(value uint64) map[int]uint64 {
+		out := map[int]uint64{}
+		for domain := range uncapped {
+			out[domain] = value
+		}
+		return out
+	}
+	dirs := map[string]map[int]uint64{"default": limit(shared)}
+	groups, _ := filepath.Glob(filepath.Join(resctrl, GroupPrefix+"*"))
+	for _, group := range groups {
+		dirs[filepath.Base(group)] = limit(runner)
+	}
+	names := make([]string, 0, len(dirs))
+	for name := range dirs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var changed []string
+	var errs []error
+	for _, name := range names {
+		dir := filepath.Join(resctrl, name)
+		if name == "default" {
+			dir = resctrl
+		}
+		want := dirs[name]
+		ok, err := writeIfChanged(filepath.Join(dir, "schemata"), FormatMB(want), func(current string) bool {
+			existing := parseLine(current, "MB:", 10)
+			for domain, value := range want {
+				if existing[domain] != value {
+					return false
+				}
+			}
+			return true
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s MB: %w%s", name, err, lastStatus(resctrl)))
+		} else if ok {
+			changed = append(changed, name)
+		}
+	}
+	return changed, errors.Join(errs...)
 }
 
 func writeIfChanged(path, value string, same func(current string) bool) (bool, error) {

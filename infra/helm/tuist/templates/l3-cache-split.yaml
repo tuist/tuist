@@ -13,11 +13,10 @@ Source: infra/runners-controller/cmd/l3-cache-split.
 {{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
 {{- $imageTag := required "runnersController.image.tag is required for the L3 cache split" .Values.runnersController.image.tag }}
 {{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
-{{- /* `true` splits the cache; `monitor` makes the same groups with no
-owned ways, which records each VM's CPUs, cache occupancy and memory traffic
-and leaves the whole cache shared. */}}
-{{- range $mode, $ways := dict "true" 1 "monitor" 0 }}
-{{- $dsName := ternary $name (printf "%s-monitor" $name) (eq $mode "true") }}
+{{- /* One DaemonSet per mode in `l3CacheSplit.modes`; a Node's
+tuist.dev/l3-cache-split label value picks the mode that runs there. */}}
+{{- range $mode, $args := .Values.runnersFleetLinux.l3CacheSplit.modes }}
+{{- $dsName := ternary $name (printf "%s-%s" $name $mode) (eq $mode "true") }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -80,7 +79,9 @@ spec:
           command: [/usr/local/bin/l3-cache-split]
           args:
             - --resctrl=/host/resctrl
-            - --ways-per-core={{ $ways }}
+            {{- range $args }}
+            - {{ . | quote }}
+            {{- end }}
           securityContext:
             # Privileged: containerd's confinement refuses mkdir in resctrl
             # to an unprivileged root, even on a writable hostPath.

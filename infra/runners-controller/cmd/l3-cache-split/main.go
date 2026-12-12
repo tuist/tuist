@@ -23,6 +23,8 @@ func main() {
 	interval := flag.Duration("interval", 2*time.Second, "how often to rescan VMs")
 	monitorInterval := flag.Duration("monitor-interval", 30*time.Second, "how often to log each group's cache occupancy and memory traffic; 0 turns it off")
 	waysPerCore := flag.Int("ways-per-core", 1, "L3 ways each physical core of a runner VM owns")
+	sharedMB := flag.Uint64("shared-mb", 0, "memory-bandwidth limit of everything outside the runner VMs, in resctrl MB units (AMD: eighths of a GB/s, so 64 is 8 GB/s); 0 leaves it uncapped")
+	runnerMB := flag.Uint64("runner-mb", 0, "memory-bandwidth limit of each runner VM, in the same units; 0 leaves it uncapped")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -47,6 +49,21 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("default group at start: %s", current)
+	var uncapped map[int]uint64
+	if *sharedMB > 0 || *runnerMB > 0 {
+		if uncapped, err = l3split.ReadMB(*resctrl); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("memory bandwidth at start: %s; shared %d, runners %d (0 = uncapped)", l3split.FormatMB(uncapped), *sharedMB, *runnerMB)
+	}
+	mbLimit := func(value uint64) uint64 {
+		if value == 0 {
+			for _, v := range uncapped {
+				value = max(value, v)
+			}
+		}
+		return value
+	}
 	log.Printf("L3 cbm_mask %x, %d threads per core, domains %v; %d ways per core, at least %d ways shared",
 		cache.Full, topology.ThreadsPerCore, topology.Domains, *waysPerCore, allocator.MinShared)
 
@@ -60,8 +77,20 @@ func main() {
 	}
 	for {
 		reconcile(*resctrl, *proc, allocator, cache.Full)
+		if uncapped != nil {
+			if changed, err := l3split.ApplyMB(*resctrl, uncapped, mbLimit(*sharedMB), mbLimit(*runnerMB)); err != nil {
+				log.Printf("apply MB: %v", err)
+			} else if len(changed) > 0 {
+				log.Printf("memory bandwidth: changed %v; shared %d, runners %d", changed, mbLimit(*sharedMB), mbLimit(*runnerMB))
+			}
+		}
 		select {
 		case <-ctx.Done():
+			if uncapped != nil {
+				if _, err := l3split.ApplyMB(*resctrl, uncapped, mbLimit(0), mbLimit(0)); err != nil {
+					log.Printf("reset MB: %v", err)
+				}
+			}
 			if err := l3split.Reset(*resctrl, cache.Full, topology.Domains); err != nil {
 				log.Fatalf("reset: %v", err)
 			}

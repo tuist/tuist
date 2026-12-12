@@ -161,6 +161,19 @@ func TestScanVMsAndApply(t *testing.T) {
 		t.Errorf("second apply changed %v (%v), want nothing", changed, err)
 	}
 
+	// Capping the shared pool leaves the runner VMs' groups uncapped.
+	write(t, filepath.Join(resctrl, "tuist-"+uid, "schemata"), "L3:0=ffff;1=ffff\nMB:0=2048;1=2048\n")
+	uncapped := map[int]uint64{0: 2048, 1: 2048}
+	if changed, err := ApplyMB(resctrl, uncapped, 64, 2048); err != nil || !reflect.DeepEqual(changed, []string{"default"}) {
+		t.Errorf("ApplyMB changed %v (%v), want only the default group", changed, err)
+	}
+	if got, _ := ReadMB(resctrl); !reflect.DeepEqual(got, map[int]uint64{0: 64, 1: 64}) {
+		t.Errorf("default MB = %v, want 64 in both domains", got)
+	}
+	if got, _ := ReadMB(filepath.Join(resctrl, "tuist-"+uid)); !reflect.DeepEqual(got, uncapped) {
+		t.Errorf("runner MB = %v, want uncapped", got)
+	}
+
 	// A group resctrl refuses leaves its VM in the default group, which then
 	// keeps the whole cache.
 	failing := ryzen9950X(t).Plan(append(vms, VM{Key: "bad/name", CPUs: mustParse(t, "0-1")}))
