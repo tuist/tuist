@@ -27,10 +27,12 @@ revision. HTTP+SSE remains legacy-only.
 
 Auto mode sends 2026-07-28 `server/discover` first on stdio and Streamable
 HTTP. A valid correlated JSON-RPC rejection (including one returned with HTTP
-4xx other than 401/403) permits one fallback to legacy `initialize`. Servers
-that support 2026-07-28 receive no legacy probe. Authentication failures,
-timeouts, network errors and malformed successes do not trigger fallback. All
-startup phases share `init_timeout`; fallback does not renew that deadline.
+4xx other than 401/403) or an HTTP 400 non-JSON-RPC rejection of the
+`MCP-Protocol-Version: 2026-07-28` header permits one fallback to legacy
+`initialize`. Servers that support 2026-07-28 receive no legacy probe.
+Authentication failures, timeouts, network errors, server errors and malformed
+successes do not trigger fallback. All startup phases share `init_timeout`;
+fallback does not renew that deadline.
 
 Pin 2025-03-26 to skip `server/discover`, including on legacy servers that
 reject unknown methods with non-JSON-RPC errors, require custom `MCP-*`

@@ -97,7 +97,7 @@ defmodule Condukt.MCP.ClientTest do
     refute_receive {:request, "notifications/initialized", _, _}, 10
   end
 
-  test "only a correlated valid RPC rejection triggers fallback, never auth, network, timeout or malformed success" do
+  test "only a correlated valid RPC rejection or HTTP 400 version rejection triggers fallback, never auth, network, 5xx, timeout or malformed RPC" do
     for code <- [-32_601, -32_600, -32_000, -32_022] do
       assert {:ok, client} =
                Client.start_link(server(),
@@ -115,11 +115,26 @@ defmodule Condukt.MCP.ClientTest do
       Client.stop(client)
     end
 
+    assert {:ok, client} =
+             Client.start_link(server(),
+               http_request:
+                 fake(self(), %{
+                   "server/discover" => {:ok, 400, [], "Unsupported MCP protocol version"},
+                   "initialize" => fn e -> response(e["id"], @legacy) end
+                 })
+             )
+
+    assert_receive {:request, "server/discover", _, _}
+    assert_receive {:request, "initialize", _, _}
+    assert_receive {:request, "notifications/initialized", _, _}
+    assert_receive {:request, "tools/list", _, _}
+    Client.stop(client)
+
     failures = [
       {:ok, 401, [], "secret"},
       {:ok, 403, [], "secret"},
+      {:ok, 500, [], "secret"},
       {:error, :econnrefused},
-      {:ok, 400, [], "<html>not RPC</html>"},
       fn e -> rejection(e["id"] + 1) end,
       fn e -> {:ok, 200, [], %{"jsonrpc" => "2.0", "id" => e["id"], "error" => %{"code" => "bad"}}} end,
       fn e -> response(e["id"], %{}) end,
@@ -139,6 +154,14 @@ defmodule Condukt.MCP.ClientTest do
       assert_receive {:request, "server/discover", _, _}
       refute_receive {:request, "initialize", _, _}, 10
     end
+
+    assert {:error, {:http_status, 400}} =
+             Client.start_link(server(@version),
+               http_request: fake(self(), %{"server/discover" => {:ok, 400, [], "Unsupported MCP protocol version"}})
+             )
+
+    assert_receive {:request, "server/discover", _, _}
+    refute_receive {:request, "initialize", _, _}, 10
 
     assert {:error, {:discover_failed, %{"code" => -32_601}}} =
              Client.start_link(server(@version),

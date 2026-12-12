@@ -352,6 +352,13 @@ defmodule Condukt.MCP.Client do
       {:catalog_list, state} ->
         {:noreply, catalog_failed(state, reason)}
 
+      {:discover, state} when reason == {:http_status, 400} ->
+        if state.server.protocol == :auto and elem(state.server.transport, 0) != :http_sse do
+          {:noreply, send_initialize(%{state | discover_rejection: reason})}
+        else
+          init_failed(state, reason)
+        end
+
       {_, state} ->
         init_failed(state, reason)
     end
