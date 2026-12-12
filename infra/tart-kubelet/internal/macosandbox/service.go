@@ -569,7 +569,9 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 			switch {
 			case tartRuntime == nil:
 				prepared[t.Template] = t.Image
-			case t.Image == configured[0].Image && served != "":
+			// The default keeps serving its previous image; a template sharing
+			// the new default image is ready only once the host holds it.
+			case served != "" && (t.Template == configured[0].Template || served == t.Image):
 				prepared[t.Template] = served
 			}
 			if tartRuntime != nil {

@@ -423,12 +423,15 @@ func TestControlHandoverReconnectsDuringTemplatePreparation(t *testing.T) {
 	const image = "ghcr.io/tuist/tuist-runner@sha256:next"
 	const oldImage = "ghcr.io/tuist/tuist-runner@sha256:previous"
 	for _, scenario := range []struct {
-		name             string
-		cached, promoted bool
+		name                     string
+		cached, promoted, shared bool
 	}{
 		{name: "cold default"},
 		{name: "cached previous default", cached: true},
 		{name: "prepared versioned template becomes default", cached: true, promoted: true},
+		// Only the default serves the previous default, never a template that
+		// shares the new default image, such as a macOS release's bundle.
+		{name: "template shares the new default image", cached: true, shared: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -458,7 +461,7 @@ func TestControlHandoverReconnectsDuringTemplatePreparation(t *testing.T) {
 			http.DefaultClient = endpoint.Client()
 			defer func() { http.DefaultClient = previousClient }()
 			config := Config{URL: endpoint.URL, Image: image, Template: "macos"}
-			if scenario.promoted {
+			if scenario.promoted || scenario.shared {
 				config.Templates = []TemplateConfig{{Template: "macos", Image: image}, {Template: "macos-xcode-27-1", Image: image}}
 			}
 			cfg, _ := json.Marshal(config)
@@ -527,9 +530,13 @@ echo '[{"Name":%q,"Source":"OCI","Disk":80}]'
 					if scenario.cached && !scenario.promoted {
 						wantTag = oldImage
 					}
-					for _, got := range hello.Templates {
-						if got.Ready != scenario.cached || got.Tag != wantTag {
-							t.Fatalf("wrong template advertised: %+v; want tag %s, ready %v", got, wantTag, scenario.cached)
+					for i, got := range hello.Templates {
+						ready, tag := scenario.cached, wantTag
+						if scenario.shared && i > 0 {
+							ready, tag = false, image
+						}
+						if got.Ready != ready || got.Tag != tag {
+							t.Fatalf("wrong template advertised: %+v; want tag %s, ready %v", got, tag, ready)
 						}
 					}
 					return conn
