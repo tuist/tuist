@@ -1106,6 +1106,29 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 8 * @gib
     end
 
+    test "a resume reads the Pod often enough to go ahead soon after the kubelet applied its growth", %{
+      template: template
+    } do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      {:ok, reads} = Agent.start_link(fn -> 0 end)
+
+      # Applied from the third read: two waits between reads.
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod ->
+        if Agent.get_and_update(reads, &{&1, &1 + 1}) >= 2,
+          do: {:ok, %{"status" => applied_status("9Gi")}},
+          else: {:ok, %{"status" => %{}}}
+      end)
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+      # Two waits of the presence poll (250 ms) would take at least 500 ms.
+      assert System.monotonic_time(:millisecond) - started < 400
+    end
+
     test "a resume is not admitted on a growth the kubelet applied short of what it needs", %{template: template} do
       node = connect_elastic(template)
       resident(template, node)
