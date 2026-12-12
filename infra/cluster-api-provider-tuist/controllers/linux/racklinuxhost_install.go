@@ -255,14 +255,15 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "power-cycled into the network boot", now)
 		return 0, nil
 	}
-	if err := r.bootInstallerOnce(ctx, host); err != nil {
+	entry, err := r.bootInstallerOnce(ctx, host)
+	if err != nil {
 		r.Recorder.Eventf(host, corev1.EventTypeWarning, "ReinstallNotStarted", "Could not reboot %s into its installer: %v", host.Spec.Hostname, err)
 		conditions.MarkFalse(host, InstalledCondition, "ReinstallNotStarted", clusterv1.ConditionSeverityWarning, "%v", err)
 		return time.Minute, nil
 	}
 	triggered := metav1.NewTime(now)
 	inst.TriggeredAt = &triggered
-	r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once, for install %s", host.Spec.Hostname, inst.KeyID)
+	r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once (%s), for install %s", host.Spec.Hostname, entry, inst.KeyID)
 	conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
 		"%s was rebooted into its installer for install %s", host.Spec.Hostname, inst.KeyID)
 	setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "rebooted into the installer", now)
@@ -579,14 +580,19 @@ func randomPassword(n int) (string, error) {
 
 // bootInstallerOnce sets the running host's firmware to boot its installer, the
 // install stick or else its network entry, on the next boot only, then reboots
-// it.
-func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *infrav1.RackLinuxHost) error {
+// it. It returns the entry it set, as the script reports it.
+func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *infrav1.RackLinuxHost) (string, error) {
 	out, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.Install.FleetName, r.egress(), r.RunScript,
 		host, renderBootInstallerOnceScript(host.Status.BootMAC), rackBootInstallerTimeout)
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
-	return nil
+	for _, line := range strings.Split(out, "\n") {
+		if entry, ok := strings.CutPrefix(strings.TrimSpace(line), "tuist-install: "); ok {
+			return entry, nil
+		}
+	}
+	return "", nil
 }
 
 // runOnRackHost runs script as root on a connected rack Linux host, over SSH
@@ -674,7 +680,11 @@ func rackHostKnownKey(ctx context.Context, creds *credentials.Manager, host *inf
 // ships, and otherwise the firmware's IPv4 network boot entry for mac. The
 // partition and the stick get a boot entry of their own, made afresh: the
 // firmware lists a removable disk only after booting with it, and turns an
-// entry whose partition is gone into another under the same name.
+// entry whose partition is gone into another under the same name. The
+// partition's entry goes first in BootOrder, as the preinstall puts it: the
+// ASUS firmware skipped a BootNext to it outside BootOrder, tried its network
+// entries and booted the old install (larch-store-a, 2026-12-12). The resident
+// installer hands every later boot over to the installed system.
 func renderBootInstallerOnceScript(mac string) string {
 	return fmt.Sprintf(`set -eu
 mac=%[1]s
@@ -687,7 +697,7 @@ entries() {
 if [ -e "$installer" ]; then
   part=$(readlink -f "$installer")
   for old in $(entries '%[5]s'); do efibootmgr -q -b "$old" -B; done
-  efibootmgr -q -C -d "/dev/$(lsblk -no PKNAME "$part")" -p 1 -L '%[5]s' -l '\EFI\boot\bootx64.efi'
+  efibootmgr -q -c -d "/dev/$(lsblk -no PKNAME "$part")" -p 1 -L '%[5]s' -l '\EFI\boot\bootx64.efi'
   entry=$(entries '%[5]s' | head -n 1)
   via="the installer partition $part"
 elif find_install_stick; then

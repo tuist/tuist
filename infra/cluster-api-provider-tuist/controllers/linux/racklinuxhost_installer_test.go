@@ -54,9 +54,10 @@ func newInstallerHost(t *testing.T, usb ...string) installerHost {
 		"efibootmgr": `printf '%s\n' "efibootmgr $*" >>"` + h.calls + `"
 state="` + state + `"
 case "$*" in
-  ""|-v) printf 'BootCurrent: 0004\nBootOrder: 0004,0001,0002,0003\n'; cat "$state" ;;
+  ""|-v) printf "BootCurrent: 0004\nBootOrder: %s\n" "$(cat "$state.order" 2>/dev/null || echo 0004,0001,0002,0003)"; cat "$state" ;;
   "-q -b "*" -B") grep -v "^Boot$3" "$state" >"$state.new"; mv "$state.new" "$state" ;;
   "-q -C "*) printf 'Boot0008* %s\tHD(%s,GPT,feedface-0000-0000-0000-000000000000,0x796998,0x27b0)/File(%s)\n' "$8" "$6" "${10}" >>"$state" ;;
+  "-q -c "*) printf 'Boot0008* %s\tHD(%s,GPT,feedface-0000-0000-0000-000000000000,0x796998,0x27b0)/File(%s)\n' "$8" "$6" "${10}" >>"$state"; printf "0008,%s\n" "$(cat "$state.order" 2>/dev/null || echo 0004,0001,0002,0003)" >"$state.order.new"; mv "$state.order.new" "$state.order" ;;
 esac`,
 		"lsblk": `case "$*" in
   "-no PKNAME "*) echo nvme0n1 ;;
@@ -183,7 +184,7 @@ func TestBootInstallerOnceBootsTheInstallerPartition(t *testing.T) {
 	calls := h.rebooted(t, string(out))
 	for _, want := range []string{
 		"efibootmgr -q -b 0009 -B\n",
-		`efibootmgr -q -C -d /dev/nvme0n1 -p 1 -L tuist installer -l \EFI\boot\bootx64.efi` + "\n",
+		`efibootmgr -q -c -d /dev/nvme0n1 -p 1 -L tuist installer -l \EFI\boot\bootx64.efi` + "\n",
 		"efibootmgr -q -n 0008\n",
 	} {
 		if !strings.Contains(calls, want) {
@@ -192,5 +193,12 @@ func TestBootInstallerOnceBootsTheInstallerPartition(t *testing.T) {
 	}
 	if strings.Contains(calls, "/dev/sda") || strings.Contains(calls, "-b 0007") {
 		t.Errorf("touched the stick:\n%s", calls)
+	}
+	// The ASUS firmware skips a BootNext to an entry outside BootOrder.
+	if order, _ := os.ReadFile(filepath.Join(filepath.Dir(h.calls), "entries.order")); !strings.HasPrefix(string(order), "0008,") {
+		t.Errorf("BootOrder %q does not start with the installer's entry", order)
+	}
+	if !strings.Contains(string(out), "tuist-install: BootNext=0008, the installer partition") {
+		t.Errorf("output %q", out)
 	}
 }

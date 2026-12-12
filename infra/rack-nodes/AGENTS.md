@@ -101,7 +101,9 @@ only route out, its provisioning lease.
 - A box with an empty disk boots the stick on its own, with the firmware's
   defaults: Secure Boot on and the network stack off.
 - To reinstall a running host, the operator boots the installer partition of a
-  preinstalled host (below), else looks for a USB disk whose ISO
+  preinstalled host (below), through an entry made afresh and put first in
+  `BootOrder` (the ASUS firmware skipped a `BootNext` to it outside
+  `BootOrder` and booted the old install), else looks for a USB disk whose ISO
   carries `nocloud/tuist-install-stick`, gives its EFI partition a boot entry of
   its own (`tuist install stick`, left out of `BootOrder`), sets `BootNext` to
   it and reboots. A host without one netboots instead.
