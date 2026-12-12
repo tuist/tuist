@@ -173,6 +173,11 @@ func TestScanVMsAndApply(t *testing.T) {
 	if got, _ := ReadMB(filepath.Join(resctrl, "tuist-"+uid)); !reflect.DeepEqual(got, uncapped) {
 		t.Errorf("runner MB = %v, want uncapped", got)
 	}
+	// resctrl pads small limits when it prints them; that is no change.
+	write(t, filepath.Join(resctrl, "schemata"), "L3:0=ffff;1=fff\nMB:0=  64;1=  64\n")
+	if changed, err := ApplyMB(resctrl, uncapped, 64, 2048); err != nil || len(changed) != 0 {
+		t.Errorf("ApplyMB over padded limits changed %v (%v), want nothing", changed, err)
+	}
 
 	// A group resctrl refuses leaves its VM in the default group, which then
 	// keeps the whole cache.

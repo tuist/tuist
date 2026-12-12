@@ -410,7 +410,7 @@ func parseLine(schemata, prefix string, base int) map[int]uint64 {
 				continue
 			}
 			domain, err1 := strconv.Atoi(id)
-			parsed, err2 := strconv.ParseUint(mask, base, 64)
+			parsed, err2 := strconv.ParseUint(strings.TrimSpace(mask), base, 64)
 			if err1 == nil && err2 == nil {
 				masks[domain] = parsed
 			}
