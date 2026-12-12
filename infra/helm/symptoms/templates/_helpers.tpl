@@ -76,7 +76,18 @@ infra/helm/tuist.
 {{- join "\n" $bundle -}}
 {{- end -}}
 
-{{/* "true" when pulse.tls is on and the Pulse CA was found. */}}
+{{/*
+"true" when pulse.tls is on and the Pulse CA was found. On against a cluster
+without the CA, the render fails rather than send the Pulse token in
+plaintext; only without a cluster (`helm template`, CI) does it render as
+plaintext. Same as tuist.pulseTLS in infra/helm/tuist.
+*/}}
 {{- define "symptoms.pulseTLS" -}}
-{{- if and .Values.pulse.tls (include "symptoms.pulseCABundle" .) }}true{{ end -}}
+{{- if .Values.pulse.tls -}}
+{{- if include "symptoms.pulseCABundle" . -}}
+true
+{{- else if lookup "cert-manager.io/v1" "CertificateRequest" .Values.pulse.namespace "" -}}
+{{- fail (printf "pulse.tls is on, but no Ready CertificateRequest of Certificate pulse-tls in %s holds the CA Pulse serves with, so the evaluator would talk to Pulse in plaintext. Wait for Certificate pulse-tls to be Ready, or set pulse.tls=false (README.md, \"Pulse TLS\")." .Values.pulse.namespace) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

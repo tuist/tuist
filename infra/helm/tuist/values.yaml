@@ -5075,9 +5075,11 @@ observability:
 # and their Sentry copy); `registry` covers the registry's Sentry copy. A
 # client switched on uses https only when the chart finds the Pulse CA: it
 # reads it, with `lookup`, from the cert-manager CertificateRequests in
-# `namespace` and publishes it as ConfigMap `<release>-pulse-ca`. With no CA
-# (`helm template`, CI, a Pulse that does not serve TLS yet) the client stays
-# on http and no ConfigMap is rendered. See README.md, "Pulse TLS".
+# `namespace` and publishes it as ConfigMap `<release>-pulse-ca`. Against a
+# cluster without the CA (a Pulse that does not serve TLS yet) the render
+# fails rather than send credentials in plaintext; only without a cluster
+# (`helm template`, CI) does the client render on http. See README.md,
+# "Pulse (`pulseTLS`)".
 pulseTLS:
   namespace: observability
   server: false

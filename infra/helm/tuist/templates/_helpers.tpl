@@ -2708,9 +2708,21 @@ certificates, because no deployer may read the pulse release's Secrets:
 {{- join "\n" $bundle -}}
 {{- end -}}
 
-{{/* "true" when Pulse client `.client` (pulseTLS) is switched on and the CA was found. */}}
+{{/*
+"true" when Pulse client `.client` (pulseTLS) is switched on and the CA was
+found. Switched on against a cluster without the CA, the render fails: the
+client would otherwise send its Pulse credentials in plaintext. Only without
+a cluster (`helm template`, CI), where `lookup` returns nothing at all, does a
+client that is switched on render as plaintext.
+*/}}
 {{- define "tuist.pulseTLS" -}}
-{{- if and (get .root.Values.pulseTLS .client) (include "tuist.pulseCABundle" .root) }}true{{ end -}}
+{{- if get .root.Values.pulseTLS .client -}}
+{{- if include "tuist.pulseCABundle" .root -}}
+true
+{{- else if lookup "cert-manager.io/v1" "CertificateRequest" .root.Values.pulseTLS.namespace "" -}}
+{{- fail (printf "pulseTLS.%s is on, but no Ready CertificateRequest of Certificate pulse-tls in %s holds the CA Pulse serves with, so this client would talk to Pulse in plaintext. Wait for Certificate pulse-tls to be Ready, or set pulseTLS.%s=false (README.md, \"Pulse (`pulseTLS`)\")." .client .root.Values.pulseTLS.namespace .client) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

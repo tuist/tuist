@@ -92,7 +92,7 @@ def render(*args, server=True):
     command = ["helm", "template", "pulse-grafana-staging", str(CHART), "-n", "observability", *args]
     if server:
         command.append("--dry-run=server")
-    rendered = subprocess.check_output(command, text=True)
+    rendered = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     return rendered, {obj["kind"]: obj for obj in yaml.safe_load_all(rendered) if obj}
 
 
@@ -128,14 +128,23 @@ class PulseTLSTest(unittest.TestCase):
                            {"type": "Ready", "status": "True" if ready else "False"}]}}
         kubectl("create", "-f", "-", stdin=json.dumps(certificate))
 
-    def test_plaintext_without_a_ready_certificate_or_the_switch(self):
-        for name, ready, secret, switch in [("no certificate", None, "pulse-frontend-cert", True),
-                                            ("not ready", False, "pulse-frontend-cert", True),
-                                            ("no Secret named", True, None, True),
-                                            ("switch off", True, "pulse-frontend-cert", False)]:
+    def test_switched_on_without_a_ready_certificate_refuses_to_render(self):
+        # Plaintext here would send the dashboard password in the clear.
+        for name, ready, secret in [("no certificate", None, "pulse-frontend-cert"),
+                                    ("not ready", False, "pulse-frontend-cert"),
+                                    ("no Secret named", True, None)]:
             with self.subTest(name):
                 self.given(ready, secret)
-                rendered, _ = render("--set", f"pulseTLS={str(switch).lower()}")
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    render("--set", "pulseTLS=true")
+                self.assertIn("pulseTLS is on, but Certificate pulse-tls in observability is not Ready",
+                              error.exception.stderr)
+
+    def test_plaintext_with_the_switch_off(self):
+        for name, ready in [("no certificate", None), ("ready certificate", True)]:
+            with self.subTest(name):
+                self.given(ready)
+                rendered, _ = render("--set", "pulseTLS=false")
                 self.assertEqual(rendered, self.plaintext)
 
     def test_ready_certificate_moves_both_sources_to_verified_tls(self):

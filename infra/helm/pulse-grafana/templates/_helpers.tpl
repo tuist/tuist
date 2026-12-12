@@ -2,8 +2,10 @@
 Pulse's serving Certificate `pulse-tls` as JSON when pulseTLS is on and it is
 Ready, otherwise "". Its Secret's `ca.crt` is the CA that signed what Pulse
 serves now. Read with `lookup`: the deployer may read Certificates but not
-Secrets in `observability`, and without a cluster nothing is found, so the
-chart fails closed to plaintext.
+Secrets in `observability`. On against a cluster where it is not Ready, the
+render fails rather than send the dashboard password in plaintext; only
+without a cluster (`helm template`, CI), where `lookup` returns nothing at
+all, does it render the plaintext sources alone.
 */}}
 {{- define "pulse-grafana.tlsCertificate" -}}
 {{- if .Values.pulseTLS -}}
@@ -14,6 +16,8 @@ chart fails closed to plaintext.
 {{- end -}}
 {{- if and $ready ($certificate.spec | default dict).secretName -}}
 {{- toJson $certificate -}}
+{{- else if lookup "cert-manager.io/v1" "Certificate" .Release.Namespace "" -}}
+{{- fail (printf "pulseTLS is on, but Certificate pulse-tls in %s is not Ready, so Grafana would query Pulse in plaintext. Wait for it to be Ready, or set pulseTLS=false (README.md, \"TLS to Pulse\")." .Release.Namespace) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
