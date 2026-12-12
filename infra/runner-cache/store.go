@@ -29,6 +29,10 @@ type Identity struct {
 	ImageDigest    string `json:"image_digest"`
 	ContentDigest  string `json:"content_digest"`
 	CanPublish     bool   `json:"can_publish"`
+	// ReadOnlyReason is the server's code for why this use cannot save, empty
+	// when it may. Agents pass it to the guest for the job log; nothing on the
+	// host decides by it.
+	ReadOnlyReason string `json:"read_only_reason,omitempty"`
 	UID            int    `json:"uid"`
 	// Kind is set by the host, never by a guest. A checkout starts from the
 	// host-built master of its volume's clear Generation and is never published.

@@ -137,9 +137,9 @@ func TestMultiplePathsShareOneVolumeInSeparateDirectories(t *testing.T) {
 	t.Chdir(workspace)
 	acquisitions := 0
 	sources := map[string]string{}
-	err := attachUsing("dependencies", []string{"./.npm/", ".cache/pip"}, cache, func() (string, string, bool, error) {
+	err := attachUsing("dependencies", []string{"./.npm/", ".cache/pip"}, cache, func() (volumeGrant, error) {
 		acquisitions++
-		return scope, "lease", true, nil
+		return volumeGrant{Directory: scope, ID: "lease", Warm: true}, nil
 	}, func(socket, source, target string) error {
 		sources[target] = source
 		return os.Symlink(filepath.Join(cache, source), filepath.Join(target, "mounted"))
@@ -364,7 +364,7 @@ func TestAcquireSendsTheRequestedSizeOnlyWhenGiven(t *testing.T) {
 			w.Write([]byte(`{"directory":"` + digest("scope") + `","id":"lease","warm":true}`))
 		}))
 		t.Setenv("TUIST_CACHE_VOLUME_URL", agent.URL)
-		if _, _, _, err := acquire(agent.Client(), "deps", size); err != nil {
+		if _, err := acquire(agent.Client(), "deps", size); err != nil {
 			t.Fatal(err)
 		}
 		agent.Close()
@@ -373,6 +373,21 @@ func TestAcquireSendsTheRequestedSizeOnlyWhenGiven(t *testing.T) {
 		}
 		if _, sent := body["requested_volume_bytes"]; size == 0 && sent {
 			t.Fatal("sent a size that was not requested")
+		}
+	}
+}
+
+func TestReadOnlyMessageExplainsKnownReasonsAndRefusesOthers(t *testing.T) {
+	for reason, want := range map[string]string{
+		"":                  "",
+		"trigger_job_build": "This job reads the cache volume but does not save it: the build was started by a trigger step. Only builds Buildkite creates from a webhook or a schedule save; schedule a build of the default branch, or run these steps in the webhook-built pipeline.",
+		"runner_profile":    "This job reads the cache volume but does not save it: the runner profile's cache settings do not let this branch save.",
+		"some_new_reason":   "This job reads the cache volume but does not save it: some_new_reason.",
+		"::error::x":        "",
+		"Reason":            "",
+	} {
+		if got := readOnlyMessage(reason); got != want {
+			t.Errorf("readOnlyMessage(%q) = %q, want %q", reason, got, want)
 		}
 	}
 }

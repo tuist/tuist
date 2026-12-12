@@ -211,7 +211,11 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID})
+	response := map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID}
+	if identity.ReadOnlyReason != "" {
+		response["read_only_reason"] = identity.ReadOnlyReason
+	}
+	json.NewEncoder(w).Encode(response)
 }
 func (a *agent) gone(name, uid string) (bool, error) {
 	if _, ok := a.goneUIDs.Load(uid); ok {

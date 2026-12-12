@@ -663,6 +663,9 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 			warm, err := c.Store.Acquire(acquireCtx, identity, pod.Name, string(pod.UID))
 			if err == nil {
 				response = map[string]any{"id": identity.ID, "directory": identity.Scope, "warm": warm}
+				if identity.ReadOnlyReason != "" {
+					response["read_only_reason"] = identity.ReadOnlyReason
+				}
 				if identity.Format == cachevolumes.FormatASIF {
 					// The guest finds the hot-plugged disk by its volume's name.
 					response["volume"] = cachevolumes.DiskVolumeName(identity.Scope)

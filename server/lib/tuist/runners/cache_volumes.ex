@@ -672,6 +672,7 @@ defmodule Tuist.Runners.CacheVolumes do
         image_digest: usage.image_digest,
         content_digest: usage.content_digest,
         can_publish: usage.can_publish,
+        read_only_reason: read_only_reason(attrs.key, usage, identity),
         uid: volume.uid,
         format: if(volume.format == "asif", do: "asif"),
         volume_bytes: usage.volume_bytes || volume_bytes,
@@ -804,6 +805,17 @@ defmodule Tuist.Runners.CacheVolumes do
       can_publish: grant != :denied
     }
   end
+
+  # Why a use cannot save, for the job log: the provider's reason when the job
+  # has no writer branch (only Buildkite records one), otherwise the runner
+  # profile's policy. A checkout never saves a job's branch, so it has none.
+  defp read_only_reason(@checkout_key, _usage, _identity), do: nil
+  defp read_only_reason(_key, %Usage{can_publish: true}, _identity), do: nil
+
+  defp read_only_reason(_key, %Usage{writer_branch: nil}, identity),
+    do: Map.get(identity, :read_only_reason) || "no_writer_branch"
+
+  defp read_only_reason(_key, _usage, _identity), do: "runner_profile"
 
   defp writer_profile(job), do: Profiles.lock_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label))
 

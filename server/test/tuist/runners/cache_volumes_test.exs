@@ -2078,14 +2078,22 @@ defmodule Tuist.Runners.CacheVolumesTest do
             {branch_identity("feature/x"), "feature"},
             {branch_identity("release/1.0"), "release"}
           ] do
-        assert {:ok, %{can_publish: true}} = CacheVolumes.allocate_for_job(job, identity, attrs(pod))
+        assert {:ok, %{can_publish: true, read_only_reason: nil}} =
+                 CacheVolumes.allocate_for_job(job, identity, attrs(pod))
       end
 
       fork = %{branch_identity("feature/x") | same_repository: false, writer_branch: nil}
-      assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_for_job(job, fork, attrs("fork"))
+
+      assert {:ok, %{can_publish: false, read_only_reason: "no_writer_branch"}} =
+               CacheVolumes.allocate_for_job(job, fork, attrs("fork"))
 
       assert {:ok, %{can_publish: false}} =
                CacheVolumes.allocate_for_job(job, branch_identity(nil), attrs("pull-request-target"))
+
+      triggered = nil |> branch_identity() |> Map.put(:read_only_reason, "trigger_job_build")
+
+      assert {:ok, %{can_publish: false, read_only_reason: "trigger_job_build"}} =
+               CacheVolumes.allocate_for_job(job, triggered, attrs("triggered"))
     end
 
     test "limiting a profile to specific branches revokes pending saves from other branches", %{
@@ -2147,7 +2155,9 @@ defmodule Tuist.Runners.CacheVolumesTest do
                Repo.get!(Usage, main.id)
 
       assert profile_id == profile.id
-      assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_for_job(job, branch_identity("feature"), attrs("pr"))
+
+      assert {:ok, %{can_publish: false, read_only_reason: "runner_profile"}} =
+               CacheVolumes.allocate_for_job(job, branch_identity("feature"), attrs("pr"))
 
       legacy = %{job | requested_dispatch_label: "shape-linux-4vcpu-16gb"}
 

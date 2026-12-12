@@ -61,7 +61,11 @@ defmodule Tuist.Runners.Buildkite.CacheVolumeIdentityTest do
     assert identity["trusted"]
     assert identity["provider_instance"] == env["BUILDKITE_ORGANIZATION_ID"]
     assert identity["writer_branch"] == "main"
-    assert Enum.sort(Map.keys(identity)) == ~w(provider provider_instance repository_id scope_id trusted writer_branch)
+    assert identity["read_only_reason"] == nil
+
+    assert Enum.sort(Map.keys(identity)) ==
+             ~w(provider provider_instance read_only_reason repository_id scope_id trusted writer_branch)
+
     refute JSON.encode!(identity) =~ "never store this"
   end
 

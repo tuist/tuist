@@ -258,16 +258,16 @@ func attach(key string, targets []string, size int64) error {
 	if runtime.GOOS == "darwin" {
 		return attachMac(key, targets, root, size)
 	}
-	return attachUsing(key, targets, root, func() (string, string, bool, error) {
+	return attachUsing(key, targets, root, func() (volumeGrant, error) {
 		client, err := newCacheHTTPClient(30 * time.Second)
 		if err != nil {
-			return "", "", false, err
+			return volumeGrant{}, err
 		}
 		defer client.CloseIdleConnections()
 		return acquire(client, key, size)
 	}, bindDirectory)
 }
-func attachUsing(key string, targets []string, root string, getVolume func() (string, string, bool, error), mount func(string, string, string) error) error {
+func attachUsing(key string, targets []string, root string, getVolume func() (volumeGrant, error), mount func(string, string, string) error) error {
 	// Validate all paths before acquiring storage. Never replace existing content.
 	absolute := make([]string, len(targets))
 	for i, p := range targets {
@@ -297,7 +297,8 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 			}
 		}
 	}
-	directory, lease, warm, err := getVolume()
+	granted, err := getVolume()
+	directory, lease, warm := granted.Directory, granted.ID, granted.Warm
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "::warning::Cache volume unavailable: %v\n", err)
 		return coldDirectories(absolute)
@@ -346,6 +347,9 @@ func attachUsing(key string, targets []string, root string, getVolume func() (st
 		}
 	}
 	fmt.Printf("Tuist cache volume attached (warm=%t)\n", warm)
+	if message := readOnlyMessage(granted.ReadOnlyReason); message != "" {
+		fmt.Println(message)
+	}
 	return writeOutput(warm)
 }
 
@@ -398,10 +402,10 @@ func emptyTarget(path string) error {
 	}
 	return nil
 }
-func acquire(client *http.Client, key string, size int64) (string, string, bool, error) {
+func acquire(client *http.Client, key string, size int64) (volumeGrant, error) {
 	endpoint := os.Getenv("TUIST_CACHE_VOLUME_URL")
 	if endpoint == "" {
-		return "", "", false, errors.New("cache volumes disabled")
+		return volumeGrant{}, errors.New("cache volumes disabled")
 	}
 	// The broker loop-mounts the volume in this VM: file metadata over
 	// virtio-fs made a warm Gradle cache's configuration several times slower.
@@ -412,17 +416,51 @@ func acquire(client *http.Client, key string, size int64) (string, string, bool,
 	body, _ := json.Marshal(request)
 	req, err := http.NewRequest("POST", endpoint+"/acquire", bytes.NewReader(body))
 	if err != nil {
-		return "", "", false, cacheRequestError{err}
+		return volumeGrant{}, cacheRequestError{err}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	var result struct {
-		Directory string `json:"directory"`
-		ID        string `json:"id"`
-		Warm      bool   `json:"warm"`
-	}
+	var result volumeGrant
 	err = requestJSON(client, req, &result)
-	return result.Directory, result.ID, result.Warm, err
+	return result, err
 }
+
+// volumeGrant is the host's answer to an attach: the volume's directory, the
+// lease that proves it, whether it holds a saved copy, and, from servers that
+// say so, why this job reads it without saving.
+type volumeGrant struct {
+	Directory      string `json:"directory"`
+	ID             string `json:"id"`
+	Warm           bool   `json:"warm"`
+	ReadOnlyReason string `json:"read_only_reason"`
+}
+
+// readOnlyMessage explains a read-only attach in the job log, from the
+// server's reason code. Codes this client does not know are named as they
+// are when they are plain identifiers, and left out otherwise.
+func readOnlyMessage(reason string) string {
+	const prefix = "This job reads the cache volume but does not save it: "
+	explanations := map[string]string{
+		"trigger_job_build":    "the build was started by a trigger step. Only builds Buildkite creates from a webhook or a schedule save; schedule a build of the default branch, or run these steps in the webhook-built pipeline.",
+		"api_build":            "the build was created through the Buildkite API. Only builds Buildkite creates from a webhook or a schedule save.",
+		"ui_build":             "the build was started from the Buildkite dashboard. Only builds Buildkite creates from a webhook or a schedule save.",
+		"unknown_build_source": "Buildkite did not say how the build was created. Only builds Buildkite creates from a webhook or a schedule save.",
+		"tag":                  "builds of tags never save.",
+		"no_branch":            "the build names no branch.",
+		"fork_pull_request":    "the pull request comes from another repository.",
+		"runner_profile":       "the runner profile's cache settings do not let this branch save.",
+		"no_writer_branch":     "only branch builds and pull requests of the repository itself save.",
+	}
+	if explanation, ok := explanations[reason]; ok {
+		return prefix + explanation
+	}
+	if readOnlyReasonPattern.MatchString(reason) {
+		return prefix + reason + "."
+	}
+	return ""
+}
+
+var readOnlyReasonPattern = regexp.MustCompile(`^[a-z][a-z_]{0,63}$`)
+
 func requestJSON(client *http.Client, req *http.Request, result any) error {
 	response, err := client.Do(req)
 	if err != nil {

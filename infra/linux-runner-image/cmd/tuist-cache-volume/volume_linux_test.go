@@ -86,8 +86,8 @@ func TestRealGuestVolumeMountsBindsAndReportsItsImage(t *testing.T) {
 	t.Chdir(workspace)
 	attach := func() {
 		t.Helper()
-		if err := attachUsing("gradle", []string{"caches", "wrapper"}, root, func() (string, string, bool, error) {
-			return digest("scope"), "lease", true, nil
+		if err := attachUsing("gradle", []string{"caches", "wrapper"}, root, func() (volumeGrant, error) {
+			return volumeGrant{Directory: digest("scope"), ID: "lease", Warm: true}, nil
 		}, bindDirectory); err != nil {
 			t.Fatal(err)
 		}
@@ -140,8 +140,8 @@ func guestVolumeClient(root, workspace string) error {
 	if err := os.Chdir(workspace); err != nil {
 		return err
 	}
-	if err := attachUsing("gradle", []string{"caches"}, root, func() (string, string, bool, error) {
-		return digest("scope"), "lease", true, nil
+	if err := attachUsing("gradle", []string{"caches"}, root, func() (volumeGrant, error) {
+		return volumeGrant{Directory: digest("scope"), ID: "lease", Warm: true}, nil
 	}, bindDirectory); err != nil {
 		return err
 	}
