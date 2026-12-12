@@ -613,6 +613,9 @@ kuraScheduler:
   assignPods: true
 
 kuraController:
+  # Tenant-bound Kura credentials (TUIST-X10-01), after staging and canary.
+  managedCredentials:
+    enabled: true
   # Off the processor pool, which has no memory to spare beside the processor.
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
