@@ -32,6 +32,9 @@ type BMC struct {
 	Image       string
 	// Override is the one-time boot target, empty for none.
 	Override string
+	// BootOptions are the firmware's boot entries, served under
+	// Systems/Self/BootOptions by their Id.
+	BootOptions []map[string]any
 	// SSDP and Sideband are whether the BMC announces itself with SSDP and
 	// whether its NC-SI interface (eth1) is up.
 	SSDP, Sideband bool
@@ -120,9 +123,20 @@ func (b *BMC) get(w http.ResponseWriter, p string) {
 			"Manufacturer": "ASUSTeK COMPUTER INC.", "Model": "RS501A-E12-RS12U", "SerialNumber": "TAS0CG000177",
 			"UUID": "03DE3D42-4A8E-9278-EE1A-A0AD9F25C75F", "BiosVersion": "1301", "PowerState": power,
 			"TrustedModules": modules,
+			"Boot":           map[string]any{"BootOrder": b.bootOrder()},
 		})
 	case "/redfish/v1/Systems/Self/SD":
-		writeJSON(w, map[string]any{"Boot": map[string]string{"BootSourceOverrideTarget": b.Override}})
+		boot := map[string]string{"BootSourceOverrideTarget": b.Override}
+		if b.Override != "" {
+			boot["BootSourceOverrideEnabled"], boot["BootSourceOverrideMode"] = "Once", "UEFI"
+		}
+		writeJSON(w, map[string]any{"Boot": boot})
+	case "/redfish/v1/Systems/Self/BootOptions":
+		ids := []string{}
+		for _, o := range b.BootOptions {
+			ids = append(ids, o["Id"].(string))
+		}
+		writeMembers(w, p, ids...)
 	case "/redfish/v1/Systems/Self/SecureBoot":
 		writeJSON(w, map[string]any{"SecureBootEnable": b.SecureBoot, "SecureBootCurrentBoot": map[bool]string{true: "Enabled", false: "Disabled"}[b.SecureBootActive]})
 	case "/redfish/v1/Systems/Self/Bios":
@@ -172,6 +186,12 @@ func (b *BMC) get(w http.ResponseWriter, p string) {
 		}
 		writeJSON(w, e)
 	default:
+		for _, o := range b.BootOptions {
+			if p == "/redfish/v1/Systems/Self/BootOptions/"+o["Id"].(string) {
+				writeJSON(w, o)
+				return
+			}
+		}
 		if e, ok := ethernet[p]; ok {
 			writeJSON(w, e)
 			return
@@ -324,4 +344,12 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		"code": "Base.1.5.GeneralError", "message": msg,
 		"@Message.ExtendedInfo": []map[string]string{{"Message": msg}},
 	}})
+}
+
+func (b *BMC) bootOrder() []string {
+	order := []string{}
+	for _, o := range b.BootOptions {
+		order = append(order, o["BootOptionReference"].(string))
+	}
+	return order
 }

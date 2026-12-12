@@ -568,6 +568,42 @@ type RackLinuxHostBMCStatus struct {
 	// power state, in the same BMC session.
 	// +optional
 	BIOS *RackLinuxHostBIOSCheck `json:"bios,omitempty"`
+
+	// Boot is the operator's last read of how the host will boot, in the
+	// same BMC session as the power state.
+	// +optional
+	Boot *RackLinuxHostBootRead `json:"boot,omitempty"`
+}
+
+// RackLinuxHostBootRead is one read of a host's boot override and boot
+// options from its BMC. It only reads: nothing is written to the BMC.
+type RackLinuxHostBootRead struct {
+	// At is when the operator read them.
+	At metav1.Time `json:"at"`
+
+	// Override is the boot override in effect, as "<enabled> <target>
+	// <mode>", for example "Once Pxe UEFI". Empty for none.
+	// +optional
+	Override string `json:"override,omitempty"`
+
+	// PendingOverride is the override written to the BMC's settings
+	// object, which it hands the firmware at the next POST. Empty for none.
+	// +optional
+	PendingOverride string `json:"pendingOverride,omitempty"`
+
+	// Order is the firmware's boot order, by boot option reference.
+	// +optional
+	Order []string `json:"order,omitempty"`
+
+	// Options lists the firmware's boot options as "<reference>: <name>
+	// (<UEFI device path>)", with " [disabled]" on a disabled one. A
+	// network entry names its port's MAC in the device path.
+	// +optional
+	Options []string `json:"options,omitempty"`
+
+	// Error is why they could not be read.
+	// +optional
+	Error string `json:"error,omitempty"`
 }
 
 // RackLinuxHostBIOSCheck is one read of a host's BIOS settings against the

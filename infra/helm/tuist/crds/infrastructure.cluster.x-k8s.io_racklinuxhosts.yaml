@@ -514,6 +514,44 @@ spec:
                       required:
                         - at
                       type: object
+                    boot:
+                      description: |-
+                        Boot is the operator's last read of how the host will boot, in the
+                        same BMC session as the power state.
+                      properties:
+                        at:
+                          description: At is when the operator read them.
+                          format: date-time
+                          type: string
+                        error:
+                          description: Error is why they could not be read.
+                          type: string
+                        options:
+                          description: |-
+                            Options lists the firmware's boot options as "<reference>: <name>
+                            (<UEFI device path>)", with " [disabled]" on a disabled one. A
+                            network entry names its port's MAC in the device path.
+                          items:
+                            type: string
+                          type: array
+                        order:
+                          description: Order is the firmware's boot order, by boot option reference.
+                          items:
+                            type: string
+                          type: array
+                        override:
+                          description: |-
+                            Override is the boot override in effect, as "<enabled> <target>
+                            <mode>", for example "Once Pxe UEFI". Empty for none.
+                          type: string
+                        pendingOverride:
+                          description: |-
+                            PendingOverride is the override written to the BMC's settings
+                            object, which it hands the firmware at the next POST. Empty for none.
+                          type: string
+                      required:
+                        - at
+                      type: object
                     lastPowerRead:
                       description: |-
                         LastPowerRead is the operator's last read of the host's power state

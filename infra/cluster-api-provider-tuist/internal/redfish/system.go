@@ -178,6 +178,80 @@ func (c *Client) BootOnce(ctx context.Context, target string) error {
 	}}))
 }
 
+// BootState is how the host will boot, as the BMC reports it.
+type BootState struct {
+	// Override is the boot override in effect, as "<enabled> <target>
+	// <mode>", and Pending the one written to the settings object, which
+	// the BMC hands the firmware at the next POST. Each is empty for none.
+	Override, Pending string
+	// Order is the firmware's boot order, by boot option reference.
+	Order []string
+	// Options are the firmware's boot options, in the BMC's order.
+	Options []BootOption
+}
+
+// BootOption is one of the firmware's boot entries.
+type BootOption struct {
+	// Reference is the entry's name in the boot order, such as Boot0003.
+	Reference string
+	Name      string
+	// DevicePath is the UEFI device path; a network entry names its port's
+	// MAC in it.
+	DevicePath string
+	Enabled    bool
+}
+
+type bootSettings struct {
+	Boot struct {
+		BootSourceOverrideEnabled, BootSourceOverrideTarget, BootSourceOverrideMode string
+		BootOrder                                                                   []string
+	}
+}
+
+func (s bootSettings) override() string {
+	b := s.Boot
+	if b.BootSourceOverrideEnabled == "" || b.BootSourceOverrideEnabled == "Disabled" {
+		return ""
+	}
+	return strings.TrimSpace(b.BootSourceOverrideEnabled + " " + b.BootSourceOverrideTarget + " " + b.BootSourceOverrideMode)
+}
+
+// Boot reads the host's boot override, its boot order and its boot options.
+// It only reads.
+func (c *Client) Boot(ctx context.Context) (BootState, error) {
+	var current, pending bootSettings
+	if err := c.Get(ctx, systemPath, &current); err != nil {
+		return BootState{}, err
+	}
+	if err := c.Get(ctx, systemPath+"/SD", &pending); err != nil {
+		return BootState{}, err
+	}
+	state := BootState{Override: current.override(), Pending: pending.override(), Order: current.Boot.BootOrder}
+	var list members
+	if err := c.Get(ctx, systemPath+"/BootOptions", &list); err != nil {
+		return BootState{}, err
+	}
+	for _, m := range list.Members {
+		var o struct {
+			ID                                               string `json:"Id"`
+			BootOptionReference, DisplayName, UefiDevicePath string
+			BootOptionEnabled                                *bool
+		}
+		if err := c.Get(ctx, m.ID, &o); err != nil {
+			return BootState{}, err
+		}
+		ref := o.BootOptionReference
+		if ref == "" {
+			ref = o.ID
+		}
+		state.Options = append(state.Options, BootOption{
+			Reference: ref, Name: o.DisplayName, DevicePath: o.UefiDevicePath,
+			Enabled: o.BootOptionEnabled == nil || *o.BootOptionEnabled,
+		})
+	}
+	return state, nil
+}
+
 // EnableSecureBoot sets Secure Boot on with the keys the firmware holds. It
 // takes effect at the next boot.
 func (c *Client) EnableSecureBoot(ctx context.Context) error {

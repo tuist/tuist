@@ -110,6 +110,11 @@ func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
 	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
 	link.bmc.PowerOn = true
 	link.bmc.BIOS["NWSK001"] = "Disabled"
+	link.bmc.Override = "Pxe"
+	link.bmc.BootOptions = []map[string]any{
+		{"Id": "Boot0004", "BootOptionReference": "Boot0004", "DisplayName": "ubuntu", "UefiDevicePath": "HD(1,GPT,0A1B)/\\EFI\\ubuntu\\shimx64.efi", "BootOptionEnabled": true},
+		{"Id": "UEFI_PXE_1", "BootOptionReference": "Boot0007", "DisplayName": "UEFI: PXE IPv4 Intel(R) Ethernet", "UefiDevicePath": "PciRoot(0x0)/MAC(34D8685A105A,0x1)/IPv4(0.0.0.0)", "BootOptionEnabled": false},
+	}
 
 	got := h.reconcile(t, edgeUUID)
 
@@ -123,6 +128,15 @@ func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
 	}
 	if bios := got.Status.BMC.BIOS; bios == nil || bios.Error != "" || !slices.Equal(bios.Drift, wantDrift) || len(link.bmc.Pending) != 0 {
 		t.Fatalf("BIOS check %+v, pending %v; want drift %q and nothing written", bios, link.bmc.Pending, wantDrift)
+	}
+	// So are the boot override and the firmware's boot entries.
+	wantOptions := []string{
+		`Boot0004: ubuntu (HD(1,GPT,0A1B)/\EFI\ubuntu\shimx64.efi)`,
+		"Boot0007: UEFI: PXE IPv4 Intel(R) Ethernet (PciRoot(0x0)/MAC(34D8685A105A,0x1)/IPv4(0.0.0.0)) [disabled]",
+	}
+	if boot := got.Status.BMC.Boot; boot == nil || boot.Error != "" || boot.Override != "" || boot.PendingOverride != "Once Pxe UEFI" ||
+		!slices.Equal(boot.Order, []string{"Boot0004", "Boot0007"}) || !slices.Equal(boot.Options, wantOptions) {
+		t.Fatalf("boot read %+v; want pending Once Pxe UEFI, order Boot0004 Boot0007 and options %q", boot, wantOptions)
 	}
 
 	if !slices.Equal(link.links, []string{"ber1-edge-b 192.168.60.21"}) {

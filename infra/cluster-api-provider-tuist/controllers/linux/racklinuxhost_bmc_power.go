@@ -96,6 +96,7 @@ func (r *RackLinuxHostReconciler) reconcileBMCPower(ctx context.Context, host *i
 			return err
 		}
 		host.Status.BMC.BIOS = checkBIOS(ctx, bmc, r.now())
+		host.Status.BMC.Boot = readBoot(ctx, bmc, r.now())
 		return nil
 	})
 	record.Via = via
@@ -120,6 +121,26 @@ func checkBIOS(ctx context.Context, bmc *redfish.Client, now time.Time) *infrav1
 		check.Drift = append(check.Drift, fmt.Sprintf("%s: have %v", d.What, d.Have))
 	}
 	return check
+}
+
+// readBoot reads the host's boot override and boot options. A failed read is
+// recorded on the read and leaves the power read standing.
+func readBoot(ctx context.Context, bmc *redfish.Client, now time.Time) *infrav1.RackLinuxHostBootRead {
+	read := &infrav1.RackLinuxHostBootRead{At: metav1.NewTime(now)}
+	boot, err := bmc.Boot(ctx)
+	if err != nil {
+		read.Error = fmt.Sprintf("read the boot options: %v", err)
+		return read
+	}
+	read.Override, read.PendingOverride, read.Order = boot.Override, boot.Pending, boot.Order
+	for _, o := range boot.Options {
+		entry := fmt.Sprintf("%s: %s (%s)", o.Reference, o.Name, o.DevicePath)
+		if !o.Enabled {
+			entry += " [disabled]"
+		}
+		read.Options = append(read.Options, entry)
+	}
+	return read
 }
 
 // readBMCPowerState is the host's power state as On or Off. Redfish's

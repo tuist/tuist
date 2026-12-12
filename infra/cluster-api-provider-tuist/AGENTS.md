@@ -2107,7 +2107,11 @@ over Redfish through an edge on the management segment:
 - Each successful power read also compares the BIOS settings as of the last
   POST with `redfish.Baseline`, in the same session, into `status.bmc.bios`
   (`drift`, or `error` when they could not be read). It only reads; applying
-  the baseline stays with `cmd/rack-bmc apply`.
+  the baseline stays with `cmd/rack-bmc apply`. The same read records the
+  boot override in effect and the one pending in the BMC's settings object
+  (`Systems/Self/SD`), the boot order and every boot option with its UEFI
+  device path into `status.bmc.boot`, so a one-time network boot the firmware
+  skipped shows whether it had an enabled entry for the boot NIC's MAC.
 - It logs in as `admin` with a password derived from the rack power cards'
   root key (`rackcard.BMCPassword`, 20 characters, the most the BMC takes, for
   the BMC's MAC). A BMC that refuses it is adopted with the password a person
