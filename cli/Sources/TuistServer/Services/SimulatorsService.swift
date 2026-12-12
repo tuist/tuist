@@ -18,7 +18,7 @@ public typealias ServerSimulatorAppInstalled = Components.Schemas.SimulatorAppIn
 @Mockable
 public protocol SimulatorsServicing: Sendable {
     func listSimulators(accountHandle: String, serverURL: URL) async throws -> [ServerSimulator]
-    /// Boots a simulator of the device type, such as `iPhone 17 Pro`, on a Mac of the account, booting a new Mac
+    /// Boots a simulator of the device type, such as `iPhone 18 Pro`, on a Mac of the account, booting a new Mac
     /// when the account's are full. It answers once the simulator is ready.
     func createSimulator(accountHandle: String, serverURL: URL, device: String) async throws -> ServerSimulator
     func deleteSimulator(accountHandle: String, serverURL: URL, simulatorID: String) async throws

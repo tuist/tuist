@@ -88,7 +88,7 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "The device type's name, such as \"iPhone 17 Pro\".")
+    @Option(name: .long, help: "The device type's name, such as \"iPhone 18 Pro\".")
     var device: String
 
     @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
