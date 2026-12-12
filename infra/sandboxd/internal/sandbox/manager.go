@@ -698,9 +698,22 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		m.logStall("not ready", meta.ID, inst.PID())
 		return fail(err)
 	}
+	// Each step after the agent answers, timed: a restore from archive
+	// spent about 6 s at the median between its agent answering and the
+	// restore returning (production, 2026-12-12), with its disks still
+	// arriving through their mounts.
+	answered := time.Now()
+	step := answered
+	lap := func() time.Duration {
+		now := time.Now()
+		d := now.Sub(step)
+		step = now
+		return d
+	}
 	if err := agent.SetTime(ctx, time.Now()); err != nil {
 		return fail(fmt.Errorf("set_time: %w", err))
 	}
+	setTime := lap()
 	m.observePhase("agent_ready", started)
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
@@ -718,11 +731,16 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		}
 	}
 	m.observePhase("guest_configure", started)
+	configure := lap()
 	m.useKVMClock(ctx, agent, meta.ID)
+	kvmClock := lap()
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
+	ping := lap()
 	reinflated := m.holdBalloon(ctx, inst.API(), meta, meta.reinflateBudget())
+	m.log.Info("guest attached after its agent answered", "sandbox", meta.ID, "elapsed", time.Since(answered),
+		"set_time", setTime, "configure", configure, "kvm_clock", kvmClock, "ping", ping, "balloon", lap())
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
