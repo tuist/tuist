@@ -37,7 +37,20 @@ tuist {
 }
 ```
 
-Every build selects, with or without coverage. Turn selection off for the builds that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
+Every build on CI selects, with or without coverage. A local build, from the command line or your IDE, runs every test, as it would without Tuist. To select locally too, set `local = true`:
+
+```kotlin
+tuist {
+    selectiveTesting {
+        strategy = "coverage"
+        local = true
+    }
+}
+```
+
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL=1` turns local selection on for one build, and `TUIST_TEST_SELECTIVE_TESTING_LOCAL=0` turns it off, whatever the configuration says. A build that skips tests says how many in its output.
+
+Turn selection off for the builds that should execute every test, such as your default branch's CI job, with `TUIST_TEST_SELECTIVE_TESTING=0`.
 
 ### Recording what each test executed {#recording-what-each-test-executed}
 

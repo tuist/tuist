@@ -29,7 +29,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 
 /**
- * Configuration for selective testing. With the `coverage` strategy, a build that runs test tasks
+ * Configuration for selective testing. With the `coverage` strategy, a CI build that runs test tasks
  * asks Tuist which tests the change since the nearest full run can affect, from the coverage
  * evidence earlier runs recorded, and skips the rest. Coverage doesn't need to be on: only builds
  * that record evidence (coverage on, `coverage { scope = "test" }`) refresh it.
@@ -40,6 +40,13 @@ open class SelectiveTestingExtension {
      * selection off for one invocation, as on the default branch, whose runs are the baselines.
      */
     var strategy: String? = null
+
+    /**
+     * Whether a build outside CI selects. Off by default: a developer's `./gradlew test`, or a
+     * test run from the IDE, runs every test. `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`)
+     * overrides it for one build. Builds on CI select either way.
+     */
+    var local: Boolean = false
 
     /**
      * Files whose change can affect any test without showing in coverage, such as fixtures a
@@ -82,6 +89,19 @@ internal object SelectiveTestingSettings {
     /** The environment variable turns selection off for one invocation; it never turns it on. */
     fun disabledByEnvironment(environmentValue: String?): Boolean =
         environmentValue?.trim()?.lowercase() in setOf("0", "false", "no")
+
+    const val LOCAL_ENVIRONMENT_VARIABLE = "TUIST_TEST_SELECTIVE_TESTING_LOCAL"
+
+    /**
+     * Whether a build selects where it runs: always on CI, and outside it when [local] is set or
+     * [localEnvironmentValue] (`TUIST_TEST_SELECTIVE_TESTING_LOCAL`) is true, the variable winning.
+     */
+    fun selectsHere(isCi: Boolean, local: Boolean, localEnvironmentValue: String?): Boolean =
+        isCi || when (localEnvironmentValue?.trim()?.lowercase()) {
+            "1", "true", "yes" -> true
+            "0", "false", "no" -> false
+            else -> local
+        }
 }
 
 internal object TestSelectionSupport {
@@ -905,7 +925,8 @@ internal data class TestSelectionInvocation(
                 }
                 is TestImpactOutcome.Selected -> {
                     logger.lifecycle(
-                        "Tuist: Coverage-based test selection: ${outcome.selected} of ${outcome.requested} tests selected, ${outcome.skipped} skipped."
+                        "Tuist: Coverage-based test selection: ${outcome.selected} of ${outcome.requested} tests selected, ${outcome.skipped} skipped." +
+                            if (outcome.skipped > 0) " TUIST_TEST_SELECTIVE_TESTING=0 runs every test." else ""
                     )
                     val skips = TestSelectionSkips.of(outcome.skippedTests)
                     if (skips.modules.isNotEmpty()) {

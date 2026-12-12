@@ -134,6 +134,21 @@ class TuistTestSelectionFunctionalTest {
     }
 
     @Test
+    fun `a local build runs every test unless TUIST_TEST_SELECTIVE_TESTING_LOCAL turns selection on`() {
+        val local = runner("test", environment = mapOf("CI" to "")).build()
+
+        assertEquals(0, selectionRequests(), local.output)
+        assertEquals(listOf("adds()", "multiplies()"), ranTests("core"))
+        assertFalse(run(local).has("test_impact_run_id"), run(local).toString())
+
+        val optedIn = runner("test", environment = mapOf("CI" to "", "TUIST_TEST_SELECTIVE_TESTING_LOCAL" to "1")).build()
+
+        assertTrue(selectionRequests() > 0, optedIn.output)
+        assertEquals(listOf("adds()"), ranTests("core"))
+        assertEquals(runId, run(optedIn).get("test_impact_run_id").asString)
+    }
+
+    @Test
     fun `coverage paths scope the reported coverage and go with the selection, those leaving the repository dropped`() {
         writeProject(coveragePaths = listOf("core/**", "!core/src/main/java/dev/tuist/fixture/Calc.java", "../elsewhere/**"))
         fixture.git(projectDir, "commit", "-q", "-am", "Coverage paths")
@@ -157,7 +172,7 @@ class TuistTestSelectionFunctionalTest {
     fun `a selected run skips what the selection skipped and reports it`() {
         val result = runner("test").build()
 
-        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped."), result.output)
+        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped. TUIST_TEST_SELECTIVE_TESTING=0 runs every test."), result.output)
         assertEquals(TaskOutcome.SUCCESS, result.task(":core:test")?.outcome, result.output)
         assertEquals(TaskOutcome.SKIPPED, result.task(":app:test")?.outcome, result.output)
         assertEquals(listOf("adds()"), ranTests("core"))
@@ -407,7 +422,7 @@ class TuistTestSelectionFunctionalTest {
 
         val result = runner("test").build()
 
-        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped."), result.output)
+        assertTrue(result.output.contains("Tuist: Coverage-based test selection: 1 of 3 tests selected, 2 skipped. TUIST_TEST_SELECTIVE_TESTING=0 runs every test."), result.output)
         assertEquals(TaskOutcome.SKIPPED, result.task(":app:test")?.outcome, result.output)
         // The filter is in the listener's jar, which coverage would otherwise load.
         assertEquals(listOf("adds()"), ranTests("core"))

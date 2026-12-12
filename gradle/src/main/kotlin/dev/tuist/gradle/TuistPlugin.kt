@@ -146,7 +146,12 @@ data class TuistGradleConfig(
                 ),
                 coverageTestKit = extension.coverage.testKit ?: true,
                 testSelection = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy) &&
-                    !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)),
+                    !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)) &&
+                    SelectiveTestingSettings.selectsHere(
+                        isCi = EnvironmentCIDetector().isCi(),
+                        local = extension.selectiveTesting.local,
+                        localEnvironmentValue = System.getenv(SelectiveTestingSettings.LOCAL_ENVIRONMENT_VARIABLE)
+                    ),
                 trackedFiles = extension.selectiveTesting.trackedFiles.toList(),
                 coveragePaths = extension.coverage.paths.toList(),
                 moduleDirectories = projectDescriptors(settings.rootProject).associate { descriptor ->
@@ -253,8 +258,15 @@ abstract class TuistPlugin @Inject constructor(
     private fun configureTestSelection(settings: Settings, config: TuistGradleConfig, extension: TuistExtension) {
         if (config.stressRepetition != null) return
         if (!config.testSelection) {
-            if (SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)) {
+            if (!SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)) return
+            if (SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE))) {
                 logger.lifecycle("Tuist: Coverage-based test selection is off for this build; every test runs.")
+            } else {
+                // A local build that doesn't select runs as plain Gradle would, so it says so quietly.
+                logger.info(
+                    "Tuist: Coverage-based test selection applies on CI; set selectiveTesting { local = true } or " +
+                        "${SelectiveTestingSettings.LOCAL_ENVIRONMENT_VARIABLE}=1 to select in local builds."
+                )
             }
             return
         }
