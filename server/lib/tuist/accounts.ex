@@ -488,14 +488,15 @@ defmodule Tuist.Accounts do
     # Approval is a credential: it lets the code's poll sign in as `user`.
     issue_user_credential(user, fn ->
       case Repo.update_all(query,
-             set: [
-               authenticated: true,
-               user_id: user.id,
-               auth_provider: session && session.auth_provider,
-               auth_provider_organization_id: session && session.auth_provider_organization_id,
-               auth_organization_id: session && session.auth_organization_id,
-               updated_at: NaiveDateTime.utc_now()
-             ] ++ extra_set
+             set:
+               [
+                 authenticated: true,
+                 user_id: user.id,
+                 auth_provider: session && session.auth_provider,
+                 auth_provider_organization_id: session && session.auth_provider_organization_id,
+                 auth_organization_id: session && session.auth_organization_id,
+                 updated_at: NaiveDateTime.utc_now()
+               ] ++ extra_set
            ) do
         {1, [device_code]} -> {:ok, device_code}
         {0, []} -> {:error, :not_pending}
