@@ -1,0 +1,94 @@
+{{- /*
+Keeps managed Kura pods from reaching cluster services and private networks
+they have no reason to talk to (TUIST-X8-06).
+
+A Kura pod dials addresses that customers influence: the `node_url` a
+self-hosted node enrolls with becomes a peer the account's managed pods poll.
+The server only hands public https URLs to managed pods, but a public name
+can still resolve to a private address. This fence is the network-side
+backstop: whatever the pod is told to dial, the connection never reaches the
+API server, a metadata service, an off-cluster private address, or a pod
+outside the few it needs.
+
+It is a deny-only policy. A deny wins over every allow, and
+`enableDefaultDeny: false` keeps it from switching the pods to default deny,
+so everything not named here works as before. An allowlist cannot work: a
+Kura pod reaches other boxes' node addresses for cross-box and cross-region
+peer traffic (the host-network peer demux, NodePort regions), and Cilium
+gives those the `host` and `remote-node` identities, which a NetworkPolicy
+cannot select.
+
+What stays reachable:
+- the internet, which carries self-hosted peers and other regions' public
+  peer hosts;
+- in-cluster node addresses, for the same reason (CIDR rules skip them, since
+  `policy-cidr-match-mode` is not set);
+- pods in the Kura namespace (the account's own peers, discovered pod to pod);
+- the Tuist server pods (`KURA_CONTROL_PLANE_URL`, `KURA_AUTH_TUIST_URL`,
+  `KURA_ANALYTICS_SERVER_URL`), but not the database, Redis, ClickHouse or
+  object storage pods beside them;
+- cluster DNS and the observability namespace (the OTLP traces endpoint).
+
+The CIDR deny only matches the `world` identity, so pod and node addresses
+in those ranges are governed by the selectors above, not by it.
+*/ -}}
+{{- if .Values.kuraEgressFence.enabled }}
+{{- $f := .Values.kuraEgressFence }}
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: kura-egress-fence
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: {{ $f.namespace | quote }}
+      app.kubernetes.io/name: kura
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  egressDeny:
+    - toEntities:
+        - kube-apiserver
+    - toCIDR:
+        - 0.0.0.0/8
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 224.0.0.0/4
+        - 240.0.0.0/4
+    - toEndpoints:
+        # A pod in any namespace Kura does not need.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values:
+                - {{ $f.namespace | quote }}
+                - {{ $f.serverNamespace | quote }}
+                - {{ $f.observabilityNamespace | quote }}
+                - kube-system
+        # In kube-system, anything but cluster DNS.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - kube-system
+            - key: k8s:k8s-app
+              operator: NotIn
+              values:
+                - kube-dns
+        # In the Tuist release namespace, anything but the server.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.serverNamespace | quote }}
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values:
+                - server
+{{- end }}

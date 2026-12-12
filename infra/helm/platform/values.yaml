@@ -528,6 +528,20 @@ kuraGatewayNetworkPolicy:
   # public peer hosts to.
   peerPort: 7443
 
+# Denies managed Kura pods the API server, metadata and other off-cluster
+# private addresses, and every pod except DNS, the Tuist server, observability
+# and their own namespace. Deny-only, so all other egress is unchanged; see
+# templates/kura-egress-fence.yaml.
+kuraEgressFence:
+  enabled: false
+  # `kuraController.namespace` in the tuist chart.
+  namespace: kura
+  # The tuist release's namespace, where the server pods run: `tuist` in
+  # production, `tuist-<env>` elsewhere (server-deployment.yml).
+  serverNamespace: tuist
+  # Where the OTLP traces endpoint Kura pods export to runs.
+  observabilityNamespace: observability
+
 # Host policy that drops the cluster-internal node ports from `world`. Needs
 # Cilium with the host firewall enabled. See
 # templates/cluster-ports-host-policy.yaml.

@@ -120,6 +120,12 @@ ipv4OptionsTcpDrop:
 kuraGatewayNetworkPolicy:
   enabled: true
 
+# Canary first: a Kura destination this fence missed shows up here as failing
+# peer, auth or telemetry traffic before staging and production enable it.
+kuraEgressFence:
+  enabled: true
+  serverNamespace: tuist-canary
+
 clusterPortsHostPolicy:
   enabled: true
 
