@@ -21,9 +21,9 @@ The installer adds the `@tuist/rex` package, one line to your Rex `init.lua`, an
 
 ## Open a pane {#open}
 
-Press Shift-Cmd-U, then O, and pick a Mac, a Linux machine or the simulator. Shift-Cmd-U then M, L or S opens one directly.
+Press <.shortcut_key size="small">⇧</.shortcut_key><.shortcut_key size="small">⌘</.shortcut_key><.shortcut_key size="small">U</.shortcut_key>, then <.shortcut_key size="small">O</.shortcut_key>, and pick a Mac, a Linux machine or the simulator. <.shortcut_key size="small">⇧</.shortcut_key><.shortcut_key size="small">⌘</.shortcut_key><.shortcut_key size="small">U</.shortcut_key> then <.shortcut_key size="small">M</.shortcut_key>, <.shortcut_key size="small">L</.shortcut_key> or <.shortcut_key size="small">S</.shortcut_key> opens one directly.
 
-In the simulator pane, click to tap, drag to swipe, press `i` to type (Esc stops), `h` for Home and `q` to close. It redraws about four times a second.
+In the simulator pane, click to tap, drag to swipe, press <.shortcut_key size="small">I</.shortcut_key> to type (<.shortcut_key size="small">Esc</.shortcut_key> stops), <.shortcut_key size="small">H</.shortcut_key> for Home and <.shortcut_key size="small">Q</.shortcut_key> to close. It redraws about four times a second.
 
 Your agent can open the same panes with `tuist-rex open mac` and `tuist-rex open sim`.
 
