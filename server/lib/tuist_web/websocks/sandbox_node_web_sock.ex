@@ -269,7 +269,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
         Logger.info("sandboxes: node connection took over commands from its previous one",
           node: state.node_name,
-          commands: map_size(offered)
+          pending_commands: map_size(offered)
         )
 
         {:ok,
