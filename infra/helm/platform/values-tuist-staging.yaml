@@ -159,6 +159,15 @@ ipv4OptionsTcpDrop:
 kuraGatewayNetworkPolicy:
   enabled: true
 
+# kura-spec98 runs the spec98 release's own controller and Kura pods; leaving
+# it out of `namespaces` would leave those pods unfenced.
+kuraEgressFence:
+  enabled: true
+  namespaces:
+    - kura
+    - kura-spec98
+  serverNamespace: tuist-staging
+
 clusterPortsHostPolicy:
   enabled: true
 
