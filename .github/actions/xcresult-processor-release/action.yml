@@ -46,10 +46,12 @@ runs:
     - uses: ./.github/actions/mise-install
       with:
         install: "oras jq"
+        cache: "false"
     - uses: ./.github/actions/mise-install
       with:
         install: "erlang elixir"
         working-directory: server
+        cache: "false"
     # Mix links each `_build/<env>/lib/<dep>` directory to `deps/<dep>`
     # through relative symlinks, computed from the dependency's resolved
     # path, and macOS attaches a cache volume as a symlink. The deps and

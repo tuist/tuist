@@ -51,6 +51,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           working_directory: handbook
+          cache: "false"
       - name: Build handbook
         working-directory: handbook
         run: mise run build

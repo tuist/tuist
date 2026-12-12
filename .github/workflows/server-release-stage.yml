@@ -291,7 +291,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -413,7 +413,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -488,7 +488,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -571,6 +571,7 @@ jobs:
       - uses: ./.github/actions/mise-install
         with:
           install: "git-cliff"
+          cache: "false"
 
       - name: Get release notes
         id: release-notes

@@ -297,6 +297,7 @@ jobs:
         with:
           github_token: ${{ github.token }}
           install_args: "--locked bats"
+          cache: "false"
       - name: Install backward-compatibility tuist
         run: mise install "tuist@${BACKWARD_COMPAT_TUIST_VERSION}"
       - name: Resolve backward-compatibility tuist binary

@@ -68,7 +68,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff 1password-cli"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx

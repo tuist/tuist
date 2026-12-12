@@ -18,6 +18,11 @@ read them:
 - A job that uses OP_SERVICE_ACCOUNT_TOKEN names an environment, so it gets
   that environment's own token; jobs that also run on pull requests may enter
   it only on main and get no token elsewhere.
+- A job that names an environment, can write contents or packages, or runs
+  in a called workflow without its own permissions never restores
+  mise-action's tool cache, directly or through a local composite. Any job of
+  the same branch scope can save that cache, and a restored entry's mise and
+  installs run inside the job before anything checks them.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -40,6 +45,8 @@ ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")
 # its environment's own token reads (MAIN_ONLY_VAULTS).
 FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App|tuist/Cloudflare)/")
 MAIN_ONLY_VAULTS = {"tuist-cloudflare": {"cloudflare"}}
+MISE_ACTIONS = {"./.github/actions/mise": "cache", "./.github/actions/mise-install": "cache", "./.github/actions/setup-server-mix": "mise-cache"}
+PUBLISHING_PERMISSIONS = {"contents", "packages"}
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
 OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
 
@@ -53,6 +60,43 @@ def environment_name(job):
     if isinstance(environment, dict):
         environment = environment.get("name")
     return environment
+
+
+def privileged(job, workflow):
+    """Whether a job holds an environment's secrets or can publish."""
+    if job.get("environment"):
+        return True
+    permissions = job.get("permissions", workflow.get("permissions"))
+    on = workflow.get(True, workflow.get("on"))
+    # A called workflow that sets no permissions inherits its caller's.
+    events = on if isinstance(on, (dict, list)) else [on]
+    if permissions is None and "workflow_call" in events:
+        return True
+    if permissions == "write-all":
+        return True
+    return isinstance(permissions, dict) and any(permissions.get(p) == "write" for p in PUBLISHING_PERMISSIONS)
+
+
+def mise_cache_uses(steps, github, seen=()):
+    """Yields (step, reason) for each step, also inside local composites, that
+    restores mise-action's tool cache. A restored entry replaces mise and its
+    installs, and mise-action runs that mise before checking its hash."""
+    for step in steps or []:
+        uses = ((step or {}).get("uses") or "").rstrip("/")
+        inputs = step.get("with") or {}
+        if uses.startswith("jdx/mise-action"):
+            yield uses, "uses jdx/mise-action directly; use ./.github/actions/mise with cache: \"false\""
+        elif uses in MISE_ACTIONS:
+            if str(inputs.get(MISE_ACTIONS[uses], "true")).lower() != "false":
+                yield uses, f'restores the mise tool cache; set {MISE_ACTIONS[uses]}: "false"'
+        elif uses.startswith("./.github/actions/") and uses not in seen:
+            path = github.parent / uses / "action.yml"
+            if not path.exists():
+                path = path.with_suffix(".yaml")
+            if path.exists():
+                action = yaml.safe_load(path.read_text()) or {}
+                for inner, reason in mise_cache_uses(action.get("runs", {}).get("steps"), github, seen + (uses,)):
+                    yield f"{uses} > {inner}", reason
 
 
 def check(root):
@@ -84,6 +128,9 @@ def check(root):
                     if f"secrets.{secret}" in passed:
                         errors.append(f"{name}: job {job_id} passes {secret} to a reusable workflow")
                 continue
+            if privileged(job, workflow):
+                for uses, reason in mise_cache_uses(job.get("steps"), github):
+                    errors.append(f"{name}: job {job_id} {reason} ({uses})")
             body = text(job)
             environment = environment_name(job)
             used = {secret for secret in MAIN_ONLY_SECRETS if f"secrets.{secret}" in body}

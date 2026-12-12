@@ -29,21 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      # The wrapper checks mise against its pinned SHA-256. This job restores
+      # no cache (mise's or aube's): atlas.yml's inbox-worker job saves the
+      # same keys, and a restored entry would run next to this job's secrets.
+      - uses: ./.github/actions/mise
         with:
           install_args: "node aube"
-          # Pin to the latest published mise release. Without this, the
-          # action resolves "latest" to a version tagged in mise's repo
-          # before its release asset exists, and the download 404s.
-          version: "2026.9.5"
-
-      - name: Restore Aube cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.local/share/aube
-            ~/.cache/aube
-          key: aube-${{ hashFiles('atlas/workers/inbox/aube-lock.yaml') }}
+          cache: "false"
 
       - run: aube install
 

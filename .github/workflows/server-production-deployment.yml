@@ -875,6 +875,7 @@ jobs:
       - uses: ./.github/actions/mise-install
         with:
           install: "oras jq"
+          cache: "false"
       - id: lookup
         name: Reuse a release built from the same inputs
         env:

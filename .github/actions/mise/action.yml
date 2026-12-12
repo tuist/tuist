@@ -31,7 +31,12 @@ inputs:
     description: Arguments passed to `mise install`, such as "--locked helm kubectl"
     required: false
   cache:
-    description: If false, the action neither reads nor writes its tool cache
+    description: |
+      If false, the action neither reads nor writes its tool cache. Jobs that
+      hold an environment's secrets or can publish must pass "false": a restored
+      entry replaces mise and its installs, mise-action runs that mise before
+      checking its hash, and nothing checks the installs
+      (main-only-secrets-check.py enforces it).
     required: false
     default: "true"
   cache_key:
@@ -106,7 +111,7 @@ runs:
         esac
         # mise-action checks the binary with this hash again, including one
         # restored from its cache, though only after running it once for its
-        # version.
+        # version, so privileged jobs turn the cache off (see the cache input).
         echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
         sha256_of() {
           if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1

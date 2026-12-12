@@ -132,6 +132,18 @@ rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
 `github.sha`, since older branches lack it. See "GitHub tokens in CI" in
 `infra/credential-rotation.md`.
 
+Jobs that name an environment, write contents or packages, or run in a called
+workflow without their own `permissions:` set up mise through
+`actions/mise` (or `mise-install`, `setup-server-mix`) with the tool cache off
+(`cache: "false"`, `mise-cache: "false"`), never `jdx/mise-action` directly.
+Any job of the same branch scope can save that cache; a restored entry
+replaces mise and its `installs/`, and mise-action runs the restored mise
+before checking its hash. The same check enforces it, through local
+composites too. A cold install costs these jobs seconds. Not covered: the
+canary `acceptance-tests` job mounts mise's data directory from the
+`server-deploy-acceptance-tools` cache volume (see "Server deploy cascade
+volumes"), whose `installs/` nothing verifies either.
+
 Deploy and release workflows and the composite actions under `actions/` use
 third-party actions by full commit SHA with the exact version in a trailing
 comment (`@<sha> # v4.4.0`). Renovate pins new references in those files and
