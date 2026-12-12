@@ -300,6 +300,7 @@ defmodule Tuist.Docs.Loader do
     |> String.replace("{{runner_linux_shapes_table}}", runner_shapes_table(:linux))
     |> String.replace("{{runner_macos_shapes_table}}", runner_shapes_table(:macos))
     |> String.replace("{{runner_macos_xcode_versions}}", runner_xcode_versions_list())
+    |> String.replace("{{runner_macos_releases_table}}", runner_macos_releases_table())
     |> String.replace("{{runner_macos_prebooted_simulators}}", runner_prebooted_simulators_table())
   end
 
@@ -383,6 +384,27 @@ defmodule Tuist.Docs.Loader do
     Enum.map_join(Catalog.xcode_versions(), "\n", fn version ->
       "- `#{version.xcode_version}`#{default_suffix(version.default?)}"
     end)
+  end
+
+  # The macOS releases runners and macOS sandboxes run, each with the Xcodes
+  # built for it. Both serve the same images with the same defaults
+  # (`Tuist.Sandboxes.Xcode`), so the runners and sandboxes pages share it.
+  defp runner_macos_releases_table do
+    rows =
+      Enum.map_join(Catalog.macos_os_versions(), "\n", fn release ->
+        xcodes =
+          Enum.map_join(Catalog.xcode_versions_for_macos(release.os_version), ", ", fn xcode ->
+            "`#{xcode.xcode_version}`#{default_suffix(release.default? and xcode.default?)}"
+          end)
+
+        "| #{release.label} (`#{release.os_version}`)#{default_suffix(release.default?)} | #{release.version_label} | #{xcodes} |"
+      end)
+
+    """
+    | Release | Version | Xcode |
+    | --- | --- | --- |
+    #{rows}
+    """
   end
 
   defp runner_default_profiles_table do
