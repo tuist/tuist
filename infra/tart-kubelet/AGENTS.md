@@ -180,8 +180,14 @@ workflow code runs in the guest. Never expose host credentials or masters.
   of 23 staged release 0.69.0's 27.2 image in 3.5 hours. An overlay that
   turns out to be a whole image still leaves about 11% free, above
   DiskPressure's 10%. Staging also skips an image the rack's image cache is
-  still fetching until the next pass. A Pod of another image that arrives
-  during a staged pull waits for it, since a host pulls one golden at a time,
+  still fetching until the next pass. A stacked runner image whose announced
+  base the host lacks is pulled right after that base, and waits while the
+  cache still fetches the base: pulled first, it comes whole through the
+  cache, and asking for it starts a second download of the base's layers
+  (release 0.86.5: about an hour per host against 10 minutes base-first).
+  While a staging pull runs, the Node carries `tuist.dev/staging-pull=true`,
+  and the operator holds host config pushes, which restart tart-kubelet.
+  A Pod of another image that arrives during a staged pull waits for it, since a host pulls one golden at a time,
   and a Pod of the same image waits on it at background priority. A pool moved before its hosts
   staged it (the timeout or a skip) is followed as above; a host that held
   neither image pulls on its first Pod.

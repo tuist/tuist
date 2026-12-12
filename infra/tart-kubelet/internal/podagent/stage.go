@@ -89,6 +89,21 @@ func (u upcomingImages) forPool(pool runnerPoolSpec) string {
 	return image
 }
 
+// StagingPullLabel is on the Node while a staging pull runs. The operator
+// holds a host config push, which restarts tart-kubelet and cancels the pull,
+// until it is gone (cluster-api-provider-tuist's stagingDefersPush). On
+// release 0.86.5 the restarts of a deploy cancelled every rack host's pull of
+// the new base, and hosts then took another hour to stage the release.
+const StagingPullLabel = "tuist.dev/staging-pull"
+
+// StagingNodeLabels returns StagingPullLabel while a staging pull runs.
+func (p *Prewarmer) StagingNodeLabels(context.Context) (map[string]string, error) {
+	if p.staging.Load() {
+		return map[string]string{StagingPullLabel: "true"}, nil
+	}
+	return map[string]string{}, nil
+}
+
 func (p *Prewarmer) stageEvery(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -147,10 +162,13 @@ func (p *Prewarmer) stage(ctx context.Context) {
 	} else {
 		p.recordBudget(nil)
 	}
-	// Runners go first. Prewarm the next standalone bases even before their
-	// overlays publish, but only for lines this host's budget would stage.
+	// Runners go first, except that a runner image whose base this host lacks
+	// comes right after that base. Prewarm the next standalone bases even
+	// before their overlays publish, but only for lines this host's budget
+	// would stage.
 	bases, err := listImageAnnouncements(ctx, p.K8s, p.RunnerNamespace, upcomingBasesLabel)
 	baseSet := map[string]struct{}{}
+	var missing []string
 	if err != nil {
 		logger.Error(err, "list upcoming bases; not prewarming bases")
 	} else {
@@ -159,23 +177,33 @@ func (p *Prewarmer) stage(ctx context.Context) {
 			baseBudget = budget
 		}
 		plan := basePrewarmPlan{pools: pools, upcoming: upcoming, bases: bases, budget: baseBudget}
-		missing, err := p.Goldens.uncachedBases(ctx, plan.images(p.Fleet, held, p.clock()))
+		missing, err = p.Goldens.uncachedBases(ctx, plan.images(p.Fleet, held, p.clock()))
 		if err != nil {
 			logger.Error(err, "list cached bases; not prewarming bases")
-		} else {
-			for _, image := range missing {
-				baseSet[image] = struct{}{}
-				images = append(images, image)
-			}
+			missing = nil
+		}
+		for _, image := range missing {
+			baseSet[image] = struct{}{}
 		}
 	}
+	baseOf := missingBaseOf(pools, upcoming, bases, baseSet)
+	images = withBasesFirst(images, missing, baseOf)
 	if len(images) == 0 {
 		p.jobsDeferredSince = time.Time{}
 		return
 	}
+	// Bases the rack image cache is still fetching. Their runner images wait:
+	// asking the cache for one starts a second download of the base's layers
+	// beside the first. Release 0.86.5's new base took the caches 65 minutes,
+	// and its runner image, asked for 45 minutes in, another 100.
+	fetching := map[string]bool{}
 	for _, image := range images {
 		if ctx.Err() != nil {
 			return
+		}
+		if base := baseOf[image]; fetching[base] {
+			logger.Info("the rack image cache is still fetching the runner image's base", "image", image, "base", base)
+			continue
 		}
 		if p.Goldens.podsAwaitGolden() {
 			logger.Info("deferring runner image staging to a Pod's golden pull", "image", image)
@@ -203,9 +231,12 @@ func (p *Prewarmer) stage(ctx context.Context) {
 		}
 		started := time.Now()
 		if base {
+			p.staging.Store(true)
 			err := p.Goldens.prewarmBase(tart.InBackground(ctx), image)
+			p.staging.Store(false)
 			switch {
 			case errors.Is(err, errMirrorSyncing):
+				fetching[image] = true
 				logger.Info("the rack image cache is still fetching a runner base", "image", image)
 			case err != nil:
 				logger.Error(err, "prewarm runner base", "image", image)
@@ -218,7 +249,9 @@ func (p *Prewarmer) stage(ctx context.Context) {
 		if overlay {
 			pullCtx = overlayPull(pullCtx)
 		}
+		p.staging.Store(true)
 		name, materialized, err := p.Goldens.ensureGolden(pullCtx, image)
+		p.staging.Store(false)
 		switch {
 		case errors.Is(err, errMirrorSyncing):
 			recordGoldenStaged("syncing")

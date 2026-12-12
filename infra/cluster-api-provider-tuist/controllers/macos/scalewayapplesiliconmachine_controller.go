@@ -68,7 +68,9 @@ const (
 type ScalewayAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush        credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold             stagingHold
 	APIReader               client.Reader
 	ProcessorDeploymentName string
 	Scheme                  *runtime.Scheme
@@ -722,6 +724,16 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 		}
 		credentialStale = stale
 	}
+	if configDrift && !credentialStale && !terminalFailure {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image")
+			configDrift = false
+		}
+	}
 	if (configDrift || credentialStale) && !terminalFailure {
 		ip := machineIP(machine)
 		if ip == "" {
@@ -835,6 +847,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 		machine.Status.HostConfigHash = desiredHostConfigHash
 		machine.Status.TartKubeletUpdateAttempts = 0
 		r.credentialRepush.pushed(machine.Name, time.Now())
+		r.stagingHold.pushed(machine.Name)
 		if credentialStale {
 			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 				"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")

@@ -606,6 +606,9 @@ func main() {
 			// The images this host's golden budget keeps, so a runner image
 			// rollout does not wait for a host to stage a line it never will.
 			{Name: "golden-budget", Labels: prewarmer.BudgetNodeLabels},
+			// A staging pull in flight, which the operator's host config
+			// push waits out.
+			{Name: "staging-pull", Labels: prewarmer.StagingNodeLabels},
 			// Warm sandbox Pods select hosts that can boot one now.
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
 			// A repository's warm Pods select hosts holding its disk snapshot.

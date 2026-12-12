@@ -88,6 +88,57 @@ func TestStagePrewarmsStandaloneBasesBeforeTheirRunnerPublishes(t *testing.T) {
 	}
 }
 
+// On release 0.86.5, hosts that pulled bundle-27's runner image before its new
+// base pulled it whole in about an hour; the base first took minutes. While
+// the image cache still fetches the base, the runner image waits: asking for
+// it started a second download of the base's layers. A runner image whose
+// base the host holds keeps its place, and the staging label is up only
+// during a pull.
+func TestStagePullsAMissingBaseBeforeItsRunnerImage(t *testing.T) {
+	const base27 = "ghcr.io/tuist/tuist-runner@sha256:base27next"
+	const bundle27Next = "ghcr.io/tuist/tuist-runner@sha256:bundle27next"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"cached base", nil, []string{stackedNext, base27, bundle27Next}},
+		{"base still fetching", errMirrorSyncing, []string{stackedNext, base27}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pools := &poolLister{
+				pools: []unstructured.Unstructured{
+					catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "stacked", 1, 1),
+					bundlePool("macos-ber1-bundle-27", img270, "bundle-27", "stacked", 0, 0),
+				},
+				upcoming: map[string]string{"26.6.stacked": stackedNext, "bundle-27.stacked": bundle27Next},
+				bases:    map[string]string{"bundle-27.stacked": base27},
+			}
+			goldens := &recordingGoldens{held: heldGoldensOf(img266, img270), err: map[string]error{base27: tc.err}}
+			p := stagingPrewarmer(pools, goldens)
+			var during []map[string]string
+			goldens.onPull = func() {
+				labels, _ := p.StagingNodeLabels(context.Background())
+				during = append(during, labels)
+			}
+
+			p.stage(context.Background())
+
+			if !reflect.DeepEqual(goldens.order, tc.want) {
+				t.Fatalf("pulled %v, want %v", goldens.order, tc.want)
+			}
+			for _, labels := range during {
+				if labels[StagingPullLabel] != "true" {
+					t.Fatalf("Node labels during a staging pull %v, want %s", labels, StagingPullLabel)
+				}
+			}
+			if after, _ := p.StagingNodeLabels(context.Background()); len(after) != 0 {
+				t.Fatalf("Node labels after staging %v, want none", after)
+			}
+		})
+	}
+}
+
 func TestStageBasePrewarmKeepsColdDiskAndJobSafeguards(t *testing.T) {
 	const base = "ghcr.io/tuist/tuist-runner@sha256:base26"
 	pool := bundlePool("warm", img266, "bundle-26", "stacked", 1, 1)

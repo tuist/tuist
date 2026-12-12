@@ -96,6 +96,8 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 type recordingGoldens struct {
 	pulled []string
 	bases  []string
+	// order is every pull, runner images and bases, in the order it ran.
+	order  []string
 	cached map[string]bool
 	err    map[string]error
 	// held names the goldens on disk, and awaiting whether a Pod waits on
@@ -110,6 +112,7 @@ type recordingGoldens struct {
 
 func (g *recordingGoldens) ensureGolden(ctx context.Context, image string) (string, bool, error) {
 	g.pulled = append(g.pulled, image)
+	g.order = append(g.order, image)
 	g.background = append(g.background, tart.IsInBackground(ctx))
 	if g.onPull != nil {
 		g.onPull()
@@ -126,6 +129,7 @@ func (g *recordingGoldens) heldGoldens(context.Context) (map[string]struct{}, er
 
 func (g *recordingGoldens) prewarmBase(ctx context.Context, image string) error {
 	g.bases = append(g.bases, image)
+	g.order = append(g.order, image)
 	g.background = append(g.background, tart.IsInBackground(ctx))
 	return g.err[image]
 }

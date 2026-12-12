@@ -60,7 +60,9 @@ const RackMachineFinalizer = "rackapplesilicon.cluster.x-k8s.io/finalizer"
 type RackAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush   credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold        stagingHold
 	Scheme             *runtime.Scheme
 	CredentialsManager *credentials.Manager
 	Recorder           record.EventRecorder
@@ -558,6 +560,16 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
 	}
+	if !credentialStale {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image", "host", host.Name)
+			return ctrl.Result{}, nil
+		}
+	}
 
 	perHost, prepErr := r.perHostConfig(ctx, machine, host, sshKey, sudoPassword, knownFingerprint)
 	if prepErr != nil {
@@ -609,6 +621,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	machine.Status.HostConfigHash = desiredHash
 	machine.Status.TartKubeletUpdateAttempts = 0
 	r.credentialRepush.pushed(machine.Name, time.Now())
+	r.stagingHold.pushed(machine.Name)
 	if credentialStale {
 		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 			"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")

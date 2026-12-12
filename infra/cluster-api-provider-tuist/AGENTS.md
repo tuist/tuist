@@ -78,7 +78,12 @@ macOS host's token lives `--node-credential-ttl` (7 days). A host whose Node
 has been NotReady or Unknown with no heartbeat for half that gets a fresh
 kubeconfig through the drift push, at most once per half lifetime
 (`controllers/macos/credential_repush.go`), so one cut off longer than its
-token rejoins once it is reachable again. The chart's admission
+token rejoins once it is reachable again. A host config push, which restarts
+tart-kubelet, waits while the host's Ready Node carries
+`tuist.dev/staging-pull=true` (a runner image or base pull ahead of a
+release), for at most 90 minutes per host (`controllers/macos/staging_hold.go`):
+on release 0.86.5 a deploy's restarts cancelled every rack host's pull of a
+new base, and the release staged an hour late. The chart's admission
 policy holds a host to its own Node's labels, taints and Pods; the real-API
 test is `controllers/macos/node_scope_envtest_test.go` (needs helm and
 `KUBEBUILDER_ASSETS`, skips without). The sections below detail the
