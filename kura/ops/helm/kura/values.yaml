@@ -152,7 +152,7 @@ config:
     spliceVerificationConcurrency: null
   acceleratedFileServing:
     enabled: true
-    mode: splice
+    mode: sendfile
     maxConcurrent: 32
     chunkBytes: 1048576
   actionCache:

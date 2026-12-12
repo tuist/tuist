@@ -60,7 +60,7 @@ where
         gateway_grpc_port: None,
         accelerated_file_serving: AcceleratedFileServingConfig {
             enabled: true,
-            mode: AcceleratedFileServingMode::Splice,
+            mode: AcceleratedFileServingMode::Sendfile,
             max_concurrent: 32,
             chunk_bytes: 1024 * 1024,
         },

@@ -827,7 +827,7 @@ impl Config {
         )
         .unwrap_or(true);
         let accelerated_file_serving_mode =
-            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "splice".to_owned());
+            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "sendfile".to_owned());
         let accelerated_file_serving_mode = match accelerated_file_serving_mode.as_str() {
             "sendfile" => Some(AcceleratedFileServingMode::Sendfile),
             "splice" => Some(AcceleratedFileServingMode::Splice),
@@ -2994,7 +2994,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: true,
-                mode: AcceleratedFileServingMode::Splice,
+                mode: AcceleratedFileServingMode::Sendfile,
                 max_concurrent: 32,
                 chunk_bytes: 1024 * 1024,
             }
@@ -3157,7 +3157,7 @@ mod tests {
             (KURA_METADATA_STORE_MAX_OPEN_FILES, "1024"),
             (KURA_METADATA_STORE_MAX_BACKGROUND_JOBS, "4"),
             (KURA_ACCELERATED_FILE_SERVING_ENABLED, "false"),
-            (KURA_ACCELERATED_FILE_SERVING_MODE, "sendfile"),
+            (KURA_ACCELERATED_FILE_SERVING_MODE, "splice"),
             (KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT, "16"),
             (KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES, "2097152"),
             (
@@ -3215,7 +3215,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: false,
-                mode: AcceleratedFileServingMode::Sendfile,
+                mode: AcceleratedFileServingMode::Splice,
                 max_concurrent: 16,
                 chunk_bytes: 2 * 1024 * 1024,
             }

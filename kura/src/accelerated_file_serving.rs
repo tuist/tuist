@@ -1156,8 +1156,7 @@ async fn serve_accelerated(
                 stream.set_write_timeout(Some(IO_TIMEOUT))?;
                 let (status, reason) = range.status();
                 let content_type = sanitized_content_type(&file.content_type);
-                write_headers(
-                    &mut stream,
+                let head = format_headers(
                     status,
                     reason,
                     content_type,
@@ -1168,6 +1167,10 @@ async fn serve_accelerated(
                     &response_request_id,
                     keep_alive,
                 )?;
+                // Coalesce the response head with the first body segment via
+                // `MSG_MORE` only when body bytes actually follow; an empty
+                // response must flush immediately.
+                send_response_head(&mut stream, &head, range.length > 0)?;
                 // Time to first byte is measured once the headers are on the
                 // wire, before the body transfer, so large downloads do not
                 // inflate the responsiveness signal.
@@ -1701,8 +1704,7 @@ async fn write_response(
 const RESPONSE_HEAD_CAPACITY_BYTES: usize = 512;
 
 #[allow(clippy::too_many_arguments)]
-fn write_headers(
-    stream: &mut impl Write,
+fn format_headers(
     status: u16,
     reason: &str,
     content_type: &str,
@@ -1712,7 +1714,7 @@ fn write_headers(
     content_sha256: Option<&str>,
     request_id: &str,
     keep_alive: bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<u8>> {
     let connection = if keep_alive { "keep-alive" } else { "close" };
     // The socket is unbuffered and has `TCP_NODELAY` set, so formatting into
     // it sends every literal and argument as its own system call and segment.
@@ -1740,7 +1742,85 @@ fn write_headers(
         write!(head, "tuist-checksum-sha256: {content_sha256}\r\n")?;
     }
     head.extend_from_slice(b"\r\n");
+    Ok(head)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn write_headers(
+    stream: &mut impl Write,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    content_length: u64,
+    content_range: Option<&str>,
+    etag: Option<&str>,
+    content_sha256: Option<&str>,
+    request_id: &str,
+    keep_alive: bool,
+) -> std::io::Result<()> {
+    let head = format_headers(
+        status,
+        reason,
+        content_type,
+        content_length,
+        content_range,
+        etag,
+        content_sha256,
+        request_id,
+        keep_alive,
+    )?;
     stream.write_all(&head)
+}
+
+#[cfg(target_os = "linux")]
+fn send_response_head(
+    stream: &mut std::net::TcpStream,
+    head: &[u8],
+    body_follows: bool,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    if !body_follows {
+        return stream.write_all(head);
+    }
+    let out_fd = stream.as_raw_fd();
+    let mut written = 0;
+    while written < head.len() {
+        let remaining = &head[written..];
+        let sent = unsafe {
+            libc::send(
+                out_fd,
+                remaining.as_ptr().cast::<libc::c_void>(),
+                remaining.len(),
+                libc::MSG_MORE | libc::MSG_NOSIGNAL,
+            )
+        };
+        if sent < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if sent == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write accelerated response headers",
+            ));
+        }
+        written += sent as usize;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_response_head(
+    stream: &mut std::net::TcpStream,
+    head: &[u8],
+    _body_follows: bool,
+) -> std::io::Result<()> {
+    stream.write_all(head)
 }
 
 fn append_headers(
@@ -3173,5 +3253,143 @@ mod tests {
                 "HTTP/1.1 206 Partial Content\r\ncontent-length: 100\r\ncontent-type: application/octet-stream\r\naccept-ranges: bytes\r\nx-request-id: request-1\r\nconnection: keep-alive\r\ncontent-range: bytes 5-104/2000\r\netag: \"17-2000\"\r\ntuist-checksum-sha256: {checksum}\r\n\r\n"
             )
         );
+    }
+
+    // `send_response_head` passes `MSG_MORE` only when body bytes follow so the
+    // head coalesces with the first body segment. A zero-byte response must
+    // flush without waiting on Linux's ~200 ms cork timer, and a tiny body must
+    // uncork the head immediately on a reused keep-alive connection.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn accelerated_empty_and_tiny_responses_flush_without_cork_delay() {
+        use tokio::io::AsyncReadExt;
+
+        let context = crate::test_support::test_context(|_| {}).await;
+
+        for mode in [
+            super::AcceleratedFileServingMode::Sendfile,
+            super::AcceleratedFileServingMode::Splice,
+        ] {
+            let mut config = context.state.config.accelerated_file_serving.clone();
+            config.mode = mode;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind test listener");
+            let address = listener.local_addr().expect("test listener address");
+            let mut client = tokio::net::TcpStream::connect(address)
+                .await
+                .expect("connect test client");
+            let (mut server, _) = listener.accept().await.expect("accept test client");
+            server.set_nodelay(true).expect("enable TCP_NODELAY");
+
+            for (idx, payload) in [b"".as_slice(), b"0123456789".as_slice()]
+                .into_iter()
+                .enumerate()
+            {
+                let path = context
+                    .state
+                    .config
+                    .tmp_dir
+                    .join(format!("flush-{}-{idx}", mode.as_str()));
+                std::fs::write(&path, payload).expect("write test payload");
+                let file = AcceleratedArtifactFile {
+                    handle: Arc::new(
+                        context
+                            .state
+                            .io
+                            .open_persistent_read_file(&path)
+                            .await
+                            .expect("open test artifact"),
+                    ),
+                    offset: 0,
+                    size: payload.len() as u64,
+                    content_type: "application/octet-stream".into(),
+                    version_ms: 1,
+                    content_sha256: None,
+                };
+                let candidate = AcceleratedCandidate {
+                    header_len: 0,
+                    transfer: ArtifactRequest {
+                        producer: ArtifactProducer::Gradle,
+                        tenant_id: context.state.config.tenant_id.clone(),
+                        namespace_id: "bench".into(),
+                        key: format!("key-{idx}"),
+                        analytics_key: None,
+                        artifact_hash: Some(format!("hash-{idx}")),
+                        route: "/api/cache/gradle/{cache_key}",
+                        path: format!("/api/cache/gradle/key-{idx}"),
+                        query: BTreeMap::new(),
+                    }
+                    .into(),
+                    file,
+                    range: ServedRange::full(payload.len() as u64),
+                    origin: None,
+                };
+
+                let serve_task = tokio::spawn({
+                    let state = context.state.clone();
+                    let config = config.clone();
+                    async move {
+                        serve_accelerated(
+                            server,
+                            &state,
+                            &config,
+                            candidate,
+                            test_request_context(
+                                &format!("flush-{idx}"),
+                                "/api/cache/gradle/{cache_key}",
+                            ),
+                            true,
+                        )
+                        .await
+                    }
+                });
+
+                let mut received = Vec::new();
+                let mut buf = [0_u8; 1024];
+                let mut header_end = None;
+                let response = tokio::time::timeout(Duration::from_millis(100), async {
+                    loop {
+                        let read = client.read(&mut buf).await.expect("read response");
+                        assert!(read > 0, "unexpected EOF reading accelerated response");
+                        received.extend_from_slice(&buf[..read]);
+                        if header_end.is_none()
+                            && let Some(pos) = received.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
+                        }
+                        if let Some(end) = header_end
+                            && received.len() >= end + payload.len()
+                        {
+                            break (end, received);
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "mode={} payload_len={} stalled past 100ms",
+                        mode.as_str(),
+                        payload.len()
+                    )
+                });
+
+                let (end, received) = response;
+                let head = std::str::from_utf8(&received[..end]).expect("ASCII response head");
+                assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
+                assert!(
+                    head.contains(&format!("content-length: {}\r\n", payload.len())),
+                    "head: {head}"
+                );
+                assert_eq!(&received[end..], payload);
+
+                server = serve_task
+                    .await
+                    .expect("serve task joined")
+                    .expect("serve succeeded")
+                    .expect("keep-alive stream returned");
+            }
+        }
     }
 }
