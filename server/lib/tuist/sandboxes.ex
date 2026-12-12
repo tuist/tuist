@@ -3609,6 +3609,32 @@ defmodule Tuist.Sandboxes do
     |> Enum.each(&release_removed_node/1)
   end
 
+  @doc """
+  The Linux agent sandboxes stranded on nodes whose daemon is away while the
+  Kubernetes Node is still there, counted by node. No report settles them, and
+  `release_removed_nodes/0` leaves them because the daemon may come back with
+  them, as it did on 2026-12-11 once the disk-guard taint that kept it off
+  `…-xnmp9` lifted. Every web pod publishes their total each minute
+  (`Tuist.Sandboxes.PromExPlugin`) for the "Linux sandboxes stranded on a node
+  without its daemon" alert. Nothing here changes them: a paused row's only
+  copy is on that node, so a person decides.
+  """
+  def stranded_sandboxes do
+    from(s in Sandbox,
+      where:
+        s.platform == :linux and s.purpose == :agent and not is_nil(s.node_name) and
+          s.state in ^[:creating, :resuming, :running, :paused],
+      group_by: s.node_name,
+      select: {s.node_name, count(s.id)}
+    )
+    |> Repo.all()
+    |> Enum.reject(fn {node_name, _count} -> Nodes.connected?(node_name) end)
+    |> Enum.filter(fn {node_name, _count} ->
+      match?({:ok, _node}, KubernetesClient.get_node(node_name, timeout: 5_000))
+    end)
+    |> Map.new()
+  end
+
   defp release_removed_node(node_name) do
     from(s in Sandbox, where: s.node_name == ^node_name and s.platform == :linux and s.purpose == :agent)
     |> where([s], s.state in ^[:creating, :resuming, :running, :paused, :error])

@@ -8,6 +8,7 @@ defmodule Tuist.SandboxesTest do
 
   alias Tuist.ClickHouseRepo
   alias Tuist.Images.Image
+  alias Tuist.Kubernetes.Client
   alias Tuist.Repo
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes
@@ -1820,7 +1821,7 @@ defmodule Tuist.SandboxesTest do
 
       stub(Nodes, :connected?, fn name -> name == "node-live" end)
 
-      stub(Tuist.Kubernetes.Client, :get_node, fn
+      stub(Client, :get_node, fn
         "node-gone", _opts -> {:error, :not_found}
         "node-away", _opts -> {:ok, %{"metadata" => %{"name" => "node-away"}}}
         "node-api-down", _opts -> {:error, :timeout}
@@ -1837,6 +1838,34 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running, node_name: "node-away"} = Repo.reload!(away)
       assert %Sandbox{state: :running, node_name: "node-api-down"} = Repo.reload!(unknown)
       assert %Sandbox{state: :running, node_name: "node-live"} = Repo.reload!(live)
+    end
+  end
+
+  describe "stranded_sandboxes/0" do
+    test "counts the live Linux rows of nodes whose daemon is away while the Kubernetes Node exists" do
+      account = account_fixture()
+      on = &sandbox_fixture(Keyword.merge([account: account, node_name: "node-away"], &1))
+
+      on.(state: :paused)
+      on.(state: :running)
+      # Errored rows are the drain's to clear, macOS hosts recover with their VMs,
+      # and execution VMs belong to their scheduler.
+      on.(state: :error)
+      on.(state: :paused, platform: :darwin)
+      on.(state: :running, purpose: :remote_execution)
+      sandbox_fixture(account: account, state: :paused, node_name: "node-gone")
+      sandbox_fixture(account: account, state: :paused, node_name: "node-api-down")
+      sandbox_fixture(account: account, state: :running, node_name: "node-live")
+
+      stub(Nodes, :connected?, fn name -> name == "node-live" end)
+
+      stub(Client, :get_node, fn
+        "node-away", _opts -> {:ok, %{"metadata" => %{"name" => "node-away"}}}
+        "node-gone", _opts -> {:error, :not_found}
+        "node-api-down", _opts -> {:error, :timeout}
+      end)
+
+      assert Sandboxes.stranded_sandboxes() == %{"node-away" => 2}
     end
   end
 

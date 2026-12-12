@@ -1,0 +1,88 @@
+[
+  {
+    "uid": "sandboxes-linux-stranded-without-daemon",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Linux sandboxes stranded on a node without its daemon",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 300,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, env) (max_over_time(tuist_sandboxes_stranded{env=\"production\"}[5m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $values.A.Value | printf \"%.0f\" }} Linux sandboxes sit on nodes whose sandboxd has been away for 30 minutes",
+      "description": "The Kubernetes Node exists but no sandboxd is connected for it, so these rows cannot pause, resume or be reported on. The server does not release them: a paused row's only copy is on that node.\n\nCheck: which node (Sandboxes.stranded_sandboxes/0 over bin/tuist rpc, or the sandboxd DaemonSet's missing Pod); a NoSchedule taint the DaemonSet does not tolerate; DiskPressure evicting the Pod; a Pod stuck Pending or CrashLooping.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#linux-sandboxes-stranded-on-a-node-without-its-daemon"
+    }
+  }
+]

@@ -168,6 +168,9 @@ defmodule Tuist.Sandboxes.Archives do
   # archive waits 44 s at the median; the job rechecks the reclaim when it
   # runs, so a reservation that ended by then leaves them where they are.
   @ci_archive_delay_seconds 120
+  # A report can still bring an errored row back (a create the stuck reaper
+  # errored that then finishes), so only one errored this long is cleared.
+  @errored_settled_minutes 30
   # A macOS restore downloads its whole disk delta for up to 31 minutes.
   @stuck_macos_restore_minutes 35
   @archive_timeout to_timeout(minute: 31)
@@ -341,6 +344,43 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   @doc """
+  Deletes the errored Linux agent sandboxes on a node CI reclaims (a cordon
+  before the box is replaced, or the encryption rollout's maintenance),
+  jail and row, once they have been errored for 30 minutes. Their jail cannot
+  be archived and is lost with the box anyway, and the session's next turn
+  would delete the row and start afresh (`Router.find_or_create_sandbox/3`);
+  left alone, they blocked `encryption_drain/1` until a person deleted them.
+  A row that still has an archive keeps it for a person to decide, and macOS
+  rows are left to recovery. Called with each allocation observation
+  (`Capacity.reconcile_allocation/1`), never from a node's socket process.
+  """
+  def delete_errored_on_node(node_name) when is_binary(node_name) do
+    settled_before = DateTime.add(DateTime.utc_now(), -@errored_settled_minutes * 60, :second)
+
+    from(s in Sandbox,
+      where:
+        s.node_name == ^node_name and s.platform == :linux and s.purpose == :agent and s.state == :error and
+          is_nil(s.archive_key) and s.updated_at < ^settled_before
+    )
+    |> Repo.all()
+    |> Enum.each(fn sandbox ->
+      Logger.info("sandboxes: deleting an errored sandbox from a node CI reclaims",
+        sandbox_id: sandbox.id,
+        node: node_name,
+        reason: sandbox.error_message
+      )
+
+      with {:error, reason} <- Sandboxes.delete(sandbox) do
+        Logger.warning("sandboxes: could not delete an errored sandbox from a node CI reclaims",
+          sandbox_id: sandbox.id,
+          node: node_name,
+          reason: inspect(reason)
+        )
+      end
+    end)
+  end
+
+  @doc """
   What releasing `node_name` would lose: the agent sandboxes the node still
   holds (creating, resuming, running, paused or errored), with the account,
   whether an upload is in flight and when the last attempt was. Once the node
@@ -412,8 +452,9 @@ defmodule Tuist.Sandboxes.Archives do
   snapshot copy, then an archived snapshot's node copy, one of each per call.
 
   `empty` is true only when no agent sandbox row in any live or errored state
-  names the node (errored rows block: their jail cannot be archived, and a
-  person decides), no disk snapshot or copy is placed there, and the node is
+  names the node (errored rows block: their jail cannot be archived, and
+  `delete_errored_on_node/1` clears those without an archive after 30
+  minutes), no disk snapshot or copy is placed there, and the node is
   connected and reports no sandbox and no snapshot bytes. `blocking` lists what
   holds it. `connected` and `template_ready` let the controller check a node
   it just encrypted.

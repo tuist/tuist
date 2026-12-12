@@ -418,6 +418,33 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:error, :sandbox_concurrency_limit} = Sandboxes.resume(other)
       assert [_only_the_first] = all_enqueued(worker: ArchiveSandboxesWorker)
     end
+
+    test "deletes the node's errored Linux rows once they have settled, and only those", %{account: account} do
+      errored = fn opts, minutes_ago ->
+        sandbox = sandbox_fixture([account: account, state: :error, node_name: "node-a"] ++ opts)
+        at = DateTime.add(DateTime.utc_now(:second), -minutes_ago * 60, :second)
+        Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [updated_at: at])
+        sandbox
+      end
+
+      settled = errored.([], 31)
+      # A report can still bring it back within the half hour.
+      fresh = errored.([], 29)
+      # An archive is a copy a person decides about.
+      archived = errored.([archive_key: "sandbox-archives/x.sbxa"], 60)
+      macos = errored.([platform: :darwin], 60)
+      execution = errored.([purpose: :remote_execution], 60)
+      elsewhere = sandbox_fixture(account: account, state: :error, node_name: "node-b")
+      Repo.update_all(from(s in Sandbox, where: s.id == ^elsewhere.id), set: [updated_at: hours_ago(2)])
+      settled_id = settled.id
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^settled_id}, _opts -> {:ok, %{}} end)
+
+      Archives.delete_errored_on_node("node-a")
+
+      refute Repo.get(Sandbox, settled.id)
+      for kept <- [fresh, archived, macos, execution, elsewhere], do: assert(%Sandbox{state: :error} = Repo.reload!(kept))
+    end
   end
 
   describe "proactive node disk pressure" do

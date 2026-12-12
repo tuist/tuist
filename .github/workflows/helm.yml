@@ -200,6 +200,8 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-pool-stalled-alert.sh
       - name: Test Linux sandbox refusal alert
         run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
+      - name: Test stranded Linux sandbox alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-stranded-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts

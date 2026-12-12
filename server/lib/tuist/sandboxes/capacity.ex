@@ -354,8 +354,12 @@ defmodule Tuist.Sandboxes.Capacity do
           pressure = not allocation_allows?(node, 0)
           if pressure, do: Enum.each(settled_reclaimable(node_name), &reclaim_one(node, &1))
           # CI is taking the node, so a paused sandbox would wait for it to
-          # resume; move them, the ones just paused included, to storage.
-          if ci_reclaim?(node_name), do: Archives.move_off_node(node_name)
+          # resume; move them, the ones just paused included, to storage, and
+          # drop the errored ones, which cannot move.
+          if ci_reclaim?(node_name) do
+            Archives.move_off_node(node_name)
+            Archives.delete_errored_on_node(node_name)
+          end
 
           reconcile_result(keep_warm(node, pressure) || shrink(node, pressure))
         else

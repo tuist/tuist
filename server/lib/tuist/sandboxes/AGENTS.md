@@ -975,7 +975,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   Before a cordoned box's Machine is deleted, operators run
   `Tuist.Release.sandbox_node_drain/1` (`Archives.node_drain/1`): it lists
   the agent sandboxes still on the node, queues the next archive, and
-  raises until only errored rows are left (the runbook is
+  raises until only errored rows are left, which the reclaim then deletes
+  once they have been errored for 30 minutes (the runbook is
   `infra/runners-controller/AGENTS.md`, "Replacing a runner box").
 - Account limits (`Tuist.Sandboxes.Concurrency`), never a count, one budget
   per platform so a burst of one never locks the other out: running
@@ -1289,6 +1290,20 @@ socket, the poller and the caller share a replica:
   afresh; an interrupted restore reverts to `archived`. Any other answer
   leaves them alone. macOS rows are left to recovery: tart hosts are virtual
   Nodes that can deregister and return with their VMs.
+- A node whose Kubernetes Node exists but whose daemon is away (a taint the
+  DaemonSet does not tolerate, an evicted Pod) is never released: its
+  daemon comes back with its jails, and a paused row's only copy is there.
+  `Sandboxes.stranded_sandboxes/0` counts those rows, which every web pod
+  publishes as `tuist_sandboxes_stranded` for the "Linux sandboxes stranded
+  on a node without its daemon" alert (Marek's decision, 2026-12-12:
+  alert, don't release). On 2026-12-11 five Orbs sat on `…-xnmp9` for about
+  two hours and came back once its disk-guard taint lifted.
+- Errored Linux agent rows on a node CI reclaims (a cordon before a box is
+  replaced, the encryption rollout's maintenance) are deleted, jail and row,
+  once errored for 30 minutes (`Archives.delete_errored_on_node/1`, from
+  `Capacity.reconcile_allocation/1` while the node's daemon is connected):
+  they cannot be archived and the box loses them anyway. One with an archive
+  and macOS rows are kept for a person.
 - `environment_key` is `Tuist.Vault.Binary` encrypted and never
   serialized by the API. It travels only inside `start_worker` args.
 - `anthropic_api_key` is `Tuist.Vault.Binary` encrypted, never

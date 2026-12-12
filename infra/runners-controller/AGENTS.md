@@ -308,7 +308,8 @@ cancellable and leaves the reserve intact. See
     `sandboxes.encryptedData.rollout`, off by default) sets it on one node
     at a time, waits for the server's strict drain check
     (`Sandboxes.encryption_drain/1`: errored rows, snapshots and the node's
-    own report all block), labels the node, restarts only that node's
+    own report all block; the server deletes errored rows without an archive
+    after 30 minutes on a reclaimed node), labels the node, restarts only that node's
     sandboxd and template Pods and verifies the node before it moves on. It
     keeps its phase in `tuist.dev/sandbox-encryption-phase`; `failed` stops
     the whole rollout and leaves the node in maintenance for a person.
@@ -1333,7 +1334,9 @@ kubectl -n tuist exec deploy/tuist-tuist-server -- \
 
 It lists each sandbox still on the node (state, account, Orb, whether a
 turn holds it, upload state) and queues the next archive. A sandbox in a
-turn waits for the turn to end; errored rows are listed but do not block.
+turn waits for the turn to end; errored rows are listed but do not block,
+and the server deletes them once they have been errored for 30 minutes
+(`Archives.delete_errored_on_node/1`), since the release loses them anyway.
 A failed archive backs its sandbox off for five minutes while the next one
 moves; the check counts those rows, and the server logs `sandboxes: could
 not move a sandbox off a node CI reclaims` with the reason. A turn that

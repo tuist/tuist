@@ -3578,6 +3578,47 @@ after it, which this rule ignores. When it fires:
 3. Errored rows on the refusing nodes whose jails the node still reports:
    they hold disk until deleted.
 
+### Linux sandboxes stranded on a node without its daemon
+
+Linux agent sandboxes have sat for 30 minutes on a node whose sandboxd is
+not connected while its Kubernetes Node still exists. Rule
+`sandboxes-linux-stranded-without-daemon`, folder `Alerts`, group
+`Sandboxes`, recorded in
+[`sandbox-stranded-alert-rules.json`](sandbox-stranded-alert-rules.json) and
+created like the refusal rule above. Merging the file does not provision
+Grafana: change the live rule and the file together.
+
+```promql
+max by (cluster, env) (
+  max_over_time(tuist_sandboxes_stranded{env="production"}[5m])
+) > 0
+```
+
+- Pending period 30 minutes; severity warning. `noDataState` OK.
+- Every web pod publishes the same fleet-wide count each minute
+  (`Tuist.Sandboxes.stranded_sandboxes/0`): creating, resuming, running and
+  paused Linux agent rows on a node with no daemon connection whose Node the
+  API still returns. A Node the API cannot read is left out. `max` reads one
+  pod's count, and `max_over_time` bridges a server pod's restart.
+- A sandboxd upgrade replaces a Pod in a minute or two, well inside the
+  pending period. `test-sandbox-stranded-alert.sh` checks the expression with
+  promtool.
+
+On 2026-12-11 the cache-volumes agent tainted `…-xnmp9`
+`tuist.dev/disk-guard:NoSchedule` while a deploy replaced its sandboxd Pod.
+The DaemonSet did not tolerate the taint then, so no daemon ran there for
+about two hours. Five Orbs could neither pause nor resume, and nothing paged.
+The server never releases these rows itself (`release_removed_nodes/0` only
+does once the Node is gone): a paused row's only copy is on that node, and
+those Orbs came back when the daemon did. When it fires:
+
+1. Find the node: `bin/tuist rpc 'IO.inspect(Tuist.Sandboxes.stranded_sandboxes())'`
+   on a server pod, or the `tuist-tuist-sandboxd` DaemonSet's missing Pod (namespace `tuist-sandboxes`).
+2. Why the Pod is missing: a NoSchedule taint the DaemonSet does not
+   tolerate, DiskPressure evicting it, or a Pod Pending or crash looping.
+3. Bring the daemon back. Replace the box only after the sandbox drain step
+   in `infra/runners-controller/AGENTS.md`.
+
 ### Runner fleet out of macOS capacity
 
 Says the cause rather than the symptom: the Scaleway macOS fleet has
