@@ -14,12 +14,24 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Nodes
+  alias TuistWeb.Draining
 
   require Logger
 
   # A superseded connection's commands get this long to answer: the longest
   # exec (10 minutes) plus the slack `Tuist.Sandboxes` waits beyond it.
   @superseded_drain_ms to_timeout(minute: 11)
+  # How often a socket whose node takes `reconnect` checks whether this
+  # server is draining (`TuistWeb.Draining` polls its file every 500 ms).
+  @drain_check_ms 1_000
+  # Draining starts at the pod's 15 s preStop, and Bandit closes sockets
+  # up to 15 s after SIGTERM, so the node must have moved by then; past
+  # this the socket closes as before.
+  @handover_ms to_timeout(second: 25)
+  # Results that reach a node's new connection before the old socket has
+  # handed it their commands wait this long to be claimed.
+  @unclaimed_ms to_timeout(second: 30)
+  @unclaimed_max 256
 
   @impl WebSock
   def init(%{node_name: node_name} = args) do
@@ -29,6 +41,14 @@ defmodule TuistWeb.SandboxNodeWebSock do
        node_name: node_name,
        tracked?: false,
        superseded?: false,
+       # The node takes `reconnect` (hello `handover`): a draining server
+       # asks it to open a new connection and hands it this one's commands.
+       handover?: false,
+       handing_over?: false,
+       # Command ids carry it, so ids stay unique once commands of two
+       # connections share one.
+       id_prefix: "",
+       unclaimed: %{},
        pending: %{},
        next_id: 1,
        info: empty_info()
@@ -100,7 +120,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
         )
 
         :ok = Sandboxes.reconcile_node_report(state.node_name, frame)
-        {:ok, %{state | tracked?: true, info: info}}
+        {:ok, state |> Map.merge(%{tracked?: true, info: info}) |> offer_handover(frame)}
 
       {:error, reason} ->
         Logger.warning("sandboxes: node registration failed", node: state.node_name, reason: inspect(reason))
@@ -110,6 +130,11 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   defp handle_frame("result", %{"id" => id} = frame, state) do
     case Map.pop(state.pending, id) do
+      {nil, _pending} when state.handover? ->
+        # It may belong to a connection the node is handing over, whose
+        # socket has not offered us its commands yet.
+        {:ok, hold_unclaimed(state, id, frame)}
+
       {nil, _pending} ->
         Logger.warning("sandboxes: node answered an unknown command", node: state.node_name, command_id: id)
         {:ok, state}
@@ -166,7 +191,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
   def handle_info({:sandbox_command, ref, op, args, from}, state) do
     case Nodes.lookup(state.node_name) do
       {:ok, pid, _info} when pid == self() ->
-        id = "c#{state.next_id}"
+        id = "#{state.id_prefix}c#{state.next_id}"
         frame = JSON.encode!(%{type: "command", id: id, op: op, args: args})
         pending = Map.put(state.pending, id, {ref, from})
         {:push, {:text, frame}, %{state | next_id: state.next_id + 1, pending: pending}}
@@ -188,12 +213,81 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   def handle_info({:sandbox_node_superseded, _control_uid}, state), do: handle_info(:sandbox_node_superseded, state)
 
+  # The node reconnected because this server asked it to: its commands keep
+  # running and answer on the new connection, whose socket takes them.
+  def handle_info(:sandbox_node_superseded, %{handing_over?: true} = state) do
+    if state.tracked?, do: Nodes.untrack(state.node_name)
+    state = %{state | tracked?: false, superseded?: true}
+
+    if state.pending == %{} do
+      {:stop, :normal, {1000, "handed over"}, state}
+    else
+      :ok = Nodes.hand_over(state.node_name, state.pending)
+      {:ok, state}
+    end
+  end
+
   def handle_info(:sandbox_node_superseded, state) do
     Logger.info("sandboxes: node connection superseded by a reconnect", node: state.node_name)
     {:stop, :normal, {1000, "superseded"}, state}
   end
 
   def handle_info(:superseded_drain_expired, state), do: {:stop, :normal, {1000, "superseded"}, state}
+
+  def handle_info(:drain_check, %{handing_over?: false, superseded?: false} = state) do
+    if Draining.draining?() do
+      Logger.info("sandboxes: server draining, asking the node to reconnect",
+        node: state.node_name,
+        pending_commands: map_size(state.pending)
+      )
+
+      Process.send_after(self(), :handover_expired, @handover_ms)
+      {:push, {:text, JSON.encode!(%{type: "reconnect"})}, %{state | handing_over?: true}}
+    else
+      Process.send_after(self(), :drain_check, @drain_check_ms)
+      {:ok, state}
+    end
+  end
+
+  def handle_info(:drain_check, state), do: {:ok, state}
+
+  # The node did not move in time: its pending commands fail as before.
+  def handle_info(:handover_expired, state), do: {:stop, :normal, {1001, "server stopping"}, state}
+
+  # The node's previous connection, on a draining server, offers its
+  # commands. Only the node's current socket takes them.
+  def handle_info({:sandbox_node_adopt, old_pid, offered}, %{handover?: true} = state) do
+    case Nodes.lookup(state.node_name) do
+      {:ok, pid, _info} when pid == self() ->
+        {answered, waiting} = Map.split(offered, Map.keys(state.unclaimed))
+
+        Enum.each(answered, fn {id, {ref, from}} ->
+          send(from, {:sandbox_result, ref, result(state.unclaimed[id].frame)})
+        end)
+
+        send(old_pid, {:sandbox_node_adopted, Map.keys(answered), Map.keys(waiting), self()})
+
+        Logger.info("sandboxes: node connection took over commands from its previous one",
+          node: state.node_name,
+          commands: map_size(offered)
+        )
+
+        {:ok,
+         %{state | pending: Map.merge(state.pending, waiting), unclaimed: Map.drop(state.unclaimed, Map.keys(answered))}}
+
+      _superseded_or_untracked ->
+        {:ok, state}
+    end
+  end
+
+  # The new socket took the commands (and already answered those whose
+  # results it held): callers of the rest follow it, and this connection
+  # closes, which ends it on the node too.
+  def handle_info({:sandbox_node_adopted, answered, waiting, pid}, %{handing_over?: true} = state) do
+    {adopted, pending} = state.pending |> Map.drop(answered) |> Map.split(waiting)
+    Enum.each(adopted, fn {_id, {ref, from}} -> send(from, {:sandbox_rehomed, ref, pid}) end)
+    {:stop, :normal, {1000, "handed over"}, %{state | pending: pending}}
+  end
 
   def handle_info(_message, state), do: {:ok, state}
 
@@ -226,6 +320,26 @@ defmodule TuistWeb.SandboxNodeWebSock do
     )
 
     :ok
+  end
+
+  defp offer_handover(%{handover?: false} = state, %{"handover" => true}) do
+    Process.send_after(self(), :drain_check, @drain_check_ms)
+    prefix = Base.url_encode64(:crypto.strong_rand_bytes(6), padding: false)
+    %{state | handover?: true, id_prefix: prefix <> "-"}
+  end
+
+  defp offer_handover(state, _frame), do: state
+
+  defp hold_unclaimed(state, id, frame) do
+    now = System.monotonic_time(:millisecond)
+    kept = for {_id, %{at: at}} = entry <- state.unclaimed, now - at < @unclaimed_ms, into: %{}, do: entry
+
+    if map_size(kept) >= @unclaimed_max do
+      Logger.warning("sandboxes: node answered an unknown command", node: state.node_name, command_id: id)
+      %{state | unclaimed: kept}
+    else
+      %{state | unclaimed: Map.put(kept, id, %{at: now, frame: frame})}
+    end
   end
 
   defp track(%{tracked?: true} = state, info), do: Nodes.update(state.node_name, info)

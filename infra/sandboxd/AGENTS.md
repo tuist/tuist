@@ -657,6 +657,22 @@ with a Kubernetes TokenReview and requires the `tuist-sandboxes` namespace.
 Text frames, JSON. The node reconnects with backoff; the server treats a
 reconnect as a fresh `hello`.
 
+A server replica that starts draining (deploys roll the server several
+times a day) sends `{"type":"reconnect"}` to nodes whose `hello` set
+`"handover":true`, and its connect endpoint answers 503 from then on. The
+node dials a new connection at once, keeping the old one open and
+reading; the old connection's commands keep running, and every frame,
+their results included, goes out on the newest connection. The server
+moves the old socket's pending commands to the new one and then closes
+the old connection, which the node otherwise closes after 2 minutes. A
+result with no connection open (between the old closing and the new
+registering) waits up to 2 minutes. Command ids are unique across a
+node's connections (the server prefixes them per socket when the node
+takes handovers). Without a reconnect, a closed connection cancels its
+commands as below. The node moves only on `reconnect`; a server that
+closes the connection without it (crash, or 25 s after `reconnect` with
+no new connection) still cuts off running archives.
+
 Node to server:
 
 ```
@@ -693,6 +709,7 @@ Server to node:
 {"type":"command","id":"c10","op":"archive","args":{"sandbox_id":"...","part_size":N,"part_urls":["https://..."]}}
 {"type":"command","id":"c12","op":"archive_disks","args":{"snapshot_id":"...","part_size":N,"part_urls":["https://..."]}}
 {"type":"command","id":"c13","op":"copy_disks","args":{"snapshot_id":"...","template":"default","workspace_gb":10,"from_archive":{"url":"https://...","bytes":N,"sha256":"..."}}}
+{"type":"reconnect"}
 ```
 
 A running sandbox's `cpu_ms` is the guest's CPU time: the user and system
@@ -1198,6 +1215,8 @@ connection. The read loop does not wait for in-flight commands when a
 connection ends, so a long snapshot or template build never keeps the node
 from reconnecting or from draining on shutdown; a result that outlives its
 connection is sent on the next one, where the server drops the unknown id.
+A connection the server replaced with `reconnect` does not cancel its
+commands (see "Node to server").
 
 The guest is untrusted (root inside the VM can replace the agent), so the
 daemon bounds what it takes from it: a vsock frame is at most 4 MiB, exec

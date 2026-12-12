@@ -73,6 +73,17 @@ defmodule Tuist.Sandboxes.Nodes do
     end
   end
 
+  @doc """
+  Runs on a socket the node replaced after the server asked it to
+  reconnect: offers its pending commands (`%{id => {ref, caller}}`) to the
+  node's newest socket, which answers `{:sandbox_node_adopted, answered_ids,
+  waiting_ids, pid}`.
+  The node answers them on its new connection.
+  """
+  def hand_over(node_name, pending) when is_binary(node_name) and is_map(pending) do
+    PubSub.broadcast_from(@pubsub, self(), topic(node_name), {:sandbox_node_adopt, self(), pending})
+  end
+
   def untrack(node_name) when is_binary(node_name) do
     :ok = Tracker.untrack(NodePresence, self(), @presence_topic, node_name)
     PubSub.unsubscribe(@pubsub, topic(node_name))
@@ -231,6 +242,13 @@ defmodule Tuist.Sandboxes.Nodes do
       {:sandbox_result, ^ref, result} ->
         Process.demonitor(monitor, [:flush])
         result
+
+      # The node's new connection took the command over (`hand_over/2`).
+      # The old socket sends this before it exits, so it arrives ahead of
+      # that socket's `:DOWN`.
+      {:sandbox_rehomed, ^ref, pid} ->
+        Process.demonitor(monitor, [:flush])
+        await(ref, Process.monitor(pid), deadline, on_stream)
 
       {:DOWN, ^monitor, :process, _pid, _reason} ->
         {:error, :node_disconnected}

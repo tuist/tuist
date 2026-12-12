@@ -18,6 +18,16 @@ defmodule TuistWeb.SandboxNodesControllerTest do
     assert json_response(conn, 401)["error"] == "missing bearer token"
   end
 
+  test "refuses nodes while the server drains, so they connect to another replica", %{conn: conn} do
+    stub(TuistWeb.Draining, :draining?, fn -> true end)
+    reject(&K8sClient.create_sandbox_node_token_review/1)
+
+    conn = connect_node(conn, [{"authorization", "Bearer token"}, {"x-tuist-node-name", "node-a"}])
+
+    assert json_response(conn, 503)["error"] == "server draining"
+    assert get_resp_header(conn, "retry-after") == ["1"]
+  end
+
   test "rejects a token the apiserver does not authenticate", %{conn: conn} do
     expect(K8sClient, :create_sandbox_node_token_review, fn "bad-token" -> {:error, :unauthenticated} end)
 

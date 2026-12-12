@@ -17,7 +17,17 @@ const (
 	FrameEvent   = "event"
 	FrameReport  = "report"
 	FrameCommand = "command"
+	// FrameReconnect asks a node that said Hello.Handover to open a new
+	// connection while this one stays open: the server sending it is
+	// shutting down, and the commands it carries keep running and answer
+	// on the new connection, which the server hands them to.
+	FrameReconnect = "reconnect"
 )
+
+// Reconnect is the server's FrameReconnect.
+type Reconnect struct {
+	Type string `json:"type"`
+}
 
 const (
 	OpCreate      = "create"
@@ -273,6 +283,8 @@ type Hello struct {
 	// SnapshotCompat is equal on nodes that can restore each other's
 	// memory snapshots; an archive with memory restores warm only on them.
 	SnapshotCompat string `json:"snapshot_compat,omitempty"`
+	// Handover: the daemon takes FrameReconnect. The client sets it.
+	Handover bool `json:"handover,omitempty"`
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
@@ -798,7 +810,7 @@ func ErrorResult(id string, err error) Result {
 }
 
 // Decode parses one text frame into its typed struct. The returned value is
-// one of *Hello, *Result, *Stream, *Event, *Report or *Command.
+// one of *Hello, *Result, *Stream, *Event, *Report, *Command or *Reconnect.
 func Decode(data []byte) (any, error) {
 	var env Envelope
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -818,6 +830,8 @@ func Decode(data []byte) (any, error) {
 		target = &Report{}
 	case FrameCommand:
 		target = &Command{}
+	case FrameReconnect:
+		target = &Reconnect{}
 	case "":
 		return nil, errors.New("frame has no type")
 	default:

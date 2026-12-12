@@ -19,6 +19,7 @@ defmodule TuistWeb.SandboxNodesController do
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Sandboxes.Nodes
+  alias TuistWeb.Draining
   alias TuistWeb.SandboxNodeWebSock
 
   require Logger
@@ -31,7 +32,8 @@ defmodule TuistWeb.SandboxNodesController do
   @connection_timeout to_timeout(second: 120)
 
   def connect(conn, _params) do
-    with {:ok, token} <- bearer_token(conn),
+    with :ok <- accepting(),
+         {:ok, token} <- bearer_token(conn),
          {:ok, %{namespace: namespace, name: service_account} = principal} <-
            K8sClient.create_sandbox_node_token_review(token),
          :ok <- verify_namespace(namespace),
@@ -107,6 +109,15 @@ defmodule TuistWeb.SandboxNodesController do
       _ ->
         {:error, :missing_node_name}
     end
+  end
+
+  # A draining server asks its nodes to reconnect (`SandboxNodeWebSock`), so
+  # a node it took now would only have to move again; refusing sends it to
+  # another replica once the Service has dropped this one.
+  defp accepting, do: if(Draining.draining?(), do: {:error, :draining}, else: :ok)
+
+  defp error_response(conn, :draining) do
+    conn |> put_resp_header("retry-after", "1") |> put_status(:service_unavailable) |> json(%{error: "server draining"})
   end
 
   defp error_response(conn, :missing_bearer) do

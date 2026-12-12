@@ -28,7 +28,19 @@ const (
 	writeTimeout          = 15 * time.Second
 	readLimit             = 8 << 20
 	eventQueueSize        = 1024
+	// A handed-over connection stays open until the server has moved its
+	// commands to the new one and closes it; this bounds a server that
+	// never does.
+	handoverLinger = 2 * time.Minute
+	// How long a handed-over command's result waits for a connection, such
+	// as while the new one is being dialed.
+	resultWait = 2 * time.Minute
 )
+
+// errHandover ends a session the server asked to replace (FrameReconnect).
+var errHandover = errors.New("server asked for a new connection")
+
+var errNotConnected = errors.New("not connected")
 
 // Handler runs one command and returns its result; stream carries exec
 // output frames.
@@ -163,6 +175,11 @@ func (c *Client) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errHandover) {
+			c.cfg.Log.Info("server asked for a new connection, handing over")
+			backoff = c.cfg.MinBackoff
+			continue
+		}
 		if time.Since(started) > time.Minute {
 			backoff = c.cfg.MinBackoff
 		}
@@ -196,8 +213,18 @@ func (c *Client) token() (string, error) {
 }
 
 func (c *Client) session(parent context.Context) error {
+	// ctx ends the session's loops. Its commands run under cmdCtx, which
+	// ends with the session unless the server handed the session over: then
+	// they keep running and answer on the next connection.
 	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+	cmdCtx, cmdCancel := context.WithCancel(parent)
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			cancel()
+			cmdCancel()
+		}
+	}()
 
 	var token string
 	var err error
@@ -222,46 +249,78 @@ func (c *Client) session(parent context.Context) error {
 		return fmt.Errorf("dial %s: %w", c.url(), err)
 	}
 	conn.SetReadLimit(readLimit)
-	defer conn.CloseNow()
 
 	c.mu.Lock()
 	c.conn = conn
 	c.connected = true
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.conn = nil
-		c.connected = false
-		c.mu.Unlock()
-	}()
 
 	hello := c.cfg.Hello()
 	hello.Type = protocol.FrameHello
 	hello.Node = c.cfg.NodeName
+	hello.Handover = true
 	if err := c.send(ctx, hello); err != nil {
+		c.closeConn(conn)
 		return fmt.Errorf("sending hello: %w", err)
 	}
 	c.cfg.Log.Info("connected to server", "url", c.url(), "sandboxes", len(hello.Sandboxes), "templates", len(hello.Templates))
 
-	errCh := make(chan error, 3)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		errCh <- c.readLoop(ctx, conn)
-	}()
-	go func() {
-		defer wg.Done()
-		errCh <- c.pushLoop(ctx)
-	}()
-	err = <-errCh
+	var cmds sync.WaitGroup
+	handover := make(chan struct{})
+	readErr := make(chan error, 1)
+	go func() { readErr <- c.readLoop(ctx, conn, cmdCtx, &cmds, handover) }()
+	pushCtx, pushCancel := context.WithCancel(ctx)
+	pushErr := make(chan error, 1)
+	go func() { pushErr <- c.pushLoop(pushCtx) }()
+
+	select {
+	case err = <-readErr:
+		pushCancel()
+		<-pushErr
+	case err = <-pushErr:
+		pushCancel()
+		cancel()
+		conn.CloseNow()
+		<-readErr
+	case <-handover:
+		// The next session takes over events and reports. This connection
+		// keeps reading, since the server forwards commands here until the
+		// new one has registered, and stays open until the server closes
+		// it after moving its commands to the new one.
+		pushCancel()
+		<-pushErr
+		handedOver = true
+		go func() {
+			linger := time.AfterFunc(handoverLinger, func() { conn.Close(websocket.StatusNormalClosure, "handed over") })
+			<-readErr
+			linger.Stop()
+			cancel()
+			c.closeConn(conn)
+			cmds.Wait()
+			cmdCancel()
+		}()
+		return errHandover
+	}
 	cancel()
-	conn.CloseNow()
-	wg.Wait()
+	c.closeConn(conn)
 	return err
 }
 
-// send serializes writes across the command goroutines.
+// closeConn closes conn and, unless a newer connection replaced it, marks
+// the client disconnected.
+func (c *Client) closeConn(conn *websocket.Conn) {
+	conn.CloseNow()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == conn {
+		c.conn = nil
+		c.connected = false
+	}
+}
+
+// send serializes writes across the command goroutines. Frames go out on
+// the newest connection, so a handed-over command answers on the one that
+// replaced its own.
 func (c *Client) send(ctx context.Context, frame any) error {
 	data, err := json.Marshal(frame)
 	if err != nil {
@@ -271,7 +330,7 @@ func (c *Client) send(ctx context.Context, frame any) error {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn == nil {
-		return errors.New("not connected")
+		return errNotConnected
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
@@ -282,9 +341,10 @@ func (c *Client) send(ctx context.Context, frame any) error {
 // the connection ends: lifecycle operations run detached and bounded by
 // their own timeouts, and waiting would keep the node from reconnecting, or
 // from draining on shutdown, until a long snapshot or template build
-// finished. A result that outlives its connection goes out on the next one,
-// where the server ignores the unknown command id.
-func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
+// finished. Commands run under cmdCtx, which a dropped connection cancels
+// and a handed-over one does not. FrameReconnect closes handover.
+func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn, cmdCtx context.Context, cmds *sync.WaitGroup, handover chan struct{}) error {
+	handingOver := false
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -295,16 +355,23 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 			c.cfg.Log.Warn("ignoring undecodable frame", "error", err)
 			continue
 		}
-		cmd, ok := frame.(*protocol.Command)
-		if !ok {
+		switch frame := frame.(type) {
+		case *protocol.Command:
+			c.started()
+			cmds.Add(1)
+			go func() {
+				defer cmds.Done()
+				defer c.finished()
+				c.handle(cmdCtx, *frame)
+			}()
+		case *protocol.Reconnect:
+			if !handingOver {
+				handingOver = true
+				close(handover)
+			}
+		default:
 			c.cfg.Log.Warn("ignoring unexpected frame from server", "type", fmt.Sprintf("%T", frame))
-			continue
 		}
-		c.started()
-		go func() {
-			defer c.finished()
-			c.handle(ctx, *cmd)
-		}()
 	}
 }
 
@@ -326,8 +393,27 @@ func (c *Client) handle(ctx context.Context, cmd protocol.Command) {
 	} else {
 		log.Info("command done")
 	}
-	if err := c.send(ctx, result); err != nil {
+	if err := c.deliver(ctx, result); err != nil {
 		log.Warn("result not delivered", "error", err)
+	}
+}
+
+// deliver sends a result, waiting up to resultWait for a connection while
+// the command's context lives: a handed-over command can finish between
+// its connection closing and the next one opening. A dropped connection
+// cancels its commands, so their results are not held.
+func (c *Client) deliver(ctx context.Context, result protocol.Result) error {
+	deadline := time.Now().Add(resultWait)
+	for {
+		err := c.send(ctx, result)
+		if !errors.Is(err, errNotConnected) || ctx.Err() != nil || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 

@@ -1160,6 +1160,20 @@ socket, the poller and the caller share a replica:
   it, so that old socket closes only once they are answered (at most 11
   minutes). A reconnect with the same `control_uid` followed a drop and
   fails its pending commands at once.
+- A draining replica (`TuistWeb.Draining`) moves its Linux nodes before it
+  stops, so a deploy no longer cancels their archives and pauses: a socket
+  whose node's `hello` set `handover` checks every second and, once
+  draining, pushes `reconnect`, and the connect endpoint answers 503. When
+  the new socket supersedes it, the old one broadcasts its pending
+  commands (`Nodes.hand_over/2`); the node's current socket adopts them,
+  answering at once any whose results it already held (a result for an
+  unknown id waits 30 s on a socket that takes handovers), and the old
+  socket sends each remaining caller `{:sandbox_rehomed, ref, pid}`, so
+  `Nodes.call/4` monitors the new socket, and closes. A node that has not
+  reconnected 25 s after `reconnect` loses its commands as before
+  (`node_disconnected`), and so does a node whose new connection reaches a
+  replica that predates handover. Stream frames that reach the new socket
+  before it adopts their command are dropped.
 - `GET .../commands/:id/logs` reads the command's output again from its
   offsets while the node reconnects (up to 20 s) instead of ending the
   stream with `node_disconnected`: host agent rollouts drop every Mac's
@@ -1169,7 +1183,8 @@ socket, the poller and the caller share a replica:
   pauses finish) waits up to 120 s for another connection and sends the
   pause again. sandboxd answers once the first pause is done, naming the
   sandbox paused, and the server records that pause instead of leaving the
-  row `running` on a paused VM.
+  row `running` on a paused VM. A drain hands the pause over instead (see
+  above) when the replica running the pause is not the one stopping.
 - Commands travel over `Tuist.PubSub`: the socket subscribes to
   `"sandbox_node:<name>"` on `hello`, `Nodes.call/4` broadcasts
   `{:sandbox_command, ref, op, args, from}` there and the socket answers
