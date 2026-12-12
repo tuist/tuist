@@ -253,7 +253,8 @@ defmodule Tuist.Sandboxes.Schemas do
       workspace_gb: integer(),
       status: %Schema{
         type: :string,
-        description: "`saving` while its disks are copied, then `ready`, when sandboxes can be created from it."
+        description:
+          "`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it."
       },
       size_bytes: %Schema{
         type: :integer,

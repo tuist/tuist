@@ -196,7 +196,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
       handle = %{"account_handle" => account.name}
 
-      assert %{"structuredContent" => %{"id" => snapshot_id, "status" => "ready", "sandbox_id" => source_id}} =
+      assert %{"structuredContent" => %{"id" => snapshot_id, "status" => "saving", "sandbox_id" => source_id}} =
                CreateSandboxSnapshot.call(conn, Map.merge(handle, %{"sandbox_id" => source.id, "name" => "seeded"}))
 
       assert source_id == source.id

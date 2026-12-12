@@ -557,6 +557,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   snapshot is only a speed-up): a refusal is `:no_capacity` for the create's
   wait (`snapshot_host_busy` while it has no archive, since only its holders
   can take it), a failed clone or restore `{:snapshot_restore_failed, _}`.
+  The API reports one `saving` until it is archived (`Query.snapshot/1`), so
+  clients that wait for `ready` restore it on any host; a create accepts it
+  as soon as its node copy is ready.
   On 2026-12-11 every restore of a fresh one found its node full, had no
   archive yet and answered 201 with an empty sandbox;
   the snapshot fixes platform, template and workspace, and the new sandbox's

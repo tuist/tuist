@@ -2902,7 +2902,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
           )
         end)
 
-      assert_received %{"id" => snapshot_id, "status" => "ready", "name" => "after setup", "expires_at" => expires_at} =
+      # Only its node can restore it until the upload completes.
+      assert_received %{"id" => snapshot_id, "status" => "saving", "name" => "after setup", "expires_at" => expires_at} =
                         created
 
       assert log =~ "sandboxes: snapshot in #{source.id} of account #{account.id} by user #{user.id}"
@@ -2919,7 +2920,16 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert %{"snapshots" => [%{"id" => ^snapshot_id}], "pagination_metadata" => %{"total_count" => 1}} =
                conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots") |> json_response(:ok)
 
-      assert %{"id" => ^snapshot_id} =
+      assert %{"id" => ^snapshot_id, "status" => "saving"} =
+               conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}") |> json_response(:ok)
+
+      # Uploaded, any node can restore it.
+      DiskSnapshot
+      |> Repo.get!(snapshot_id)
+      |> Ecto.Changeset.change(archived_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      assert %{"id" => ^snapshot_id, "status" => "ready"} =
                conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}") |> json_response(:ok)
 
       # The new sandbox clones the snapshot's disks and runs its workspace.
@@ -2990,7 +3000,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         "node-a", "save_disks", _args, _opts -> {:ok, %{"bytes" => 123}}
       end)
 
-      assert %{"status" => "ready"} =
+      assert %{"status" => "saving"} =
                conn
                |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
                |> json_response(:created)

@@ -100,7 +100,10 @@ unblocks.
 3. **Snapshots of any sandbox** (six). Shipped on the server, not yet in
    adapters: `POST .../:sandbox_id/snapshots` (`name`, `expires_in_seconds`:
    an hour to 30 days, a week by default) saves a plain sandbox's disks on
-   Linux and macOS and answers once it is `ready`; `GET .../snapshots`,
+   Linux and macOS and answers once its host holds it, with status `saving`
+   until its upload to storage completes and `ready` once any host can
+   restore it (wait for `ready` before restoring several copies at once);
+   `GET .../snapshots`,
    `GET` and `DELETE .../snapshots/:snapshot_id`; create takes `snapshot_id`
    and boots the snapshot's platform, image and workspace. A running Linux
    sandbox is paused for the save and resumed with its processes; a running

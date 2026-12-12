@@ -738,12 +738,22 @@ defmodule Tuist.Sandboxes.Query do
       platform: found.platform,
       template: found.template,
       workspace_gb: found.workspace_gb,
-      status: if(found.state == :ready, do: "ready", else: "saving"),
+      status: snapshot_status(found),
       size_bytes: found.archive_bytes || found.disk_bytes,
       created_at: found.inserted_at,
       expires_at: found.expires_at
     }
   end
+
+  # `ready` once any host can restore it: until its upload to storage
+  # completes only the host that saved it can, and a client that restores
+  # as soon as the node copy was ready found that host full (ComputeSDK's
+  # test of two concurrent restores, 2026-12-12). A create still takes it
+  # before then (`snapshot_source/3`), from that host. A Mac snapshot with no
+  # measured bytes is never uploaded (`Archives.queue_disk_snapshot/1`).
+  defp snapshot_status(%DiskSnapshot{state: :ready, archived_at: %DateTime{}}), do: "ready"
+  defp snapshot_status(%DiskSnapshot{state: :ready, platform: :darwin, disk_bytes: nil}), do: "ready"
+  defp snapshot_status(_found), do: "saving"
 
   # Every 503, and every refusal at an account or member limit, comes after
   # the server already waited for a node, for capacity or for a sandbox to
@@ -818,7 +828,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:snapshot_host_busy),
     do:
       {:service_unavailable, "snapshot_host_busy",
-       "The snapshot is only on the host that saved it until its upload to storage completes, usually within a few minutes, and that host has no room right now; the server waited #{div(capacity_wait_ms(), 1000)} seconds for it. Retry in a few minutes, when any host can restore it."}
+       "The snapshot is only on the host that saved it until its upload to storage completes, usually within a few minutes, and that host has no room right now. Its status turns `ready` once any host can restore it: wait for that, then retry."}
 
   defp describe(:snapshots_unavailable),
     do:

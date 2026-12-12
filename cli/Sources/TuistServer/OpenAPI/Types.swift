@@ -8574,7 +8574,7 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/size_bytes`.
                 public var size_bytes: Swift.Int?
-                /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                /// `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                 ///
                 /// - Remark: Generated from `#/components/schemas/SandboxSnapshots/snapshotsPayload/status`.
                 public var status: Swift.String
@@ -8594,7 +8594,7 @@ public enum Components {
                 ///   - platform:
                 ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
                 ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
-                ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                ///   - status: `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                 ///   - template: The image its sandboxes run.
                 ///   - workspace_gb:
                 public init(
@@ -43325,7 +43325,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/size_bytes`.
             public var size_bytes: Swift.Int?
-            /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+            /// `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSnapshot/status`.
             public var status: Swift.String
@@ -43345,7 +43345,7 @@ public enum Components {
             ///   - platform:
             ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
             ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
-            ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+            ///   - status: `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
             ///   - template: The image its sandboxes run.
             ///   - workspace_gb:
             public init(
@@ -129939,7 +129939,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/size_bytes`.
                         public var size_bytes: Swift.Int?
-                        /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        /// `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/snapshots/POST/responses/201/content/json/status`.
                         public var status: Swift.String
@@ -129959,7 +129959,7 @@ public enum Operations {
                         ///   - platform:
                         ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
                         ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
-                        ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///   - status: `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                         ///   - template: The image its sandboxes run.
                         ///   - workspace_gb:
                         public init(
@@ -183500,7 +183500,7 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/size_bytes`.
                             public var size_bytes: Swift.Int?
-                            /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                            /// `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/GET/responses/200/content/json/snapshotsPayload/status`.
                             public var status: Swift.String
@@ -183520,7 +183520,7 @@ public enum Operations {
                             ///   - platform:
                             ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
                             ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
-                            ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                            ///   - status: `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                             ///   - template: The image its sandboxes run.
                             ///   - workspace_gb:
                             public init(
@@ -185824,7 +185824,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/size_bytes`.
                         public var size_bytes: Swift.Int?
-                        /// `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        /// `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshots/{snapshot_id}/GET/responses/200/content/json/status`.
                         public var status: Swift.String
@@ -185844,7 +185844,7 @@ public enum Operations {
                         ///   - platform:
                         ///   - sandbox_id: The sandbox it was taken of; null once that sandbox is deleted.
                         ///   - size_bytes: What it stores: the archive's size once uploaded, else what its host measured; null until known.
-                        ///   - status: `saving` while its disks are copied, then `ready`, when sandboxes can be created from it.
+                        ///   - status: `saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.
                         ///   - template: The image its sandboxes run.
                         ///   - workspace_gb:
                         public init(

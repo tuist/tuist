@@ -955,7 +955,7 @@ components:
                 x-struct:
                 x-validate:
               status:
-                description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                description: '`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.'
                 type: string
                 x-struct:
                 x-validate:
@@ -23896,7 +23896,7 @@ components:
           x-struct:
           x-validate:
         status:
-          description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+          description: '`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.'
           type: string
           x-struct:
           x-validate:
@@ -54623,7 +54623,7 @@ paths:
                     x-struct:
                     x-validate:
                   status:
-                    description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                    description: '`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.'
                     type: string
                     x-struct:
                     x-validate:
@@ -73155,7 +73155,7 @@ paths:
                           x-struct:
                           x-validate:
                         status:
-                          description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                          description: '`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.'
                           type: string
                           x-struct:
                           x-validate:
@@ -74101,7 +74101,7 @@ paths:
                     x-struct:
                     x-validate:
                   status:
-                    description: '`saving` while its disks are copied, then `ready`, when sandboxes can be created from it.'
+                    description: '`saving` until its upload to storage completes, then `ready`, when any host can create sandboxes from it. A create during `saving` can only use the host that saved it.'
                     type: string
                     x-struct:
                     x-validate:

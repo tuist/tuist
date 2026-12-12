@@ -341,7 +341,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandboxSnapshot do
   @impl EMCP.Tool
   def description,
     do:
-      "Save a sandbox's disks as a snapshot that `create_sandbox` boots new sandboxes from with `snapshot_id`, kept for `expires_in_seconds` (an hour to 30 days, a week by default). A paused sandbox is saved as it is; a running one is paused, saved and resumed, and a macOS one restarts, so its running commands end. Snapshots hold disks, not memory. Returns the snapshot once it is `ready`. An account holds up to 20; delete ones you no longer need with `delete_sandbox_snapshot`. Requires guest access, like `start_sandbox_command`, to a sandbox that serves no integration."
+      "Save a sandbox's disks as a snapshot that `create_sandbox` boots new sandboxes from with `snapshot_id`, kept for `expires_in_seconds` (an hour to 30 days, a week by default). A paused sandbox is saved as it is; a running one is paused, saved and resumed, and a macOS one restarts, so its running commands end. Snapshots hold disks, not memory. Returns the snapshot with status `saving` until it is uploaded to storage, usually within a few minutes, then `ready`. Until `ready` only the host that saved it can create sandboxes from it, so poll `get_sandbox_snapshot` for `ready` before creating several. An account holds up to 20; delete ones you no longer need with `delete_sandbox_snapshot`. Requires guest access, like `start_sandbox_command`, to a sandbox that serves no integration."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_snapshot, conn, args)
 end
