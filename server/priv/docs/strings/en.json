@@ -53,6 +53,7 @@
       "release": { "text": "Release" },
       "release-calendar": { "text": "Release calendar" },
       "release-channels": { "text": "Release channels" },
+      "rex": { "text": "Rex" },
       "run-previews": { "text": "Run previews" },
       "rust": { "text": "Rust" },
       "rust-cache": { "text": "Rust cache" },
