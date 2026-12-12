@@ -426,6 +426,12 @@ server:
     # fleet-wide misfire, to one day's worth of regions rather than all of them.
     - name: TUIST_KURA_PLACEMENT_AUTOMATIC_APPLIES_PER_DAY
       value: expand=all,correct=all,relocate=all,retire=25
+    # Every production Kura pod reads its tenant-bound credential
+    # (kuraController.managedCredentials), so the Kura endpoints stop honouring
+    # the deployment-wide one, which acts for any account (TUIST-X10-01).
+    # Roll back by removing this entry.
+    - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
+      value: "false"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway (ber1-runners), and jobs
     # at no site fall back to the public cache. linux resolves through
