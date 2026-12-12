@@ -161,6 +161,10 @@ jobs:
             exit 1
           fi
 
+      - name: Test Kura egress fence policy-map budget
+        run: |
+          mise use -g yq@4.52.5
+          python3 infra/helm/platform/test-kura-egress-fence-budget.py
       - name: Start production Alloy log pipeline
         run: |
           mise use -g yq@4.52.5
