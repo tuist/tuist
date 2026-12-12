@@ -463,16 +463,19 @@ Responses (streamed for `exec`):
 `exec` runs as root with `/workspace` as the default cwd. `set_time` steps the
 guest wall clock (`clock_settime`); it runs before `ping` on every resume,
 because the guest clock is stale by exactly the pause length until then.
-After `configure`, every restore and boot also execs a switch of the guest's
-clocksource to `kvm-clock` (`internal/sandbox/clock.go`), which never fails the
-call. The guest picks the raw TSC, and a restore can leave vCPUs at different
-TSC offsets that every later pause and restore keeps: Firecracker writes each
-vCPU's `IA32_TSC` in turn with guest memory writes in between, and KVM aligns
-a vCPU with the previous one only within a second, so a warm archive restore
-whose memory faults stall for longer splits vCPU 0 off. One Orb's vCPU 0 ran
-5.6 s ahead and `CLOCK_MONOTONIC` stepped back up to 27 ms across vCPUs
-(production, 2026-12-11). kvm-clock derives each vCPU's time from its own TSC,
-so the offset cancels.
+After `configure`, every restore and boot also switches the guest's clocksource
+to `kvm-clock` with a `write_file` to its sysfs file
+(`internal/sandbox/clock.go`), which never fails the call. It is not an exec:
+starting a shell after an archive restore reads it from a root disk still
+arriving from object storage, which took 5 to 13 s. The guest picks the raw
+TSC, and a restore can leave vCPUs at different TSC offsets that every later
+pause and restore keeps: Firecracker writes each vCPU's `IA32_TSC` in turn with
+guest memory writes in between, and KVM aligns a vCPU with the previous one
+only within a second, so a warm archive restore whose memory faults stall for
+longer splits vCPU 0 off. One Orb's vCPU 0 ran 5.6 s ahead and
+`CLOCK_MONOTONIC` stepped back up to 27 ms across vCPUs (production,
+2026-12-11). kvm-clock derives each vCPU's time from its own TSC, so the offset
+cancels.
 `configure` with `format_workspace: true` flushes `/dev/vdb`'s cached sectors
 (`BLKFLSBUF`), formats it and mounts it at `/workspace`; without the flag it
 mounts the disk only if nothing is mounted there yet. The flush matters
