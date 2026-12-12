@@ -22,7 +22,9 @@ read them:
   in a called workflow without its own permissions never restores
   mise-action's tool cache, directly or through a local composite. Any job of
   the same branch scope can save that cache, and a restored entry's mise and
-  installs run inside the job before anything checks them.
+  installs run inside the job before anything checks them. For the same
+  reason such a job never mounts or restores mise's data directory,
+  ~/.rustup or ~/.cargo/bin with tuist/cache-volume or actions/cache.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -47,6 +49,15 @@ FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App|tu
 MAIN_ONLY_VAULTS = {"tuist-cloudflare": {"cloudflare"}}
 MISE_ACTIONS = {"./.github/actions/mise": "cache", "./.github/actions/mise-install": "cache", "./.github/actions/setup-server-mix": "mise-cache"}
 PUBLISHING_PERMISSIONS = {"contents", "packages"}
+# Steps that restore a directory another job saved, and the tool directories
+# they must not restore in privileged jobs: nothing verifies what is in them.
+RESTORING_ACTIONS = ("tuist/cache-volume@", "actions/cache@", "actions/cache/restore@")
+# A tool directory, anything below it, or a parent that includes it (~/.cargo, ~).
+TOOL_DIRS = re.compile(
+    r"(?:^|/)(?:\.local/share/mise|mise/installs|\.rustup|\.cargo/bin)(?:/|$)"
+    r"|(?:^|/)(?:\.cargo|\.local/share|\.local)$"
+    r"|^(?:~|\$HOME|\$\{\{\s*env\.HOME\s*\}\})$|MISE_DATA_DIR|XDG_DATA_HOME|/mise$"
+)
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
 OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
 
@@ -79,12 +90,21 @@ def privileged(job, workflow):
 
 def mise_cache_uses(steps, github, seen=()):
     """Yields (step, reason) for each step, also inside local composites, that
-    restores mise-action's tool cache. A restored entry replaces mise and its
-    installs, and mise-action runs that mise before checking its hash."""
+    restores mise-action's tool cache or mounts tool directories from a volume
+    or cache. A restored entry replaces mise and its installs, and mise-action
+    runs that mise before checking its hash."""
     for step in steps or []:
         uses = ((step or {}).get("uses") or "").rstrip("/")
         inputs = step.get("with") or {}
-        if uses.startswith("jdx/mise-action"):
+        if uses.startswith(RESTORING_ACTIONS):
+            paths = [p.strip() for p in str(inputs.get("path") or "").splitlines()]
+            restored = [p for p in paths if not p.startswith("!") and TOOL_DIRS.search(re.sub(r"(/\*+)+$", "", p.rstrip("/")))]
+            if restored:
+                yield uses, f"restores tool directories {restored} another job can save; install them fresh"
+        elif uses.startswith("Swatinem/rust-cache@"):
+            if str(inputs.get("cache-bin", "true")).lower() != "false":
+                yield uses, 'restores ~/.cargo/bin another job can save; set cache-bin: "false"'
+        elif uses.startswith("jdx/mise-action"):
             yield uses, "uses jdx/mise-action directly; use ./.github/actions/mise with cache: \"false\""
         elif uses in MISE_ACTIONS:
             if str(inputs.get(MISE_ACTIONS[uses], "true")).lower() != "false":

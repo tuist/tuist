@@ -139,10 +139,9 @@ workflow without their own `permissions:` set up mise through
 Any job of the same branch scope can save that cache; a restored entry
 replaces mise and its `installs/`, and mise-action runs the restored mise
 before checking its hash. The same check enforces it, through local
-composites too. A cold install costs these jobs seconds. Not covered: the
-canary `acceptance-tests` job mounts mise's data directory from the
-`server-deploy-acceptance-tools` cache volume (see "Server deploy cascade
-volumes"), whose `installs/` nothing verifies either.
+composites too. A cold install costs these jobs seconds. The same jobs never
+mount or restore mise's data directory, `~/.rustup` or `~/.cargo/bin` through
+`tuist/cache-volume` or `actions/cache` either; the check flags those paths.
 
 Deploy and release workflows and the composite actions under `actions/` use
 third-party actions by full commit SHA with the exact version in a trailing
@@ -404,11 +403,10 @@ outputs, including manifest loading and ProjectDescription helper compilation.
 
 ## Server deploy cascade volumes
 
-The production cascade's acceptance job keeps mise's data directory, `~/.rustup`
-and `~/.cargo/bin` on one `server-deploy-acceptance-tools` volume: mise records
-an installed Rust as a link to `~/.cargo/bin`, so splitting them across volumes
-can restore a toolchain mise believes is installed but cannot run. It installs
-only `tuist` and `rust`, prunes superseded Tuist releases from the volume, and
+The production cascade's acceptance job (canary environment) installs only
+`tuist` and `rust`, fresh every run: mise, its installs and the Rust toolchain
+run next to its credentials and nothing verifies them, so they never come from
+a volume or cache (see "Deploy sources, credentials and action pins"). It
 installs dependencies through `tuist/install@v1`. `Swatinem/rust-cache` keeps the
 target and registry with `cache-bin: false`; never restore an archive into a
 volume path. Jobs that install part of the toolset run tasks with

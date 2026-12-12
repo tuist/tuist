@@ -138,30 +138,17 @@ jobs:
           submodules: recursive
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
-      # mise's data directory and the Rust toolchain share one volume: mise
-      # records an installed Rust as a link to ~/.cargo/bin, so the two are only
-      # consistent when they are restored together.
-      - uses: tuist/cache-volume@v1
-        with:
-          key: server-deploy-acceptance-tools
-          path: |
-            ~/.local/share/mise
-            ~/.rustup
-            ~/.cargo/bin
       # The job needs only Tuist and, below, Rust. The tasks run with
       # --skip-tools so mise does not install the rest of the root toolset.
+      # mise, its installs and the Rust toolchain are installed fresh every
+      # run, never restored from a cache or volume another job can write:
+      # nothing verifies an installed tool, and they run next to this job's
+      # canary credentials.
       - uses: ./.github/actions/mise
         with:
           github_token: ${{ github.token }}
           install_args: "--locked tuist"
           cache: "false"
-      # Every Tuist pin bump would otherwise leave another release on the
-      # volume. Prune keeps the versions of configs mise has seen in this job;
-      # the install restores the pinned one if it was not among them.
-      - name: Remove superseded Tuist installs
-        run: |
-          mise prune --yes tuist
-          mise install --locked tuist
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Setup Tuist
@@ -185,7 +172,7 @@ jobs:
           install_args: rust
           working_directory: cas-plugin
           cache: "false"
-      # ~/.cargo/bin is on the tools volume above.
+      # cache-bin off: this job never restores ~/.cargo/bin (see above).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: cas-plugin-rust-${{ runner.os }}
