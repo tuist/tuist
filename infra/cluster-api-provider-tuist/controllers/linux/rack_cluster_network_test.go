@@ -68,6 +68,9 @@ func TestRackNodeConfigPutsAClusterNetworkHostOnCilium(t *testing.T) {
 	if !slices.Contains(cfg.Nftables, rackClusterHealthPath) {
 		t.Error("the health rules are never loaded")
 	}
+	if written(cfg, rackEdgeClusterSysctlPath) || absent(cfg, rackEdgeClusterSysctlPath) {
+		t.Error("only an edge sets or clears the edge's machines0 sysctls")
+	}
 	if !strings.Contains(configFile(t, cfg, rackCiliumSysctlPath).Content, "net.ipv4.conf.lxc*.rp_filter = 0") ||
 		!slices.Contains(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackCiliumSysctlPath}) {
 		t.Error("the pods' interfaces keep strict reverse-path filtering")
@@ -127,12 +130,29 @@ func TestRackNodeConfigForwardsTheSitesClusterNetworkHostsFromTheEdge(t *testing
 		t.Errorf("cluster node sets %+v", cfg.ClusterNodeSets)
 	}
 
+	// The hosts send their tunnel from the public address, the edge's own,
+	// so the edge must take it from machines0 rather than drop it as a
+	// martian. machines0 comes and goes with the rack-edge pod.
+	sysctl := configFile(t, cfg, rackEdgeClusterSysctlPath)
+	for _, want := range []string{"net.ipv4.conf.machines0.accept_local = 1", "net.ipv4.conf.machines0.rp_filter = 2"} {
+		if !strings.Contains(sysctl.Content, want) {
+			t.Errorf("the edge's sysctls lack %q:\n%s", want, sysctl.Content)
+		}
+	}
+	if !slices.Contains(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackEdgeClusterSysctlPath, Optional: true}) {
+		t.Errorf("the edge's machines0 sysctls are not applied, optionally: %+v", cfg.Sysctl)
+	}
+
 	// With nothing to forward the chain is still rewritten, empty, so a host
 	// leaving the cluster network stops being forwarded to.
 	o.Forwards = nil
-	rules = configFile(t, rackNodeConfig(o), rackClusterForwardsPath).Content
+	cfg = rackNodeConfig(o)
+	rules = configFile(t, cfg, rackClusterForwardsPath).Content
 	if strings.Contains(rules, "dnat") || !strings.Contains(rules, "flush chain ip tuist_cluster_forwards prerouting") {
 		t.Errorf("an edge with nothing to forward:\n%s", rules)
+	}
+	if written(cfg, rackEdgeClusterSysctlPath) || !absent(cfg, rackEdgeClusterSysctlPath) {
+		t.Error("an edge with no cluster-network host keeps accepting its own address on machines0")
 	}
 }
 

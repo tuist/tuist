@@ -262,6 +262,15 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 		cfg.Nftables = append(cfg.Nftables, rackClusterForwardsPath)
 		cfg.ClusterNodeSets = []infrav1.RackNodeNftSet{{Family: "ip", Table: rackClusterForwardsTable, Name: rackClusterForwardsSet}}
 	}
+	// Optional: machines0 is the rack-edge pod's, so it may not exist yet.
+	// The agent reapplies it, and udev applies it when the pod adds the link.
+	// Only edges name it, so no other host's hash (and kubelet) moves.
+	if o.Role == "edge" && len(o.Forwards) > 0 {
+		cfg.Files = append(cfg.Files, file(rackEdgeClusterSysctlPath, "sysctl", rackEdgeClusterSysctl))
+		cfg.Sysctl = append(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackEdgeClusterSysctlPath, Optional: true})
+	} else if o.Role == "edge" {
+		cfg.Absent = append(cfg.Absent, infrav1.RackNodeFile{Path: rackEdgeClusterSysctlPath, Group: "sysctl"})
+	}
 	if o.ManagementMAC != "" {
 		cfg.Files = append(cfg.Files, file(rackManagementNetworkPath, "network", rackManagementNetwork(o.ManagementMAC)))
 	} else {
@@ -326,6 +335,8 @@ const (
 	rackClusterHealthPath    = "/etc/tuist/cluster-health.nft"
 	rackCiliumSysctlPath     = "/etc/sysctl.d/99-cilium.conf"
 
+	rackEdgeClusterSysctlPath = "/etc/sysctl.d/99-tuist-cluster-tunnel.conf"
+
 	rackClusterForwardsPath  = "/etc/tuist/cluster-forwards.nft"
 	rackClusterForwardsTable = "tuist_cluster_forwards"
 	rackClusterForwardsSet   = "nodes"
@@ -365,6 +376,17 @@ Address=%s/32
 // (clusterclass-tuist.yaml): strict reverse-path filtering on the pods'
 // interfaces drops their traffic.
 const rackCiliumSysctl = `net.ipv4.conf.lxc*.rp_filter = 0
+`
+
+// rackEdgeClusterSysctl lets an edge forward the VXLAN its site's
+// cluster-network hosts send from the public address (rackClusterHealthRules),
+// which is the edge's own WAN address: without accept_local the kernel drops
+// it as a martian, and strict reverse-path filtering would too, since the
+// address is local rather than routed through machines0, the rack-edge pod's
+// interface on the machines segment. The masquerade onto the WAN matches only
+// the segment's own addresses, so it leaves these as they are.
+const rackEdgeClusterSysctl = `net.ipv4.conf.machines0.accept_local = 1
+net.ipv4.conf.machines0.rp_filter = 2
 `
 
 // rackClusterHealthRules hands Cilium's health probe to the public address.
