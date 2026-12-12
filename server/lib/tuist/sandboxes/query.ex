@@ -505,7 +505,9 @@ defmodule Tuist.Sandboxes.Query do
                guest_grant: found.guest_grant || CommandCredentials.creator_grant(created_by, account),
                created_by_user_id: creator_user_id(created_by),
                created_by_account_token_id: creator_token_id(created_by)
-             }, room_wait_ms: capacity_wait_ms()) do
+             },
+             room_wait_ms: capacity_wait_ms()
+           ) do
       {:ok, snapshot(saved)}
     end
   end
