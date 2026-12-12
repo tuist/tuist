@@ -10,7 +10,11 @@
 #              WireGuard is turned on: once both ends of a pair publish keys,
 #              Cilium sends their pod traffic only over that port. Only valid
 #              while WireGuard is off, because cilium_wg0 holds the port once
-#              it is on.
+#              it is on. Also fails a node whose VXLAN (8472/udp) leaves
+#              from an address other than its InternalIP after the host's
+#              own NAT (the rack hosts' SNAT, rack_linux_converge.go), read
+#              from conntrack, or the route's source without an entry: a
+#              WireGuard peer drops that tunnel.
 #   full-size  Pod network, the largest datagram the sending pod's route
 #              allows, with Don't Fragment set. Catches an underlay that
 #              passes small packets but drops full-size ones once WireGuard
@@ -27,7 +31,9 @@
 # `cilium-udp-probe.sh analyze <dir>` runs only the analysis, over
 # <dir>/nodes.txt ("<node> <ip>" lines) and <dir>/log-<node>.txt (the
 # listener's "HEARD <node>" lines, then "DONE" once that node's sender
-# finished); cilium-udp-probe.test.sh tests it offline.
+# finished) and, when present, <dir>/send-<node>.txt (the sender's
+# "VXLANSRC <peer> <address> <conntrack|route>" lines);
+# cilium-udp-probe.test.sh tests it offline.
 #
 # Used by .github/workflows/cilium-apply.yml.
 set -euo pipefail
@@ -53,6 +59,18 @@ analyze() {
       grep -qx 'DONE' "$dir/log-$from.txt" 2>/dev/null || continue
       grep -qx "HEARD $from" "$dir/log-$to.txt" || { echo "$from -> $to"; status=1; }
     done < "$dir/nodes.txt"
+  done < "$dir/nodes.txt"
+  # wg-port's sender also reports the source its VXLAN leaves with
+  # (VXLANSRC). Once WireGuard is on, Cilium hands the tunnel packet to
+  # cilium_wg0 as it is, and the peer accepts it only from the InternalIP,
+  # so a node whose tunnel leaves from any other address loses every pair.
+  while read -r node ip; do
+    if [ -z "$ip" ] || [ ! -f "$dir/send-$node.txt" ]; then continue; fi
+    from="$(awk -v ip="$ip" '$1 == "VXLANSRC" && $3 != ip { print $3 " (" $4 ")" }' "$dir/send-$node.txt" | sort -u | paste -sd, - | sed "s/,/, /g")"
+    if [ -n "$from" ]; then
+      echo "$node: sends VXLAN from $from, not its InternalIP $ip"
+      status=1
+    fi
   done < "$dir/nodes.txt"
   return "$status"
 }
@@ -137,6 +155,42 @@ for _ in range(5):
         except OSError as e:
             print("SENDFAIL", name, e, flush=True)
     time.sleep(1)
+if mode != "wg-port":
+    sys.exit(0)
+# The source VXLAN leaves with, after the host NAT: once WireGuard is on, a
+# peer accepts the tunnel only from the InternalIP. One empty datagram to
+# 8472 on each peer, whose conntrack entry names the translated source in
+# its reply tuple; without an entry, the route source is all there is.
+vx = []
+for name, ip in peers:
+    if name == me:
+        continue
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect((ip, 8472))
+        s.send(b"")
+        vx.append((name, ip) + s.getsockname())
+    except OSError as e:
+        print("SENDFAIL", name, ip, "8472:", e, flush=True)
+time.sleep(1)
+nat = {}
+try:
+    with open("/proc/net/nf_conntrack") as f:
+        for line in f:
+            if " udp " not in line or "dport=8472 " not in line:
+                continue
+            kv = {}
+            for t in line.split():
+                k, eq, v = t.partition("=")
+                if eq:
+                    kv.setdefault(k, []).append(v)
+            if len(kv.get("dst", [])) >= 2 and kv.get("dport", [""])[0] == "8472":
+                nat[(kv["src"][0], kv["dst"][0], kv["sport"][0])] = kv["dst"][1]
+except OSError:
+    pass
+for name, ip, src, sport in vx:
+    out = nat.get((src, ip, str(sport)))
+    print("VXLANSRC", name, out or src, "conntrack" if out else "route", flush=True)
 '
 
 kubectl -n kube-system delete daemonset "$NAME" --ignore-not-found --wait=true >/dev/null
