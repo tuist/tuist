@@ -21,19 +21,27 @@ cannot select.
 What stays reachable:
 - the internet, which carries self-hosted peers and other regions' public
   peer hosts;
-- in-cluster node addresses, for the same reason (CIDR rules skip them, since
-  `policy-cidr-match-mode` is not set);
-- pods in the Kura namespace (the account's own peers, discovered pod to pod);
+- in-cluster node addresses on the peer port and the NodePort range only,
+  for the same reason (CIDR rules skip them, since `policy-cidr-match-mode`
+  is not set);
+- Kura pods and the peer demux in the Kura namespaces (the account's own
+  peers, discovered pod to pod), but not the controller or activation pods
+  beside them;
 - the Tuist server pods (`KURA_CONTROL_PLANE_URL`, `KURA_AUTH_TUIST_URL`,
   `KURA_ANALYTICS_SERVER_URL`), but not the database, Redis, ClickHouse or
   object storage pods beside them;
-- cluster DNS and the observability namespace (the OTLP traces endpoint).
+- cluster DNS, the OTLP receiver on 4317/4318 and the Pulse frontend on 4000
+  (Sentry copies), and nothing else in observability.
+
+Every namespace that runs managed Kura pods must be listed in `namespaces`,
+or its pods run unfenced.
 
 The CIDR deny only matches the `world` identity, so pod and node addresses
 in those ranges are governed by the selectors above, not by it.
 */ -}}
 {{- if .Values.kuraEgressFence.enabled }}
 {{- $f := .Values.kuraEgressFence }}
+{{- $kura := required "kuraEgressFence.namespaces must name at least one namespace" $f.namespaces }}
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -41,14 +49,32 @@ metadata:
 spec:
   endpointSelector:
     matchLabels:
-      k8s:io.kubernetes.pod.namespace: {{ $f.namespace | quote }}
       app.kubernetes.io/name: kura
+    matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: In
+        values:
+          {{- range $kura }}
+          - {{ . | quote }}
+          {{- end }}
   enableDefaultDeny:
     ingress: false
     egress: false
   egressDeny:
     - toEntities:
         - kube-apiserver
+    # Node addresses carry peer traffic on the peer port only: the regional
+    # peer demux and public peer hosts that resolve to a box. The NodePort
+    # range stays open for peers in NodePort regions. This keeps the kubelet,
+    # node-exporter and the control plane's own ports out of reach.
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - {port: "1", endPort: {{ sub (int $f.peerPort) 1 }}}
+            - {port: {{ add (int $f.peerPort) 1 | quote }}, endPort: 29999}
+            - {port: "32768", endPort: 65535}
     - toCIDR:
         - 0.0.0.0/8
         - 10.0.0.0/8
@@ -67,10 +93,26 @@ spec:
             - key: k8s:io.kubernetes.pod.namespace
               operator: NotIn
               values:
-                - {{ $f.namespace | quote }}
+                {{- range $kura }}
+                - {{ . | quote }}
+                {{- end }}
                 - {{ $f.serverNamespace | quote }}
                 - {{ $f.observabilityNamespace | quote }}
                 - kube-system
+        # In the Kura namespaces, anything but Kura pods and the peer demux
+        # (the controller, the activation gateway, the scheduler).
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                {{- range $kura }}
+                - {{ . | quote }}
+                {{- end }}
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values:
+                - kura
+                - kura-peer-demux
         # In kube-system, anything but cluster DNS.
         - matchExpressions:
             - key: k8s:io.kubernetes.pod.namespace
@@ -91,4 +133,55 @@ spec:
               operator: NotIn
               values:
                 - server
+        # In observability, anything but the OTLP receiver and the Pulse
+        # frontend (or a standalone Pulse, which has no component): not
+        # Pulse's etcd, Kafka, datanodes, metasrv or flownodes, not the other
+        # collectors, kube-state-metrics or node-exporter.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.observabilityNamespace | quote }}
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values:
+                - alloy-receiver
+            - key: k8s:app.kubernetes.io/instance
+              operator: NotIn
+              values:
+                - pulse
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.observabilityNamespace | quote }}
+            - key: k8s:app.kubernetes.io/instance
+              operator: In
+              values:
+                - pulse
+            - key: k8s:app.kubernetes.io/component
+              operator: Exists
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values:
+                - frontend
+    # The receiver only on OTLP (4317 gRPC, 4318 HTTP): not its debug UI,
+    # Loki push or remote write.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $f.observabilityNamespace | quote }}
+            app.kubernetes.io/name: alloy-receiver
+      toPorts:
+        - ports:
+            - {port: "1", endPort: 4316}
+            - {port: "4319", endPort: 65535}
+    # Pulse only on the frontend's HTTP port, where Kura posts Sentry copies.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $f.observabilityNamespace | quote }}
+            app.kubernetes.io/instance: pulse
+      toPorts:
+        - ports:
+            - {port: "1", endPort: 3999}
+            - {port: "4001", endPort: 65535}
 {{- end }}
