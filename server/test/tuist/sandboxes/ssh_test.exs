@@ -2,8 +2,6 @@ defmodule Tuist.Sandboxes.SSHTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
-  import ExUnit.CaptureLog
-
   alias Tuist.Accounts
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.FeatureFlags
@@ -13,8 +11,6 @@ defmodule Tuist.Sandboxes.SSHTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
-
-  require Logger
 
   @line "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8"
 
