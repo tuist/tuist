@@ -140,7 +140,7 @@ func TestScanVMsAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := ryzen9950X(t).Plan(vms)
-	changed, err := Apply(resctrl, plan)
+	changed, err := Apply(resctrl, plan, 0xffff)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,8 +157,18 @@ func TestScanVMsAndApply(t *testing.T) {
 			t.Errorf("%s = %q (%v), want %q", path, got, err, want)
 		}
 	}
-	if changed, err := Apply(resctrl, plan); err != nil || len(changed) != 0 {
+	if changed, err := Apply(resctrl, plan, 0xffff); err != nil || len(changed) != 0 {
 		t.Errorf("second apply changed %v (%v), want nothing", changed, err)
+	}
+
+	// A group resctrl refuses leaves its VM in the default group, which then
+	// keeps the whole cache.
+	failing := ryzen9950X(t).Plan(append(vms, VM{Key: "bad/name", CPUs: mustParse(t, "0-1")}))
+	if _, err := Apply(resctrl, failing, 0xffff); err == nil {
+		t.Fatal("apply with an uncreatable group succeeded")
+	}
+	if got, _ := os.ReadFile(filepath.Join(resctrl, "schemata")); string(got) != "L3:0=ffff;1=ffff\n" {
+		t.Errorf("default after a failed group = %q, want the whole cache", got)
 	}
 
 	// resctrl removes a group's files with it; a test directory does not.

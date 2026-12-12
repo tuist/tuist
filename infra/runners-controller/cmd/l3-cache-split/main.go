@@ -42,6 +42,11 @@ func main() {
 		WaysPerCore: *waysPerCore,
 		MinShared:   max(cache.MinBits, bits.OnesCount64(cache.Full)/2),
 	}
+	current, err := l3split.ReadL3(*resctrl)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("default group at start: %s", current)
 	log.Printf("L3 cbm_mask %x, %d threads per core, domains %v; %d ways per core, at least %d ways shared",
 		cache.Full, topology.ThreadsPerCore, topology.Domains, *waysPerCore, allocator.MinShared)
 
@@ -54,7 +59,7 @@ func main() {
 		monitor = monitorTicker.C
 	}
 	for {
-		reconcile(*resctrl, *proc, allocator)
+		reconcile(*resctrl, *proc, allocator, cache.Full)
 		select {
 		case <-ctx.Done():
 			if err := l3split.Reset(*resctrl, cache.Full, topology.Domains); err != nil {
@@ -71,14 +76,14 @@ func main() {
 	}
 }
 
-func reconcile(resctrl, proc string, allocator *l3split.Allocator) {
+func reconcile(resctrl, proc string, allocator *l3split.Allocator, full uint64) {
 	vms, err := l3split.ScanVMs(proc)
 	if err != nil {
 		log.Printf("scan: %v", err)
 		return
 	}
 	plan := allocator.Plan(vms)
-	changed, err := l3split.Apply(resctrl, plan)
+	changed, err := l3split.Apply(resctrl, plan, full)
 	if err != nil {
 		log.Printf("apply: %v", err)
 	}

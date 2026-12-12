@@ -5,8 +5,8 @@ allocation, on the Linux runner hosts labelled tuist.dev/l3-cache-split=true:
 each VM owns one way per core of its L3 and shares the ways no VM owns, and
 everything else on the host fills only the shared ways. Removing the label
 stops the Pod, which removes its groups and gives the whole cache back. The
-init container mounts resctrl on the host, which needs privilege; the agent
-itself only writes resctrl's root-owned files and reads /proc.
+init container mounts resctrl on the host; the agent writes resctrl and reads
+/proc. Both need privilege.
 Source: infra/runners-controller/cmd/l3-cache-split.
 */}}
 {{- $name := include "tuist.componentName" (dict "root" . "component" "l3-cache-split") }}
@@ -73,13 +73,12 @@ spec:
           args:
             - --resctrl=/host/resctrl
           securityContext:
-            # Root only for resctrl's root-owned files; no capabilities.
+            # Privileged: containerd's confinement refuses mkdir in resctrl
+            # to an unprivileged root, even on a writable hostPath.
             runAsUser: 0
-            runAsNonRoot: false
-            allowPrivilegeEscalation: false
+            runAsGroup: 0
+            privileged: true
             readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}

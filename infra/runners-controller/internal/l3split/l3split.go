@@ -300,8 +300,10 @@ func allowedCPUs(procDir string) (cpuset.CPUSet, error) {
 
 // Apply makes resctrl match plan: it removes this package's groups the plan
 // no longer has, then writes each group's CPUs and masks and the default
-// group's masks where they differ. It returns the groups it changed.
-func Apply(resctrl string, plan Plan) ([]string, error) {
+// group's masks where they differ. When a group fails, its VM's CPUs stay in
+// the default group, so the default group gets the whole cache (full) instead
+// of the plan's shared ways. It returns the groups it changed.
+func Apply(resctrl string, plan Plan, full uint64) ([]string, error) {
 	var changed []string
 	var errs []error
 	entries, err := os.ReadDir(resctrl)
@@ -327,7 +329,7 @@ func Apply(resctrl string, plan Plan) ([]string, error) {
 		group := plan.Groups[name]
 		dir := filepath.Join(resctrl, name)
 		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-			errs = append(errs, fmt.Errorf("mkdir %s: %w", name, err))
+			errs = append(errs, fmt.Errorf("mkdir %s: %w%s", name, err, lastStatus(resctrl)))
 			continue
 		}
 		cpusChanged, err := writeIfChanged(filepath.Join(dir, "cpus_list"), group.CPUs.String(), func(current string) bool {
@@ -345,7 +347,14 @@ func Apply(resctrl string, plan Plan) ([]string, error) {
 			changed = append(changed, name)
 		}
 	}
-	if defaultChanged, err := writeL3(resctrl, plan.Default); err != nil {
+	defaultL3 := plan.Default
+	if len(errs) > 0 {
+		defaultL3 = map[int]uint64{}
+		for domain := range plan.Default {
+			defaultL3[domain] = full
+		}
+	}
+	if defaultChanged, err := writeL3(resctrl, defaultL3); err != nil {
 		errs = append(errs, fmt.Errorf("default schemata: %w%s", err, lastStatus(resctrl)))
 	} else if defaultChanged {
 		changed = append(changed, "default")
@@ -359,7 +368,7 @@ func Reset(resctrl string, full uint64, domains map[int]cpuset.CPUSet) error {
 	for domain := range domains {
 		plan.Default[domain] = full
 	}
-	_, err := Apply(resctrl, plan)
+	_, err := Apply(resctrl, plan, full)
 	return err
 }
 
@@ -375,6 +384,15 @@ func FormatL3(masks map[int]uint64) string {
 		parts[i] = fmt.Sprintf("%d=%x", domain, masks[domain])
 	}
 	return "L3:" + strings.Join(parts, ";")
+}
+
+// ReadL3 returns a group's current L3 masks, such as "L3:0=ffff;1=ffff".
+func ReadL3(dir string) (string, error) {
+	schemata, err := os.ReadFile(filepath.Join(dir, "schemata"))
+	if err != nil {
+		return "", err
+	}
+	return FormatL3(parseL3(string(schemata))), nil
 }
 
 func parseL3(schemata string) map[int]uint64 {
