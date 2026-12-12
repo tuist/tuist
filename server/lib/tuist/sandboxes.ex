@@ -770,6 +770,7 @@ defmodule Tuist.Sandboxes do
   account token with the user who issued it and its OAuth client. Runner jobs'
   interactive MCP tools log their callers the same way.
   """
+  def guest_actor({:mcp_user, subject}, bearer), do: guest_actor(subject, bearer)
   def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
 
   def guest_actor(%AuthenticatedAccount{} = subject, bearer) do

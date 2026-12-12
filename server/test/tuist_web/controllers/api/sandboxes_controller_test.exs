@@ -2868,6 +2868,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "snapshots a running sandbox without stopping it, and creates sandboxes from the snapshot", %{
       conn: conn,
+      user: user,
       account: account
     } do
       source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
@@ -2882,14 +2883,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
       before = DateTime.truncate(DateTime.utc_now(), :second)
 
-      assert %{"id" => snapshot_id, "status" => "ready", "name" => "after setup", "expires_at" => expires_at} =
-               created =
-               conn
-               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{
-                 name: "after setup",
-                 expires_in_seconds: 3600
-               })
-               |> json_response(:created)
+      # Who took, booted and deleted a snapshot is logged: no row stores it.
+      for module <- [Sandboxes, Tuist.Sandboxes.Query] do
+        Logger.put_module_level(module, :info)
+        on_exit(fn -> Logger.delete_module_level(module) end)
+      end
+
+      log =
+        capture_log([level: :info], fn ->
+          send(
+            self(),
+            conn
+            |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{
+              name: "after setup",
+              expires_in_seconds: 3600
+            })
+            |> json_response(:created)
+          )
+        end)
+
+      assert_received %{"id" => snapshot_id, "status" => "ready", "name" => "after setup", "expires_at" => expires_at} =
+                        created
+
+      assert log =~ "sandboxes: snapshot in #{source.id} of account #{account.id} by user #{user.id}"
 
       assert created["sandbox_id"] == source.id
       assert created["workspace_gb"] == 30
@@ -2913,10 +2929,20 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:ok, %{"template_tag" => "sha-abc"}}
       end)
 
-      assert %{"state" => "running", "workspace_gb" => 30} =
-               conn
-               |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, vcpus: 2, memory_mb: 4096})
-               |> json_response(:created)
+      log =
+        capture_log([level: :info], fn ->
+          send(
+            self(),
+            conn
+            |> post(~p"/api/accounts/#{account.name}/sandboxes", %{snapshot_id: snapshot_id, vcpus: 2, memory_mb: 4096})
+            |> json_response(:created)
+          )
+        end)
+
+      assert_received %{"id" => copy_id, "state" => "running", "workspace_gb" => 30}
+
+      assert log =~
+               "sandboxes: create from snapshot #{snapshot_id} of sandbox #{source.id} in #{copy_id} of account #{account.id} by user #{user.id}"
 
       # The snapshot fixes the platform, image and workspace.
       assert %{"code" => "invalid_input", "message" => message} =
@@ -2928,9 +2954,12 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: ^snapshot_id}, _opts -> {:ok, %{}} end)
 
-      conn
-      |> delete(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}")
-      |> response(:no_content)
+      assert capture_log([level: :info], fn ->
+               conn
+               |> delete(~p"/api/accounts/#{account.name}/sandboxes/snapshots/#{snapshot_id}")
+               |> response(:no_content)
+             end) =~
+               "sandboxes: delete snapshot #{snapshot_id} of sandbox #{source.id} of account #{account.id} by user #{user.id}"
 
       assert %{"code" => "not_found"} =
                conn

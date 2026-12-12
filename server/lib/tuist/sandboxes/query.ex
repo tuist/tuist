@@ -183,15 +183,6 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, found} <- find_snapshot(account, params), do: {:ok, snapshot(found)}
   end
 
-  def run(:delete_snapshot, account, params) do
-    with {:ok, found} <- find_snapshot(account, params) do
-      # A delete that could not reach storage keeps the row without a node,
-      # and the expiry sweep deletes it again; to the caller it is gone.
-      _ = DiskSnapshots.delete(found)
-      {:ok, %{id: found.id, deleted: true}}
-    end
-  end
-
   # Cloud simulators (`Simulators`): the caller gets a simulator, not a Mac,
   # and drives it with the device tools by its `sandbox_id`, `session` and
   # `device_id`.
@@ -512,6 +503,20 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # Nothing stores who deleted a snapshot, so this line records it.
+  def run(:delete_snapshot, account, params, deleted_by) do
+    with {:ok, found} <- find_snapshot(account, params) do
+      Logger.info(
+        "sandboxes: delete snapshot #{found.id} of sandbox #{found.source_sandbox_id} of account #{account.id} by #{Sandboxes.guest_actor(deleted_by, nil)}"
+      )
+
+      # A delete that could not reach storage keeps the row without a node,
+      # and the expiry sweep deletes it again; to the caller it is gone.
+      _ = DiskSnapshots.delete(found)
+      {:ok, %{id: found.id, deleted: true}}
+    end
+  end
+
   # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
   # A macOS sandbox for a `repository` boots from its Claude Code macOS
   # snapshot when one is ready, and has one built otherwise.
@@ -569,6 +574,7 @@ defmodule Tuist.Sandboxes.Query do
              attrs[:name]
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
+      log_snapshot_boot(created, user_snapshot, created_by)
       held = kept(created)
 
       # Each start is a round trip into the guest (1.5 to 2 s on a freshly
@@ -593,6 +599,19 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   defp snapshot_refusal(result, _account, _user_snapshot), do: result
+
+  # A sandbox created from a snapshot holds what its source's guest held, and
+  # its row does not name the snapshot, so this line records where it came from
+  # and who booted it.
+  defp log_snapshot_boot(_created, nil, _created_by), do: :ok
+
+  defp log_snapshot_boot(created, %DiskSnapshot{} = snapshot, created_by),
+    do:
+      Sandboxes.log_guest_action(
+        created,
+        "create from snapshot #{snapshot.id} of sandbox #{snapshot.source_sandbox_id}",
+        created_by
+      )
 
   # A name is checked before the create waits for room, and again by the
   # unique index when two creates race for it.

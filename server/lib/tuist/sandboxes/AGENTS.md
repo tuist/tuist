@@ -559,7 +559,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `guest_grant` is the snapshot's. Creating from one is checked as reaching
   inside its source (`snapshot_access/3`: `creator_access?/2`, then
   `CommandCredentials.guest_access?/2` against the snapshot's grant), and
-  taking one is a guest action in the controller; only plain sandboxes
+  taking one is a guest action in the controller. No row records who took,
+  booted or deleted a snapshot, or which snapshot a sandbox came from, so
+  each is an audit log line with its caller (`log_guest_action/4`, and
+  `Query.run(:delete_snapshot, ...)`), through the API and MCP alike; only plain sandboxes
   (`member_sandbox?/1`) can be taken. Storage: snapshots need the archive
   tier (`snapshots_unavailable` without it), because the archive is their
   durable copy: a node copy is lost with its node and dropped first under

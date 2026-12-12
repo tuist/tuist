@@ -1923,6 +1923,10 @@ defmodule TuistWeb.API.SandboxesController do
   def create_snapshot(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
     params = params |> Map.merge(body) |> string_keys()
 
+    # A snapshot copies everything the guest holds, so it is logged like an exec.
+    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, params["sandbox_id"]),
+         do: log_guest_command(conn, sandbox, "snapshot")
+
     case Query.run(:create_snapshot, account, params, TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, snapshot} -> conn |> put_status(:created) |> json(snapshot)
       error -> respond(conn, error)
@@ -1943,7 +1947,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def delete_snapshot(%{assigns: %{selected_account: account}} = conn, params) do
-    case Query.run(:delete_snapshot, account, string_keys(params)) do
+    case Query.run(:delete_snapshot, account, string_keys(params), TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, _deleted} -> send_resp(conn, :no_content, "")
       error -> respond(conn, error)
     end
