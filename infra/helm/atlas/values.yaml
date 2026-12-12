@@ -55,6 +55,30 @@ migrationJob:
   backoffLimit: 2
   # Optional separate credentials for migrations (required by the demo).
   appSecretName: ''
+# Egress NetworkPolicy for the web pods: DNS, the chart's own PostgreSQL,
+# ClickHouse and vector pods, and public addresses on TCP 80/443. Off by default
+# because standalone clusters may reach their database or mail relay privately.
+egressPolicy:
+  enabled: false
+  excludedIPv4:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.0.0.0/24
+    - 192.168.0.0/16
+    - 198.18.0.0/15
+    - 224.0.0.0/4
+    - 240.0.0.0/4
+  excludedIPv6:
+    - ::1/128
+    - ::ffff:0:0/96
+    - 64:ff9b::/96
+    - fc00::/7
+    - fe80::/10
+    - ff00::/8
 demo:
   enabled: false
   # Demo egress permits only DNS and this separately provisioned PostgreSQL.

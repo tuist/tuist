@@ -22,6 +22,12 @@ host: atlas.tuist.dev
 demo:
   enabled: false
 
+# Atlas talks to the internal network only through its own pods; everything
+# else it calls is public HTTPS. Keep this list in sync with new in-cluster
+# dependencies, or they will time out after deploy.
+egressPolicy:
+  enabled: true
+
 # Internal Tuist server API. Atlas authenticates with a projected
 # ServiceAccount token (audience `tokenAudience`) that the Tuist server
 # verifies offline against Atlas' pinned JWKS. Powers the read-only
