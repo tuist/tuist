@@ -300,31 +300,6 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	}
 }
 
-func TestFillAfterPrefetchFetchesTheWorkingSetFirst(t *testing.T) {
-	src := newSource()
-	loaded := make(chan Stats, 1)
-	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, Prefetch: []int{7, 1, 3}, PrefetchWorkers: 1,
-		FillAfterPrefetch: true, OnLoaded: func(s Stats) { loaded <- s }})
-	select {
-	case stats := <-loaded:
-		if stats.Prefetched != 3 || stats.Filled != 6 {
-			t.Fatalf("stats %+v, expected three prefetched chunks and six filled", stats)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("fill never finished")
-	}
-	src.mu.Lock()
-	first := fmt.Sprint(src.order[:3])
-	src.mu.Unlock()
-	// Without the hold the fill starts at chunk 0 alongside the prefetch.
-	if first != "[7 1 3]" {
-		t.Fatalf("fetched %s first, expected the working set [7 1 3] before any fill", first)
-	}
-	if got := r.touch(t, "all"); got != digest(src.data) {
-		t.Fatalf("guest memory differs from the image")
-	}
-}
-
 func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 	src := newSource()
 	r := start(t, src, Options{FaultWorkers: 4})

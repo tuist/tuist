@@ -268,14 +268,14 @@ memory image until they cold boot.
   each first-touched page by ranged GET (checked against the index's
   SHA-256) ahead of an eight-stream fill of the rest, whose streams also
   take the chunks a vCPU waits on first (a restored guest touches most of
-  its memory before its agent answers). The fill waits until eight
-  streams have fetched the archive's `working_set` (the header's memory
+  its memory before its agent answers). Eight more streams fetch the
+  archive's `working_set` alongside the fill (the header's memory
   entry: the 2 MiB chunks holding the 64 KiB chunks the sandbox's last
-  served resume faulted on, `mem.ws`, in touch order, at most 2,048; a
+  served resume faulted on, `mem.ws`, in touch order, at most 512; a
   cold boot deletes `mem.ws`, since it names another image's chunks).
   A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
   chunks: what it faulted on before answering, then the listed chunks
-  the prefetch served, at most 1 GiB. An archive carries the newer of the
+  the prefetch served, at most 512. An archive carries the newer of the
   two files. Local resumes never read `mem.archive.ws`; a cold boot
   deletes it too.
   It is a hint, so the restore then fills the rest in address order. It

@@ -51,8 +51,11 @@ const (
 	memoryFaultWorkers = 8
 	memoryFillWorkers  = 8
 	// maxArchiveWorkingSet bounds the chunks an archive names for a warm
-	// restore to fetch first: 4 GiB of 2 MiB chunks.
-	maxArchiveWorkingSet = 2048
+	// restore to fetch first: 1 GiB of 2 MiB chunks. Lists of about 2,000
+	// chunks made restores slower per stored chunk than no list
+	// (production, 2026-12-12): the guest answered before half of them
+	// arrived, and the list named only about 40% of what it faulted on.
+	maxArchiveWorkingSet = 512
 )
 
 // A whole archive (a disk snapshot's, or one without memory) is downloaded
@@ -956,7 +959,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 		}
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: memoryFaultWorkers, FillWorkers: memoryFillWorkers, Release: true,
-			Prefetch: prefetch, PrefetchWorkers: memoryFillWorkers, FillAfterPrefetch: true,
+			Prefetch: prefetch, PrefetchWorkers: memoryFillWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				if stats.Released {
 					// The VM no longer needs this process, so a handover
@@ -1092,9 +1095,9 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 // answered, in the order it touched them, then the listed chunks it did
 // not fault on, which the prefetch fetched before the guest reached them.
 // Leaving those out would make each archive's list drop the chunks the
-// previous one named. It holds at most 1 GiB, as a local resume's does.
+// previous one named. It holds at most maxArchiveWorkingSet chunks.
 func restoreWorkingSet(server *uffd.Server, prefetch []int) []int {
-	limit := int((1 << 30) / archive.MemoryChunkSize)
+	limit := maxArchiveWorkingSet
 	set := server.WorkingSet()
 	set = set[:min(len(set), limit)]
 	for _, i := range prefetch {

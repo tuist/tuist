@@ -64,11 +64,6 @@ type Options struct {
 	// install them, taking a chunk the guest waits on first.
 	Prefetch        []int
 	PrefetchWorkers int
-	// FillAfterPrefetch also holds the fill until every Prefetch chunk is
-	// claimed, so the prefetch gets the bandwidth first. A warm restore
-	// from an archive streams its memory over the network, where the fill
-	// would otherwise share it with the prefetch from the start.
-	FillAfterPrefetch bool
 	// Release unregisters the guest's memory from the userfaultfd once every
 	// chunk is installed, and Serve then returns: the process no longer
 	// depends on this server. A page the guest later frees (Firecracker's
