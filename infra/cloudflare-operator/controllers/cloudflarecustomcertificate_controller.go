@@ -159,13 +159,31 @@ func (r *CloudflareCustomCertificateReconciler) reconcileDelete(ctx context.Cont
 		// Cloudflare refuses to delete a pack's primary certificate while
 		// another certificate is in the pack; the error requeues this CR
 		// until its sibling is gone.
-		if err := r.CF.DeleteCustomCertificate(ctx, zone, cr.Status.CertificateID); err != nil {
+		if err := r.CF.DeleteCustomCertificate(ctx, zone, cr.Status.CertificateID); err != nil && r.stillListed(ctx, zone, cr.Status.CertificateID) {
 			_ = r.writeStatus(ctx, cr, nil, fmt.Sprintf("delete custom certificate: %v", err), "", cfv1alpha1.ReasonReconcileError, metav1.ConditionFalse, cr.Status.ObservedGeneration)
 			return ctrl.Result{RequeueAfter: dependencyRequeue}, nil
 		}
 		log.FromContext(ctx).Info("deleted custom certificate", "id", cr.Status.CertificateID)
 	}
 	return ctrl.Result{}, removeFinalizerAndPersist(ctx, r.Client, cr)
+}
+
+// stillListed reports whether the zone still holds certificate id after a
+// failed delete. For a certificate that has already left its pack,
+// Cloudflare answers 400 "Invalid certificate", not 404 (staging,
+// 2026-12-12), so only the zone's list tells a refusal from a certificate
+// that is already gone. A failed list counts as still listed.
+func (r *CloudflareCustomCertificateReconciler) stillListed(ctx context.Context, zone, id string) bool {
+	all, err := r.CF.ListCustomCertificates(ctx, zone)
+	if err != nil {
+		return true
+	}
+	for i := range all {
+		if all[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *CloudflareCustomCertificateReconciler) readSecret(ctx context.Context, cr *cfv1alpha1.CloudflareCustomCertificate) (*tlsMaterial, error) {

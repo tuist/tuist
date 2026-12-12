@@ -343,3 +343,24 @@ func TestCustomCertificate_DeleteRetriesWhileCloudflareRefuses(t *testing.T) {
 		t.Fatalf("finalizer dropped although Cloudflare kept the certificate: %v", err)
 	}
 }
+
+func TestCustomCertificate_DeleteFinishesWhenThePackWentFirst(t *testing.T) {
+	certPEM, keyPEM := issue(t, stagingHosts, certTestNow.AddDate(0, 0, 90), true)
+	h := newCertHarness(t, edgeCR(cfv1alpha1.ReconcileModeActive), certPEM, keyPEM, newFakeCustomCerts())
+	id := h.reconcile().Status.CertificateID
+	// The primary's delete removed the whole pack; Cloudflare answers 400
+	// for this member's id from then on.
+	delete(h.cf.certs, id)
+	h.cf.deleteErr = fmt.Errorf("cloudflare api 400: Invalid certificate")
+
+	current := &cfv1alpha1.CloudflareCustomCertificate{}
+	_ = h.client.Get(context.Background(), types.NamespacedName{Name: "edge"}, current)
+	_ = h.client.Delete(context.Background(), current)
+	if _, err := h.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "edge"}}); err != nil {
+		t.Fatal(err)
+	}
+	gone := &cfv1alpha1.CloudflareCustomCertificate{}
+	if err := h.client.Get(context.Background(), types.NamespacedName{Name: "edge"}, gone); err == nil {
+		t.Fatalf("CR still held by its finalizer although Cloudflare no longer lists %s", id)
+	}
+}
