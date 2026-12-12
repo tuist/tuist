@@ -2,56 +2,46 @@ package sandbox
 
 import (
 	"context"
-	"fmt"
+	"encoding/base64"
 	"testing"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 )
 
-func isKVMClockSwitch(req map[string]any) bool {
-	cmd, _ := req["cmd"].([]any)
-	return len(cmd) == 3 && fmt.Sprint(cmd[2]) == kvmClockScript
-}
-
-// guestExecs is the exec requests inst's agent got, without the clocksource
-// switch every restore and boot runs first.
-func guestExecs(inst *fakevm.Instance) []map[string]any {
-	var execs []map[string]any
-	for _, req := range inst.Agent.RequestsOf("exec") {
-		if !isKVMClockSwitch(req) {
-			execs = append(execs, req)
+// kvmClockSwitches counts inst's writes of kvm-clock to the guest's
+// clocksource, and fails t on any exec, which a restore must not start.
+func kvmClockSwitches(t *testing.T, inst *fakevm.Instance) int {
+	t.Helper()
+	if execs := inst.Agent.RequestsOf("exec"); len(execs) != 0 {
+		t.Fatalf("the restore exec'd %v in the guest; a shell reads a root disk still arriving from the archive", execs)
+	}
+	n := 0
+	for _, req := range inst.Agent.RequestsOf("write_file") {
+		data, _ := base64.StdEncoding.DecodeString(req["data_b64"].(string))
+		if req["path"] == currentClocksource && string(data) == "kvm-clock" {
+			n++
 		}
 	}
-	return execs
-}
-
-func kvmClockSwitches(inst *fakevm.Instance) int {
-	return len(inst.Agent.RequestsOf("exec")) - len(guestExecs(inst))
+	return n
 }
 
 func TestRestoresMoveTheGuestToKVMClockWithoutDependingOnIt(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.create(t, testID, 10)
-	if n := kvmClockSwitches(h.launcher.Last()); n != 1 {
+	if n := kvmClockSwitches(t, h.launcher.Last()); n != 1 {
 		t.Fatalf("a create switched the clocksource %d times, want 1", n)
 	}
 
 	// A guest that refuses the switch still resumes.
-	h.launcher.ExecHook = func(req map[string]any, out func(string, []byte)) (int, bool) {
-		if isKVMClockSwitch(req) {
-			out("stderr", []byte("sh: write error: Permission denied\n"))
-			return 1, true
-		}
-		return 0, false
-	}
+	h.launcher.WriteFileError = "write_file: write " + currentClocksource + ": invalid argument"
 	if _, err := h.m.Pause(ctx, testID); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	if _, err := h.m.Resume(ctx, testID); err != nil {
 		t.Fatalf("a refused clocksource switch failed the resume: %v", err)
 	}
-	if n := kvmClockSwitches(h.launcher.Last()); n != 1 {
+	if n := kvmClockSwitches(t, h.launcher.Last()); n != 1 {
 		t.Fatalf("a resume switched the clocksource %d times, want 1", n)
 	}
 }

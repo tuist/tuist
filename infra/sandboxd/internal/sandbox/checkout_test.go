@@ -34,7 +34,7 @@ func TestWorkerWithACheckoutGrantIsServedWhileItRuns(t *testing.T) {
 	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: testID, Env: env, Checkout: grant}); err != nil {
 		t.Fatal(err)
 	}
-	workerEnv, _ := guestExecs(inst)[0]["env"].(map[string]any)
+	workerEnv, _ := inst.Agent.RequestsOf("exec")[0]["env"].(map[string]any)
 	if workerEnv["ANTHROPIC_WORK_SECRET"] != "s3cret" || workerEnv[protocol.CheckoutPathEnv] != "/workspace/repo" ||
 		workerEnv[protocol.CheckoutCommitEnv] != grant.Commit || workerEnv[protocol.CheckoutVsockEnv] != "5002" {
 		t.Fatalf("worker env %v", workerEnv)
@@ -85,7 +85,7 @@ func TestWorkerWithoutCheckoutKeepsItsEnv(t *testing.T) {
 			if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: testID, Checkout: tc.grant}); err != nil {
 				t.Fatalf("the worker did not start: %v", err)
 			}
-			workerEnv, _ := guestExecs(inst)[0]["env"].(map[string]any)
+			workerEnv, _ := inst.Agent.RequestsOf("exec")[0]["env"].(map[string]any)
 			for _, key := range []string{protocol.CheckoutPathEnv, protocol.CheckoutCommitEnv, protocol.CheckoutVsockEnv} {
 				if _, ok := workerEnv[key]; ok {
 					t.Fatalf("worker env %v carries %s", workerEnv, key)

@@ -241,7 +241,7 @@ func TestLifecycle(t *testing.T) {
 	if strings.Join(output, "") != "stdout:echo hi\n" {
 		t.Fatalf("exec output %q", output)
 	}
-	execs := guestExecs(inst)
+	execs := inst.Agent.RequestsOf("exec")
 	if execs[0]["cwd"] != "/workspace" {
 		t.Fatalf("exec should default cwd to /workspace: %v", execs[0])
 	}
@@ -260,7 +260,7 @@ func TestLifecycle(t *testing.T) {
 	if _, err := h.m.Pause(ctx, testID); !errors.Is(err, ErrBusy) {
 		t.Fatalf("pause with worker should be refused, got %v", err)
 	}
-	workerExec := guestExecs(inst)[1]
+	workerExec := inst.Agent.RequestsOf("exec")[1]
 	if cmd, _ := workerExec["cmd"].([]any); len(cmd) != 1 || cmd[0] != "/usr/local/bin/sbx-worker" {
 		t.Fatalf("worker cmd %v", workerExec["cmd"])
 	}

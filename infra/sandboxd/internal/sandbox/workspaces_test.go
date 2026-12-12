@@ -120,7 +120,7 @@ func workspaceFile(t *testing.T, h *harness) string {
 
 func execCommands(inst *fakevm.Instance) []string {
 	var cmds []string
-	for _, request := range guestExecs(inst) {
+	for _, request := range inst.Agent.RequestsOf("exec") {
 		raw, _ := request["cmd"].([]any)
 		var cmd []string
 		for _, part := range raw {
@@ -167,7 +167,7 @@ func TestAFreshSandboxsFirstWorkerStartsFromThePreparedWorkspace(t *testing.T) {
 		}
 	}
 	// The worker still gets the grant, for its export.
-	workerEnv, _ := guestExecs(inst)[1]["env"].(map[string]any)
+	workerEnv, _ := inst.Agent.RequestsOf("exec")[1]["env"].(map[string]any)
 	if workerEnv[protocol.CheckoutPathEnv] != workspaceGrant.Path {
 		t.Fatalf("worker env %v", workerEnv)
 	}

@@ -61,6 +61,9 @@ type Launcher struct {
 	// ConfigureError makes the agent of every instance launched after it is
 	// set answer configure with this error message.
 	ConfigureError string
+	// WriteFileError makes the agent of every instance launched after it is
+	// set answer write_file with this error message.
+	WriteFileError string
 
 	starts atomic.Uint64
 }
@@ -84,7 +87,7 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		spec:       spec,
 		root:       root,
 		done:       make(chan struct{}),
-		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError},
+		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError, WriteFileError: l.WriteFileError},
 		jailed:     spec.JailerEnabled,
 		bootedNow:  time.Now(),
 		sizedMem:   l.SizedMemory,
@@ -544,6 +547,8 @@ type Agent struct {
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
 	// ConfigureError, when set, is the error configure answers.
 	ConfigureError string
+	// WriteFileError, when set, is the error write_file answers.
+	WriteFileError string
 }
 
 type fakeExec struct {
@@ -637,7 +642,13 @@ func (a *Agent) handle(conn net.Conn) {
 			return
 		}
 		write(map[string]any{"type": "ok"})
-	case "set_time", "write_file":
+	case "write_file":
+		if a.WriteFileError != "" {
+			write(map[string]any{"type": "error", "message": a.WriteFileError})
+			return
+		}
+		write(map[string]any{"type": "ok"})
+	case "set_time":
 		write(map[string]any{"type": "ok"})
 	case "kill":
 		target, _ := req["target"].(string)
