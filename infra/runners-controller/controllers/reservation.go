@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -413,13 +414,21 @@ func reservationRoom(pool *tuistv1.RunnerPool, nodes []corev1.Node, pods []corev
 // whether they are warm spare. Without signals the answer is unknown, and it
 // is read as backed so a reservation behaves as it did before this check.
 func (r *RunnerPoolReconciler) reservationBacked(ctx context.Context, pool *tuistv1.RunnerPool, pods []corev1.Pod) bool {
+	return r.unservedQueuedJobs(ctx, pool, pods) > 0
+}
+
+// unservedQueuedJobs is how many of the pool's dispatchable queued jobs its
+// bound idle Pods cannot absorb: the unplaced Pods beyond it are warm spare.
+// Without signals the count is unknown and reads as unbounded, so every
+// unplaced Pod is treated as waited on.
+func (r *RunnerPoolReconciler) unservedQueuedJobs(ctx context.Context, pool *tuistv1.RunnerPool, pods []corev1.Pod) int32 {
 	if r.SignalsClient == nil {
-		return true
+		return math.MaxInt32
 	}
 	signals, err := r.SignalsClient.Signals(ctx, pool.Name)
 	if err != nil {
-		log.FromContext(ctx).Info("reservation demand unknown; treating it as queued", "pool", pool.Name, "error", err.Error())
-		return true
+		log.FromContext(ctx).Info("pool demand unknown; treating it as queued", "pool", pool.Name, "error", err.Error())
+		return math.MaxInt32
 	}
 	var idleBound int32
 	for i := range pods {
@@ -428,7 +437,7 @@ func (r *RunnerPoolReconciler) reservationBacked(ctx context.Context, pool *tuis
 			idleBound++
 		}
 	}
-	return signals.Queued > idleBound
+	return signals.Queued - idleBound
 }
 
 // canFastReserve only accelerates an otherwise idle-clearing reservation.

@@ -848,6 +848,11 @@ cancellable and leaves the reserve intact. See
   `tuist_runners_pool_pod_start_timeouts_total{reason}` as
   `poller_not_started` and `unschedulable`; a rising `unschedulable`
   rate is a capacity shortfall for that shape, not a boot fault.
+  `unschedulable` counts only Pods a queued job waits for: up to the
+  pool's queued jobs its bound idle Pods cannot take, as reservations
+  read it (`unservedQueuedJobs`). A warm spare that found no host is
+  reaped and logged (`waitedOn: false`) but not counted; without
+  signals every reap counts.
 
   **Known limitation: reaping does not help when the cause is the node.**
   The replacement Pod is scheduled independently, and a node that cannot

@@ -349,6 +349,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// exits like any other single-shot runner.
 	var drainCandidates []*corev1.Pod
 	var reapCandidates []*corev1.Pod
+	// Read from the server on the first unschedulable reap only.
+	var unservedJobs *int32
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if startTimedOut(p, pool, r.now()) {
@@ -424,17 +426,30 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 		if unschedulableTimedOut(p, pool, r.now()) {
 			rejectedAt, _ := unschedulableSince(p)
+			// Only a Pod a queued job waits for counts as a start timeout. A
+			// warm spare that found no host is the pool probing for room: the
+			// 16 vCPU 64 GB pool reaped 144 of them overnight on 2026-12-12
+			// with no job waiting, which read as a capacity failure.
+			if unservedJobs == nil {
+				n := r.unservedQueuedJobs(ctx, pool, pods.Items)
+				unservedJobs = &n
+			}
+			waitedOn := *unservedJobs > 0
 			logger.Info("reap runner pod the scheduler could not place",
 				"pod", p.Name,
 				"bound", false,
 				"age", r.now().Sub(rejectedAt).String(),
+				"waitedOn", waitedOn,
 			)
 			if r.Recorder != nil {
 				r.Recorder.Eventf(p, corev1.EventTypeWarning, "RunnerPodUnschedulable",
 					"No node could accommodate this Pod for %d seconds; releasing its fleet provisioning slot",
 					pool.Spec.Provisioning.StartTimeoutSecondsOrDefault())
 			}
-			metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			if waitedOn {
+				*unservedJobs--
+				metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			}
 			if err := r.reapRunner(ctx, p); err != nil {
 				logger.Error(err, "reap unschedulable runner pod; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil

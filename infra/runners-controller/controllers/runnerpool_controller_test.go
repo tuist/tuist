@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,7 @@ import (
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
+	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	"github.com/tuist/tuist/infra/runners-controller/internal/sessions"
 )
 
@@ -1474,6 +1476,86 @@ func TestIdleReplicasExcludesWaitingLinuxPoller(t *testing.T) {
 	if got := idleReplicasGauge(t, poolName); got != 0 {
 		t.Fatalf("idle replicas = %v, want 0 (a waiting poller is not warm)", got)
 	}
+}
+
+// An unplaced Pod counts as a start timeout only while a queued job waits for
+// it. Two jobs are queued and one is taken by the pool's placed idle runner,
+// so of three unplaceable Pods one stands for a job and two are warm spares:
+// on 2026-12-12 the 16 vCPU 64 GB pool reaped 144 such spares overnight with
+// no job waiting. All three are still reaped.
+func TestUnschedulableReapCountsOnlyPodsAQueuedJobWaitsFor(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newLinuxKataPool("linux-large", 4, 4)
+	metrics.ClearRunnerPool(pool.Name)
+	t.Cleanup(func() { metrics.ClearRunnerPool(pool.Name) })
+
+	placed := newRunnerPod("linux-large-runner-idle", pool.Spec.Image, corev1.PodPending, pool.Name)
+	placed.Spec.NodeName = "runner-node"
+	placed.Status.InitContainerStatuses = []corev1.ContainerStatus{
+		{Name: "dind", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		{Name: "poller", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+	}
+	objs := []client.Object{pool, readyLinuxRunnerNode("runner-node", pool.Spec.FleetSelector), placed}
+	for _, name := range []string{"a", "b", "c"} {
+		objs = append(objs, unschedulableRunnerPod("linux-large-runner-"+name, pool.Name, time.Unix(1000, 0)))
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 2})
+	}))
+	t.Cleanup(server.Close)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signals := scaling.NewClient(server.URL)
+	signals.TokenPath = token
+
+	r := &RunnerPoolReconciler{
+		Client:        c,
+		Scheme:        scheme,
+		DispatchURL:   "http://dispatch",
+		SignalsClient: signals,
+		Now:           func() time.Time { return time.Unix(1000, 0).Add(time.Hour) },
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	for _, name := range []string{"a", "b", "c"} {
+		var pod corev1.Pod
+		err := c.Get(context.Background(), nn(pool.Namespace, "linux-large-runner-"+name), &pod)
+		if err == nil && pod.DeletionTimestamp.IsZero() {
+			t.Fatalf("unplaceable Pod %s was not reaped", name)
+		}
+	}
+	if got := podStartTimeouts(t, pool.Name, "unschedulable"); got != 1 {
+		t.Fatalf("unschedulable start timeouts = %v, want 1 (one queued job beyond the idle runner)", got)
+	}
+}
+
+func podStartTimeouts(t *testing.T, pool, reason string) float64 {
+	t.Helper()
+	families, err := ctrlmetrics.Registry.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, f := range families {
+		if f.GetName() != "tuist_runners_pool_pod_start_timeouts_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			labels := map[string]string{}
+			for _, l := range m.GetLabel() {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["pool"] == pool && labels["reason"] == reason {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
 }
 
 func TestReconcileCapsLinuxKataProvisioningAcrossSiblingPools(t *testing.T) {
