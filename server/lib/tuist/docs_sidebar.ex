@@ -489,21 +489,25 @@ defmodule Tuist.Docs.Sidebar do
               %Item{
                 label: "Agent platforms",
                 items: [
-                  %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp"},
-                  %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"},
-                  %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca"},
-                  %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex"}
+                  %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp", icon: "brand_amp"},
+                  %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude", icon: "brand_claude"},
+                  %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca", icon: "brand_orca"},
+                  %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex", icon: "brand_rex"}
                 ]
               },
               %Item{
                 label: "Agent frameworks",
                 items: [
-                  %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk"},
-                  %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra"},
-                  %Item{label: "LangChain Deep Agents", slug: "/en/guides/features/sandboxes/deepagents"},
-                  %Item{label: "smolagents", slug: "/en/guides/features/sandboxes/smolagents"},
-                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi"},
-                  %Item{label: "OpenCode", slug: "/en/guides/features/sandboxes/opencode"}
+                  %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk", icon: "brand_vercel"},
+                  %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra", icon: "brand_mastra"},
+                  %Item{
+                    label: "LangChain Deep Agents",
+                    slug: "/en/guides/features/sandboxes/deepagents",
+                    icon: "brand_langchain"
+                  },
+                  %Item{label: "smolagents", slug: "/en/guides/features/sandboxes/smolagents", icon: "brand_smolagents"},
+                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi", icon: "brand_pi"},
+                  %Item{label: "OpenCode", slug: "/en/guides/features/sandboxes/opencode", icon: "brand_opencode"}
                 ]
               },
               %Item{
