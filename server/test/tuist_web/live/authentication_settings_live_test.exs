@@ -1083,7 +1083,8 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       Accounts.link_oauth_identity_to_user(user, %{
         provider: :oauth2,
         id_in_provider: "legacy-admin",
-        provider_organization_id: "https://login.authsettings-vendor.example"
+        provider_organization_id: "https://login.authsettings-vendor.example",
+        organization_id: organization.id
       })
 
       conn =

@@ -150,7 +150,8 @@ defmodule TuistWeb.SSOLinkControllerTest do
         Accounts.link_oauth_identity_to_user(owner, %{
           provider: :oauth2,
           id_in_provider: "work-identity",
-          provider_organization_id: @provider_organization_id
+          provider_organization_id: @provider_organization_id,
+          organization_id: organization.id
         })
 
       conn =

@@ -1032,7 +1032,8 @@ defmodule Tuist.Accounts do
           provider: provider,
           id_in_provider: id_in_provider,
           email: email,
-          provider_organization_id: provider_organization_id
+          provider_organization_id: provider_organization_id,
+          organization_id: Keyword.get(opts, :sso_organization_id)
         },
         opts
       )
@@ -1052,7 +1053,7 @@ defmodule Tuist.Accounts do
 
         user
 
-      {:error, :email_not_proven} = error ->
+      {:error, reason} = error when reason in [:email_not_proven, :sso_issuer_released] ->
         error
     end
   end
@@ -1065,32 +1066,70 @@ defmodule Tuist.Accounts do
   `issue_user_credential/2`: a link can't outlive a mailbox proof that ends the
   account's organization identities, and returns
   `{:error, :credentials_revoked}` once one did.
+
+  An Okta or custom OAuth 2.0 identity also takes the `:organization_id` whose
+  single sign-on the user signed in through, and returns
+  `{:error, :sso_issuer_released}` unless that organization still holds the
+  issuer (`:provider_organization_id`).
   """
   def link_oauth_identity_to_user(%User{id: user_id} = user, attrs) do
     issue_user_credential(user, fn ->
-      # A savepoint keeps a duplicate from aborting the transaction, so the
-      # identity a concurrent sign-in linked can be looked up instead.
-      case Repo.insert(oauth2_identity_changeset(user, attrs), mode: :savepoint) do
-        {:ok, oauth_identity} ->
-          assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
-          {:ok, oauth_identity}
-
-        {:error, %Changeset{}} = error ->
-          case get_oauth2_identity(
-                 attrs.provider,
-                 attrs.id_in_provider,
-                 attrs[:provider_organization_id]
-               ) do
-            {:ok, %Oauth2Identity{user_id: ^user_id} = oauth_identity} ->
-              assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
-              {:ok, oauth_identity}
-
-            _ ->
-              error
-          end
+      with :ok <- hold_sso_issuer(attrs) do
+        insert_oauth_identity(user, user_id, attrs)
       end
     end)
   end
+
+  defp insert_oauth_identity(user, user_id, attrs) do
+    # A savepoint keeps a duplicate from aborting the transaction, so the
+    # identity a concurrent sign-in linked can be looked up instead.
+    case Repo.insert(oauth2_identity_changeset(user, attrs), mode: :savepoint) do
+      {:ok, oauth_identity} ->
+        assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
+        {:ok, oauth_identity}
+
+      {:error, %Changeset{}} = error ->
+        case get_oauth2_identity(
+               attrs.provider,
+               attrs.id_in_provider,
+               attrs[:provider_organization_id]
+             ) do
+          {:ok, %Oauth2Identity{user_id: ^user_id} = oauth_identity} ->
+            assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
+            {:ok, oauth_identity}
+
+          _ ->
+            error
+        end
+    end
+  end
+
+  # Okta and custom OAuth 2.0 identities are keyed on the issuer label the
+  # organization saved, which any other organization can save once this one
+  # moves to another label, turns SSO off or is deleted. A sign-in that started
+  # through the organization can finish after that, so the link must still be
+  # the organization's to make: it takes the organization's row lock and
+  # requires the organization to hold the label. A release then waits for the
+  # link to commit, and the claim that follows unlinks it like any other
+  # identity under the label (`unlink_identities_of_claimed_issuer/2`).
+  defp hold_sso_issuer(%{provider: provider} = attrs) when provider in [:okta, :oauth2] do
+    organization_id = attrs[:organization_id]
+    issuer = attrs[:provider_organization_id]
+
+    held? =
+      not is_nil(organization_id) and is_binary(issuer) and
+        Repo.one(
+          from(o in Organization,
+            where: o.id == ^organization_id and o.sso_provider == ^provider and o.sso_organization_id == ^issuer,
+            select: o.id,
+            lock: "FOR SHARE"
+          )
+        ) != nil
+
+    if held?, do: :ok, else: {:error, :sso_issuer_released}
+  end
+
+  defp hold_sso_issuer(_attrs), do: :ok
 
   @doc """
   Links an OAuth identity to the existing user whose email the provider
@@ -1124,6 +1163,9 @@ defmodule Tuist.Accounts do
         # one sees the account confirmed and links without claiming it again,
         # so it cannot void the session the earlier one just issued. It also
         # keeps a SCIM rename from landing between the email match and the link.
+        # The issuer is held first, in the order an organization's update takes
+        # its row and then its members', so the two cannot deadlock.
+        with {:error, reason} <- hold_sso_issuer(attrs), do: Repo.rollback(reason)
         locked = Repo.one!(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
 
         cond do
@@ -1248,7 +1290,8 @@ defmodule Tuist.Accounts do
     oauth2_attrs = %{
       provider: String.to_existing_atom(oauth_data["provider"]),
       id_in_provider: oauth_data["uid"],
-      provider_organization_id: oauth_data["provider_organization_id"]
+      provider_organization_id: oauth_data["provider_organization_id"],
+      organization_id: oauth_data["sso_organization_id"]
     }
 
     case create_user(oauth_data["email"],
@@ -1344,6 +1387,9 @@ defmodule Tuist.Accounts do
         Repo.transaction(multi)
       else
         multi
+        |> Multi.run(:sso_issuer, fn _repo, _changes ->
+          with :ok <- hold_sso_issuer(oauth2_identity), do: {:ok, nil}
+        end)
         |> Multi.run(:oauth2_identity, fn repo, %{user: %{id: user_id}} ->
           repo.insert(
             Oauth2Identity.create_changeset(%Oauth2Identity{}, %{
@@ -1368,6 +1414,9 @@ defmodule Tuist.Accounts do
 
       {:error, :account, :account_handle_taken, _} ->
         {:error, :account_handle_taken}
+
+      {:error, :sso_issuer, reason, _} ->
+        {:error, reason}
 
       {:error, :account, %Changeset{} = changeset, _} ->
         {:error, Utils.errors_on(changeset)}
@@ -1517,26 +1566,20 @@ defmodule Tuist.Accounts do
     )
   end
 
-  defp create_oauth2_identity(%{
-         provider: provider,
-         id_in_provider: id_in_provider,
-         email: email,
-         provider_organization_id: provider_organization_id
-       }) do
+  defp create_oauth2_identity(%{provider: provider, email: email} = attrs) do
+    identity_attrs = Map.take(attrs, [:provider, :id_in_provider, :provider_organization_id, :organization_id])
+
     case get_user_by_email(email) do
       {:ok, user} ->
-        case link_oauth_identity_by_email(user, %{
-               provider: provider,
-               id_in_provider: id_in_provider,
-               provider_organization_id: provider_organization_id
-             }) do
+        case link_oauth_identity_by_email(user, identity_attrs) do
           {:ok, oauth2_identity} -> {:ok, oauth2_identity}
-          {:error, :email_not_proven} = error -> error
+          {:error, reason} = error when reason in [:email_not_proven, :sso_issuer_released] -> error
         end
 
       {:error, :not_found} ->
-        user = create_oauth2_user(email, provider, id_in_provider, provider_organization_id)
-        {:ok, find_oauth2_identity(%{user: user, provider: provider})}
+        with %User{} = user <- create_oauth2_user(email, identity_attrs) do
+          {:ok, find_oauth2_identity(%{user: user, provider: provider})}
+        end
     end
   end
 
@@ -1544,12 +1587,8 @@ defmodule Tuist.Accounts do
     if instance_email_provider?(provider), do: DateTime.truncate(DateTime.utc_now(), :second)
   end
 
-  defp create_oauth2_user(email, provider, id_in_provider, provider_organization_id) do
-    oauth2_attrs = %{
-      provider: provider,
-      id_in_provider: to_string(id_in_provider),
-      provider_organization_id: provider_organization_id
-    }
+  defp create_oauth2_user(email, %{provider: provider} = identity_attrs) do
+    oauth2_attrs = Map.update!(identity_attrs, :id_in_provider, &to_string/1)
 
     # The provider has already verified the email, so an OAuth sign-in is itself
     # proof of ownership. Confirming keeps these accounts out of the email
@@ -1564,18 +1603,21 @@ defmodule Tuist.Accounts do
       {:ok, user} ->
         user
 
+      {:error, :sso_issuer_released} = error ->
+        error
+
       {:error, %{name: _name_error}} ->
         # If name has an error (reserved, taken, etc), retry with a random suffix
-        {:ok, user} =
-          create_user(email,
-            password: generate_random_string(16),
-            confirmed_at: NaiveDateTime.utc_now(),
-            suffix: "-#{:rand.uniform(9999)}",
-            oauth2_identity: oauth2_attrs,
-            email_verified_at: oauth_email_verified_at(provider)
-          )
-
-        user
+        case create_user(email,
+               password: generate_random_string(16),
+               confirmed_at: NaiveDateTime.utc_now(),
+               suffix: "-#{:rand.uniform(9999)}",
+               oauth2_identity: oauth2_attrs,
+               email_verified_at: oauth_email_verified_at(provider)
+             ) do
+          {:ok, user} -> user
+          {:error, :sso_issuer_released} = error -> error
+        end
 
       error ->
         raise "Unexpected result from create_user/2 while creating OAuth2 user: #{inspect(error)}"

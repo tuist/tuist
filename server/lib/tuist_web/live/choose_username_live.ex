@@ -245,6 +245,17 @@ defmodule TuistWeb.ChooseUsernameLive do
       {:error, :email_taken} ->
         {:noreply, redirect(socket, to: ~p"/auth/cancel-pending-signup")}
 
+      # The organization released its single sign-on issuer while the user
+      # chose a username, so the sign-in has to start again.
+      {:error, :sso_issuer_released} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :error,
+           dgettext("dashboard", "Your SSO session has expired. Please restart the sign-in flow from the login page.")
+         )
+         |> redirect(to: ~p"/users/log_in")}
+
       {:error, :internal_server_error} ->
         # Non-changeset failure from Accounts.create_user (a runner bootstrap
         # step, for example). Without this clause the case had no arm to match

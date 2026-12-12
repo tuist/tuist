@@ -685,9 +685,8 @@ defmodule Tuist.AccountsTest do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       provider_organization_id = unique_sso_domain("okta")
-
-      user =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id))
+      user = user_fixture(email: unique_email("tuist.dev"))
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: provider_organization_id)
 
       organization =
         AccountsFixtures.organization_fixture(
@@ -2245,7 +2244,8 @@ defmodule Tuist.AccountsTest do
       # When
       user =
         Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta-sso"))
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta-sso")),
+          sso_organization_id: organization.id
         )
 
       # Then
@@ -2376,19 +2376,7 @@ defmodule Tuist.AccountsTest do
     test "returns okta oauth2 identity" do
       # Given
       user = AccountsFixtures.user_fixture()
-
-      Accounts.find_or_create_user_from_oauth2(%{
-        provider: :okta,
-        uid: "uid-#{System.unique_integer([:positive])}",
-        info: %{
-          email: user.email
-        },
-        extra: %{
-          raw_info: %{
-            provider_organization_id: unique_sso_domain("okta")
-          }
-        }
-      })
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: unique_sso_domain("okta"))
 
       # When
       got = Accounts.find_oauth2_identity(%{user: user, provider: :okta})
@@ -3329,12 +3317,12 @@ defmodule Tuist.AccountsTest do
         confirmed_at: DateTime.truncate(DateTime.utc_now(), :second)
       })
 
-      {:ok, _} =
-        Accounts.link_oauth_identity_to_user(squatted, %{
-          provider: :oauth2,
-          id_in_provider: "evil-#{squatted.id}",
-          provider_organization_id: "https://idp.evil.example"
-        })
+      oauth2_identity_fixture(
+        user: squatted,
+        provider: :oauth2,
+        id_in_provider: "evil-#{squatted.id}",
+        provider_organization_id: "https://idp.evil.example"
+      )
 
       {:ok, _} = Accounts.link_oauth_identity_to_user(squatted, %{provider: :github, id_in_provider: "gh-#{squatted.id}"})
 
@@ -3597,10 +3585,8 @@ defmodule Tuist.AccountsTest do
         )
 
       # Create an existing user with Okta OAuth2 identity
-      existing_user =
-        Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "user"))
-        )
+      existing_user = user_fixture(email: unique_email("tuist.dev", "user"))
+      oauth2_identity_fixture(user: existing_user, provider: :okta, provider_organization_id: provider_organization_id)
 
       # Verify user is not yet assigned to organization
       refute Accounts.belongs_to_organization?(existing_user, organization)
@@ -3851,8 +3837,18 @@ defmodule Tuist.AccountsTest do
       provider_organization_id = unique_sso_domain("okta")
       user = user_fixture(email: email)
 
+      organization =
+        AccountsFixtures.organization_fixture(
+          sso_provider: :okta,
+          sso_organization_id: provider_organization_id,
+          oauth2_client_id: "client-id",
+          oauth2_client_secret: "client-secret"
+        )
+
       got =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id, email: email))
+        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id, email: email),
+          sso_organization_id: organization.id
+        )
 
       assert user.email == got.email
       assert Accounts.find_oauth2_identity(%{user: user, provider: :okta})
@@ -3961,11 +3957,8 @@ defmodule Tuist.AccountsTest do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
       provider_organization_id = unique_sso_domain("okta")
-
-      user =
-        Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "user"))
-        )
+      user = user_fixture(email: unique_email("tuist.dev", "user"))
+      oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: provider_organization_id)
 
       {:ok, organization} =
         Accounts.update_organization(
@@ -4194,10 +4187,14 @@ defmodule Tuist.AccountsTest do
       AccountsFixtures.user_fixture()
 
       user_three =
-        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id))
+        Accounts.find_or_create_user_from_oauth2(okta_oauth_identity(provider_organization_id),
+          sso_organization_id: organization.id
+        )
 
-      Accounts.find_or_create_user_from_oauth2(
-        okta_oauth_identity(other_provider_organization_id, email: unique_email("tuist.dev", "tools"))
+      oauth2_identity_fixture(
+        user: user_fixture(email: unique_email("tuist.dev", "tools")),
+        provider: :okta,
+        provider_organization_id: other_provider_organization_id
       )
 
       # When
@@ -4262,7 +4259,8 @@ defmodule Tuist.AccountsTest do
       # Create an SSO user
       sso_user =
         Accounts.find_or_create_user_from_oauth2(
-          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta"))
+          okta_oauth_identity(provider_organization_id, email: unique_email("tuist.dev", "okta")),
+          sso_organization_id: organization.id
         )
 
       # When
@@ -5525,17 +5523,26 @@ defmodule Tuist.AccountsTest do
       user = user_fixture(email: "multi-issuer@example.com")
       uid = "shared-sub-#{System.unique_integer([:positive])}"
 
-      first_attrs = %{
-        provider: :oauth2,
-        id_in_provider: uid,
-        provider_organization_id: "https://first.example.com"
-      }
+      [first_attrs, second_attrs] =
+        for issuer <- [unique_sso_domain("first"), unique_sso_domain("second")] do
+          organization =
+            AccountsFixtures.organization_fixture(
+              sso_provider: :oauth2,
+              sso_organization_id: "https://#{issuer}",
+              oauth2_client_id: "client-id",
+              oauth2_client_secret: "client-secret",
+              oauth2_authorize_url: "https://#{issuer}/authorize",
+              oauth2_token_url: "https://#{issuer}/token",
+              oauth2_user_info_url: "https://#{issuer}/userinfo"
+            )
 
-      second_attrs = %{
-        provider: :oauth2,
-        id_in_provider: uid,
-        provider_organization_id: "https://second.example.com"
-      }
+          %{
+            provider: :oauth2,
+            id_in_provider: uid,
+            provider_organization_id: "https://#{issuer}",
+            organization_id: organization.id
+          }
+        end
 
       # When
       {:ok, first_identity} = Accounts.link_oauth_identity_to_user(user, first_attrs)

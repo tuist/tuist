@@ -1637,7 +1637,8 @@ defmodule TuistWeb.AuthControllerTest do
         Accounts.link_oauth_identity_to_user(victim, %{
           provider: :oauth2,
           id_in_provider: "employee-42",
-          provider_organization_id: released
+          provider_organization_id: released,
+          organization_id: previous.id
         })
 
       stub_sso_userinfo("employee-42", victim.email)
@@ -1675,6 +1676,60 @@ defmodule TuistWeb.AuthControllerTest do
       assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-42", released)
     end
 
+    @tag :sso_boundary
+    test "does not sign another organization in through a link that finished after it claimed the issuer" do
+      released = "https://idp.authctl-straddle.example"
+      victim = AccountsFixtures.user_fixture(email: "employee@authctl-straddle.example")
+
+      previous =
+        custom_provider_organization(
+          creator: victim,
+          sso_organization_id: released,
+          sso_login_domain: "authctl-straddle.example",
+          sso_login_domain_verified_at: ~U[2026-07-24 12:00:00Z]
+        )
+
+      attacker = AccountsFixtures.user_fixture(email: "mallory@authctl-raider.example")
+      claimant = custom_provider_organization(creator: attacker, sso_organization_id: "https://authctl-raider.example")
+      Accounts.add_user_to_organization(victim, claimant, role: :viewer)
+
+      expect(SSOClient, :exchange_token, fn _token_url, "auth-code", _redirect_uri, _client_id, _client_secret ->
+        {:ok, %{"access_token" => "access-token", "token_type" => "Bearer", "scope" => "openid email profile"}}
+      end)
+
+      # While the previous organization's provider answers, the organization
+      # moves to another issuer and the claimant takes the released one.
+      expect(SSOClient, :fetch_userinfo, fn _user_info_url, "access-token" ->
+        {:ok, _} =
+          Accounts.update_organization(previous, %{
+            sso_organization_id: "https://idp.authctl-straddle-next.example",
+            oauth2_authorize_url: "https://idp.authctl-straddle-next.example/authorize",
+            oauth2_token_url: "https://idp.authctl-straddle-next.example/token",
+            oauth2_user_info_url: "https://idp.authctl-straddle-next.example/userinfo"
+          })
+
+        {:ok, _} =
+          Accounts.update_sso_configuration(claimant.id, :oauth2, %{
+            sso_organization_id: released,
+            oauth2_authorize_url: "https://authctl-raider.example/authorize",
+            oauth2_token_url: "https://authctl-raider.example/token",
+            oauth2_user_info_url: "https://authctl-raider.example/userinfo"
+          })
+
+        {:ok, %{"sub" => "employee-7", "email" => victim.email, "name" => "Person"}}
+      end)
+
+      # The previous organization released the issuer before the link was
+      # written, so the sign-in that straddled the release is refused.
+      assert_error_sent 401, fn -> sso_callback(build_conn(), previous) end
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-7", released)
+
+      stub_sso_userinfo("employee-7", victim.email)
+      conn = sso_callback(build_conn(), claimant)
+      refute get_session(conn, :user_token)
+      assert {:error, :not_found} = Accounts.get_oauth2_identity(:oauth2, "employee-7", released)
+    end
+
     test "keeps the identities the claiming organization could link by email" do
       released = "https://idp.authctl-shared.example"
       creator = AccountsFixtures.user_fixture(email: "creator@authctl-claimant.example")
@@ -1691,12 +1746,13 @@ defmodule TuistWeb.AuthControllerTest do
         for {email, sub} <- [{"on@authctl-claimant.example", "on-sub"}, {"off@authctl-elsewhere.example", "off-sub"}] do
           user = AccountsFixtures.user_fixture(email: email)
 
-          {:ok, _} =
-            Accounts.link_oauth_identity_to_user(user, %{
-              provider: :oauth2,
-              id_in_provider: sub,
-              provider_organization_id: released
-            })
+          # Linked through an organization that has since released the issuer.
+          AccountsFixtures.oauth2_identity_fixture(
+            user: user,
+            provider: :oauth2,
+            id_in_provider: sub,
+            provider_organization_id: released
+          )
 
           user
         end
@@ -1724,7 +1780,8 @@ defmodule TuistWeb.AuthControllerTest do
         Accounts.link_oauth_identity_to_user(member, %{
           provider: :oauth2,
           id_in_provider: "steady-member",
-          provider_organization_id: issuer
+          provider_organization_id: issuer,
+          organization_id: organization.id
         })
 
       {:ok, organization} =
@@ -1755,7 +1812,8 @@ defmodule TuistWeb.AuthControllerTest do
       Accounts.link_oauth_identity_to_user(member, %{
         provider: :oauth2,
         id_in_provider: "linked-member",
-        provider_organization_id: organization.sso_organization_id
+        provider_organization_id: organization.sso_organization_id,
+        organization_id: organization.id
       })
 
       stub_sso_userinfo("linked-member", member.email)
@@ -1853,7 +1911,8 @@ defmodule TuistWeb.AuthControllerTest do
         Accounts.link_oauth_identity_to_user(provisioned, %{
           provider: :oauth2,
           id_in_provider: "prelinked-identity",
-          provider_organization_id: organization.sso_organization_id
+          provider_organization_id: organization.sso_organization_id,
+          organization_id: organization.id
         })
 
       {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)
@@ -1875,7 +1934,8 @@ defmodule TuistWeb.AuthControllerTest do
         Accounts.link_oauth_identity_to_user(provisioned, %{
           provider: :oauth2,
           id_in_provider: "unclaimed-identity",
-          provider_organization_id: organization.sso_organization_id
+          provider_organization_id: organization.sso_organization_id,
+          organization_id: organization.id
         })
 
       {:ok, _} = Tuist.SCIM.deactivate_user(organization, provisioned.id)

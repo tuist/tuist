@@ -492,7 +492,8 @@ defmodule TuistWeb.AuthController do
     case Accounts.link_oauth_identity_by_email(existing_user, %{
            provider: auth.provider,
            id_in_provider: to_string(auth.uid),
-           provider_organization_id: provider_organization_id
+           provider_organization_id: provider_organization_id,
+           organization_id: get_in(sso_organization, [Access.key(:id)])
          }) do
       {:ok, _oauth_identity} ->
         # The link may have proven the address and ended the account's
@@ -512,6 +513,10 @@ defmodule TuistWeb.AuthController do
 
       {:error, :email_not_proven} ->
         refuse_unproven_link(conn, existing_user, auth)
+
+      # The organization released its issuer while the user signed in.
+      {:error, :sso_issuer_released} ->
+        raise_sso_unauthorized(:expired_session)
     end
   end
 

@@ -39,7 +39,8 @@ defmodule TuistWeb.SSOLinkController do
            Accounts.link_oauth_identity_to_user(user, %{
              provider: link.provider,
              id_in_provider: link.uid,
-             provider_organization_id: link.provider_organization_id
+             provider_organization_id: link.provider_organization_id,
+             organization_id: link.organization_id
            }) do
       conn
       |> delete_session(:pending_sso_link)
@@ -51,8 +52,9 @@ defmodule TuistWeb.SSOLinkController do
         sso_organization_id: link.organization_id
       })
     else
-      # A mailbox proof ended this account's sign-ins while the link waited.
-      error when error in [:error, {:error, :credentials_revoked}] ->
+      # A mailbox proof ended this account's sign-ins, or the organization
+      # released its issuer, while the link waited.
+      error when error in [:error, {:error, :credentials_revoked}, {:error, :sso_issuer_released}] ->
         render_expired(conn)
 
       {:error, _changeset} ->

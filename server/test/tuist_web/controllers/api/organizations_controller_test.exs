@@ -898,12 +898,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       okta_domain = "#{System.unique_integer([:positive])}.okta.com"
       user = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain))
 
-      {:ok, _identity} =
-        Accounts.link_oauth_identity_to_user(user, %{
-          provider: :okta,
-          id_in_provider: UUIDv7.generate(),
-          provider_organization_id: okta_domain
-        })
+      AccountsFixtures.oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: okta_domain)
 
       conn = Authentication.put_current_user(conn, user)
 
