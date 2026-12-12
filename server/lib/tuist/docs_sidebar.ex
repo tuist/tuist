@@ -501,7 +501,8 @@ defmodule Tuist.Docs.Sidebar do
                   %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra"},
                   %Item{label: "LangChain Deep Agents", slug: "/en/guides/features/sandboxes/deepagents"},
                   %Item{label: "smolagents", slug: "/en/guides/features/sandboxes/smolagents"},
-                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi"}
+                  %Item{label: "Pi", slug: "/en/guides/features/sandboxes/pi"},
+                  %Item{label: "OpenCode", slug: "/en/guides/features/sandboxes/opencode"}
                 ]
               },
               %Item{

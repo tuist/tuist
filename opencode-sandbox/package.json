@@ -1,0 +1,58 @@
+{
+  "name": "@tuist/opencode-sandbox",
+  "version": "0.0.0",
+  "description": "Run OpenCode's coding tools in Tuist sandboxes on Linux and macOS",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tuist/ai-sdk-sandbox": "^0.1.1",
+    "zod": "^4.1.8"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "typescript": "5",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://docs.tuist.dev/en/guides/features/sandboxes/opencode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "opencode-sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
