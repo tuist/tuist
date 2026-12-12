@@ -2,37 +2,97 @@ defmodule Atlas.MCP.Transport.StreamableHTTP do
   @moduledoc """
   Stateless MCP Streamable HTTP transport.
 
-  Requests dispatch through `Atlas.MCP.Server.handle_message/2` so Atlas can
-  hoist upstream tools into `tools/list` and proxy `tools/call`. Responses are
-  returned inline, without session IDs or a server-initiated SSE stream. GET
-  and DELETE return 405 as permitted by Streamable HTTP. Legacy session
-  headers are ignored so existing clients survive replicas and restarts.
+  Routes `2026-07-28` requests to `Atlas.MCP.Transport.Stateless` and serves
+  legacy `2025-06-18` and `2025-03-26` clients without allocating sessions.
+  Responses are returned inline, without session IDs or a server-initiated SSE
+  stream. GET and DELETE return 405 as permitted by Streamable HTTP. Legacy
+  session headers are ignored so existing clients survive replicas and restarts.
   """
 
   @behaviour Plug
 
   import Plug.Conn
 
+  alias Atlas.MCP.Transport.Stateless
   alias Plug.Conn.Unfetched
 
+  @latest_protocol_version "2026-07-28"
+  @version_key "io.modelcontextprotocol/protocolVersion"
   @invalid_request -32_600
+  @unsupported_protocol_version -32_022
 
   @impl Plug
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, opts) do
-    with :ok <- validate_protocol_version(conn, opts),
-         :ok <- validate_origin(conn, opts) do
-      route_method(conn, opts)
+  def call(%Plug.Conn{method: "POST"} = conn, opts) do
+    if valid_origin?(conn, opts) do
+      handle_post(conn, opts)
     else
-      {:unsupported_protocol_version, version} -> unsupported_protocol_version(conn, version, opts)
-      {:error, conn} -> conn
+      conn
+      |> json_response(403, %{
+        "jsonrpc" => "2.0",
+        "error" => %{"code" => @invalid_request, "message" => "Forbidden origin"}
+      })
+      |> halt()
     end
   end
 
-  defp validate_protocol_version(conn, opts) do
-    supported = supported_protocol_versions(opts)
+  def call(conn, _opts) do
+    conn
+    |> put_resp_header("allow", "POST")
+    |> json_error(405, "Method not allowed")
+    |> halt()
+  end
+
+  defp handle_post(conn, opts) do
+    case read_request(conn) do
+      {:ok, request, conn} ->
+        if modern_request?(conn, request) do
+          Stateless.call(conn, request, opts)
+        else
+          handle_legacy_post(conn, request, opts)
+        end
+
+      {:error, message} ->
+        conn |> json_error(400, message) |> halt()
+    end
+  end
+
+  defp handle_legacy_post(conn, request, opts) do
+    case validate_legacy_protocol_version(conn, opts) do
+      :ok ->
+        dispatch_legacy(conn, request, opts)
+
+      {:unsupported_protocol_version, version} ->
+        unsupported_protocol_version(conn, version, opts)
+    end
+  end
+
+  defp dispatch_legacy(conn, request, opts) when is_map(request) do
+    if notification?(request) do
+      conn |> send_resp(202, "") |> halt()
+    else
+      conn
+      |> json_response(200, handle_message(conn, request, opts))
+      |> halt()
+    end
+  end
+
+  defp dispatch_legacy(conn, _request, _opts) do
+    conn |> json_error(400, "Invalid JSON-RPC request") |> halt()
+  end
+
+  defp modern_request?(conn, request) do
+    get_req_header(conn, "mcp-protocol-version") == [@latest_protocol_version] or
+      match?(
+        %{"params" => %{"_meta" => %{@version_key => version}}} when is_binary(version),
+        request
+      )
+  end
+
+  defp validate_legacy_protocol_version(conn, opts) do
+    supported = legacy_protocol_versions(opts)
 
     case get_req_header(conn, "mcp-protocol-version") do
       [] ->
@@ -51,41 +111,19 @@ defmodule Atlas.MCP.Transport.StreamableHTTP do
     |> json_response(400, %{
       "jsonrpc" => "2.0",
       "error" => %{
-        "code" => @invalid_request,
+        "code" => @unsupported_protocol_version,
         "message" => "Unsupported MCP protocol version: #{version}",
-        "data" => %{"supported" => supported_protocol_versions(opts)}
+        "data" => %{
+          "supported" => supported_protocol_versions(opts),
+          "requested" => version
+        }
       }
     })
     |> halt()
   end
 
   defp supported_protocol_versions(opts), do: opts[:server].supported_protocol_versions()
-
-  defp route_method(%Plug.Conn{method: "POST"} = conn, opts), do: handle_post(conn, opts)
-
-  defp route_method(conn, _opts) do
-    conn
-    |> put_resp_header("allow", "POST")
-    |> json_error(405, "Method not allowed")
-  end
-
-  defp handle_post(conn, opts) do
-    case read_request(conn) do
-      {:ok, request, conn} when is_map(request) ->
-        if notification?(request) do
-          send_resp(conn, 202, "")
-        else
-          conn
-          |> json_response(200, handle_message(conn, request, opts))
-        end
-
-      {:ok, _request, conn} ->
-        json_error(conn, 400, "Invalid JSON-RPC request")
-
-      {:error, message} ->
-        json_error(conn, 400, message)
-    end
-  end
+  defp legacy_protocol_versions(opts), do: opts[:server].legacy_protocol_versions()
 
   defp read_request(%{body_params: params} = conn)
        when is_map(params) and not is_struct(params, Unfetched) and params != %{} do
@@ -123,20 +161,16 @@ defmodule Atlas.MCP.Transport.StreamableHTTP do
 
   defp json_error(conn, status, message), do: json_response(conn, status, %{"error" => message})
 
-  defp validate_origin(conn, opts) do
+  @doc false
+  def valid_origin?(conn, opts) do
     allowed = Keyword.get(opts, :allowed_origins, [])
     should_validate_origin? = Keyword.get(opts, :validate_origin, false)
 
     with true <- should_validate_origin?,
-         {:ok, origin} <- get_origin_header(conn),
-         false <- origin_allowed?(origin, allowed) do
-      {:error,
-       json_response(conn, 403, %{
-         "jsonrpc" => "2.0",
-         "error" => %{"code" => @invalid_request, "message" => "Forbidden origin"}
-       })}
+         {:ok, origin} <- get_origin_header(conn) do
+      origin_allowed?(origin, allowed)
     else
-      _ -> :ok
+      _ -> true
     end
   end
 
@@ -144,6 +178,7 @@ defmodule Atlas.MCP.Transport.StreamableHTTP do
     case get_req_header(conn, "origin") do
       [origin] -> {:ok, origin}
       [] -> :missing_header
+      _ -> {:ok, ""}
     end
   end
 

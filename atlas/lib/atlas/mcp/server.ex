@@ -396,7 +396,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.Users.BusinessProfile
 
   @name "atlas"
-  @version "0.3.0"
+  @version "0.4.0"
   @title "Atlas"
   @description "Tuist's source of truth for customer, commercial, contract, finance, email audience, and operational context."
   @instructions """
@@ -464,10 +464,13 @@ defmodule Atlas.MCP.Server do
   Use `list_briefs` and `get_brief` to understand leadership attention across domains. Treat brief items as suggested coordination moves, not authoritative facts; inspect their evidence classes. Use `act_on_brief_item` only when the user explicitly asks to own, acknowledge, resolve, rate, or suppress an item. Cross-domain claims require exact or explicitly verified links and at least two supporting domain records.
   """
 
-  # `outputSchema` and `structuredContent` were introduced in 2025-06-18. EMCP still
-  # answers `initialize` with 2025-03-26, so Atlas negotiates the version itself.
-  @latest_protocol_version "2025-06-18"
-  @supported_protocol_versions [@latest_protocol_version, "2025-03-26"]
+  # `2026-07-28` uses the stateless `server/discover` lifecycle via
+  # `Atlas.MCP.Transport.Stateless`. Legacy `initialize` clients negotiate
+  # against `@legacy_protocol_versions` (EMCP still answers `initialize` with
+  # `2025-03-26`, so Atlas overrides it).
+  @latest_protocol_version "2026-07-28"
+  @legacy_protocol_versions ["2025-06-18", "2025-03-26"]
+  @supported_protocol_versions [@latest_protocol_version | @legacy_protocol_versions]
   @contract_tools [
     GenerateEnterpriseContract,
     ListContractTemplates,
@@ -1114,6 +1117,9 @@ defmodule Atlas.MCP.Server do
   @doc "MCP protocol revisions this server can speak, newest first."
   def supported_protocol_versions, do: @supported_protocol_versions
 
+  @doc "Legacy initialization-based MCP protocol revisions, newest first."
+  def legacy_protocol_versions, do: @legacy_protocol_versions
+
   @doc "Static Atlas tool modules, before per-caller filtering."
   def tool_modules, do: @static_tools
 
@@ -1124,13 +1130,32 @@ defmodule Atlas.MCP.Server do
     end
   end
 
+  def handle_message(_conn, %{"jsonrpc" => "2.0", "method" => "server/discover", "id" => id}) do
+    server = server()
+
+    result_response(id, %{
+      "supportedVersions" => @supported_protocol_versions,
+      "capabilities" => %{
+        "tools" => %{},
+        "prompts" => %{}
+      },
+      "instructions" => server.instructions
+    })
+  end
+
   def handle_message(conn, %{"jsonrpc" => "2.0", "method" => "tools/list", "id" => id}) do
     static_tools =
       @static_tools
       |> Enum.filter(&tool_allowed?(conn, &1))
       |> Enum.map(&Tool.descriptor/1)
+      |> Enum.sort_by(& &1["name"])
 
-    result_response(id, %{"tools" => static_tools ++ Proxy.list_hoisted_tools(conn)})
+    hoisted_tools =
+      conn
+      |> Proxy.list_hoisted_tools()
+      |> Enum.sort_by(& &1["name"])
+
+    result_response(id, %{"tools" => static_tools ++ hoisted_tools})
   end
 
   def handle_message(conn, %{"jsonrpc" => "2.0", "method" => "initialize", "id" => _id} = request) do
@@ -1172,12 +1197,13 @@ defmodule Atlas.MCP.Server do
     EMCP.Server.handle_message(server(), conn, request)
   end
 
-  # A client that asks for a revision we do not speak still gets a usable session on
-  # the newest one we do, which is what the specification prescribes for initialize.
+  # A legacy `initialize` client that asks for a revision we do not speak gets
+  # the newest legacy revision (`2025-06-18`), since `2026-07-28` removed the
+  # `initialize` handshake.
   defp negotiated_protocol_version(%{"params" => %{"protocolVersion" => requested}})
-       when requested in @supported_protocol_versions, do: requested
+       when requested in @legacy_protocol_versions, do: requested
 
-  defp negotiated_protocol_version(_request), do: @latest_protocol_version
+  defp negotiated_protocol_version(_request), do: hd(@legacy_protocol_versions)
 
   defp dispatch_tool_call(conn, request, id, name, arguments) do
     Audit.with_context(Audit.context_from_conn(conn), fn ->

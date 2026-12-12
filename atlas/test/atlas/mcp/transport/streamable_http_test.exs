@@ -91,9 +91,12 @@ defmodule Atlas.MCP.Transport.StreamableHTTPTest do
 
     assert %{
              "error" => %{
-               "code" => -32_600,
+               "code" => -32_022,
                "message" => "Unsupported MCP protocol version: 2024-11-05",
-               "data" => %{"supported" => ["2025-06-18", "2025-03-26"]}
+               "data" => %{
+                 "supported" => ["2026-07-28", "2025-06-18", "2025-03-26"],
+                 "requested" => "2024-11-05"
+               }
              }
            } = JSON.decode!(conn.resp_body)
   end
