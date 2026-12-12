@@ -495,6 +495,14 @@ defmodule Tuist.LicenseTest do
 
       assert License.accepted_algorithms() == []
     end
+
+    # Once a release drops base64+ed25519 from its default, the variable must
+    # not bring Ed25519-only files back.
+    test "never widens the release default" do
+      stub(Tuist.Environment, :license_algorithms, fn -> "base64+ed25519,base64+ed25519+mldsa65" end)
+
+      assert License.accepted_algorithms(["base64+ed25519+mldsa65"]) == ["base64+ed25519+mldsa65"]
+    end
   end
 
   defp encoded_license(id \\ "hybrid-license-id") do
@@ -675,20 +683,28 @@ defmodule Tuist.LicenseTest do
     end
 
     test "boots with TUIST_LICENSE_CERTIFICATE_BASE64 set", %{env_value: env_value} do
-      stub(Tuist.Environment, :dev?, fn -> false end)
-      stub(Tuist.Environment, :test?, fn -> false end)
+      validate_on_boot()
       stub(Tuist.Environment, :license_certificate_base64, fn -> env_value end)
 
       assert License.assert_valid!() == :ok
     end
 
     test "boots with only TUIST_LICENSE set", %{env_value: env_value} do
-      stub(Tuist.Environment, :dev?, fn -> false end)
-      stub(Tuist.Environment, :test?, fn -> false end)
+      validate_on_boot()
       stub(Tuist.Environment, :license_key, fn -> env_value end)
 
       assert License.assert_valid!() == :ok
     end
+  end
+
+  # assert_valid!/1 skips validation in dev and test builds, and only those
+  # builds trust the throwaway key these files are signed with. Report a
+  # release build to assert_valid!/1's own check, its first test?/0 call, and
+  # a test build to the verify-key lookup after it.
+  defp validate_on_boot do
+    stub(Tuist.Environment, :dev?, fn -> false end)
+    stub(Tuist.Environment, :test?, fn -> true end)
+    expect(Tuist.Environment, :test?, fn -> false end)
   end
 
   defp doubly_encoded_certificate(private_key) do
@@ -732,6 +748,22 @@ defmodule Tuist.LicenseTest do
                License.atlas_ed25519_verify_key(),
                License.ed25519_verify_key()
              ]
+    end
+
+    # An operator who could add a trusted key could sign their own license.
+    test "a release build refuses a license signed by a key from the environment" do
+      stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
+      stub(Tuist.Environment, :dev?, fn -> false end)
+      stub(Tuist.Environment, :test?, fn -> false end)
+      stub(Tuist.Environment, :license_certificate_base64, fn -> nil end)
+
+      {public_key, private_key} = :crypto.generate_key(:eddsa, :ed25519)
+      stub(Tuist.Environment, :license_verify_key, fn -> Base.encode16(public_key, case: :lower) end)
+      stub(Tuist.Environment, :license_key, fn -> doubly_encoded_certificate(private_key) end)
+
+      assert License.ed25519_verify_keys() == [License.atlas_ed25519_verify_key(), License.ed25519_verify_key()]
+
+      assert_raise RuntimeError, ~r/Invalid signature/, fn -> License.assert_valid!() end
     end
   end
 end

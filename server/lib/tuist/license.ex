@@ -17,8 +17,10 @@ defmodule Tuist.License do
       these to every server.
 
   Any other `alg` is refused. `accepted_algorithms/0` lists what this server
-  accepts; `TUIST_LICENSE_ALGORITHMS` (comma-separated) narrows it, so an
-  operator can require the hybrid format today. A later release drops
+  accepts; `TUIST_LICENSE_ALGORITHMS` (comma-separated) can only narrow it, so
+  an operator can require the hybrid format today but cannot re-enable a
+  format a release dropped. Release builds trust only the pinned keys, never
+  one from the environment. A later release drops
   `base64+ed25519` from the default once every license in the field has been
   reissued, which is what makes forging an Ed25519 signature no longer enough.
   `docs/license-signatures.md` is the rollout and revert runbook.
@@ -141,8 +143,17 @@ defmodule Tuist.License do
     "8811b8ea16b76b3bc64bdd668d8843701ef45b7ab045d82ca2ac9ee3df5ad013"
   end
 
+  # TUIST_LICENSE_VERIFY_KEY (or the license.verify_key secret) lets dev and
+  # test builds verify files they sign themselves. Release builds ignore it:
+  # trusting a key the operator configures would let them sign their own
+  # license.
   def ed25519_verify_keys do
-    [Tuist.Environment.license_verify_key(), atlas_ed25519_verify_key(), ed25519_verify_key()]
+    configured =
+      if Tuist.Environment.dev?() or Tuist.Environment.test?(),
+        do: [Tuist.Environment.license_verify_key()],
+        else: []
+
+    (configured ++ [atlas_ed25519_verify_key(), ed25519_verify_key()])
     |> Enum.filter(&(is_binary(&1) and &1 != ""))
     |> Enum.uniq()
   end
@@ -191,22 +202,22 @@ defmodule Tuist.License do
   def legacy_algorithm, do: @legacy_algorithm
   def hybrid_algorithm, do: @hybrid_algorithm
 
+  @default_algorithms [@legacy_algorithm, @hybrid_algorithm]
+
   @doc """
-  The license algorithms this server accepts: both formats unless
-  `TUIST_LICENSE_ALGORITHMS` names a subset. Names this release doesn't know
-  are dropped, so a list of only unknown names accepts no license at all.
+  The license algorithms this server accepts: the release's `default`, narrowed
+  to the ones `TUIST_LICENSE_ALGORITHMS` names. The variable can only narrow,
+  so it cannot bring back an algorithm a release dropped, and a list naming
+  none of the defaults accepts no license at all.
   """
-  def accepted_algorithms do
+  def accepted_algorithms(default \\ @default_algorithms) do
     case Tuist.Environment.license_algorithms() do
       value when is_binary(value) and value != "" ->
-        value
-        |> String.split(",", trim: true)
-        |> Enum.map(&String.trim/1)
-        |> Enum.filter(&(&1 in [@legacy_algorithm, @hybrid_algorithm]))
-        |> Enum.uniq()
+        names = value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+        Enum.filter(default, &(&1 in names))
 
       _ ->
-        [@legacy_algorithm, @hybrid_algorithm]
+        default
     end
   end
 
