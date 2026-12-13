@@ -611,6 +611,8 @@ Jobs created through the Tuist runners API are staged as `<jit>.api-job.json`
 (`job-runner/`, stdlib only, built for both images). It fetches only the job's
 commit, scopes the clone token to the repository origin through git's
 URL-matched config (never the remote URL, argv or the script's environment),
+or, when the job has a `source_url` (a remote build's uploaded Git bundle of
+that one commit), fetches the bundle instead of cloning and never logs its URL,
 masks secret values, streams logs with Buildkite-style timestamp markers and
 stops the process group on cancel or timeout. Job outcomes exit 0. Validate with
 `GOWORK=off go test -race ./...` from `job-runner/` and `api-dispatch_test.sh`.
