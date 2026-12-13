@@ -29,7 +29,12 @@ defmodule TuistRegistry.MixProject do
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:sentry, "~> 11.0.4"},
-      {:bandit, git: "https://github.com/tuist/bandit", branch: "detect-client-disconnect-on-timeout", override: true},
+      # Upstream Bandit >= 1.14.1 carries the client-disconnect detection this
+      # project forked for (merged upstream as mtrudel/bandit#564 and #566, first
+      # released in 1.10.2/1.10.3) and the fixes for the HTTP/1 and HTTP/2
+      # advisories open against the fork (EEF-CVE-2026-39803/39805/111101/113436
+      # and the rest, fixed by 1.14.1), so the fork is no longer needed.
+      {:bandit, "~> 1.14", override: true},
       {:cachex, "~> 3.6"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:configparser_ex, "~> 5.0"},
