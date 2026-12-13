@@ -501,6 +501,11 @@ defmodule Tuist.Docs.Sidebar do
                   %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk", icon: "brand_vercel"},
                   %Item{label: "Mastra", slug: "/en/guides/features/sandboxes/mastra", icon: "brand_mastra"},
                   %Item{
+                    label: "OpenAI Agents SDK",
+                    slug: "/en/guides/features/sandboxes/openai-agents",
+                    icon: "brand_chatgpt"
+                  },
+                  %Item{
                     label: "LangChain Deep Agents",
                     slug: "/en/guides/features/sandboxes/deepagents",
                     icon: "brand_langchain"

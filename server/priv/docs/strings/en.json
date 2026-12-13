@@ -66,6 +66,7 @@
       "supported-types": { "text": "Supported types" },
       "testing": { "text": "Testing" },
       "vercel-ai-sdk": { "text": "Vercel AI SDK" },
+      "openai-agents-sdk": { "text": "OpenAI Agents SDK" },
       "langchain-deep-agents": { "text": "LangChain Deep Agents" },
       "webhooks": { "text": "Webhooks" },
       "xcodegen-project": { "text": "XcodeGen project" },
