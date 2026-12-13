@@ -713,19 +713,21 @@ kuraVolumesCSI:
   # gnbzx-gmn2k and gnbzx-d5ltg, us-central 9bg76-5kr98 and 9bg76-9rhgh, every
   # us-east host (converted 2026-11-11 to 11-13 through the landing box
   # 5764k-5p29k), every us-west host, the eu-east landing box nh9pb-7bnjr
-  # (lvm-v1 since 2026-11-13), and both ap-southeast hosts.
+  # (lvm-v1 since 2026-11-13), both ap-southeast hosts, and the racks' storage
+  # nodes alder-store-a and larch-store-a (pools prepared 2026-12-11 and 12-13).
   # Only accounts on the kura_thin_volumes flag move; listing a region changes
   # no other manifest.
-  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
   # Every account in these regions is on thin. sa-west and us-central were
   # converted host by host (2026-11-09), us-east, us-west and ap-southeast the
   # same way (2026-11-13 and 11-14); eu-east is converting through its landing
   # box, and eu-west host by host through ndgzl (wise and bumble moved to
   # eu-east meanwhile). New instances land only on thin-ready nodes.
   #
-  # ber1-runners stays off thin until both its storage nodes, alder-store-a
-  # and larch-store-a, are lvm-v1 and enrolled.
-  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  # ber1-runners has one storage node per site, so each site converts in place:
+  # mark its node tuist.dev/kura-lvm-migrate=in-place (not cordoned) after
+  # moving every primary to the other site (kura-controller/thin-migration.md).
+  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
 
 # CloudNativePG cluster — production shape. 3 instances (primary + 2
 # sync replicas), 100Gi per instance. Each instance is a streaming
