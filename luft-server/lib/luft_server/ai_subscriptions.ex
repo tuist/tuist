@@ -28,6 +28,7 @@ defmodule LuftServer.AISubscriptions do
   alias LuftServer.AISubscriptions.ChatGPT
   alias LuftServer.Audit
   alias LuftServer.MCPServers
+  alias LuftServer.ModelRouting
   alias LuftServer.AISubscriptions.Subscription
   alias LuftServer.Repo
   alias LuftServer.SignInLimit
@@ -57,10 +58,12 @@ defmodule LuftServer.AISubscriptions do
   """
   def index(%{user_sub: user_sub}) when is_binary(user_sub) do
     with {:ok, rows} <- rows(user_sub) do
+      pinned = ModelRouting.resolve(%{user_sub: user_sub}, "threads").subscription_id
+
       {:ok,
        %{
          subscriptions: summary(rows),
-         connections: Enum.map(rows, &connection(&1, rows)),
+         connections: Enum.map(rows, &connection(&1, rows, pinned)),
          providers:
            Enum.map(@providers, fn provider ->
              %{"provider" => Atom.to_string(provider), "login_available" => login?(provider)}
@@ -114,20 +117,24 @@ defmodule LuftServer.AISubscriptions do
     end)
   end
 
-  defp connection(row, rows) do
+  defp connection(row, rows, pinned) do
     %{
       "id" => row.id,
       "provider" => Atom.to_string(row.provider),
       "name" => row.name,
       "account" => row.account,
       "connected" => row.connected,
-      "runs_threads" => runs_threads?(row, rows)
+      "runs_threads" => runs_threads?(row, rows, pinned)
     }
   end
 
-  # Threads run on the oldest connected subscription of a provider that runs
-  # them, the one `credentials/2` picks.
-  defp runs_threads?(row, rows) do
+  # New threads run on the subscription their route pins. Without one, they
+  # run on the oldest connected subscription of a provider that runs them, the
+  # one `credentials/2` picks. A pin that was disconnected runs nothing.
+  defp runs_threads?(row, _rows, pinned) when is_binary(pinned),
+    do: row.connected and row.id == pinned
+
+  defp runs_threads?(row, rows, nil) do
     row.connected and Provider.runs_threads?(Atom.to_string(row.provider)) and
       Enum.find(rows, &(&1.provider == row.provider and &1.connected)).id == row.id
   end
@@ -359,11 +366,16 @@ defmodule LuftServer.AISubscriptions do
 
   @doc """
   Server-side use only: a usable access token for the person's oldest
-  connected subscription to `provider`, refreshing an expiring ChatGPT token first. Concurrent
+  connected subscription to `provider`, or for the subscription with ID `id`, refreshing an expiring ChatGPT token first. Concurrent
   callers share one refresh. Never render, log or serialize the result.
   """
   def credentials(user_sub, provider) when is_binary(user_sub) and provider in @providers,
     do: credentials(user_sub, provider, System.monotonic_time(:millisecond) + @refresh_wait_ms)
+
+  # One subscription, by ID: the one a route or thread pinned. It never falls
+  # back to another subscription.
+  def credentials(user_sub, id) when is_binary(user_sub) and is_binary(id),
+    do: credentials(user_sub, id, System.monotonic_time(:millisecond) + @refresh_wait_ms)
 
   defp credentials(user_sub, provider, deadline) do
     case claim_credentials(user_sub, provider) do
@@ -391,8 +403,8 @@ defmodule LuftServer.AISubscriptions do
         when is_binary(token) ->
           claim_chatgpt_refresh(subscription)
 
-        %Subscription{access_token: token} when is_binary(token) ->
-          {:ok, %{provider: provider, access_token: token}}
+        %Subscription{access_token: token} = subscription when is_binary(token) ->
+          {:ok, %{provider: subscription.provider, access_token: token}}
 
         _ ->
           {:error, :not_connected}

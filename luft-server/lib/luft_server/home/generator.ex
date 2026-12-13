@@ -1,16 +1,19 @@
 defmodule LuftServer.Home.Generator do
   @moduledoc "Read-only attention synthesis on the requesting person's own subscription."
   alias LuftServer.AISubscriptions.Inference
+  alias LuftServer.ModelRouting
 
   def generate(_session, _scope, [], _authorized),
     do: {:ok, %{items: [], expiries: [], opener: nil}}
 
   def generate(session, scope, context, authorized) do
     now = DateTime.utc_now(:second)
+    route = ModelRouting.resolve(session, "home")
 
     params = %{
       "provider" => "chatgpt",
-      "model" => Inference.default_model(:chatgpt),
+      "model" => route.model || Inference.default_model(:chatgpt),
+      "effort" => route.effort,
       "messages" => [
         %{"role" => "system", "content" => prompt()},
         %{
@@ -21,6 +24,11 @@ defmodule LuftServer.Home.Generator do
       "tools" => [],
       "stream" => false
     }
+
+    params =
+      if route.subscription_id,
+        do: Map.put(params, "subscription_id", route.subscription_id),
+        else: params
 
     with {:ok, %{"choices" => [%{"message" => %{"content" => text}} | _]}} <-
            Inference.personal_completion(session.user_sub, params, authorized),
