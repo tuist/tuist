@@ -2484,6 +2484,9 @@ rackLinuxFleet:
       # back on the old install too: this firmware ignores a one-time boot
       # set from the running system. Generation 3 goes through the BMC,
       # which sets the one-time network boot with the host off.
+      # Generation 4 set the BMC's one-time boot to the boot MAC's PXE
+      # entry, and the firmware ignored that too (13 Dec). Generation 5 boots
+      # the installer partition through GRUB, which the firmware cannot skip.
       # The BMC's address is the lease it holds in larch's provisioning
       # range, on-link on the active edge, until larch.json reserves
       # 192.168.60.23 for it; drop this entry then.
@@ -2492,7 +2495,7 @@ rackLinuxFleet:
         mac: "a0:ad:9f:25:c5:21"
       kuraStorageLayout: lvm-v1
       kuraDataLVSize: 6656G
-      reinstallGeneration: 4
+      reinstallGeneration: 5
   authorizedKeys:
     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB/Y8pQ/HHZ1BKE+DILq/gE7cd8tSiGHcT8pj5wR2f4W marek@tuist.dev"
   preinstall:
