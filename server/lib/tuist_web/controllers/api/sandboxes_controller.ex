@@ -1377,7 +1377,10 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def index_commands(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, fn sandbox -> json(conn, %{commands: Commands.list(sandbox)}) end)
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "list commands")
+      json(conn, %{commands: Commands.list(sandbox)})
+    end)
   end
 
   operation(:show_command,
@@ -1405,6 +1408,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   def show_command(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id} = params} = conn, _params) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "show command")
+
       case Commands.wait(sandbox, params.command_id, Map.get(params, :wait_seconds, 0)) do
         {:ok, command} -> json(conn, command)
         {:error, :not_found} -> not_found(conn, "Command not found.")
@@ -1450,6 +1455,7 @@ defmodule TuistWeb.API.SandboxesController do
         _params
       ) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "stream command logs")
       offsets = {Map.get(params, :stdout_offset, 0), Map.get(params, :stderr_offset, 0)}
 
       # The first read answers before the response starts, so an unknown
@@ -1576,6 +1582,8 @@ defmodule TuistWeb.API.SandboxesController do
     data = Map.get(body_params, :data) || ""
 
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "write command stdin")
+
       case Commands.write_stdin(
              sandbox,
              params.command_id,
@@ -1607,6 +1615,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   def cancel_command(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id} = params} = conn, _params) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "cancel command")
+
       case Commands.cancel(sandbox, params.command_id) do
         {:ok, command} -> json(conn, command)
         {:error, :not_found} -> not_found(conn, "Command not found.")
@@ -1641,7 +1651,10 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_upload(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, &json(conn, Map.delete(Uploads.create(account, &1), :id)))
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "create upload")
+      json(conn, Map.delete(Uploads.create(account, sandbox), :id))
+    end)
   end
 
   # The ingress takes request bodies up to 50 MiB (`proxy-body-size` in

@@ -1501,8 +1501,9 @@ socket, the poller and the caller share a replica:
   commands, which can read the CI session a repository Mac's boot stored, so
   they judge the caller as the API does (the user, or the account token),
   never as `{:mcp_user, subject}`. A sandbox created before the column takes its first caller's
-  grant. Exec and command starts log their caller (never the command),
-  which no row stores.
+  grant. Every guest action (exec, command starts, reads, logs, stdin,
+  cancels, uploads, files, ports) logs its caller (never the command or its
+  input), which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),
   `SandboxInstancesLive` (`/sandboxes/instances`) and `SandboxLive`
   (`/sandboxes/:sandbox_id`) raise `NotFoundError` unless the flag is on and

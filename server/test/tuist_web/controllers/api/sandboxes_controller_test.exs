@@ -1833,6 +1833,35 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> json_response(:not_found)
     end
 
+    test "reading, driving and uploading to a sandbox's commands log their caller", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      member = conn.assigns.current_user
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Nodes, :call, fn _node, _op, _args, _opts -> {:error, :not_connected} end)
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+      command = Ecto.UUID.generate()
+
+      for {kind, method, path, body} <- [
+            {"list commands", :get, "commands", %{}},
+            {"show command", :get, "commands/#{command}", %{}},
+            {"stream command logs", :get, "commands/#{command}/logs", %{}},
+            {"write command stdin", :post, "commands/#{command}/stdin", %{data: Base.encode64("secret")}},
+            {"cancel command", :post, "commands/#{command}/cancel", %{}},
+            {"create upload", :post, "uploads", %{}}
+          ] do
+        log =
+          capture_log([level: :info], fn ->
+            conn
+            |> put_req_header("content-type", "application/json")
+            |> dispatch(@endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/#{path}", body)
+          end)
+
+        assert log =~ "sandboxes: #{kind} in #{sandbox.id} of account #{account.id} by user #{member.id}"
+        refute log =~ "secret"
+      end
+    end
+
     # Every request that reaches inside a sandbox: runs a command in it,
     # reads or drives one, or hands it files.
     defp guest_requests(sandbox) do
