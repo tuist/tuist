@@ -360,6 +360,18 @@ defmodule Tuist.Environment do
     tuist_hosted?() and turnstile_enabled?()
   end
 
+  @doc """
+  The comma-separated account IDs in `TUIST_LEGACY_BITRISE_ACCOUNT_IDS` that
+  may still use the retiring Bitrise repository mapping (`Tuist.OIDC`).
+  Entries that aren't account IDs are ignored, so a typo grants nobody.
+  """
+  def legacy_bitrise_account_ids(value \\ System.get_env("TUIST_LEGACY_BITRISE_ACCOUNT_IDS")) do
+    for entry <- String.split(value || "", ","),
+        {id, ""} <- [Integer.parse(String.trim(entry))],
+        id > 0,
+        do: id
+  end
+
   def turnstile_site_key(secrets \\ secrets()) do
     System.get_env("TUIST_TURNSTILE_SITE_KEY") || get([:turnstile, :site_key], secrets)
   end

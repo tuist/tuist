@@ -186,6 +186,10 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
+    # before this deploys; remove after 2027-01-01.
+    legacyBitriseAccounts:
+      enabled: true
     # Only production: the Claude Console's federation trusts the
     # https://tuist.dev/oidc/claude-linked-billing issuer alone.
     claudeLinkedBilling:

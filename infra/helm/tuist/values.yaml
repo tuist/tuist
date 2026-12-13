@@ -1099,6 +1099,13 @@ server:
       item: ORIGIN_APP
       appIdField: app_id
       field: private_key
+    # Accounts still allowed the retiring Bitrise repository mapping until
+    # 2027-01-01 (TUIST-X1-03): comma-separated account IDs in this env's
+    # vault. Remove after the cutoff together with the code path.
+    legacyBitriseAccounts:
+      enabled: false
+      item: LEGACY_BITRISE_ACCOUNTS
+      field: account_ids
     # Organization private_key_jwt SSO. Enable only after an independent RSA
     # PEM bundle exists in this environment's vault. First key signs; all
     # keys are published for rotation. See infra/credential-rotation.md.

@@ -38,10 +38,6 @@ defmodule Tuist.OIDC do
   # Not a built-in provider: see the module documentation.
   @bitrise_issuer "https://token.builds.bitrise.io"
   @bitrise_repository_cutoff ~U[2027-01-01 00:00:00Z]
-  # Tuist-hosted accounts whose Bitrise builds relied on the repository
-  # mapping when it was retired: Depop, Jppol, Fundrise, natanrolnik,
-  # FanReach and Fetch. Nobody else gets it, even before the cutoff.
-  @legacy_bitrise_account_ids [3279, 5330, 5464, 6855, 8203, 8643]
   @audience "tuist"
   # Amp recommends an audience that names the relying service.
   @amp_audience "https://tuist.dev"
@@ -239,12 +235,10 @@ defmodule Tuist.OIDC do
 
   @doc """
   The accounts that may still receive the legacy Bitrise repository mapping
-  before the cutoff. Account IDs only identify them on Tuist's hosted
-  deployment, so other deployments get none.
+  before the cutoff: those whose Bitrise builds relied on it when it was
+  retired. Configured per deployment, so nobody else gets it.
   """
-  def legacy_bitrise_account_ids do
-    if Tuist.Environment.tuist_hosted?(), do: @legacy_bitrise_account_ids, else: []
-  end
+  def legacy_bitrise_account_ids, do: Tuist.Environment.legacy_bitrise_account_ids()
 
   defp peek_issuer(token) do
     case JOSE.JWT.peek_payload(token) do
