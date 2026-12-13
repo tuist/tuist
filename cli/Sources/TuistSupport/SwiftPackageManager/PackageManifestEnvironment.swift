@@ -1,4 +1,5 @@
 import Foundation
+import SwifterPMCore
 
 public enum PackageManifestEnvironment {
     public struct Configuration: Sendable {
@@ -18,6 +19,10 @@ public enum PackageManifestEnvironment {
     }
 
     @TaskLocal public static var configuration = Configuration()
+
+    /// The variables SwiftPM reads credentials from. `swift package dump-package` runs without them: evaluating a
+    /// manifest needs none, and a dependency's manifest must not read them.
+    public static let swiftPMCredentialVariables = SwifterPM.credentialVariables
 
     public static func withConfiguration<T>(
         _ configuration: Configuration,

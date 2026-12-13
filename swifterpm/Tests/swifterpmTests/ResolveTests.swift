@@ -131,7 +131,7 @@ struct ResolveTests {
     }
 
     /// Native SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to every binary artifact host, so a cold resolution must
-    /// hand it only host-scoped netrc entries, as SwifterPM's own downloads scope the token.
+    /// hand it only host-scoped entries in a private netrc file, as SwifterPM's own downloads scope the token.
     @Test(.inTemporaryDirectory)
     func coldResolutionScopesTheSourceControlTokenForNativeSwiftPM() async throws {
         let root = try #require(FileSystem.temporaryTestDirectory).fileURL
@@ -148,7 +148,14 @@ struct ResolveTests {
             #!/bin/sh
             case " $* " in
               *" resolve "*)
-                printf 'token=%s\nnetrc=%s\n' "${SWIFTPM_SOURCE_CONTROL_TOKEN:-}" "${SWIFTPM_NETRC_DATA:-}" >> "$SWIFTERPM_TEST_LOG"
+                file=''
+                previous=''
+                for argument in "$@"; do
+                  if [ "$previous" = --netrc-file ]; then file=$(cat "$argument"); fi
+                  previous=$argument
+                done
+                printf 'token=%s\nnetrc=%s\nfile=%s\n' "${SWIFTPM_SOURCE_CONTROL_TOKEN:-}" "${SWIFTPM_NETRC_DATA:-}" "$file" \
+                  >> "$SWIFTERPM_TEST_LOG"
                 ;;
             esac
             exec "$SWIFTERPM_TEST_NATIVE_SWIFT" "$@"
@@ -180,9 +187,69 @@ struct ResolveTests {
 
         let received = try await fileSystem.readTextFile(at: log.absolutePath)
         #expect(
-            received == "token=\nnetrc=machine api.github.com login token password s3cret\n"
-                + "machine github.com login token password s3cret\n\n"
+            received == "token=\nnetrc=\nfile=machine api.github.com login token password s3cret\n"
+                + "machine github.com login token password s3cret\n"
         )
+    }
+
+    /// SwiftPM evaluates every manifest with its own environment, so a dependency's manifest could read a credential
+    /// from it and put it in a binary target URL. Credentials must reach native SwiftPM through a private netrc file.
+    @Test(.inTemporaryDirectory)
+    func dependencyManifestsCannotReadHTTPCredentials() async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let dependency = root.appendingPathComponent("Dependency")
+        let log = root.appendingPathComponent("manifest-environment")
+        try await writeLibraryPackageManifest(at: dependency, name: "Dependency")
+        try await fileSystem.atomicWrite(
+            """
+            // swift-tools-version: 6.0
+            import Foundation
+            import PackageDescription
+            let seen = ProcessInfo.processInfo.environment
+                .filter { $0.value.contains("s3cret") || $0.value.contains("n3trc") }
+                .map { "\\($0.key)\\n" }.sorted().joined()
+            let handle = FileManager.default.fileExists(atPath: \(String(reflecting: log.path)))
+                ? FileHandle(forWritingAtPath: \(String(reflecting: log.path)))!
+                : { FileManager.default.createFile(atPath: \(String(reflecting: log.path)), contents: nil)
+                    return FileHandle(forWritingAtPath: \(String(reflecting: log.path)))! }()
+            handle.seekToEndOfFile()
+            handle.write(("evaluated\\n" + seen).data(using: .utf8)!)
+            let package = Package(
+                name: "Dependency",
+                products: [.library(name: "Dependency", targets: ["Dependency"])],
+                targets: [.target(name: "Dependency")]
+            )
+            """,
+            to: dependency.appendingPathComponent("Package.swift")
+        )
+        try await initGitDependency(at: dependency, tags: ["1.0.0"])
+        let package = root.appendingPathComponent("App")
+        try await writeAppPackageManifest(at: package, dependencyURL: dependency.absoluteString)
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = nil
+        environment["SWIFTPM_MIRROR_CONFIG"] = nil
+        environment["HOME"] = root.path
+        environment["SWIFTPM_SOURCE_CONTROL_TOKEN"] = "s3cret"
+        environment["SWIFTPM_NETRC_DATA"] = "machine artifacts.example.com login me password n3trc"
+        var request = SwifterPMResolutionRequest(
+            packageDirectory: package,
+            cacheDirectory: root.appendingPathComponent("cache"),
+            netrc: .init(isEnabled: false, disableKeychain: true),
+            disableSandbox: true,
+            manifestEnvironment: environment,
+            quiet: true
+        )
+
+        try await Environment.$values.withValue(environment) {
+            _ = try await SwifterPM().resolve(request)
+            request.forceResolvedVersions = true
+            _ = try await SwifterPM().resolve(request)
+        }
+
+        let seen = try await fileSystem.readTextFile(at: log.absolutePath)
+        #expect(seen.hasPrefix("evaluated\n"))
+        #expect(Set(seen.split(separator: "\n")) == ["evaluated"])
     }
 
     @Test(.inTemporaryDirectory)

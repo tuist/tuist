@@ -491,7 +491,7 @@ enum HTTPAuthorization {
         return defaultSourceControlTokenHosts.union(hosts).contains(origin)
     }
 
-    private static func sourceControlTokenHosts(_ environment: [String: String]) -> [String] {
+    static func sourceControlTokenHosts(_ environment: [String: String]) -> [String] {
         (environment[sourceControlTokenHostsVariable] ?? "")
             .split(separator: ",")
             .map { entry -> String in
@@ -501,62 +501,138 @@ enum HTTPAuthorization {
             .filter { !$0.isEmpty }
     }
 
-    /// The environment for a native SwiftPM child. SwiftPM sends `SWIFTPM_SOURCE_CONTROL_TOKEN` to
-    /// every binary artifact host, so unless `SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS` is `*`, the child
-    /// gets the token as inline netrc entries for GitHub and the listed hosts instead. Netrc matches
-    /// hosts, not ports, and SwiftPM accepts only HTTPS artifact URLs. Inline netrc is also SwiftPM's
-    /// registry provider and replaces the keychain and netrc file there, so when the package may use a
-    /// configured registry and no other environment credential already selects that provider, the token
-    /// is withheld with a warning rather than changing registry credentials. Registry hosts never get it.
-    /// A nil `registryConfig` means the registry settings are unknown, so the token is withheld.
-    static func nativeEnvironment(
-        _ environment: [String: String]?,
-        registryConfig: (() async throws -> RegistryConfig)?,
-        mayUseRegistries: () async throws -> Bool
-    ) async throws -> [String: String]? {
-        var child = environment ?? Environment.current
-        let listed = sourceControlTokenHosts(child)
-        guard let token = child["SWIFTPM_SOURCE_CONTROL_TOKEN"], !token.isEmpty, !listed.contains("*")
-        else { return environment }
-        child["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
-
-        func isSet(_ key: String) -> Bool {
-            !(child[key] ?? "").isEmpty
-        }
-        guard let registryConfig else {
-            warnWithheldSourceControlToken()
-            return child
-        }
-        let registryHosts = Set(try await registryConfig().registryURLs.compactMap { $0.host?.lowercased() })
-        let registryProviderIsEnvironment = isSet("SWIFTPM_REGISTRY_TOKEN") || isSet("SWIFTPM_NETRC_DATA")
-            || (isSet("SWIFTPM_REGISTRY_LOGIN") && isSet("SWIFTPM_REGISTRY_PASSWORD"))
-        let listedHosts = listed.compactMap { $0.split(separator: ":").first.map(String.init) }
-        let hosts = defaultSourceControlTokenHosts.union(listedHosts).subtracting(registryHosts)
-        var replacesRegistryCredentials = !registryHosts.isEmpty && !registryProviderIsEnvironment
-        if replacesRegistryCredentials {
-            replacesRegistryCredentials = try await mayUseRegistries()
-        }
-        if !replacesRegistryCredentials,
-           let entries = try? NativeRegistryAuthentication.serializedInlineNetrc(
-               hosts.sorted().map { NetrcMachine(name: $0, login: "token", password: token) }
-           )
-        {
-            // Prepended, so these hosts keep the token's precedence over the developer's own entries.
-            child["SWIFTPM_NETRC_DATA"] = entries + (child["SWIFTPM_NETRC_DATA"] ?? "")
-        } else {
-            warnWithheldSourceControlToken()
-        }
-        return child
+    /// How a native SwiftPM child authenticates HTTP downloads. SwiftPM runs every manifest, a dependency's
+    /// included, with its own environment, so neither `SWIFTPM_SOURCE_CONTROL_TOKEN` nor `SWIFTPM_NETRC_DATA`
+    /// ever stays in it. With a toolchain that reads them (`supportsEnvironmentCredentials`), their credentials go
+    /// into `netrcFile`, which the caller hands SwiftPM as a private `--netrc-file` through the credential owner,
+    /// together with `netrcArguments` in place of its own netrc flags. The entries reproduce SwiftPM's HTTP choice:
+    /// the token for GitHub and the hosts in `SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS` (`*` as the default entry),
+    /// then inline netrc (first match), then the netrc file (last match) when enabled. A netrc is also SwiftPM's
+    /// registry provider when the keychain is not, so registry hosts get exactly the credential that provider chose
+    /// before and never the token; when a default entry would answer a registry host its provider left without a
+    /// credential, the default is withheld. Older toolchains ignored both variables, so they are only removed. A nil
+    /// `registryHosts` means the registry settings are unknown, so both are removed and withheld. Every credential
+    /// withheld is named in one warning, never its value.
+    struct NativeCredentials: Equatable {
+        var environment: [String: String]
+        var netrcFile: String?
+        /// The netrc flags for the child; nil keeps the caller's own.
+        var netrcArguments: [String]?
     }
 
-    private static func warnWithheldSourceControlToken() {
+    static func nativeCredentials(
+        environment: [String: String], netrc: Netrc, registryHosts: [String]?, supportsEnvironmentCredentials: Bool
+    ) -> NativeCredentials {
+        func isSet(_ key: String) -> Bool {
+            !(environment[key] ?? "").isEmpty
+        }
+        var child = environment
+        let token = child.removeValue(forKey: "SWIFTPM_SOURCE_CONTROL_TOKEN").flatMap { $0.isEmpty ? nil : $0 }
+        let inlineData = child.removeValue(forKey: "SWIFTPM_NETRC_DATA").flatMap { $0.isEmpty ? nil : $0 }
+        guard token != nil || inlineData != nil, supportsEnvironmentCredentials else {
+            return NativeCredentials(environment: child, netrcFile: nil, netrcArguments: nil)
+        }
+        guard let registryHosts else {
+            warnWithheld([token.map { _ in "SWIFTPM_SOURCE_CONTROL_TOKEN" }, inlineData.map { _ in "SWIFTPM_NETRC_DATA" }]
+                .compactMap { $0 })
+            return NativeCredentials(environment: child, netrcFile: nil, netrcArguments: nil)
+        }
+
+        // Like SwiftPM, inline data that does not parse is ignored rather than failing the run.
+        let inline = inlineData.flatMap { try? Netrc.validatedMachines(in: $0) } ?? []
+        let hasInline = !inline.isEmpty
+        let file = netrc.machines(from: .file)
+        let fileIsEnabled = netrc.configuration.isEnabled
+        let registries = Set(registryHosts.map { $0.lowercased() })
+        let registryUsesEnvironment = isSet("SWIFTPM_REGISTRY_TOKEN")
+            || (isSet("SWIFTPM_REGISTRY_LOGIN") && isSet("SWIFTPM_REGISTRY_PASSWORD"))
+        // Inline netrc selected SwiftPM's registry provider; from a file it takes `--netrc` to keep the keychain out.
+        let forcesNetrc = netrc.forcesNetrc || hasInline
+        let registryReadsNetrc = !registryUsesEnvironment && (forcesNetrc || !KeychainAuthorization.isSupported)
+
+        var entries: [NetrcMachine] = []
+        var seen = Set<String>()
+        var withheld: [String] = []
+        func representable(_ machine: NetrcMachine) -> Bool {
+            (try? NativeRegistryAuthentication.serializedInlineNetrc([machine])) != nil
+        }
+        func add(_ machine: NetrcMachine, source: String) {
+            guard !machine.isDefault, !seen.contains(machine.name.lowercased()) else { return }
+            guard representable(machine) else {
+                withheld.append("the \(source) entry for \(machine.name)")
+                return
+            }
+            seen.insert(machine.name.lowercased())
+            entries.append(machine)
+        }
+        if registryReadsNetrc {
+            for host in registries.sorted() {
+                let selected = hasInline
+                    ? inline.first { $0.name == host } ?? inline.first(where: \.isDefault)
+                    : file.last { $0.name.lowercased() == host } ?? file.first(where: \.isDefault)
+                if let selected {
+                    add(NetrcMachine(name: host, login: selected.login, password: selected.password), source: "registry")
+                }
+            }
+            // Their provider decided; no other source may answer them.
+            seen.formUnion(registries)
+        }
+        let listed = sourceControlTokenHosts(environment)
+        // A default entry would answer every registry host its provider left without a credential.
+        let registriesAreUncovered = registryReadsNetrc
+            && registries.contains { host in !entries.contains { $0.name == host } }
+        var fallback: (machine: NetrcMachine, source: String)?
+        if let token, listed.contains("*"), !registriesAreUncovered {
+            fallback = (NetrcMachine(name: "default", login: "token", password: token), "SWIFTPM_SOURCE_CONTROL_TOKEN")
+        } else {
+            if token != nil, listed.contains("*") {
+                // Withheld as the default, the token still goes to GitHub, as without `*`.
+                withheld.append("the SWIFTPM_SOURCE_CONTROL_TOKEN default entry")
+            }
+            if let token {
+                let listedHosts = listed.filter { $0 != "*" }.compactMap { $0.split(separator: ":").first.map(String.init) }
+                for host in defaultSourceControlTokenHosts.union(listedHosts).sorted() {
+                    add(NetrcMachine(name: host, login: "token", password: token), source: "SWIFTPM_SOURCE_CONTROL_TOKEN")
+                }
+            }
+            inline.forEach { add($0, source: "SWIFTPM_NETRC_DATA") }
+            // SwiftPM's inline provider answers every host from its default entry before the file is consulted.
+            if let inlineDefault = inline.first(where: \.isDefault) {
+                fallback = (inlineDefault, "SWIFTPM_NETRC_DATA")
+            } else if fileIsEnabled {
+                file.reversed().forEach { add($0, source: "netrc file") }
+                fallback = file.first(where: \.isDefault).map { ($0, "netrc file") }
+            }
+        }
+        if let current = fallback {
+            if registriesAreUncovered {
+                withheld.append("the \(current.source) default entry")
+                fallback = nil
+            } else if !representable(current.machine) {
+                withheld.append("the \(current.source) default entry")
+                fallback = nil
+            }
+        }
+        warnWithheld(withheld)
+        // Every entry was checked, and an empty file is valid: SwiftPM reads it as no credentials.
+        let contents = (try? NativeRegistryAuthentication.serializedInlineNetrc(
+            entries + [fallback?.machine].compactMap { $0 }
+        )) ?? ""
+        let keychainArguments = netrc.keychainDisabled ? ["--disable-keychain"] : []
+        return NativeCredentials(
+            environment: child, netrcFile: contents, netrcArguments: (forcesNetrc ? ["--netrc"] : []) + keychainArguments
+        )
+    }
+
+    private static func warnWithheld(_ credentials: [String]) {
+        guard !credentials.isEmpty else { return }
+        let names = credentials.joined(separator: ", ")
         Environment.warningHandler?(
-            "SWIFTPM_SOURCE_CONTROL_TOKEN was not passed to native SwiftPM, which would send it to every "
-                + "binary artifact host, and it could not be scoped to github.com, api.github.com and "
-                + "\(sourceControlTokenHostsVariable) as inline netrc: the registry credentials would change, "
-                + "the registry settings could not be read from the SwiftPM arguments, or the value cannot be "
-                + "represented. If a binary artifact needs it, add a netrc or keychain entry for its host, or set "
-                + "\(sourceControlTokenHostsVariable)=* to send it to every host, as SwiftPM does."
+            "native SwiftPM did not get \(names): SwifterPM passes credentials to it only "
+                + "as a private netrc file, never in the environment its package manifests see, and could not do so "
+                + "here without changing registry credentials, reading the registry settings from the SwiftPM "
+                + "arguments, or representing the value in netrc. If a download needs it, add a netrc or keychain "
+                + "entry for its host."
         )
     }
 

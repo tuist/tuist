@@ -490,79 +490,126 @@ struct SupportTests {
 
     private static let gitHubTokenEntries = tokenEntry("api.github.com") + tokenEntry("github.com")
 
+    private static func inline(_ data: String) -> NetrcSource {
+        NetrcSource(origin: .environment, machines: NetrcParser.machines(in: data))
+    }
+
+    private static func file(_ data: String) -> NetrcSource {
+        NetrcSource(origin: .file, machines: NetrcParser.machines(in: data))
+    }
+
     @Test(arguments: [
-        // No registries: GitHub and the listed hosts (netrc has no ports) get the token as inline netrc,
-        // ahead of the developer's own inline entries.
-        (nil, [:], nil, false, gitHubTokenEntries),
+        // GitHub only, without registries; the file needs no `--netrc`.
+        (nil, nil, [NetrcSource](), SwifterPMNetrcConfiguration(), [String](), gitHubTokenEntries, [String](), false),
+        // Listed hosts (netrc has no ports) ahead of inline entries, which selected SwiftPM's registry provider.
         (
             "Other.example:8443, artifacts.example.com",
-            ["SWIFTPM_NETRC_DATA": "machine github.com login me password mine"],
-            nil,
-            false,
+            "machine github.com login me password mine\nmachine private.example login me password mine",
+            [NetrcSource](),
+            SwifterPMNetrcConfiguration(disableKeychain: true),
+            [String](),
             tokenEntry("api.github.com") + tokenEntry("artifacts.example.com") + tokenEntry("github.com")
-                + tokenEntry("other.example") + "machine github.com login me password mine"
+                + tokenEntry("other.example") + "machine private.example login me password mine\n",
+            ["--netrc", "--disable-keychain"],
+            false
         ),
-        // A registry the package may use, whose provider would be the keychain or a netrc file: inline netrc
-        // would replace it. Login without a password does not select the environment provider.
-        (nil, ["SWIFTPM_REGISTRY_LOGIN": "me"], "https://registry.example.com", true, nil),
-        // A configured registry the package does not use keeps the token for GitHub, minus the registry host.
+        // `*` answers every host first, as SwiftPM's environment provider did.
         (
-            "registry.example.com",
-            ["NO_REGISTRY_DEPENDENCIES": "1"],
-            "https://registry.example.com",
-            false,
-            gitHubTokenEntries
+            "*", nil, [file("machine github.com login me password mine")], SwifterPMNetrcConfiguration(),
+            [String](), "default login token password s3cret\n", [String](), false
         ),
-        // A registry whose provider is already an environment credential keeps it; its host never gets the token.
+        // A registry reading netrc (`--netrc`) keeps the file entry it chose; it never gets the token.
         (
-            "registry.example.com",
-            ["SWIFTPM_REGISTRY_TOKEN": "registry"],
-            "https://registry.example.com",
-            false,
-            gitHubTokenEntries
+            "registry.example.com", nil,
+            [file("machine registry.example.com login old password first\nmachine registry.example.com login reg password last")],
+            SwifterPMNetrcConfiguration(isEnabled: false, forcesNetrc: true),
+            ["registry.example.com"],
+            "machine registry.example.com login reg password last\n" + gitHubTokenEntries,
+            ["--netrc"],
+            false
         ),
-    ] as [(String?, [String: String], String?, Bool, String?)])
-    func nativeSwiftPMGetsTheSourceControlTokenOnlyForGitHubAndListedHosts(
-        hosts: String?, extra: [String: String], registry: String?, warns: Bool, netrcData: String?
-    ) async throws {
-        try await withTemporaryDirectory { root in
-            if let registry {
-                try await fileSystem.atomicWrite(
-                    #"{"version":1,"registries":{"[default]":{"url":"\#(registry)"}}}"#,
-                    to: root.appendingPathComponent("configuration/registries.json")
-                )
-            }
-            var environment = extra.merging(["PATH": "/usr/bin", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"]) { $1 }
-            environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = hosts
-            let warnings = Mutex([String]())
-            let recordWarning: @Sendable (String) -> Void = { message in warnings.withLock { $0.append(message) } }
-            let child = try await Environment.$warningHandler.withValue(recordWarning) {
-                try await HTTPAuthorization.nativeEnvironment(environment) {
-                    try await RegistryConfig.loadForNativeResolution(
-                        packageDir: root, configPath: root.appendingPathComponent("configuration"), defaultRegistryURL: nil
-                    )
-                } mayUseRegistries: { extra["NO_REGISTRY_DEPENDENCIES"] == nil }
-            }
-
-            #expect(child?["SWIFTPM_SOURCE_CONTROL_TOKEN"] == nil)
-            #expect(child?["SWIFTPM_NETRC_DATA"] == netrcData)
-            #expect(child?["PATH"] == "/usr/bin")
-            #expect(child?["SWIFTPM_REGISTRY_LOGIN"] == extra["SWIFTPM_REGISTRY_LOGIN"])
-            let recorded = warnings.withLock { $0 }
-            #expect(recorded.contains { $0.contains("SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS=*") } == warns)
-            #expect(!recorded.contains { $0.contains("s3cret") })
+        // Inline netrc selects the registry provider: a registry without an inline entry gets no file credential.
+        (
+            nil, "machine github.com login me password mine",
+            [file("machine registry.example.com login reg password file")],
+            SwifterPMNetrcConfiguration(),
+            ["registry.example.com"],
+            gitHubTokenEntries,
+            ["--netrc"],
+            false
+        ),
+        // `*` would answer a registry its provider gave no credential, so the default is withheld with a warning,
+        // and the token goes to GitHub as without `*`, ahead of the file's entries.
+        (
+            "*", nil, [file("machine private.example login me password mine")],
+            SwifterPMNetrcConfiguration(forcesNetrc: true),
+            ["registry.example.com"], gitHubTokenEntries + "machine private.example login me password mine\n",
+            ["--netrc"], true
+        ),
+        // An entry netrc cannot represent is skipped on its own, with a warning; the rest still go through.
+        (
+            nil, nil, [file("machine bad.example login me password \"has#hash\"\nmachine ok.example login me password ok")],
+            SwifterPMNetrcConfiguration(), [String](),
+            gitHubTokenEntries + "machine ok.example login me password ok\n", [String](), true
+        ),
+    ] as [(String?, String?, [NetrcSource], SwifterPMNetrcConfiguration, [String], String, [String], Bool)])
+    func nativeSwiftPMGetsCredentialsOnlyThroughAPrivateNetrcFile(
+        hosts: String?, inlineData: String?, sources: [NetrcSource], configuration: SwifterPMNetrcConfiguration,
+        registries: [String], netrcFile: String, arguments: [String], warns: Bool
+    ) {
+        var environment = ["PATH": "/usr/bin", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"]
+        environment["SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS"] = hosts
+        environment["SWIFTPM_NETRC_DATA"] = inlineData
+        let warnings = Mutex([String]())
+        let recordWarning: @Sendable (String) -> Void = { message in warnings.withLock { $0.append(message) } }
+        let credentials = Environment.$warningHandler.withValue(recordWarning) {
+            HTTPAuthorization.nativeCredentials(
+                environment: environment, netrc: Netrc(configuration: configuration, sources: sources),
+                registryHosts: registries, supportsEnvironmentCredentials: true
+            )
         }
+
+        var expected = environment
+        expected["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+        expected["SWIFTPM_NETRC_DATA"] = nil
+        #expect(credentials.environment == expected)
+        #expect(credentials.netrcFile == netrcFile)
+        #expect(credentials.netrcArguments == arguments)
+        let recorded = warnings.withLock { $0 }
+        #expect(recorded.isEmpty != warns)
+        #expect(!recorded.contains { $0.contains("s3cret") || $0.contains("has#hash") })
+    }
+
+    @Test(arguments: [true, false])
+    func nativeSwiftPMNeverKeepsCredentialsInItsEnvironment(registrySettingsAreKnown: Bool) {
+        let warnings = Mutex([String]())
+        let recordWarning: @Sendable (String) -> Void = { message in warnings.withLock { $0.append(message) } }
+        let environment = [
+            "PATH": "/usr/bin",
+            "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret",
+            "SWIFTPM_NETRC_DATA": "machine a login b password n3trc",
+        ]
+        let credentials = Environment.$warningHandler.withValue(recordWarning) {
+            HTTPAuthorization.nativeCredentials(
+                environment: environment,
+                netrc: .empty,
+                // Unknown settings withhold both; a toolchain without environment providers ignored them anyway.
+                registryHosts: registrySettingsAreKnown ? [] : nil,
+                supportsEnvironmentCredentials: !registrySettingsAreKnown
+            )
+        }
+        #expect(credentials == .init(environment: ["PATH": "/usr/bin"], netrcFile: nil, netrcArguments: nil))
+        let recorded = warnings.withLock { $0 }
+        #expect(recorded.count == (registrySettingsAreKnown ? 0 : 1))
+        #expect(!recorded.contains { $0.contains("s3cret") || $0.contains("n3trc") })
     }
 
     @Test
-    func nativeSwiftPMKeepsTheAllHostTokenWhenOptedIn() async throws {
-        let environment = ["SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret", "SWIFTERPM_SOURCE_CONTROL_TOKEN_HOSTS": "*"]
-        let child = try await HTTPAuthorization.nativeEnvironment(environment) {
-            RegistryConfig()
-        } mayUseRegistries: {
-            true
-        }
-        #expect(child == environment)
+    func nativeSwiftPMKeepsItsEnvironmentWithoutCredentials() {
+        let credentials = HTTPAuthorization.nativeCredentials(
+            environment: ["PATH": "/usr/bin"], netrc: .empty, registryHosts: nil, supportsEnvironmentCredentials: true
+        )
+        #expect(credentials == .init(environment: ["PATH": "/usr/bin"], netrcFile: nil, netrcArguments: nil))
     }
 
     @Test
