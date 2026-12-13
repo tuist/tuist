@@ -301,6 +301,50 @@ func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
 	}
 }
 
+// A running host whose GRUB can boot its installer partition is rebooted that
+// way, even with a BMC: larch-store-a's firmware ignored every one-time boot
+// the BMC set (13 Dec 2026).
+func TestRackInstallBootsTheInstallerPartitionThroughGRUBBeforeTheBMC(t *testing.T) {
+	host := reinstalling()
+	host.Spec.BMC = &infrav1.RackLinuxHostBMC{Address: "192.168.60.23", MAC: testBMCMAC}
+	h := newInstallHarness(t, host, otherEdge("ber1-edge-b", rackTestNamespace, "ber1", "edge", true), bmcRootKeySecret())
+	link := newFakeBMCLink(t)
+	h.r.BMCLink = link.link
+	h.r.BMCRootKeySecret = types.NamespacedName{Namespace: rackTestNamespace, Name: "rack-card-root"}
+	h.r.BMCPollInterval = time.Millisecond
+	link.bmc.PowerOn = true
+	link.bmc.BootOptions = larchBootOptions(svcMAC)
+	link.bmc.Targets = []string{"None", "Pxe", "Hdd", "Cd", "UefiBootNext"}
+	h.runner.reply = func(_, script string) string {
+		if script == renderBootInstallerThroughGRUBScript() {
+			return "tuist-grub: next_entry=tuist-installer, the installer partition /dev/nvme0n1p1\n"
+		}
+		return ""
+	}
+	h.api.devices = []tailnet.Device{svcDevice("old", "2026-09-01T00:00:00Z", true)}
+
+	h.reconcile(t, svcUUID)
+	h.servable(t, svcUUID)
+	resetsBefore := len(link.bmc.Resets)
+	got := h.reconcile(t, svcUUID)
+
+	link.bmc.Mu.Lock()
+	resets, override := link.bmc.Resets[resetsBefore:], link.bmc.Override
+	link.bmc.Mu.Unlock()
+	if len(resets) != 0 || override != "" {
+		t.Fatalf("resets %v, one-time boot %q; want the BMC left alone", resets, override)
+	}
+	if len(h.runner.runs) != 1 || got.Status.Install.TriggeredAt == nil {
+		t.Fatalf("runs %d, install %+v; want the GRUB script run once and the install triggered", len(h.runner.runs), got.Status.Install)
+	}
+
+	h.now = h.now.Add(time.Minute)
+	h.reconcile(t, svcUUID)
+	if len(h.runner.runs) != 1 {
+		t.Fatalf("rebooted the host again: %d runs", len(h.runner.runs))
+	}
+}
+
 // A host whose firmware has no enabled PXE entry for its boot MAC is left
 // running: another port's entry would only fall back to its disk.
 func TestRackInstallLeavesAHostWithoutABootMACEntryRunning(t *testing.T) {
