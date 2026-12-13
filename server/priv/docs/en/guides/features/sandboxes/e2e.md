@@ -9,11 +9,6 @@
 
 Run [e2e](https://e2e.com/docs) from a Linux or macOS workstation or CI runner while your iOS app runs on a simulator in a Tuist <.localized_link href="/guides/features/sandboxes">Mac sandbox</.localized_link>. Use the same target for automated tests and for an agent that needs to inspect, tap, or capture the app through e2e's MCP server.
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> [Contact us](mailto:contact@tuist.dev) to request macOS sandbox access for your Tuist account.
-
 ## Install and authenticate {#install}
 
 You need Node.js 22.22.3 or later on the 22.x line, or Node.js 24.8 or later, and a Tuist CLI with `tuist sandbox port-forward` available on your `PATH`.

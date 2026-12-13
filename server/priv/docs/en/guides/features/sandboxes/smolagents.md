@@ -7,11 +7,6 @@
 ---
 # smolagents {#smolagents}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
-
 [smolagents](https://huggingface.co/docs/smolagents) is Hugging Face's agent library. Its `CodeAgent` writes each action as Python code, and a [code executor](https://huggingface.co/docs/smolagents/tutorials/secure_code_execution) decides where that code runs. The `tuist-smolagents` package runs it in a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or on a Mac with Xcode, so a `CodeAgent` can build and test Apple-platform code. The model still runs on your machine; only the agent's code and its output travel to and from the sandbox.
 
 ## Install {#install}
