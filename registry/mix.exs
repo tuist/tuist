@@ -66,7 +66,11 @@ defmodule TuistRegistry.MixProject do
       {:opentelemetry, "~> 1.5"},
       {:opentelemetry_exporter, "~> 1.8"},
       {:opentelemetry_phoenix, "~> 2.0"},
-      {:opentelemetry_finch, "~> 0.2"},
+      # The hex package (bancolombia/opentelemetry_finch 0.2.0) is unmaintained and crashes its
+      # [:finch, :request, :stop] handler on Req 0.7's streamed {request, acc} results, which
+      # permanently detaches it. The contrib version tolerates them (the server uses it too).
+      {:opentelemetry_finch,
+       github: "open-telemetry/opentelemetry-erlang-contrib", sparse: "instrumentation/opentelemetry_finch"},
       {:opentelemetry_logger_metadata, "~> 0.1"},
       {:opentelemetry_bandit, "~> 0.3"},
       {:loki_logger_handler, "~> 0.2"}
