@@ -2342,8 +2342,10 @@ rackLinuxFleet:
       enabled: true
       item: TAILSCALE_RACK_NODES
     # The releases the nodes ran before any pin (2026-12-04), the revert
-    # targets in infra/cluster-api-provider-tuist/AGENTS.md.
-    allowedVersions: ["1.104.5", "1.104.7"]
+    # targets in infra/cluster-api-provider-tuist/AGENTS.md, and 1.106.4, the
+    # first release with post-quantum key exchange, which a node runs only
+    # once its RackLinuxMachine carries tuist.dev/tailscale-version=1.106.4.
+    allowedVersions: ["1.104.5", "1.104.7", "1.106.4"]
   amt:
     provisioningExternalSecret:
       enabled: true
