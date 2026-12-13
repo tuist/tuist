@@ -52,9 +52,14 @@ defmodule Tuist.Sandboxes.PromExPlugin do
   end
 
   # Only web pods track node presence; any other pod would count every
-  # sandbox as stranded.
-  def publish_stranded do
-    if Environment.web?() do
+  # sandbox as stranded. A pod that just booted has not synced presence from
+  # its peers either: in production every new web pod's first poll counted
+  # all ~50 Linux agent sandboxes (2026-12-12, each rollout), so it publishes
+  # nothing until presence had time to arrive.
+  @presence_settle_ms to_timeout(minute: 2)
+
+  def publish_stranded(uptime_ms \\ elem(:erlang.statistics(:wall_clock), 0)) do
+    if Environment.web?() and uptime_ms >= @presence_settle_ms do
       count = Sandboxes.stranded_sandboxes() |> Map.values() |> Enum.sum()
       :telemetry.execute([:tuist, :sandboxes, :stranded], %{count: count}, %{})
     end

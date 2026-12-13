@@ -1319,7 +1319,8 @@ socket, the poller and the caller share a replica:
   DaemonSet does not tolerate, an evicted Pod) is never released: its
   daemon comes back with its jails, and a paused row's only copy is there.
   `Sandboxes.stranded_sandboxes/0` counts those rows, which every web pod
-  publishes as `tuist_sandboxes_stranded` for the "Linux sandboxes stranded
+  up for two minutes (a new pod has no presences yet and counted every
+  sandbox on each rollout) publishes as `tuist_sandboxes_stranded` for the "Linux sandboxes stranded
   on a node without its daemon" alert (Marek's decision, 2026-12-12:
   alert, don't release). On 2026-12-11 five Orbs sat on `…-xnmp9` for about
   two hours and came back once its disk-guard taint lifted.
