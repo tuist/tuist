@@ -13,7 +13,8 @@
 #              it is on. Also fails a node whose VXLAN (8472/udp) leaves
 #              from an address other than its InternalIP after the host's
 #              own NAT (the rack hosts' SNAT, rack_linux_converge.go), read
-#              from conntrack, or the route's source without an entry: a
+#              from conntrack (procfs, or netlink on hosts without it), or
+#              the route's source without an entry: a
 #              WireGuard peer drops that tunnel.
 #   full-size  Pod network, the largest datagram the sending pod's route
 #              allows, with Don't Fragment set. Catches an underlay that
@@ -174,6 +175,50 @@ for name, ip in peers:
         print("SENDFAIL", name, ip, "8472:", e, flush=True)
 time.sleep(1)
 nat = {}
+# Hosts built without CONFIG_NF_CONNTRACK_PROCFS (the rack Linux hosts) have
+# no /proc/net/nf_conntrack: dump the same table over ctnetlink, which needs
+# the NET_ADMIN the wg-port DaemonSet adds.
+def ct_dump():
+    import os, struct
+    def attrs(b):
+        a, i = {}, 0
+        while i + 4 <= len(b):
+            n, t = struct.unpack_from("=HH", b, i)
+            if n < 4:
+                break
+            a[t & 0x3fff] = b[i + 4:i + n]
+            i += (n + 3) & ~3
+        return a
+    def tup(b):
+        t = attrs(b)
+        ip, pr = attrs(t.get(1, b"")), attrs(t.get(2, b""))
+        if pr.get(1) != bytes([17]) or 1 not in ip or 2 not in ip:
+            return None
+        port = lambda k: struct.unpack(">H", pr.get(k, bytes(2)))[0]
+        return socket.inet_ntoa(ip[1]), socket.inet_ntoa(ip[2]), port(2), port(3)
+    out = {}
+    s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)  # NETLINK_NETFILTER
+    s.settimeout(10)
+    # IPCTNL_MSG_CT_GET of NFNL_SUBSYS_CTNETLINK, NLM_F_REQUEST | NLM_F_DUMP
+    s.send(struct.pack("=IHHII", 20, (1 << 8) | 1, 0x301, 1, 0) + struct.pack("=BBH", socket.AF_INET, 0, 0))
+    while True:
+        buf, i = s.recv(1 << 20), 0
+        while i + 16 <= len(buf):
+            n, typ = struct.unpack_from("=IH", buf, i)
+            if typ == 3:  # NLMSG_DONE
+                return out
+            if typ == 2:  # NLMSG_ERROR
+                err = struct.unpack_from("=i", buf, i + 16)[0]
+                if err:
+                    raise OSError(-err, os.strerror(-err))
+                return out
+            a = attrs(buf[i + 20:i + n])
+            o, r = tup(a.get(1, b"")), tup(a.get(2, b""))
+            if o and r and o[3] == 8472:
+                out[(o[0], o[1], str(o[2]))] = r[1]
+            if n < 16:
+                return out
+            i += (n + 3) & ~3
 try:
     with open("/proc/net/nf_conntrack") as f:
         for line in f:
@@ -186,6 +231,11 @@ try:
                     kv.setdefault(k, []).append(v)
             if len(kv.get("dst", [])) >= 2 and kv.get("dport", [""])[0] == "8472":
                 nat[(kv["src"][0], kv["dst"][0], kv["sport"][0])] = kv["dst"][1]
+except FileNotFoundError:
+    try:
+        nat = ct_dump()
+    except OSError as e:
+        print("CTFAIL", e, flush=True)
 except OSError:
     pass
 for name, ip, src, sport in vx:
@@ -213,6 +263,8 @@ jq -n --arg name "$NAME" --arg image "$IMAGE" --arg listener "$LISTENER" \
         containers: [{
           name: "probe", image: $image,
           command: ["python3", "-u", "-c", $listener, $port],
+          # wg-port reads the host conntrack table over netlink.
+          securityContext: (if $hostNetwork then {capabilities: {add: ["NET_ADMIN"]}} else {} end),
           # No CPU request: runner nodes have every CPU requested, so even
           # 10m left the probe Pending there and the preflight failed
           # without testing the port. It sleeps almost the whole time.
