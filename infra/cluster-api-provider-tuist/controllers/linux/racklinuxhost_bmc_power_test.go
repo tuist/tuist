@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"maps"
@@ -316,7 +317,7 @@ func TestRackInstallBootsTheInstallerPartitionThroughGRUBBeforeTheBMC(t *testing
 	link.bmc.BootOptions = larchBootOptions(svcMAC)
 	link.bmc.Targets = []string{"None", "Pxe", "Hdd", "Cd", "UefiBootNext"}
 	h.runner.reply = func(_, script string) string {
-		if script == renderBootInstallerThroughGRUBScript() {
+		if strings.Contains(script, "grub-editenv") {
 			return "tuist-grub: next_entry=tuist-installer, the installer partition /dev/nvme0n1p1\n"
 		}
 		return ""
@@ -336,6 +337,19 @@ func TestRackInstallBootsTheInstallerPartitionThroughGRUBBeforeTheBMC(t *testing
 	}
 	if len(h.runner.runs) != 1 || got.Status.Install.TriggeredAt == nil {
 		t.Fatalf("runs %d, install %+v; want the GRUB script run once and the install triggered", len(h.runner.runs), got.Status.Install)
+	}
+	// The partition boots today's resident seed, not the one its vendor wrote:
+	// that one could not bring up larch-store-a's 25G port (13 Dec 2026).
+	_, encoded, _ := strings.Cut(h.runner.runs[0].script, "printf '%s' '")
+	encoded, _, _ = strings.Cut(encoded, "'")
+	seed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("the script carries no resident seed: %v", err)
+	}
+	for _, want := range []string{"force_25g", "servers='http://192.168.50.1:8480"} {
+		if !strings.Contains(string(seed), want) {
+			t.Errorf("the resident seed lacks %q", want)
+		}
 	}
 
 	h.now = h.now.Add(time.Minute)

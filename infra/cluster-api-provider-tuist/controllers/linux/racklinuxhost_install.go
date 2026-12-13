@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
@@ -640,8 +641,20 @@ func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *i
 // partition on the next boot only, then reboots it. It returns how, as the
 // script reports it, or why the host cannot be booted that way.
 func (r *RackLinuxHostReconciler) bootInstallerThroughGRUB(ctx context.Context, host *infrav1.RackLinuxHost) (how, skipped string, err error) {
+	servers := []string{r.Install.ServerURL}
+	if r.Install.InternetServerURL != "" {
+		servers = append(servers, r.Install.InternetServerURL)
+	}
+	var wans []rackinstall.StaticWAN
+	if e := host.Spec.Edge; e != nil && e.WAN != nil {
+		wans = append(wans, rackinstall.StaticWAN{Site: host.Spec.Location.Site, Address: e.WAN.Address, Gateway: e.WAN.Gateway, VLAN: int(e.WAN.VLAN)})
+	}
+	resident, err := rackinstall.ResidentUserData(servers, wans)
+	if err != nil {
+		return "", "", fmt.Errorf("render the resident installer: %w", err)
+	}
 	out, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.Install.FleetName, r.egress(), r.RunScript,
-		host, renderBootInstallerThroughGRUBScript(), rackBootInstallerTimeout)
+		host, renderBootInstallerThroughGRUBScript(resident), rackBootInstallerTimeout)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 	}
@@ -663,9 +676,13 @@ func (r *RackLinuxHostReconciler) bootInstallerThroughGRUB(ctx context.Context, 
 // one-time entry when it boots it, which it can do only where /boot/grub is on
 // a plain partition, so after a handover the host boots its installed system
 // again. Ubuntu's signed GRUB checks the installer's kernel under Secure Boot.
+// It first replaces the partition's resident seed with resident, today's: a
+// vendor writes the partition once, and the seed it wrote then lacks what the
+// installer learned since, such as forcing 25G on larch-store-a's N225P,
+// without which it never reached the network (13 Dec 2026).
 // It reports a reason and changes nothing on a host without the partition, or
 // whose GRUB cannot take the entry.
-func renderBootInstallerThroughGRUBScript() string {
+func renderBootInstallerThroughGRUBScript(resident string) string {
 	return `set -eu
 part=/dev/disk/by-label/` + rackinstall.InstallerLabel + `
 grub=/boot/grub
@@ -680,17 +697,23 @@ if [ -s "$grub/custom.cfg" ] && ! grep -q "^# tuist installer" "$grub/custom.cfg
   skip "$grub/custom.cfg holds entries of its own"
 fi
 mnt=$(mktemp -d)
+trap 'rmdir "$mnt" 2>/dev/null || true' EXIT
 mount -o ro "$part" "$mnt"
 entry=$(awk '/^[[:space:]]*menuentry[[:space:]]/ { n++ } n == 1 && /^[[:space:]]*(linux|linuxefi|initrd|initrdefi)[[:space:]]/ { sub(/^[[:space:]]+/, ""); print }' "$mnt/boot/grub/grub.cfg" 2>/dev/null || true)
 missing=
 for f in $(printf '%s\n' "$entry" | awk '{ print $2 }'); do
   [ -f "$mnt$f" ] || missing="$missing $f"
 done
+[ -f "$mnt/nocloud/user-data" ] || missing="$missing /nocloud/user-data"
 umount "$mnt"
-rmdir "$mnt"
 [ "$(printf '%s\n' "$entry" | grep -c '^linux')" = 1 ] && [ "$(printf '%s\n' "$entry" | grep -c '^initrd')" = 1 ] ||
   skip "the installer partition's first GRUB entry has no single kernel and initrd"
 [ -z "$missing" ] || skip "the installer partition lacks$missing"
+mount -o rw "$part" "$mnt"
+printf '%s' '` + base64.StdEncoding.EncodeToString([]byte(resident)) + `' | base64 -d >"$mnt/nocloud/user-data.new"
+mv "$mnt/nocloud/user-data.new" "$mnt/nocloud/user-data"
+sync
+umount "$mnt"
 {
   echo "# tuist installer: booted once by the operator for a reinstall"
   echo "menuentry 'tuist installer' --id tuist-installer {"
@@ -700,7 +723,7 @@ rmdir "$mnt"
 } >"$grub/custom.cfg.new"
 mv "$grub/custom.cfg.new" "$grub/custom.cfg"
 grub-editenv "$grub/grubenv" set next_entry=tuist-installer
-echo "tuist-grub: next_entry=tuist-installer, the installer partition $(readlink -f "$part")"
+echo "tuist-grub: next_entry=tuist-installer, the installer partition $(readlink -f "$part") with today's resident seed"
 nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 &
 `
 }

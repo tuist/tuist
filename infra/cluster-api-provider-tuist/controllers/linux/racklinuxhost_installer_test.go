@@ -207,15 +207,16 @@ func TestBootInstallerOnceBootsTheInstallerPartition(t *testing.T) {
 // its /boot/grub, the block device under it, and the installer partition's
 // own GRUB config, as the preinstall writes it.
 type grubHost struct {
-	bin, grub, part, calls string
+	bin, grub, part, calls, medium string
 }
 
 func newGRUBHost(t *testing.T, bootDevType string) grubHost {
 	t.Helper()
 	dir := t.TempDir()
-	h := grubHost{bin: filepath.Join(dir, "bin"), grub: filepath.Join(dir, "boot", "grub"), part: filepath.Join(dir, "TUISTINST"), calls: filepath.Join(dir, "calls")}
 	medium := filepath.Join(dir, "medium")
+	h := grubHost{bin: filepath.Join(dir, "bin"), grub: filepath.Join(dir, "boot", "grub"), part: filepath.Join(dir, "TUISTINST"), calls: filepath.Join(dir, "calls"), medium: medium}
 	for name, content := range map[string]string{
+		filepath.Join(medium, "nocloud", "user-data"): "the vendor's seed\n",
 		// Ubuntu's 00_header and 41_custom.
 		filepath.Join(h.grub, "grub.cfg"): "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nfi\nmenuentry 'Ubuntu' {\n}\nif [ -f  ${config_directory}/custom.cfg ]; then\n  source ${config_directory}/custom.cfg\nfi\n",
 		h.part:                            "",
@@ -236,8 +237,8 @@ func newGRUBHost(t *testing.T, bootDevType string) grubHost {
 	for name, body := range map[string]string{
 		"findmnt":      `echo /dev/nvme0n1p3`,
 		"lsblk":        `echo ` + bootDevType,
-		"mount":        `cp -R "` + medium + `/." "$4"`,
-		"umount":       `rm -rf "$1"/*`,
+		"mount":        `echo "mount $2" >>"` + h.calls + `"; cp -R "` + medium + `/." "$4"`,
+		"umount":       `rm -rf "` + medium + `" && mkdir "` + medium + `" && cp -R "$1/." "` + medium + `" && rm -rf "$1"/*`,
 		"grub-editenv": `echo "grub-editenv $*" >>"` + h.calls + `"`,
 		"systemctl":    `echo "systemctl $*" >>"` + h.calls + `"`,
 		"sleep":        `:`,
@@ -255,7 +256,7 @@ func (h grubHost) run(t *testing.T) string {
 	if err != nil {
 		t.Skip("no bash")
 	}
-	script := strings.NewReplacer("part=/dev/disk/by-label/TUISTINST", "part="+h.part, "grub=/boot/grub", "grub="+h.grub).Replace(renderBootInstallerThroughGRUBScript())
+	script := strings.NewReplacer("part=/dev/disk/by-label/TUISTINST", "part="+h.part, "grub=/boot/grub", "grub="+h.grub).Replace(renderBootInstallerThroughGRUBScript(todaysSeed))
 	cmd := exec.Command(bash, "-s")
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Env = append(os.Environ(), "PATH="+h.bin+":"+os.Getenv("PATH"))
@@ -286,8 +287,37 @@ func TestBootInstallerThroughGRUBBootsTheInstallerPartitionOnce(t *testing.T) {
 	if !strings.Contains(calls, "grub-editenv "+h.grub+"/grubenv set next_entry=tuist-installer\n") {
 		t.Errorf("calls %q, want the one-time entry set", calls)
 	}
-	if !strings.Contains(out, "tuist-grub: next_entry=tuist-installer, the installer partition "+h.part) {
+	if !strings.Contains(out, "tuist-grub: next_entry=tuist-installer, the installer partition "+h.part+" with today's resident seed") {
 		t.Errorf("output %q", out)
+	}
+	if seed, _ := os.ReadFile(filepath.Join(h.medium, "nocloud", "user-data")); string(seed) != todaysSeed {
+		t.Errorf("the partition's resident seed is %q, want today's %q", seed, todaysSeed)
+	}
+	if !strings.Contains(calls, "mount rw\n") {
+		t.Errorf("calls %q, want the partition mounted writable", calls)
+	}
+}
+
+// todaysSeed stands for the resident seed the operator renders; its quote and
+// newlines have to survive the script.
+const todaysSeed = "#cloud-config\nservers='http://192.168.50.1:8480'\n"
+
+// A partition without a resident seed is not the preinstall's, so neither it
+// nor GRUB is touched.
+func TestBootInstallerThroughGRUBLeavesAPartitionWithoutASeed(t *testing.T) {
+	h := newGRUBHost(t, "part")
+	if err := os.Remove(filepath.Join(h.medium, "nocloud", "user-data")); err != nil {
+		t.Fatal(err)
+	}
+	out := h.run(t)
+	if !strings.Contains(out, "tuist-grub: skip: the installer partition lacks /nocloud/user-data") {
+		t.Fatalf("output %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(h.medium, "nocloud", "user-data")); err == nil {
+		t.Error("wrote a seed")
+	}
+	if _, err := os.Stat(filepath.Join(h.grub, "custom.cfg")); err == nil {
+		t.Error("wrote custom.cfg")
 	}
 }
 

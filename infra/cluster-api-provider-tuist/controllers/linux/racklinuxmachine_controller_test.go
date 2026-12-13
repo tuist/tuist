@@ -53,7 +53,7 @@ type fakeRunner struct {
 }
 
 func (f *fakeRunner) run(_ context.Context, _, host string, _ []byte, script string, _ time.Duration, hk *bootstrap.HostKeyState) (string, error) {
-	if f.reply == nil && script == renderBootInstallerThroughGRUBScript() {
+	if f.reply == nil && strings.Contains(script, "grub-editenv") {
 		// A test host has no installer partition, so this changes nothing on
 		// it and is not counted among its runs.
 		return "tuist-grub: skip: no installer partition\n", nil
