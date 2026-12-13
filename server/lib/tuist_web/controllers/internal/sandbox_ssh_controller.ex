@@ -15,6 +15,8 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   alias Tuist.Sandboxes.SSH
   alias TuistWeb.RateLimit
 
+  require Logger
+
   plug :rate_limit
   plug :authenticate_gateway
 
@@ -25,6 +27,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
     with :ok <- rate_limit_links(client_ip),
          {:ok, code, request} <- SSHKeyRequest.start(public_key, client_ip) do
+      Logger.info("ssh key request started: key #{request.fingerprint}, from #{client_ip || "unknown"}")
       json(conn, link(code, request))
     else
       {:error, :rate_limited} -> refuse(conn, :too_many_requests, "rate_limited", "Too many new keys from this address.")
@@ -35,6 +38,35 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   def create(conn, %{"operation" => "link_status", "public_key" => public_key, "code" => code}) do
     json(conn, %{status: to_string(SSHKeyRequest.status(code, public_key))})
+  end
+
+  # The terminal types the confirmation code the approving page showed; only
+  # then is the key added (`SSHKeyRequest.confirm/3`).
+  def create(conn, %{
+        "operation" => "link_confirm",
+        "public_key" => public_key,
+        "code" => code,
+        "confirmation" => confirmation
+      }) do
+    case SSHKeyRequest.confirm(code, public_key, confirmation) do
+      {:ok, _key} ->
+        json(conn, %{status: "added"})
+
+      {:error, :invalid_confirmation} ->
+        refuse(conn, :unprocessable_entity, "invalid_confirmation", "That is not the code the page showed.")
+
+      {:error, :not_found} ->
+        refuse(conn, :not_found, "expired", "The request expired or had too many wrong codes.")
+
+      {:error, :too_many_keys} ->
+        refuse(conn, :conflict, "too_many_keys", "You can add up to #{UserSSHKey.max_keys()} SSH keys.")
+
+      {:error, %Ecto.Changeset{errors: [public_key: {_, [{:constraint, :unique} | _]}]}} ->
+        refuse(conn, :conflict, "already_registered", "That key is already on a Tuist profile.")
+
+      {:error, %Ecto.Changeset{}} ->
+        refuse(conn, :bad_request, "invalid_request", "Tuist could not add this key. Run ssh again for a new link.")
+    end
   end
 
   def create(conn, %{"operation" => operation, "public_key" => public_key} = params) do
@@ -116,22 +148,15 @@ defmodule TuistWeb.Internal.SandboxSSHController do
     json(conn, %{keys: keys})
   end
 
-  # Added at once with the signed-in key's sign-in (`UserSSHKey.add_from_key/3`);
-  # the member gets the usual "SSH key added" email.
-  defp run(conn, "add_key", key, %{"new_public_key" => new_public_key}) when is_binary(new_public_key) do
-    case UserSSHKey.add_from_key(key, new_public_key) do
-      {:ok, added} ->
-        json(conn, %{name: added.name, fingerprint: added.fingerprint})
-
-      {:error, :too_many_keys} ->
-        refuse(conn, :conflict, "too_many_keys", "You can add up to #{UserSSHKey.max_keys()} SSH keys.")
-
-      {:error, %Ecto.Changeset{errors: [public_key: {_, [{:constraint, :unique} | _]}]}} ->
-        refuse(conn, :conflict, "already_registered", "That key is already on a Tuist profile.")
-
-      {:error, %Ecto.Changeset{}} ->
-        refuse(conn, :bad_request, "invalid_public_key", "That is not a supported OpenSSH public key.")
-    end
+  # Keys are added only in the browser, with a fresh sign-in: a key that
+  # added keys over SSH would let one phished approval outlive its removal.
+  defp run(conn, "add_key", _key, _params) do
+    refuse(
+      conn,
+      :forbidden,
+      "browser_required",
+      "Add keys at #{url(~p"/")} or run ssh #{Environment.sandbox_ssh_host() || "tuist.run"} with the new key."
+    )
   end
 
   defp run(conn, "remove_key", key, %{"key" => selector}) when is_binary(selector) do

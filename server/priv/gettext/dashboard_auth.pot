@@ -585,7 +585,7 @@ msgstr ""
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61
 #: lib/tuist_web/live/authentication_settings_live.html.heex:204
 #: lib/tuist_web/live/authentication_settings_live.html.heex:304
-#: lib/tuist_web/live/ssh_key_link_live.ex:170
+#: lib/tuist_web/live/ssh_key_link_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
@@ -628,7 +628,7 @@ msgstr ""
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:18
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:15
 #: lib/tuist_web/live/device_authorization_live.ex:69
-#: lib/tuist_web/live/ssh_key_link_live.ex:117
+#: lib/tuist_web/live/ssh_key_link_live.ex:120
 #, elixir-autogen, elixir-format
 msgid "Signed in to Tuist as %{email}"
 msgstr ""
@@ -1295,8 +1295,7 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:12
 #: lib/tuist_web/components/user_security.ex:171
 #: lib/tuist_web/live/authentication_settings_live.html.heex:292
-#: lib/tuist_web/live/ssh_key_link_live.ex:81
-#: lib/tuist_web/live/ssh_key_link_live.ex:153
+#: lib/tuist_web/live/ssh_key_link_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
@@ -1462,7 +1461,7 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:251
 #: lib/tuist_web/live/authentication_settings_live.html.heex:256
 #: lib/tuist_web/live/authentication_settings_live.html.heex:269
-#: lib/tuist_web/live/ssh_key_link_live.ex:32
+#: lib/tuist_web/live/ssh_key_link_live.ex:33
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr ""
@@ -1509,74 +1508,53 @@ msgid "SSH key removed."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:177
-#: lib/tuist_web/live/ssh_key_link_live.ex:59
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:167
-#: lib/tuist_web/live/ssh_key_link_live.ex:50
+#: lib/tuist_web/live/ssh_key_link_live.ex:51
 #, elixir-autogen, elixir-format
 msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:165
-#, elixir-autogen, elixir-format
-msgid "Add key"
-msgstr ""
-
-#: lib/tuist_web/live/ssh_key_link_live.ex:102
+#: lib/tuist_web/live/ssh_key_link_live.ex:105
 #, elixir-autogen, elixir-format
 msgid "Add this SSH key to your profile?"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:126
+#: lib/tuist_web/live/ssh_key_link_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "Connected from"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:85
-#: lib/tuist_web/live/ssh_key_link_live.ex:122
+#: lib/tuist_web/live/ssh_key_link_live.ex:88
+#: lib/tuist_web/live/ssh_key_link_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Key"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:74
-#, elixir-autogen, elixir-format
-msgid "SSH key added"
-msgstr ""
-
-#: lib/tuist_web/live/ssh_key_link_live.ex:142
+#: lib/tuist_web/live/ssh_key_link_live.ex:145
 #, elixir-autogen, elixir-format
 msgid "Sign in again to add it"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:154
+#: lib/tuist_web/live/ssh_key_link_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Such as MacBook"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:63
-#, elixir-autogen, elixir-format
-msgid "This key is already on a Tuist profile."
-msgstr ""
-
-#: lib/tuist_web/live/ssh_key_link_live.ex:93
+#: lib/tuist_web/live/ssh_key_link_live.ex:96
 #, elixir-autogen, elixir-format
 msgid "This link has expired"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:76
-#, elixir-autogen, elixir-format
-msgid "Return to your terminal. Your ssh session continues on its own."
-msgstr ""
-
-#: lib/tuist_web/live/ssh_key_link_live.ex:104
+#: lib/tuist_web/live/ssh_key_link_live.ex:107
 #, elixir-autogen, elixir-format
 msgid "Continue only if you just ran ssh %{host} and it showed this code: %{code}"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:95
+#: lib/tuist_web/live/ssh_key_link_live.ex:98
 #, elixir-autogen, elixir-format
 msgid "Run ssh %{host} again to get a new one."
 msgstr ""
@@ -1747,4 +1725,29 @@ msgstr ""
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:26
 #, elixir-autogen, elixir-format
 msgid "This version of Tuist signs in through a link that stops working on %{date}. Update Tuist to keep signing in through the browser."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:168
+#, elixir-autogen, elixir-format
+msgid "Approve key"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:84
+#, elixir-autogen, elixir-format
+msgid "Code"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:61
+#, elixir-autogen, elixir-format
+msgid "Names can be up to %{count} characters."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:75
+#, elixir-autogen, elixir-format
+msgid "The key is added once you type it where you ran ssh %{host}. Never share this code: anyone who has it can add their key to your profile."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:73
+#, elixir-autogen, elixir-format
+msgid "Type this code in your terminal"
 msgstr ""

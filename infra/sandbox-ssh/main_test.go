@@ -84,15 +84,24 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "link_status":
 		status := "pending"
 		if f.approve {
-			f.mu.Lock()
-			if f.added == nil {
-				f.added = map[string]bool{}
-			}
-			f.added[body["public_key"]] = true
-			f.mu.Unlock()
-			status = "added"
+			status = "approved"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+		return
+	case "link_confirm":
+		// Only the code the approving page showed adds the key.
+		if !f.approve || body["confirmation"] != "BCD-FGH" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "invalid_confirmation", "message": "That is not the code the page showed."})
+			return
+		}
+		f.mu.Lock()
+		if f.added == nil {
+			f.added = map[string]bool{}
+		}
+		f.added[body["public_key"]] = true
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "added"})
 		return
 	}
 	if !f.knows(body["public_key"]) {
@@ -108,7 +117,6 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"resolve":      map[string]any{"result": "sandbox", "sandbox": linux},
 		"create":       map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "marek", Platform: "linux", State: "running"}},
 		"keys":         map[string]any{"keys": []map[string]any{{"name": "laptop", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "current": true}}},
-		"add_key":      map[string]string{"name": "desk", "fingerprint": "SHA256:new"},
 		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
 		"connect":      connection{Kind: "pty", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: linux},
 	}
@@ -132,6 +140,10 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"code": "repository_not_connected", "message": "No project of the account is connected to this github.com repository."})
 			return
 		}
+	case "add_key":
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "browser_required", "message": "Add keys at https://tuist.dev/."})
+		return
 	case "resolve":
 		if body["target"] != "abcd" {
 			answers["resolve"] = map[string]any{"result": "lobby"}
@@ -267,7 +279,7 @@ func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
 	calls := make(chan map[string]string, 32)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), approve: true, calls: calls}, time.Minute)
 
-	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "")
+	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "BCD-FGH\n")
 	if code != 0 || !strings.Contains(out, "https://tuist.dev/auth/ssh/BCDFGHJK") || !strings.Contains(out, "Key added.") || !strings.Contains(out, `"account":"marek"`) {
 		t.Fatalf("code %d, output %q", code, out)
 	}
@@ -275,6 +287,122 @@ func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
 		if call := <-calls; call["operation"] == "link_start" && (call["public_key"] != keyLine(stranger.PublicKey()) || call["client_ip"] != "127.0.0.1") {
 			t.Fatalf("link_start without the key or address: %v", call)
 		}
+	}
+}
+
+func TestApprovalWithoutTheConfirmationCodeAddsNothing(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	// The browser approved, but this terminal cannot type the page's code.
+	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "WRONG1\n")
+	if code == 0 || strings.Contains(out, "Key added.") || control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+// ptyLinkSession signs in with an unknown key on a terminal and returns its
+// stdin and output once it started.
+func ptyLinkSession(t *testing.T, addr string, signer ssh.Signer) (*ssh.Session, io.WriteCloser, *syncBuffer) {
+	t.Helper()
+	session, err := dial(t, addr, "", signer).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := session.StdinPipe()
+	out := &syncBuffer{}
+	session.Stdout = out
+	if err := session.Start("ls --json"); err != nil {
+		t.Fatal(err)
+	}
+	return session, stdin, out
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func waitFor(t *testing.T, out *syncBuffer, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if strings.Contains(out.String(), text) {
+			return
+		}
+	}
+	t.Fatalf("no %q in %q", text, out.String())
+}
+
+func TestTerminalRetypesAWrongConfirmationCode(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Code from the page: ")
+	_, _ = stdin.Write([]byte("WRONG1\r"))
+	waitFor(t, out, "That is not the code the page showed.")
+	if control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatal("a wrong code added the key")
+	}
+	_, _ = stdin.Write([]byte("BCD-FGH\r"))
+	waitFor(t, out, "Key added.")
+	_ = stdin.Close()
+	_ = session.Wait()
+	if !control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("key not added: %q", out.String())
+	}
+}
+
+func TestCodeTypedBeforeTheApprovalIsSeenIsKept(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	// The first poll comes long after the code is typed.
+	addr := startGateway(t, control, time.Minute, func(g *gateway) { g.linkPoll = 300 * time.Millisecond })
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Waiting (Ctrl-C to cancel)")
+	_, _ = stdin.Write([]byte("BCD-FGH\r"))
+	waitFor(t, out, "Key added.")
+	_ = stdin.Close()
+	_ = session.Wait()
+}
+
+func TestCtrlCAtTheConfirmationPromptCancels(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), approve: true}
+	addr := startGateway(t, control, time.Minute)
+
+	session, stdin, out := ptyLinkSession(t, addr, stranger)
+	waitFor(t, out, "Code from the page: ")
+	_, _ = stdin.Write([]byte{3})
+	if err := session.Wait(); err == nil || !strings.Contains(out.String(), "Cancelled.") || control.knows(keyLine(stranger.PublicKey())) {
+		t.Fatalf("err %v, output %q", err, out.String())
+	}
+}
+
+func TestReadLineLeavesTheRestOfTheInput(t *testing.T) {
+	r := strings.NewReader("BCD-FGH\nnext command input")
+	line, err := readLine(r, 64)
+	rest, _ := io.ReadAll(r)
+	if err != nil || line != "BCD-FGH" || string(rest) != "next command input" {
+		t.Fatalf("line %q, err %v, rest %q", line, err, rest)
 	}
 }
 
@@ -342,7 +470,8 @@ func TestLobbySSHKeyCommands(t *testing.T) {
 	if out, code := run(t, conn, "ssh-key ls", ""); code != 0 || !strings.Contains(out, "* laptop") {
 		t.Fatalf("ls: code %d, output %q", code, out)
 	}
-	if out, code := run(t, conn, "ssh-key add", keyLine(laptop.PublicKey())+"\n"); code != 0 || !strings.Contains(out, "Added desk (SHA256:new).") {
+	// Keys are added only in the browser.
+	if out, code := run(t, conn, "ssh-key add", keyLine(laptop.PublicKey())+"\n"); code != 1 || !strings.Contains(out, "Add keys at") {
 		t.Fatalf("add: code %d, output %q", code, out)
 	}
 	if out, code := run(t, conn, "ssh-key rm SHA256:abc", ""); code != 0 || !strings.Contains(out, "Removed laptop (SHA256:abc).") {
@@ -715,7 +844,7 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, code := run(t, ssh.NewClient(conn, chans, reqs), "whoami", ""); code != 0 {
+			if _, code := run(t, ssh.NewClient(conn, chans, reqs), "whoami", "BCD-FGH\n"); code != 0 {
 				t.Fatalf("code %d", code)
 			}
 			want := map[string]string{"v1": "203.0.113.7", "v2": "198.51.100.9"}[name]

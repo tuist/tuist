@@ -36,6 +36,17 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :unauthorized} = SSH.authenticate(@line)
   end
 
+  # Finding: `connect` looked sandboxes up by bare id, without the API's
+  # purpose and legacy-thread filters, so an account admin's key reached
+  # remote-execution VMs the API never exposes.
+  test "connect and keepalive reach only the sandboxes the API exposes", %{user: user, key: key} do
+    executor = SandboxesFixtures.sandbox_fixture(account: user.account, purpose: :remote_execution, state: :running)
+    reject(&Sandboxes.open_pty/1)
+
+    assert {:error, :not_found} = SSH.connect(key, executor.id)
+    assert {:error, :not_found} = SSH.keepalive(key, executor.id)
+  end
+
   test "an account handle attaches to its newest running sandbox, else a paused one", %{user: user, key: key} do
     handle = user.account.name
     assert {:none, %{id: account_id}} = SSH.resolve(key, String.upcase(handle))

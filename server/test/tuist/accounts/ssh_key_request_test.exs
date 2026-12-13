@@ -24,13 +24,19 @@ defmodule Tuist.Accounts.SSHKeyRequestTest do
     assert SSHKeyRequest.status(code, @line) == :pending
 
     # The code works however the member types it.
-    assert {:ok, key} = SSHKeyRequest.approve(String.downcase(SSHKeyRequest.format(code)), user, session, "MacBook")
+    assert {:ok, confirmation} =
+             SSHKeyRequest.approve(String.downcase(SSHKeyRequest.format(code)), user, session, "MacBook")
+
+    assert {:ok, key} =
+             SSHKeyRequest.confirm(code, @line, String.downcase(SSHKeyRequest.format_confirmation(confirmation)))
+
     assert %{name: "MacBook", fingerprint: @fingerprint, auth_provider: "password"} = key
     assert key.user_id == user.id
 
     assert SSHKeyRequest.status(code, @line) == :added
     assert SSHKeyRequest.get(code) == nil
     assert {:error, :not_found} = SSHKeyRequest.approve(code, user, session)
+    assert {:error, :not_found} = SSHKeyRequest.confirm(code, @line, confirmation)
   end
 
   test "a request needs its own key, a fresh sign-in and an unexpired code", %{user: user, session: session} do
@@ -56,9 +62,80 @@ defmodule Tuist.Accounts.SSHKeyRequestTest do
     {:ok, second, _} = SSHKeyRequest.start(@line, nil)
 
     assert SSHKeyRequest.get(first) == nil
-    assert {:ok, _} = SSHKeyRequest.approve(second, user, session)
+    assert {:ok, confirmation} = SSHKeyRequest.approve(second, user, session)
+    assert {:ok, _} = SSHKeyRequest.confirm(second, @line, confirmation)
     assert {:error, :already_registered} = SSHKeyRequest.start(@line, nil)
     assert {:error, :invalid_public_key} = SSHKeyRequest.start("ssh-ed25519 nope", nil)
+  end
+
+  # Finding: an attacker runs `ssh tuist.run` with their own key and sends
+  # the link to a victim. The victim's approval alone must not put the
+  # attacker's key on the victim's profile: only the terminal that started the
+  # request may complete it, with the confirmation code the victim's page shows.
+  test "an approval alone does not add the key; the requesting terminal confirms it", %{user: victim, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, "198.51.100.66")
+
+    assert {:ok, confirmation} = SSHKeyRequest.approve(code, victim, session, "MacBook")
+    assert is_binary(confirmation)
+    assert UserSSHKey.list(victim) == []
+    assert SSHKeyRequest.status(code, @line) == :approved
+
+    # The attacker's terminal polls but cannot guess the code the page shows.
+    assert {:error, :invalid_confirmation} = SSHKeyRequest.confirm(code, @line, "BBBBBB")
+    assert UserSSHKey.list(victim) == []
+
+    # Another key cannot redeem the confirmation either.
+    other_line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM14XR8MGVyLBy+ll7yUvkDrbwOx1KYD2DY1f9grkk+6"
+    assert {:error, :not_found} = SSHKeyRequest.confirm(code, other_line, confirmation)
+
+    assert {:ok, %{name: "MacBook", fingerprint: @fingerprint}} = SSHKeyRequest.confirm(code, @line, confirmation)
+    assert SSHKeyRequest.status(code, @line) == :added
+  end
+
+  test "wrong confirmations end the request", %{user: user, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+    {:ok, confirmation} = SSHKeyRequest.approve(code, user, session)
+    wrong = if confirmation == "BBBBBB", do: "CCCCCC", else: "BBBBBB"
+
+    for _ <- 1..(SSHKeyRequest.max_confirmation_attempts() - 1) do
+      assert {:error, :invalid_confirmation} = SSHKeyRequest.confirm(code, @line, wrong)
+    end
+
+    # The last wrong code ends the request and says so.
+    assert {:error, :not_found} = SSHKeyRequest.confirm(code, @line, wrong)
+    assert {:error, :not_found} = SSHKeyRequest.confirm(code, @line, confirmation)
+    assert SSHKeyRequest.status(code, @line) == :expired
+    assert UserSSHKey.list(user) == []
+  end
+
+  test "approving again replaces the earlier confirmation code", %{user: user, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+    {:ok, first} = SSHKeyRequest.approve(code, user, session)
+    {:ok, second} = SSHKeyRequest.approve(code, user, session)
+    # 20^6 codes: two approvals giving the same one is not worth a retry loop.
+    refute second == first
+
+    assert {:error, :invalid_confirmation} = SSHKeyRequest.confirm(code, @line, first)
+    assert {:ok, _} = SSHKeyRequest.confirm(code, @line, second)
+  end
+
+  test "a name longer than a key's is refused before approving", %{user: user, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+
+    assert {:error, :invalid_name} = SSHKeyRequest.approve(code, user, session, String.duplicate("a", 101))
+    assert SSHKeyRequest.status(code, @line) == :pending
+    assert {:ok, _} = SSHKeyRequest.approve(code, user, session, String.duplicate("a", 100))
+  end
+
+  test "a late approval leaves the terminal time to confirm", %{user: user} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+    now = Tuist.Time.utc_now()
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, SSHKeyRequest.ttl_seconds() - 1) end)
+    late = UserMFA.issue_session(user, %{auth_provider: "password"})
+    {:ok, confirmation} = SSHKeyRequest.approve(code, user, late)
+
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, SSHKeyRequest.ttl_seconds() + 60) end)
+    assert {:ok, _} = SSHKeyRequest.confirm(code, @line, confirmation)
   end
 
   test "ssh-key rm removes a key by fingerprint or unique name", %{user: user, session: session} do

@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -245,10 +246,16 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			}
 			conn, channels, requests, err := ssh.NewServerConn(raw, config)
 			if err != nil {
+				log.Printf("handshake from %s failed: %v", raw.RemoteAddr(), err)
 				raw.Close()
 				return
 			}
 			_ = raw.SetDeadline(time.Time{})
+			started := time.Now()
+			log.Printf("session from %s: handle=%q key=%s target=%q", conn.RemoteAddr(), conn.Permissions.Extensions["handle"], fingerprintOf(conn), conn.User())
+			defer func() {
+				log.Printf("session from %s ended after %s", conn.RemoteAddr(), time.Since(started).Round(time.Second))
+			}()
 			defer conn.Close()
 			go ssh.DiscardRequests(requests)
 			for next := range channels {
@@ -532,7 +539,7 @@ func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *re
 	if link.Status == "added" {
 		return true
 	}
-	fmt.Fprintf(out, "\nTo add %s to your profile, open this link and sign in:\n\n  %s\n\nCheck the page shows the code %s. Waiting (Ctrl-C to cancel)...\n", link.Fingerprint, link.URL, link.Code)
+	fmt.Fprintf(out, "\nTo add %s to your profile, open this link and sign in:\n\n  %s\n\nCheck the page shows the code %s, approve, then type here the code the page gives you.\nOnly open a link your own terminal showed. Waiting (Ctrl-C to cancel)...\n", link.Fingerprint, link.URL, link.Code)
 
 	// A closed connection, or Ctrl-C or Ctrl-D on a terminal, stop the
 	// wait. Without a terminal, stdin may be a file or already closed.
@@ -559,7 +566,9 @@ func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *re
 				fmt.Fprintf(out, "Cancelled.\n")
 				return false
 			}
-			// Anything else typed while waiting is dropped.
+			// Kept for the confirmation prompt: someone fast types the
+			// page's code before the next poll sees the approval.
+			in.pushback = append(in.pushback, got.data...)
 			typed = in.readAhead()
 		case <-ticker.C:
 			var state struct {
@@ -570,8 +579,20 @@ func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *re
 			}
 			switch state.Status {
 			case "added":
+				if watchInput {
+					in.pushback = nil // Typing while waiting is not for the lobby.
+				}
 				fmt.Fprintf(out, "Key added.\n\n")
 				return true
+			case "approved":
+				// The browser approved; the key is added only once this
+				// terminal, which holds it, types the code the page shows.
+				// The server gives it at least confirmWindow from approval.
+				deadline := time.Now().Add(confirmWindow)
+				if link.ExpiresAt.After(deadline) {
+					deadline = link.ExpiresAt
+				}
+				return g.confirmLink(ctx, channel, req, out, key, link.Code, deadline)
 			case "expired":
 				fmt.Fprintf(out, "The link expired. Run ssh %s again for a new one.\n", hostName)
 				return false
@@ -580,12 +601,96 @@ func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *re
 	}
 }
 
+// confirmWindow is the least time the server leaves the terminal to type
+// the confirmation code after an approval (SSHKeyRequest's @confirm_seconds).
+const confirmWindow = 5 * time.Minute
+
+// confirmLink asks for the confirmation code the approving page showed and
+// sends it until the server adds the key or ends the request. At deadline,
+// when the request has expired, it closes the channel to end a pending read.
+func (g *gateway) confirmLink(ctx context.Context, channel ssh.Channel, req *request, out io.Writer, key, code string, deadline time.Time) bool {
+	var expired atomic.Bool
+	timer := time.AfterFunc(time.Until(deadline), func() {
+		expired.Store(true)
+		_ = channel.Close()
+	})
+	defer timer.Stop()
+	var t *term.Terminal
+	if req.pty {
+		t = term.NewTerminal(channel, "")
+	}
+	for {
+		var typed string
+		var err error
+		if t != nil {
+			typed, err = ask(t, "Code from the page: ")
+		} else {
+			fmt.Fprintf(out, "Code from the page: ")
+			typed, err = readLine(channel, 64)
+		}
+		if expired.Load() {
+			fmt.Fprintf(out, "The link expired. Run ssh %s again for a new one.\n", hostName)
+			return false
+		}
+		if err != nil || ctx.Err() != nil {
+			fmt.Fprintf(out, "Cancelled.\n")
+			return false
+		}
+		var state struct {
+			Status string `json:"status"`
+		}
+		err = g.control(ctx, "link_confirm", key, map[string]string{"code": code, "confirmation": strings.TrimSpace(typed)}, &state)
+		var refusal *controlError
+		switch {
+		case err == nil && state.Status == "added":
+			fmt.Fprintf(out, "Key added.\n\n")
+			return true
+		case errors.As(err, &refusal) && refusal.Code == "invalid_confirmation":
+			fmt.Fprintf(out, "%v\n", err)
+			if t == nil {
+				return false // Nothing more to read without a terminal.
+			}
+		case err != nil:
+			fmt.Fprintf(out, "%v Run ssh %s again.\n", err, hostName)
+			return false
+		default:
+			return false
+		}
+	}
+}
+
+// readLine reads up to a newline one byte at a time, so input after the line
+// stays on the channel for the command that runs next.
+func readLine(r io.Reader, max int) (string, error) {
+	var line []byte
+	b := make([]byte, 1)
+	for len(line) < max {
+		n, err := r.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				return string(line), nil
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			if err == io.EOF && len(line) > 0 {
+				return string(line), nil
+			}
+			return "", err
+		}
+	}
+	return string(line), nil
+}
+
 // inputChannel lets the gateway watch a session's input without losing it:
 // a read started by readAhead and still pending when the gateway hands the
 // channel on is answered to the next Read.
 type inputChannel struct {
 	ssh.Channel
 	inflight chan readResult
+	// pushback is input read while waiting that the next Read returns
+	// first, ahead of a read still in flight.
+	pushback []byte
 }
 
 type readResult struct {
@@ -604,6 +709,11 @@ func (c *inputChannel) readAhead() <-chan readResult {
 }
 
 func (c *inputChannel) Read(p []byte) (int, error) {
+	if len(c.pushback) > 0 {
+		n := copy(p, c.pushback)
+		c.pushback = c.pushback[n:]
+		return n, nil
+	}
 	if c.inflight != nil {
 		got := <-c.inflight
 		c.inflight = nil
@@ -617,6 +727,19 @@ func (c *inputChannel) Read(p []byte) (int, error) {
 		return n, got.err
 	}
 	return c.Channel.Read(p)
+}
+
+// fingerprintOf names the key the session signed in with, or the unknown one
+// it proved it holds, for the logs; never the key itself.
+func fingerprintOf(conn *ssh.ServerConn) string {
+	line := conn.Permissions.Extensions["public_key"]
+	if line == "" {
+		line = conn.Permissions.Extensions["unknown_key"]
+	}
+	if key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line)); err == nil {
+		return ssh.FingerprintSHA256(key)
+	}
+	return "none"
 }
 
 func remoteIP(conn *ssh.ServerConn) string {
@@ -877,7 +1000,6 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			"  ssh <name or id>                     open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
-			"  ssh-key add [<public key>]           add a key (or pipe it in)\n"+
 			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
 			"  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
