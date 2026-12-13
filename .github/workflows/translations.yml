@@ -96,7 +96,7 @@ jobs:
 
       - name: Translate and publish
         id: translate
-        uses: tuist/l10n@0.5.0
+        uses: tuist/l10n@26b792cff1b0437e34c380b69b454287a56f079e # 0.5.0
         with:
           version: 0.5.0
           jobs: '6'

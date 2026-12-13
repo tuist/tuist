@@ -274,7 +274,11 @@ run's release waits on the lock. Image publish locks (`sandbox-image.yml`,
 published never waits behind another tag's build. The
 canary stage (`server-canary-stage.yml`, lock
 `release-workflow-main-canary`) holds canary from the deploy until every gate
-finishes. The production stage (`server-production-stage.yml`, lock
+finishes. Inside the lock, tag the digest the build job output (passed as a
+`workflow_call` input), never its `sha-` tag: any same-repository pull request
+job with `packages: write` can push a tag.
+`scripts/capi-image-provenance-check.py` (`capi-image-provenance.yml`) checks
+this for the CAPI operator. The production stage (`server-production-stage.yml`, lock
 `release-workflow-main-production`, shared by the hotfix leg) spans the server
 deploy and remote execution. Inside the canary and production locks,
 `scripts/cascade-order-guard.sh` skips a run whose commit does not contain the

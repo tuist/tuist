@@ -1,0 +1,55 @@
+name: CAPI image provenance
+
+# Fails when the CAPI operator release could ship an image main did not
+# build, or a pull request job could push to its package. See
+# .github/scripts/capi-image-provenance-check.py.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/capi-image-provenance.yml
+      - .github/workflows/capi-provider-scaleway-applesilicon-image.yml
+      - .github/workflows/server-production-deployment.yml
+      - .github/workflows/server-release-stage.yml
+      - .github/workflows/translations.yml
+      - .github/scripts/capi-image-provenance-check.py
+  pull_request:
+    paths:
+      - .github/workflows/capi-image-provenance.yml
+      - .github/workflows/capi-provider-scaleway-applesilicon-image.yml
+      - .github/workflows/server-production-deployment.yml
+      - .github/workflows/server-release-stage.yml
+      - .github/workflows/translations.yml
+      - .github/scripts/capi-image-provenance-check.py
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: CAPI operator release tags the digest main built
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked jq"
+          cache: "false"
+      - run: python3 -m pip install PyYAML==6.0.3
+      - run: python3 .github/scripts/capi-image-provenance-check.py
+      # Not in the repository's mise.lock; pinned like mgmt-cluster-tests.yml.
+      # Runner labels are the fleet's own, and these workflows' scripts
+      # predate shellcheck, so only actionlint's own rules gate here.
+      # translations.yml uses a job key (cache-mode) this actionlint does not
+      # know yet; the script above still checks its l10n pin.
+      - run: >-
+          CI=1 mise exec actionlint@1.7.12 -- actionlint -shellcheck=
+          -ignore 'label ".+" is unknown'
+          .github/workflows/capi-image-provenance.yml
+          .github/workflows/capi-provider-scaleway-applesilicon-image.yml
+          .github/workflows/server-production-deployment.yml
+          .github/workflows/server-release-stage.yml
