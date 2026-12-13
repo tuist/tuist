@@ -21,6 +21,8 @@ defmodule TuistWeb.API.OIDCController do
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.RemoteIp
 
+  require Logger
+
   plug(
     TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -264,6 +266,29 @@ defmodule TuistWeb.API.OIDCController do
     end
   end
 
+  # The retiring Bitrise repository mapping: only allowlisted accounts get
+  # it, and every attempt is logged so its use can be reviewed.
+  defp authorized_account(%{legacy_bitrise: bitrise} = identity) do
+    result = identity |> Map.delete(:legacy_bitrise) |> authorized_account()
+
+    allowed? =
+      case result do
+        {:ok, account, _grant} -> account.id in OIDC.legacy_bitrise_account_ids()
+        _error -> false
+      end
+
+    # The slugs and repository come from Bitrise app settings, so they're
+    # inspected to keep them on one log line.
+    Logger.warning(
+      "Legacy Bitrise OIDC exchange: issuer=https://token.builds.bitrise.io " <>
+        "app_slug=#{inspect(bitrise.app_slug)} workspace_slug=#{inspect(bitrise.workspace_slug)} " <>
+        "repository=#{inspect(identity.repository)} #{legacy_bitrise_account(result)} " <>
+        "outcome=#{if allowed?, do: "granted", else: "denied"}"
+    )
+
+    if allowed?, do: result, else: {:error, :bitrise_policy_required}
+  end
+
   defp authorized_account(%{repository: repository} = identity) do
     # Built-in providers only prove github.com repositories, so a GitHub
     # Enterprise Server link with the same handle must not match.
@@ -280,6 +305,9 @@ defmodule TuistWeb.API.OIDCController do
         end
     end
   end
+
+  defp legacy_bitrise_account({:ok, account, _grant}), do: "account_id=#{account.id} account=#{account.name}"
+  defp legacy_bitrise_account(_error), do: "account_id=none"
 
   # A token is scoped to one account, and project access requires the
   # token's account to own the project. If the identity maps to projects in

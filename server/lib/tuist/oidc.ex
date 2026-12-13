@@ -15,7 +15,9 @@ defmodule Tuist.OIDC do
     point at any repository, so an account trusts its own Bitrise workspace
     or app through a trust policy instead. Until 2027-01-01, a Bitrise token
     exchanged without an account handle still maps to the GitHub repository
-    it names, so existing builds keep working while customers move over
+    it names when that repository's projects belong to an account in
+    `legacy_bitrise_account_ids/0`, so those customers' builds keep working
+    while they move over
   """
 
   alias Tuist.Accounts.OIDCTrustPolicy
@@ -36,6 +38,10 @@ defmodule Tuist.OIDC do
   # Not a built-in provider: see the module documentation.
   @bitrise_issuer "https://token.builds.bitrise.io"
   @bitrise_repository_cutoff ~U[2027-01-01 00:00:00Z]
+  # Tuist-hosted accounts whose Bitrise builds relied on the repository
+  # mapping when it was retired: Depop, Jppol, Fundrise, natanrolnik,
+  # FanReach and Fetch. Nobody else gets it, even before the cutoff.
+  @legacy_bitrise_account_ids [3279, 5330, 5464, 6855, 8203, 8643]
   @audience "tuist"
   # Amp recommends an audience that names the relying service.
   @amp_audience "https://tuist.dev"
@@ -231,6 +237,15 @@ defmodule Tuist.OIDC do
       else: {:error, :bitrise_policy_required}
   end
 
+  @doc """
+  The accounts that may still receive the legacy Bitrise repository mapping
+  before the cutoff. Account IDs only identify them on Tuist's hosted
+  deployment, so other deployments get none.
+  """
+  def legacy_bitrise_account_ids do
+    if Tuist.Environment.tuist_hosted?(), do: @legacy_bitrise_account_ids, else: []
+  end
+
   defp peek_issuer(token) do
     case JOSE.JWT.peek_payload(token) do
       %JOSE.JWT{fields: %{"iss" => issuer}} when is_binary(issuer) and byte_size(issuer) in 1..512 -> {:ok, issuer}
@@ -280,6 +295,16 @@ defmodule Tuist.OIDC do
   # a workspace, can still match the account's custom trust policies.
   defp identity_from_claims(%{"token_use" => "exchanged"} = claims, :amp), do: {:ok, amp_identity(claims)}
   defp identity_from_claims(_claims, :amp), do: {:ok, %{amp_workspace_id: nil, amp_project_id: nil}}
+
+  defp identity_from_claims(claims, :bitrise) do
+    with {:ok, repository} <- repository_from_claims(claims, :bitrise) do
+      {:ok,
+       %{
+         repository: repository,
+         legacy_bitrise: %{app_slug: claims["app_slug"], workspace_slug: claims["workspace_slug"]}
+       }}
+    end
+  end
 
   defp identity_from_claims(claims, provider) do
     with {:ok, repository} <- repository_from_claims(claims, provider) do

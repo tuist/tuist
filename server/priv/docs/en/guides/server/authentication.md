@@ -138,7 +138,7 @@ Bitrise builds authenticate through a trust policy. The repository a Bitrise ide
 3. In the Bitrise workflow, add the **Get OIDC Identity Token** step with the audience `tuist`, and set `TUIST_OIDC_ACCOUNT` to your Tuist account handle.
 
 > [!IMPORTANT]
-> Until December 31, 2026, Bitrise builds that don't set `TUIST_OIDC_ACCOUNT` still get access to the projects connected to the GitHub repository their Bitrise app names. From January 1, 2027, those builds are rejected, so set up a trust policy before then.
+> Until December 31, 2026, Bitrise builds of a few accounts that we've contacted still get access to the projects connected to the GitHub repository their Bitrise app names when they don't set `TUIST_OIDC_ACCOUNT`. Every other Bitrise build needs a trust policy, and from January 1, 2027, so do theirs.
 
 Like other trust policies, a matching Bitrise build gets CI access to all current and future projects in the account, including cache writes. Don't rely on `repository_*`, `branch` or `workflow` claims alone, since Bitrise users choose their values. If the app builds pull requests from forks, also add the `from_fork` claim with the exact value a token from one of your own builds carries, so builds of other people's code don't match. Setting `TUIST_OIDC_ACCOUNT` needs Tuist 4.215.0 or later, `tuist_ex`, or the Gradle plugin; set it for the whole workflow, for example under `app: envs:` in `bitrise.yml`.
 
