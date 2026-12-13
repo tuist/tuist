@@ -105,6 +105,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
+  defp run(:update_settings, account, args, conn) do
+    Query.run(:update_settings, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
   defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # Who a command runs as, as on the HTTP API: the user when a user signed in,

@@ -37,10 +37,22 @@ defmodule Tuist.Sandboxes.Workspaces do
     end
   end
 
+  @doc """
+  The account's Luft workspace sandbox `id`: one `ensure/2` allocated, bound
+  to a `workspaces/<key>` provider environment. Members' own sandboxes and
+  legacy threads' sandboxes are never reachable through workspaces.
+  """
   def fetch(account, id) do
     with {:ok, id} <- Ecto.UUID.cast(id),
-         %Sandbox{account_id: account_id, purpose: :agent} = sandbox <- Repo.get(Sandbox, id),
-         true <- account_id == account.id do
+         %Sandbox{} = sandbox <-
+           Repo.one(
+             from s in Sandbox,
+               join: e in ProviderEnvironment,
+               on: e.id == s.provider_environment_id and e.account_id == s.account_id,
+               where:
+                 s.id == ^id and s.account_id == ^account.id and s.purpose == :agent and
+                   like(e.external_key, "workspaces/%")
+           ) do
       {:ok, sandbox}
     else
       _ -> {:error, :not_found}

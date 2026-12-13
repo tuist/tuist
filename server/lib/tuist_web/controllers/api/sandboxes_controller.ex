@@ -712,7 +712,11 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def update_settings(%{assigns: %{selected_account: account}, body_params: body} = conn, _params),
-    do: respond(conn, Query.run(:update_settings, account, string_keys(body)))
+    do:
+      respond(
+        conn,
+        Query.run(:update_settings, account, string_keys(body), TuistWeb.Authentication.authenticated_subject(conn))
+      )
 
   operation(:create,
     tags: ["Sandboxes"],

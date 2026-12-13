@@ -1058,9 +1058,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   or an OAuth token's `issued_by`), else `created_by_account_token_id`, the
   shared account token that created it. A sandbox naming neither (older rows,
   tokens an Orb or a Claude Code session exchanged) is reached by nobody while
-  it is on. Integration sandboxes keep the admin-only rule. The check runs
+  it is on. Integration sandboxes keep the admin-only rule. Cloud simulators'
+  Macs (a `simulators` row names them) are exempt: no one creates them and
+  the account shares them, so the setting would otherwise turn simulators off
+  (Pedro's decision, 2026-12). The check runs
   first in `guest_denial/3`, `SandboxTools.guest_access/4` (judging the MCP
   user like the command tools) and `Ports.authorize/2`, which SSH uses too.
+  Luft's capabilities reach only Luft workspaces (`Workspaces.fetch/2`,
+  provider environment `workspaces/<key>`), never a member's sandbox or a
+  legacy thread's, and log each guest action with its user. Settings changes
+  log who made them (`Concurrency.update_member_limits/3`).
 - Idle Orbs: node reports carry each running VM's `cpu_ms` (on macOS the server reads
   it only for Orbs). A reading more
   than 20 ms per second above `guest_cpu_ms` since `last_active_at`, or

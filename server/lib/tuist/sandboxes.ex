@@ -43,6 +43,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.UsageEvent
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
@@ -733,11 +734,21 @@ defmodule Tuist.Sandboxes do
   names neither, such as the token an Amp Orb or a Claude Code session
   exchanges, is then reached by nobody. Members still list and manage every
   sandbox. Integration sandboxes keep their own rule (`member_sandbox?/1`).
+  Cloud simulators' Macs (`Tuist.Sandboxes.Simulators`) are exempt: the
+  account shares them, no user creates them, and only `Simulators` can make
+  a Mac one, so the setting would otherwise turn simulators off for everyone.
   """
   def creator_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
-    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox)
+
+    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox) or
+      simulator_host?(sandbox)
   end
+
+  defp simulator_host?(%Sandbox{created_by_user_id: nil, created_by_account_token_id: nil, id: id}),
+    do: Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^id))
+
+  defp simulator_host?(_sandbox), do: false
 
   defp created?({:mcp_user, subject}, sandbox), do: created?(subject, sandbox)
   defp created?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true

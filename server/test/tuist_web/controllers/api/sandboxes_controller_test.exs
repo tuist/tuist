@@ -143,6 +143,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   end
 
   test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
+    # Creator-only access leaves simulators' Macs, which no one creates, to the whole account.
+    account = account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
     udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
     image = Base.encode64("jpeg")

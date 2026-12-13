@@ -292,28 +292,6 @@ defmodule Tuist.Sandboxes.Query do
   # is for account admins, which the HTTP API and MCP tools check.
   def run(:settings, account, _params), do: {:ok, settings(account)}
 
-  # Only the fields given change; `running_sandboxes_per_member: null`
-  # clears the number, which only an account with the limit off may do.
-  def run(:update_settings, account, params) do
-    attrs =
-      for {param, field} <- @settings_fields, Map.has_key?(params, param), into: %{}, do: {field, params[param]}
-
-    case Concurrency.update_member_limits(account, attrs) do
-      {:ok, account} ->
-        {:ok, settings(account)}
-
-      {:error, changeset} ->
-        names = Map.new(@settings_fields, fn {param, field} -> {field, param} end)
-
-        message =
-          changeset
-          |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
-          |> Enum.map_join(", ", fn {field, messages} -> "#{names[field]} #{Enum.join(messages, ", ")}" end)
-
-        {:error, {:invalid_input, message}}
-    end
-  end
-
   # The dashboard's Sandbox usage card for the current billing period.
   def run(:usage, account, _params) do
     usage = Pricing.period_breakdown(account, hd(Tuist.Billing.recent_billing_periods(account, 1)))
@@ -400,6 +378,28 @@ defmodule Tuist.Sandboxes.Query do
              )
          }
        }}
+    end
+  end
+
+  # Only the fields given change; `running_sandboxes_per_member: null`
+  # clears the number, which only an account with the limit off may do.
+  def run(:update_settings, account, params, actor) do
+    attrs =
+      for {param, field} <- @settings_fields, Map.has_key?(params, param), into: %{}, do: {field, params[param]}
+
+    case Concurrency.update_member_limits(account, attrs, actor) do
+      {:ok, account} ->
+        {:ok, settings(account)}
+
+      {:error, changeset} ->
+        names = Map.new(@settings_fields, fn {param, field} -> {field, param} end)
+
+        message =
+          changeset
+          |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+          |> Enum.map_join(", ", fn {field, messages} -> "#{names[field]} #{Enum.join(messages, ", ")}" end)
+
+        {:error, {:invalid_input, message}}
     end
   end
 

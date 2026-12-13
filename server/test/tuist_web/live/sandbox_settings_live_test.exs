@@ -3,10 +3,14 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
   use TuistTestSupport.Cases.LiveCase
   use Mimic
 
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
+  alias Tuist.Sandboxes.Concurrency
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistWeb.Errors.UnauthorizedError
+
+  require Logger
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture()
@@ -17,7 +21,11 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
     %{conn: log_in_user(conn, user), user: user, account: account}
   end
 
-  test "organization admins turn the per-member limit on, set it, and turn it off", %{conn: conn, account: account} do
+  test "organization admins turn the per-member limit on, set it, and turn it off", %{
+    conn: conn,
+    account: account,
+    user: user
+  } do
     {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings/sandboxes")
 
     saved = fn ->
@@ -49,7 +57,13 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
 
     # Creator-only access saves on its own and leaves the member limit alone.
     assert has_element?(view, "#sandbox-creator-only-toggle-false")
-    render_hook(view, "toggle_creator_only_access", %{"checked" => true})
+    Logger.put_module_level(Concurrency, :info)
+    on_exit(fn -> Logger.delete_module_level(Concurrency) end)
+    log = capture_log([level: :info], fn -> render_hook(view, "toggle_creator_only_access", %{"checked" => true}) end)
+
+    assert log =~
+             "sandboxes: settings of account #{account.id} changed (sandbox_creator_only_access: true) by user #{user.id}"
+
     assert Tuist.Repo.reload!(account).sandbox_creator_only_access
     assert has_element?(view, "#sandbox-creator-only-toggle-true")
     assert saved.() == {true, 3}

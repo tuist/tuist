@@ -37,8 +37,11 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   alias Tuist.Accounts.Account
   alias Tuist.Repo
+  alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
+
+  require Logger
 
   @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
   @busy_wait_ms 3_000
@@ -89,7 +92,24 @@ defmodule Tuist.Sandboxes.Concurrency do
       else: changeset
   end
 
-  def update_member_limits(account, attrs), do: account |> change_member_limits(attrs) |> Repo.update()
+  @doc """
+  Saves the per-member settings `actor` (whoever `Sandboxes.guest_actor/2`
+  names) changed and logs who changed what: no row records it, and
+  `sandbox_creator_only_access` decides who reaches inside sandboxes.
+  """
+  def update_member_limits(account, attrs, actor) do
+    changeset = change_member_limits(account, attrs)
+
+    with {:ok, updated} <- Repo.update(changeset) do
+      if changeset.changes != %{} do
+        Logger.info(
+          "sandboxes: settings of account #{account.id} changed (#{Enum.map_join(changeset.changes, ", ", fn {field, value} -> "#{field}: #{value}" end)}) by #{Sandboxes.guest_actor(actor, nil)}"
+        )
+      end
+
+      {:ok, updated}
+    end
+  end
 
   @doc """
   Raises `account`'s macOS sandbox limit to at least `plan`'s default. Never
@@ -263,7 +283,7 @@ defmodule Tuist.Sandboxes.Concurrency do
     from s in Sandbox,
       as: :sandbox,
       where: s.account_id == ^account_id and s.purpose == :agent and s.state in [:creating, :resuming, :running],
-      where: ^Tuist.Sandboxes.not_thread()
+      where: ^Sandboxes.not_thread()
   end
 
   @doc """
