@@ -1,0 +1,124 @@
+{{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.l3CacheSplit.enabled }}
+{{- /*
+Splits each L3 cache among the exclusive-CPU runner VMs with resctrl cache
+allocation, on the Linux runner hosts labelled tuist.dev/l3-cache-split=true:
+each VM owns one way per core of its L3 and shares the ways no VM owns, and
+everything else on the host fills only the shared ways. Removing the label
+stops the Pod, which removes its groups and gives the whole cache back. The
+init container mounts resctrl on the host; the agent writes resctrl and reads
+/proc. Both need privilege.
+Source: infra/runners-controller/cmd/l3-cache-split.
+*/}}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "l3-cache-split") }}
+{{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $imageTag := required "runnersController.image.tag is required for the L3 cache split" .Values.runnersController.image.tag }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
+{{- /* One DaemonSet per mode in `l3CacheSplit.modes`; a Node's
+tuist.dev/l3-cache-split label value picks the mode that runs there. */}}
+{{- range $mode, $args := .Values.runnersFleetLinux.l3CacheSplit.modes }}
+{{- $dsName := ternary $name (printf "%s-%s" $name $mode) (eq $mode "true") }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $dsName }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: l3-cache-split
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: l3-cache-split
+      tuist.dev/l3-cache-split: {{ $mode | quote }}
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: l3-cache-split
+        tuist.dev/l3-cache-split: {{ $mode | quote }}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      # Reads each QEMU process's CPUs and Pod from /proc.
+      hostPID: true
+      # Long enough to remove the groups on SIGTERM.
+      terminationGracePeriodSeconds: 30
+      nodeSelector:
+        kubernetes.io/os: linux
+        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" $ | quote }}
+        tuist.dev/l3-cache-split: {{ $mode | quote }}
+      tolerations:
+        - key: tuist.dev/runner-tier
+          operator: Exists
+        - key: tuist.dev/reserved-for
+          operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
+        - key: tuist.dev/disk-guard
+          operator: Exists
+      initContainers:
+        - name: mount-resctrl
+          image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
+          # The host's network too, so the test kernel download uses the
+          # host's resolver.
+          command: [nsenter, --target, "1", --mount, --net, --, /bin/sh, -c]
+          # Kata backs guest RAM with a file in the host's /dev/shm; its huge=
+          # option decides whether that RAM can use 2 MiB pages.
+          # testKernel installs a test guest kernel at its own path, which a
+          # pool selects with the io.katacontainers.config.hypervisor.kernel
+          # annotation; the stock kernels stay as they are.
+          args:
+            - >-
+              { mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl; } &&
+              mount -o remount,huge={{ index $.Values.runnersFleetLinux.l3CacheSplit.shmHuge $mode | default "never" }} /dev/shm &&
+              grep ' /dev/shm ' /proc/mounts
+              {{- with $.Values.runnersFleetLinux.l3CacheSplit.testKernel }}
+              {{- if .url }} &&
+              { echo "{{ .sha256 }}  {{ .path }}" | sha256sum -c ||
+                { curl -fsSL -o {{ .path }}.partial {{ .url }} &&
+                  echo "{{ .sha256 }}  {{ .path }}.partial" | sha256sum -c &&
+                  mv {{ .path }}.partial {{ .path }}; }; }
+              {{- end }}
+              {{- end }}
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: agent
+          image: "{{ $.Values.runnersController.image.repository }}:{{ $imageTag }}"
+          imagePullPolicy: {{ $.Values.runnersController.image.pullPolicy }}
+          command: [/usr/local/bin/l3-cache-split]
+          args:
+            - --resctrl=/host/resctrl
+            {{- range $args }}
+            - {{ . | quote }}
+            {{- end }}
+          securityContext:
+            # Privileged: containerd's confinement refuses mkdir in resctrl
+            # to an unprivileged root, even on a writable hostPath.
+            runAsUser: 0
+            runAsGroup: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: resctrl
+              mountPath: /host/resctrl
+              mountPropagation: HostToContainer
+      volumes:
+        - name: resctrl
+          hostPath:
+            path: /sys/fs/resctrl
+            type: Directory
+{{- end }}
+{{- end }}
+{{- end }}
