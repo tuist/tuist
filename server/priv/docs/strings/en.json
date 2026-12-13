@@ -30,6 +30,7 @@
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir cache" },
       "entire": { "text": "Entire" },
+      "gemini": { "text": "Gemini" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
