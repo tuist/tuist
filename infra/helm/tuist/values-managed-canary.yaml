@@ -385,6 +385,14 @@ server:
     # Roll back by removing this entry.
     - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
       value: "false"
+    # Kura analytics webhooks accept only the tenant key of the account a
+    # body names, not the fleet key, which signs into every account
+    # (TUIST-X10-06). Every canary Kura pod reads its own credentials Secret, and every
+    # one started after a controller that derives the tenant key; canary
+    # does not keep this counter in Pulse, so that is the evidence here.
+    # Kura retries refused batches, so roll back by removing this entry.
+    - name: TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY
+      value: "true"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway; this env serves no site
     # cache, so it falls back to the public cache. linux resolves through
