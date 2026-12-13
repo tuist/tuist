@@ -450,6 +450,13 @@ server:
     # Roll back by removing this entry.
     - name: TUIST_KURA_FLEET_CREDENTIAL_ACCEPTED
       value: "false"
+    # Kura analytics webhooks accept only the tenant key of the account a
+    # body names, not the fleet key, which signs into every account
+    # (TUIST-X10-06). Production's tuist_kura_analytics_webhooks_verified_count shows no
+    # key="fleet" signature since 2026-12-12 07:56 UTC.
+    # Kura retries refused batches, so roll back by removing this entry.
+    - name: TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY
+      value: "true"
     # Hand cluster-networked fleets the in-cluster cache endpoint. macOS
     # resolves to its rack site's private gateway (ber1-runners), and jobs
     # at no site fall back to the public cache. linux resolves through
