@@ -383,6 +383,7 @@ defmodule Tuist do
       Sandboxes.AtlasIdentity,
       Sandboxes.ProviderEnvironments,
       Sandboxes.AmpIntegrations,
+      Sandboxes.DevinIntegrations,
       Sandboxes.AmpIntegration,
       Sandboxes.AmpRuntime,
       Sandboxes.AgentEnvironment,

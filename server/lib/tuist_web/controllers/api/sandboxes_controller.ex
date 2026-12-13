@@ -8,6 +8,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.DevinIntegrations
   alias Tuist.Sandboxes.Files
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Query
@@ -573,6 +574,135 @@ defmodule TuistWeb.API.SandboxesController do
       {:error, reason} -> sandbox_error(conn, reason)
     end
   end
+
+  @devin_integration_schema %Schema{
+    title: "SandboxDevinIntegration",
+    type: :object,
+    properties: %{
+      id: %Schema{type: :string},
+      enabled: %Schema{type: :boolean},
+      linux_outpost_id: %Schema{type: :string, description: "The tuist-linux outpost Tuist serves."},
+      macos_outpost_id: %Schema{type: :string, description: "The tuist-macos outpost Tuist serves."},
+      xcode_version: %Schema{type: :string, nullable: true},
+      max_sessions: %Schema{type: :integer},
+      last_error: %Schema{type: :string, nullable: true},
+      last_polled_at: %Schema{type: :string, format: :"date-time", nullable: true}
+    },
+    required: [:id, :enabled, :linux_outpost_id, :macos_outpost_id, :max_sessions]
+  }
+
+  operation(:connect_devin,
+    tags: ["Sandbox Devin integration"],
+    summary: "Connect Devin.",
+    description:
+      "Checks the Devin service user's token, creates the tuist-linux and tuist-macos outposts in its Devin organization when they are missing, stores the token encrypted, and starts running the outposts' sessions in the account's sandboxes. Connecting again replaces the token.",
+    operation_id: "connectSandboxDevinIntegration",
+    parameters: @account_parameters,
+    request_body:
+      {"Devin integration params", "application/json",
+       %Schema{
+         title: "ConnectSandboxDevinIntegration",
+         type: :object,
+         properties: %{
+           api_token: %Schema{
+             type: :string,
+             description: "A Devin service user token (cog_...) with Outposts write. Never returned."
+           },
+           xcode_version: %Schema{type: :string, nullable: true, description: "The Xcode Mac sessions get."},
+           max_sessions: %Schema{type: :integer, minimum: 1, maximum: 100, default: 10}
+         },
+         required: [:api_token]
+       }},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Devin integration", "application/json", @devin_integration_schema},
+        bad_request: {"Invalid params", "application/json", Error}
+      })
+  )
+
+  def connect_devin(%{assigns: %{selected_account: account}, body_params: body_params} = conn, _params) do
+    params =
+      for {key, value} <- body_params,
+          key in [:api_token, :xcode_version, :max_sessions],
+          into: %{},
+          do: {Atom.to_string(key), value}
+
+    case DevinIntegrations.connect(account.id, TuistWeb.Authentication.authenticated_subject(conn), params) do
+      {:ok, integration} ->
+        json(conn, serialize_devin(integration))
+
+      {:error, :unauthorized} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{code: "devin_unauthorized", message: "Devin refused the service user's token."})
+
+      {:error, :invalid_token} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{code: "invalid_params", message: "api_token must be a Devin service user token (cog_...)."})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        sandbox_error(conn, changeset)
+
+      {:error, reason} when reason in [:forbidden, :disabled] ->
+        sandbox_error(conn, :forbidden)
+
+      {:error, {:unserved_xcode_version, _} = reason} ->
+        sandbox_error(conn, reason)
+
+      {:error, :different_devin_account} ->
+        conn
+        |> put_status(:conflict)
+        |> json(%{
+          code: "devin_account_changed",
+          message: "The token belongs to another Devin account. Disconnect Devin first, then connect the new account."
+        })
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:bad_gateway)
+        |> json(%{code: "devin_unavailable", message: "Could not reach Devin. Try again."})
+    end
+  end
+
+  operation(:show_devin,
+    tags: ["Sandbox Devin integration"],
+    summary: "Show the Devin integration.",
+    description: "The account's Devin connection, without its token.",
+    operation_id: "showSandboxDevinIntegration",
+    parameters: @account_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Devin integration", "application/json", @devin_integration_schema},
+        not_found: {"Devin is not connected", "application/json", Error}
+      })
+  )
+
+  def show_devin(%{assigns: %{selected_account: account}} = conn, _params) do
+    case DevinIntegrations.get(account.id) do
+      nil -> not_found(conn, "Devin is not connected.")
+      integration -> json(conn, serialize_devin(integration))
+    end
+  end
+
+  operation(:disconnect_devin,
+    tags: ["Sandbox Devin integration"],
+    summary: "Disconnect Devin.",
+    description:
+      "Forgets the token and stops serving the outposts. Running sessions lose their sandboxes, which are deleted.",
+    operation_id: "disconnectSandboxDevinIntegration",
+    parameters: @account_parameters,
+    responses: Map.put(@error_responses, :no_content, "Devin was disconnected")
+  )
+
+  def disconnect_devin(%{assigns: %{selected_account: account}} = conn, _params) do
+    case DevinIntegrations.disconnect(account.id, TuistWeb.Authentication.authenticated_subject(conn)) do
+      {:ok, _} -> send_resp(conn, :no_content, "")
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp serialize_devin(integration), do: integration |> DevinIntegrations.public_status() |> Map.delete(:updated_at)
 
   operation(:list_prebuilds,
     tags: ["Sandbox prebuilds"],

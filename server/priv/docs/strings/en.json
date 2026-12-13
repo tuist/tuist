@@ -25,6 +25,7 @@
       "compatibility": { "text": "Compatibility" },
       "coverage": { "text": "Coverage" },
       "data-retention": { "text": "Data retention" },
+      "devin": { "text": "Devin" },
       "docker": { "text": "Docker" },
       "e2e": { "text": "e2e" },
       "elixir": { "text": "Elixir" },

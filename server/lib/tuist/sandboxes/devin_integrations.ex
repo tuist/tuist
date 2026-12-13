@@ -1,0 +1,193 @@
+defmodule Tuist.Sandboxes.DevinIntegrations do
+  @moduledoc """
+  Account-owned Devin connections. Tuist serves the account's `tuist-linux`
+  and `tuist-macos` Devin outposts: it polls their queues
+  (`Tuist.Sandboxes.Workers.DevinPollWorker`), claims each session and runs
+  Devin's own worker, `devin-remote serve`, in a sandbox of that platform
+  (`Tuist.Sandboxes.Workers.DevinSessionWorker`), so every tool call of the
+  session, file edits included, happens in the sandbox.
+  """
+  import Ecto.Query
+
+  alias Tuist.Accounts.Account
+  alias Tuist.Authorization
+  alias Tuist.FeatureFlags
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Devin.Client
+  alias Tuist.Sandboxes.DevinIntegration
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.Workers.DevinSessionWorker
+  alias Tuist.Sandboxes.Xcode
+
+  @outposts [
+    {"tuist-linux", "linux", "Tuist Linux sandboxes"},
+    {"tuist-macos", "macos", "Tuist macOS sandboxes with Xcode, for building and testing Apple apps"}
+  ]
+
+  def get(account_id), do: Repo.get_by(DevinIntegration, account_id: account_id)
+  def get_by_id(id), do: Repo.get(DevinIntegration, id)
+
+  def list_enabled do
+    Repo.all(from(i in DevinIntegration, where: i.enabled and not is_nil(i.api_token)))
+  end
+
+  @doc """
+  Checks the token with Devin, creates the outposts the account lacks, and
+  saves the connection. `params` takes `api_token`, and optionally
+  `xcode_version` and `max_sessions`.
+  """
+  def connect(account_id, user, params) do
+    token = params |> Map.get("api_token", "") |> to_string() |> String.trim()
+
+    with true <- Regex.match?(DevinIntegration.token_format(), token) || {:error, :invalid_token},
+         :ok <- Xcode.served(blank_to_nil(params["xcode_version"])),
+         :ok <- authorize(account_id, user),
+         {:ok, outposts} <- ensure_outposts(token),
+         :ok <- same_devin_account(get(account_id), outposts) do
+      attrs =
+        params
+        |> Map.take(["xcode_version", "max_sessions"])
+        |> Map.merge(%{
+          "api_token" => token,
+          "linux_outpost_id" => outposts["linux"],
+          "macos_outpost_id" => outposts["macos"]
+        })
+
+      mutate(account_id, user, fn account ->
+        (get(account.id) || %DevinIntegration{account_id: account.id})
+        |> DevinIntegration.changeset(attrs)
+        |> Repo.insert_or_update()
+      end)
+    end
+  end
+
+  @doc """
+  Stops serving the outposts and forgets the token. Session workers see the
+  integration disabled at their next check and delete their sandboxes.
+  """
+  def disconnect(account_id, user) do
+    mutate(account_id, user, fn account ->
+      case get(account.id) do
+        nil ->
+          {:ok, nil}
+
+        integration ->
+          with {:ok, disconnected} <-
+                 integration
+                 |> Ecto.Changeset.change(
+                   enabled: false,
+                   api_token: nil,
+                   token_fingerprint: nil,
+                   linux_outpost_id: nil,
+                   macos_outpost_id: nil
+                 )
+                 |> Repo.update(),
+               {:ok, _job} <- Oban.insert(DevinSessionWorker.new_cleanup(integration)) do
+            {:ok, disconnected}
+          end
+      end
+    end)
+  end
+
+  @doc """
+  The integration's sandboxes that still exist, running, paused or failed,
+  for the cleanup after a disconnect.
+  """
+  def sandboxes(%DevinIntegration{id: id}),
+    do: Repo.all(from(s in Sandbox, where: s.devin_integration_id == ^id and s.state != :deleted))
+
+  # Sessions running under the old token belong to another Devin account's
+  # queues: replacing it would strand their claims and sandboxes.
+  defp same_devin_account(%DevinIntegration{enabled: true} = integration, outposts) do
+    if {integration.linux_outpost_id, integration.macos_outpost_id} == {outposts["linux"], outposts["macos"]},
+      do: :ok,
+      else: {:error, :different_devin_account}
+  end
+
+  defp same_devin_account(_integration, _outposts), do: :ok
+
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: value
+
+  def record_poll(%DevinIntegration{} = integration, error) do
+    Repo.update_all(from(i in DevinIntegration, where: i.id == ^integration.id),
+      set: [last_polled_at: DateTime.utc_now(:second), last_error: error]
+    )
+  end
+
+  def acceptor_id(%DevinIntegration{id: id}), do: "tuist-" <> id
+
+  def platform(%DevinIntegration{macos_outpost_id: id}, id), do: :darwin
+  def platform(%DevinIntegration{linux_outpost_id: id}, id), do: :linux
+
+  def outposts(%DevinIntegration{} = integration), do: [integration.linux_outpost_id, integration.macos_outpost_id]
+
+  def public_status(nil), do: nil
+
+  def public_status(integration),
+    do:
+      Map.take(integration, [
+        :id,
+        :enabled,
+        :linux_outpost_id,
+        :macos_outpost_id,
+        :xcode_version,
+        :max_sessions,
+        :last_error,
+        :last_polled_at,
+        :updated_at
+      ])
+
+  # The outposts by platform, created when the token's organization lacks them.
+  defp ensure_outposts(token) do
+    with {:ok, existing} <- Client.outposts(token) do
+      Enum.reduce_while(@outposts, {:ok, %{}}, fn {name, platform, description}, {:ok, acc} ->
+        found = Enum.find(existing, &(get_in(&1, ["spec", "name"]) == name))
+
+        result =
+          if found, do: {:ok, found}, else: Client.create_outpost(token, name, platform, description)
+
+        case result do
+          {:ok, %{"metadata" => %{"outpost_id" => id}}} -> {:cont, {:ok, Map.put(acc, platform, id)}}
+          {:ok, _} -> {:halt, {:error, :unexpected_response}}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end)
+    end
+  end
+
+  defp authorize(account_id, user) do
+    case Repo.get(Account, account_id) do
+      nil ->
+        {:error, :not_found}
+
+      account ->
+        cond do
+          Authorization.authorize(:account_update, user, account) != :ok -> {:error, :forbidden}
+          not FeatureFlags.sandboxes_enabled?(account) -> {:error, :disabled}
+          true -> :ok
+        end
+    end
+  end
+
+  # Reload authorization on every mutation, including events from already-open pages.
+  defp mutate(account_id, user, fun) do
+    Sandboxes.with_sandbox_lock(
+      "devin-integration:#{account_id}",
+      fn ->
+        Repo.transaction(fn ->
+          account = Repo.one!(from a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")
+
+          with :ok <- Authorization.authorize(:account_update, user, account),
+               {:ok, result} <- fun.(account) do
+            result
+          else
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+      end,
+      wait: false
+    )
+  end
+end

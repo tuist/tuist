@@ -541,11 +541,14 @@
   }
 }
 
-:is(#connect-amp-modal, #disconnect-amp-modal) > [data-part="positioner"] > [data-part="content"] {
+:is(#connect-amp-modal, #disconnect-amp-modal, #connect-devin-modal, #disconnect-devin-modal)
+  > [data-part="positioner"]
+  > [data-part="content"] {
   width: min(560px, 90vw);
 }
 
-:is(#connect-amp-modal, #disconnect-amp-modal) [data-part="amp-form"] {
+:is(#connect-amp-modal, #disconnect-amp-modal) [data-part="amp-form"],
+:is(#connect-devin-modal, #disconnect-devin-modal) [data-part="devin-form"] {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-5);
@@ -661,7 +664,7 @@
   }
 }
 
-#integrations > [data-part="claude-card-section"] {
+#integrations > :is([data-part="claude-card-section"], [data-part="devin-card-section"]) {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-6);
@@ -701,7 +704,7 @@
     }
   }
 
-  & > [data-part="claude-environments"] {
+  & > :is([data-part="claude-environments"], [data-part="devin-outposts"]) {
     display: flex;
     flex-direction: column;
     margin: 0;
@@ -709,7 +712,7 @@
     padding: 0;
     list-style: none;
 
-    & > [data-part="claude-environment"] {
+    & > :is([data-part="claude-environment"], li) {
       display: flex;
       flex-direction: row;
       align-items: center;

@@ -491,6 +491,7 @@ defmodule Tuist.Docs.Sidebar do
                 items: [
                   %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp", icon: "brand_amp"},
                   %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude", icon: "brand_claude"},
+                  %Item{label: "Devin", slug: "/en/guides/features/sandboxes/devin", icon: "brand_devin"},
                   %Item{label: "Orca", slug: "/en/guides/features/sandboxes/orca", icon: "brand_orca"},
                   %Item{label: "Rex", slug: "/en/guides/features/sandboxes/rex", icon: "brand_rex"}
                 ]

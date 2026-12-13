@@ -15,6 +15,7 @@ Linux and macOS sandboxes are available to every Tuist account. You can use them
 
 - **<.localized_link href="/guides/features/sandboxes/amp">Amp</.localized_link>**: run your Amp workspace's orbs on Tuist, or give any Amp thread a Mac for Xcode builds with the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link>.
 - **<.localized_link href="/guides/features/sandboxes/claude">Claude</.localized_link>**: run Claude Managed Agents sessions and Claude Code cloud sessions (claude.ai, the desktop and mobile apps, and `claude --cloud`) on Tuist.
+- **<.localized_link href="/guides/features/sandboxes/devin">Devin</.localized_link>**: connect Devin once and its sessions run on Tuist through Devin Outposts, so Devin builds and tests your apps on a Mac.
 - **[The Tuist CLI](#cli)**: create sandboxes and run commands in them from your terminal, or from your own tools through the API.
 
 ## Get started with the CLI {#cli}

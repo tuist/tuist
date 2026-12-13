@@ -159,8 +159,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :cache_generation, :integer
     # A sandbox created through the account API runs at most this long after
     # each create or resume, until `expires_at`; then it is paused and
-    # archived (`Tuist.Sandboxes.pause_expired/0`). Integration-owned
-    # sandboxes have neither and never expire.
+    # archived (`Tuist.Sandboxes.pause_expired/0`). Most integration-owned
+    # sandboxes have neither and never expire; a Devin session's keeps an
+    # hour's lifetime its session worker extends.
     field :lifetime_seconds, :integer
     field :expires_at, :utc_datetime
     # Chosen by the creator or generated (`Names`), unique among the account's sandboxes that are
@@ -173,6 +174,10 @@ defmodule Tuist.Sandboxes.Sandbox do
     belongs_to :account, Account
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
     belongs_to :amp_integration, Tuist.Sandboxes.AmpIntegration, type: :binary_id
+    # The Devin integration and session the sandbox runs Devin's worker for
+    # (`Tuist.Sandboxes.Workers.DevinSessionWorker`).
+    belongs_to :devin_integration, Tuist.Sandboxes.DevinIntegration, type: :binary_id
+    field :devin_session_id, :string
     belongs_to :agent_environment, AgentEnvironment
     # The Tuist user whose per-member limit the sandbox counts against
     # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
@@ -274,6 +279,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :amp_snapshot_lineage_id,
       :repository,
       :amp_integration_id,
+      :devin_integration_id,
+      :devin_session_id,
       :provider_environment_id,
       :template,
       :xcode_version,
@@ -302,6 +309,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> unique_constraint([:devin_integration_id, :devin_session_id])
     |> unique_constraint(:name, name: :sandboxes_account_id_name_index, message: "is taken")
     |> foreign_key_constraint(:created_by_account_token_id)
   end

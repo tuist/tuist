@@ -710,7 +710,7 @@ defmodule Tuist.Sandboxes do
 
   @doc """
   Whether the sandbox is a plain one that serves no agent environment, Amp
-  Orb, provider environment or remote execution. Those run someone's session
+  Orb, Devin session, provider environment or remote execution. Those run someone's session
   with its own identity and credentials, so only account administrators run
   commands in them through the API (`TuistWeb.API.SandboxesController`), and
   only plain sandboxes get per-command Tuist credentials
@@ -720,7 +720,7 @@ defmodule Tuist.Sandboxes do
   def member_sandbox?(%Sandbox{} = sandbox),
     do:
       is_nil(sandbox.agent_environment_id) and is_nil(sandbox.amp_integration_id) and is_nil(sandbox.amp_orb_id) and
-        is_nil(sandbox.provider_environment_id) and sandbox.purpose == :agent
+        is_nil(sandbox.devin_integration_id) and is_nil(sandbox.provider_environment_id) and sandbox.purpose == :agent
 
   @doc """
   Whether `subject` may reach inside `sandbox` (commands, files, ports, SSH

@@ -22,6 +22,8 @@ msgstr ""
 #: lib/tuist_web/components/amp_integration.ex:269
 #: lib/tuist_web/components/amp_workspaces.ex:214
 #: lib/tuist_web/components/claude_integration.ex:596
+#: lib/tuist_web/components/devin_integration.ex:203
+#: lib/tuist_web/components/devin_integration.ex:236
 #: lib/tuist_web/live/integrations_live.html.heex:269
 #: lib/tuist_web/live/integrations_live.html.heex:462
 #: lib/tuist_web/live/integrations_live.html.heex:794
@@ -198,6 +200,8 @@ msgstr ""
 #: lib/tuist_web/components/amp_workspaces.ex:221
 #: lib/tuist_web/components/claude_integration.ex:350
 #: lib/tuist_web/components/claude_integration.ex:603
+#: lib/tuist_web/components/devin_integration.ex:130
+#: lib/tuist_web/components/devin_integration.ex:210
 #: lib/tuist_web/live/integrations_live.html.heex:526
 #: lib/tuist_web/live/integrations_live.html.heex:578
 #: lib/tuist_web/live/integrations_live.html.heex:749
@@ -222,6 +226,8 @@ msgstr ""
 #: lib/tuist_web/components/amp_integration.ex:244
 #: lib/tuist_web/components/amp_integration.ex:276
 #: lib/tuist_web/components/amp_workspaces.ex:133
+#: lib/tuist_web/components/devin_integration.ex:121
+#: lib/tuist_web/components/devin_integration.ex:243
 #: lib/tuist_web/live/integrations_live.html.heex:504
 #: lib/tuist_web/live/integrations_live.html.heex:678
 #: lib/tuist_web/live/integrations_live.html.heex:997
@@ -240,6 +246,7 @@ msgid "Run Buildkite jobs on Tuist runners. Tuist watches the self-hosted queues
 msgstr ""
 
 #: lib/tuist_web/components/amp_integration.ex:219
+#: lib/tuist_web/components/devin_integration.ex:198
 #: lib/tuist_web/live/integrations_live.html.heex:781
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted and never shown again."
@@ -985,4 +992,74 @@ msgstr ""
 #: lib/tuist_web/live/integrations_live.html.heex:644
 #, elixir-autogen, elixir-format
 msgid "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:159
+#, elixir-autogen, elixir-format
+msgid "Connect Devin"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:72
+#, elixir-autogen, elixir-format
+msgid "Could not reach Devin. Try again in a moment."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:53
+#, elixir-autogen, elixir-format
+msgid "Devin refused the token. Use a service user token (cog_…) with the Outposts write permission."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:219
+#, elixir-autogen, elixir-format
+msgid "Disconnect Devin"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:153
+#, elixir-autogen, elixir-format
+msgid "Linux sandboxes"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:148
+#, elixir-autogen, elixir-format
+msgid "Mac sandboxes with Xcode"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:113
+#, elixir-autogen, elixir-format
+msgid "Replace token"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:103
+#, elixir-autogen, elixir-format
+msgid "Run Devin sessions on Tuist sandboxes, including Macs with Xcode for building and testing Apple apps."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:193
+#, elixir-autogen, elixir-format
+msgid "Service user token"
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:221
+#, elixir-autogen, elixir-format
+msgid "Tuist stops running sessions from the tuist-macos and tuist-linux outposts and deletes the sandboxes of running sessions. The token stored in Tuist is removed."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:176
+#, elixir-autogen, elixir-format
+msgid "In Devin, open Settings → Devin API → Service users and create a service user whose role has the Outposts write permission."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:67
+#, elixir-autogen, elixir-format
+msgid "Could not save the connection. This Devin account may already be connected to another Tuist account."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:182
+#, elixir-autogen, elixir-format
+msgid "Paste its token below. Tuist creates the tuist-macos and tuist-linux outposts in your Devin account and runs their sessions in this account's sandboxes."
+msgstr ""
+
+#: lib/tuist_web/components/devin_integration.ex:60
+#, elixir-autogen, elixir-format
+msgid "This token belongs to another Devin account. Disconnect Devin first, then connect the new account."
 msgstr ""

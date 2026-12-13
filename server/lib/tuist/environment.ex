@@ -2871,6 +2871,14 @@ defmodule Tuist.Environment do
     anthropic_api_url_override() || "https://api.anthropic.com"
   end
 
+  @doc "Devin's API (`TUIST_DEVIN_API_URL` points the Devin integration at a stub)."
+  def devin_api_url do
+    case System.get_env("TUIST_DEVIN_API_URL") do
+      value when is_binary(value) and value != "" -> String.trim_trailing(value, "/")
+      _ -> "https://api.devin.ai"
+    end
+  end
+
   @doc """
   Tuist's Claude Platform OAuth app for linked billing
   (`Tuist.Accounts.ClaudeLinkedBilling`): its client ID, the client

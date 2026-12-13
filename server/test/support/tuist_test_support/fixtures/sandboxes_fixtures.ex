@@ -85,6 +85,8 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       platform: Keyword.get(opts, :platform, :linux),
       amp_orb_id: Keyword.get(opts, :amp_orb_id),
       amp_integration_id: Keyword.get(opts, :amp_integration_id),
+      devin_integration_id: Keyword.get(opts, :devin_integration_id),
+      devin_session_id: Keyword.get(opts, :devin_session_id),
       amp_base_snapshot_id: Keyword.get(opts, :amp_base_snapshot_id),
       amp_snapshot_lineage_id: Keyword.get(opts, :amp_snapshot_lineage_id),
       repository: Keyword.get(opts, :repository),

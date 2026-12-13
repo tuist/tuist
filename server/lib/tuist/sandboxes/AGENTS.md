@@ -365,6 +365,28 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   session metadata (which anyone with access to the Anthropic workspace
   can set) is cloned anonymously. A failed clone is logged and the
   worker still starts.
+- Devin (`DevinIntegrations`, `devin_integrations`) runs in the server,
+  with no pod: Devin's Outposts API is plain HTTP (`Devin.Client`). Both
+  workers use the `:devin` queue. `Workers.DevinPollWorker` (cron fan-out,
+  then about 50 s of 5 s snoozes per integration, stopping on any error)
+  counts the sessions Devin lists as claimed by acceptor
+  `tuist-<integration id>` against `max_sessions`, so queued starts count,
+  skips sessions whose start ran in the last minute, and enqueues
+  `Workers.DevinSessionWorker`; a start that conflicts with a live one
+  releases the claim at once. Its `start`, `watch` and `finish` phases
+  create (`discard_refused: true`) or resume the session's sandbox
+  (`devin_integration_id` and `devin_session_id`, which keep it out of
+  `member_sandbox?/1`), run `devin-remote serve` with `Commands.start/2`,
+  extend its one-hour lifetime, and pause it on a suspended session or when
+  Devin can't answer, or delete it otherwise, before releasing the claim.
+  Its `backoff/1` discounts snoozes: Oban 2.21 adds each snooze to both the
+  attempt and the limit. Disconnect clears the token and outposts and
+  enqueues `cleanup`, which deletes every sandbox the integration left.
+  Outpost IDs are unique, so one Devin account serves one Tuist account; a
+  connected integration refuses a token of another Devin account. The
+  claim's connect token is the session's credential: it travels
+  Vault-encrypted in job args and only in the command's env, never in rows
+  or logs.
 - Claude Code cloud environments (`kind: :claude_code`, `ccpool_...`) are
   agent environments the Managed Agents `Manager` skips. Users pick the OS
   by picking the environment in Claude Code, so each runs its own platform.

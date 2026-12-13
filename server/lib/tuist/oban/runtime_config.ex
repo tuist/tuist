@@ -43,6 +43,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@daily", Tuist.Runners.Workers.PruneArchivedLogsWorker},
     {"* * * * *", Tuist.Sandboxes.AmpReconciler},
     {"* * * * *", Tuist.Sandboxes.ClaudeCodeReconciler},
+    {"* * * * *", Tuist.Sandboxes.Workers.DevinPollWorker},
     {"0 5 * * *", Tuist.Sandboxes.Workers.RetentionWorker},
     {"@hourly", Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker},
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
