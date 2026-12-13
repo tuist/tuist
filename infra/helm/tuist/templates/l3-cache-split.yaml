@@ -83,6 +83,11 @@ spec:
                   mv {{ .path }}.partial {{ .path }}; }; }
               {{- end }}
               {{- end }}
+              {{- with index ($.Values.runnersFleetLinux.l3CacheSplit.kvmAmdAvic | default dict) $mode }} &&
+              { [ "$(cat /sys/module/kvm_amd/parameters/avic)" = {{ ternary "Y" "N" (eq (toString .) "1") | quote }} ] ||
+                { modprobe -r kvm_amd && modprobe kvm_amd avic={{ . }}; }; } &&
+              echo "kvm_amd avic=$(cat /sys/module/kvm_amd/parameters/avic) nested=$(cat /sys/module/kvm_amd/parameters/nested)"
+              {{- end }}
           securityContext:
             runAsUser: 0
             privileged: true
@@ -91,6 +96,34 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}
       containers:
+        {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.kvmExitModes | default list) }}
+        # Counts the host's KVM exits by reason and AVIC inhibits with tracefs
+        # histograms, printed every 20 s; removes the triggers on exit.
+        - name: kvm-exits
+          image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
+          command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          args:
+            - |
+              t=/sys/kernel/tracing; [ -d $t/events/kvm ] || t=/sys/kernel/debug/tracing
+              e=$t/events/kvm/kvm_exit/trigger; i=$t/events/kvm/kvm_apicv_inhibit_changed/trigger
+              echo 'hist:keys=exit_reason:size=256' > $e
+              [ -f $i ] && echo 'hist:keys=reason,set' > $i
+              stop() { echo '!hist:keys=exit_reason:size=256' > $e; [ -f $i ] && echo '!hist:keys=reason,set' > $i; exit 0; }
+              trap stop TERM INT
+              while true; do
+                echo "== $(date -u +%FT%TZ) avic=$(cat /sys/module/kvm_amd/parameters/avic)"
+                grep -v '^#' ${e%trigger}hist | grep -E 'exit_reason|Totals|Hits'
+                [ -f $i ] && grep -v '^#' ${i%trigger}hist | grep -E 'reason|Hits'
+                sleep 20 & wait $!
+              done
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+        {{- end }}
         - name: agent
           image: "{{ $.Values.runnersController.image.repository }}:{{ $imageTag }}"
           imagePullPolicy: {{ $.Values.runnersController.image.pullPolicy }}

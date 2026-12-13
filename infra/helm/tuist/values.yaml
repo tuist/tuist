@@ -3917,6 +3917,15 @@ runnersFleetLinux:
       pin: [--ways-per-core=0, --pin-vcpus]
       huge: [--ways-per-core=0]
       pinhuge: [--ways-per-core=0, --pin-vcpus]
+      exits: [--ways-per-core=0]
+      avic: [--ways-per-core=0]
+    # kvm_amd's avic per mode (0 or 1): the init container reloads kvm_amd
+    # when it differs, which fails harmlessly while any VM runs.
+    kvmAmdAvic:
+      exits: "0"
+      avic: "1"
+    # Modes that also count KVM exits by reason.
+    kvmExitModes: [exits, avic]
     # The host /dev/shm mount's huge= option per mode (default never).
     shmHuge:
       huge: advise
