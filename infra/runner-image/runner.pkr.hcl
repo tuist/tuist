@@ -1170,10 +1170,14 @@ build {
   # Intents' ToolKit database) finish here, so a job VM does not rebuild it.
   # Left to each VM, it keeps three to four vCPUs busy for about 90 s after
   # boot, which cut an 8 vCPU guest's 1 GB GitHub download from ~510 to
-  # 400-450 MB/s when a job started on a fresh VM.
+  # 400-450 MB/s when a job started on a fresh VM. Only macOS 27 guests do
+  # this: macOS 26 ones (bundle-26, bundle-27, bundle-pre in release 0.87.1)
+  # boot without the burst and keep a 10 MB index, so waiting there only
+  # costs build time, up to the full 10 minutes when the runner never starts.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
+      "if [ \"$(sw_vers -productVersion | cut -d. -f1)\" -lt 27 ]; then echo \"Shortcuts index: skipped on macOS $(sw_vers -productVersion)\"; exit 0; fi",
       "busy() { ps -A -o %cpu=,comm= | awk 'tolower($2) ~ /backgroundshortcutrunner/ {t += $1} END {exit !(t >= 10)}'; }",
       "ran=0; idle=0; for i in $(seq 1 120); do if busy; then ran=1; idle=0; else idle=$((idle + 1)); fi; [ $ran = 1 ] && [ $idle -ge 6 ] && break; sleep 5; done",
       "if [ $ran = 1 ]; then echo \"Shortcuts index settled after $((i * 5)) s\"; else echo 'WARNING: BackgroundShortcutRunner did not run within 10 minutes of login'; fi"
