@@ -114,6 +114,8 @@ spec:
                 echo "== $(date -u +%FT%TZ) avic=$(cat /sys/module/kvm_amd/parameters/avic)"
                 grep -v '^#' ${e%trigger}hist | grep -E 'exit_reason|Totals|Hits'
                 [ -f $i ] && grep -v '^#' ${i%trigger}hist | grep -E 'reason|Hits'
+                grep -E 'ShmemHugePages|ShmemPmdMapped|^Shmem:' /proc/meminfo | tr -s ' '
+                grep -E '^thp_file_(alloc|fallback|mapped) ' /proc/vmstat
                 sleep 20 & wait $!
               done
           securityContext:

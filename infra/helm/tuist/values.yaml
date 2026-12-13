@@ -3919,17 +3919,20 @@ runnersFleetLinux:
       pinhuge: [--ways-per-core=0, --pin-vcpus]
       exits: [--ways-per-core=0]
       avic: [--ways-per-core=0]
+      hugeall: [--ways-per-core=0]
     # kvm_amd's avic per mode (0 or 1): the init container reloads kvm_amd
     # when it differs, which fails harmlessly while any VM runs.
     kvmAmdAvic:
       exits: "0"
       avic: "1"
+      hugeall: "0"
     # Modes that also count KVM exits by reason.
-    kvmExitModes: [exits, avic]
+    kvmExitModes: [exits, avic, hugeall]
     # The host /dev/shm mount's huge= option per mode (default never).
     shmHuge:
       huge: advise
       pinhuge: advise
+      hugeall: always
     # A test guest kernel the init container installs on labelled hosts:
     # {url, sha256, path}. Empty url installs nothing.
     testKernel:
