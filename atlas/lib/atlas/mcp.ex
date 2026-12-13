@@ -253,31 +253,68 @@ defmodule Atlas.MCP do
   def end_oauth_session(%User{} = user, server_name) when is_binary(server_name) do
     with {:ok, %Server{} = server} <- get_server(server_name),
          %OAuthSession{} = session <- get_oauth_session(user, server_name) do
-      revoked = OAuth.revoke_token(server, session.access_token, client_for(session, server))
-      Repo.delete!(session)
-
-      Audit.record("mcp_oauth_session.ended", %{
-        target_type: "mcp_oauth_session",
-        target_id: session.id,
-        target_label: server_name,
-        metadata: %{"path" => "/admin/mcps", "server_name" => server_name, "revoked" => revoked == :ok}
-      })
-
-      {:ok, revoked == :ok}
+      {:ok, delete_revoked_session(server, session)}
     else
       nil -> {:ok, false}
       {:error, _reason} = error -> error
     end
   end
 
-  def mark_oauth_session_needs_authorization(%OAuthSession{} = session, error) do
+  @doc """
+  One-off cleanup for upstreams with `discard_refresh_token`: sessions stored
+  before the option kept a refresh token. Revokes each such session's tokens at
+  the upstream and deletes it. Returns how many sessions ended and how many of
+  those the upstream confirmed revoking.
+  """
+  def end_discarded_refresh_sessions do
+    names =
+      for %Server{auth_type: :oauth2, discard_refresh_token: true} = s <- Proxy.configured_servers(), do: {s.name, s}
+
+    servers = Map.new(names)
+
+    OAuthSession
+    |> where([s], s.server_name in ^Map.keys(servers) and not is_nil(s.refresh_token))
+    |> Repo.all()
+    |> Enum.reduce(%{ended: 0, revoked: 0}, fn session, acc ->
+      revoked? = delete_revoked_session(Map.fetch!(servers, session.server_name), session)
+      %{ended: acc.ended + 1, revoked: acc.revoked + if(revoked?, do: 1, else: 0)}
+    end)
+  end
+
+  # Deletes Atlas's copy whatever the upstream answered, so the stored
+  # credential is gone either way.
+  defp delete_revoked_session(%Server{} = server, %OAuthSession{} = session) do
+    revoked? = revoke_session_tokens(server, session)
+    Repo.delete!(session)
+
+    Audit.record("mcp_oauth_session.ended", %{
+      target_type: "mcp_oauth_session",
+      target_id: session.id,
+      target_label: session.server_name,
+      metadata: %{"path" => "/admin/mcps", "server_name" => session.server_name, "revoked" => revoked?}
+    })
+
+    revoked?
+  end
+
+  # True when the upstream confirmed revoking every token the session holds.
+  defp revoke_session_tokens(%Server{} = server, %OAuthSession{} = session) do
+    client = client_for(session, server)
+
+    results =
+      for {token, hint} <- [{session.access_token, "access_token"}, {session.refresh_token, "refresh_token"}],
+          is_binary(token) and token != "",
+          do: OAuth.revoke_token(server, token, client, hint)
+
+    results != [] and Enum.all?(results, &(&1 == :ok))
+  end
+
+  def mark_oauth_session_needs_authorization(%OAuthSession{} = session, error, attrs \\ %{}) do
     result =
       session
-      |> OAuthSession.changeset(%{
-        status: "needs_authorization",
-        last_error: inspect(error),
-        access_token: nil
-      })
+      |> OAuthSession.changeset(
+        Map.merge(%{status: "needs_authorization", last_error: inspect(error), access_token: nil}, attrs)
+      )
       |> Repo.update()
 
     case result do
@@ -402,6 +439,14 @@ defmodule Atlas.MCP do
 
   defp oauth_session_expiring?(%OAuthSession{expires_at: expires_at}, cutoff) do
     DateTime.compare(expires_at, cutoff) in [:lt, :eq]
+  end
+
+  # A session stored before `discard_refresh_token` still holds a refresh
+  # token. Never use it: revoke both tokens and require a new connection.
+  defp refresh_locked_session(%Server{discard_refresh_token: true} = server, %OAuthSession{} = session) do
+    revoke_session_tokens(server, session)
+    mark_oauth_session_needs_authorization(session, :refresh_token_discarded, %{refresh_token: nil})
+    {:error, :authorization_required}
   end
 
   defp refresh_locked_session(%Server{} = server, %OAuthSession{} = session) do
