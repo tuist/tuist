@@ -1289,6 +1289,10 @@ runnersFleetLinux:
   # Off on every host until it is labelled tuist.dev/l3-cache-split=true.
   l3CacheSplit:
     enabled: true
+    # Staging experiment: the KVM guest kernel with transparent huge pages.
+    testKernel:
+      url: https://github.com/tuist/tuist/releases/download/kata-kvm-kernel-thp-test/vmlinux-kata-kvm-thp-test
+      sha256: 0885aafa5ed58e001dbf94c0e55f4ff174aaa3a580ce32e87382b226efddce30
   # Whole cores per runner Pod on the v1.36 runner host, which carries
   # tuist.dev/pod-level-resource-managers=true. Odd shapes keep shared cores.
   # A kubelet restart with exclusive Pods running leaks their old cores; see
