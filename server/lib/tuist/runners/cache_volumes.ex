@@ -428,9 +428,9 @@ defmodule Tuist.Runners.CacheVolumes do
   job for. The guest mounts it as dockerd's data root, so it holds every image the
   repository's jobs pulled: a fork's job never gets one, and a repository gets one
   only once a job was seen using Docker (`mark_docker_seen/1`), so jobs that never
-  use Docker never restart their daemon. Publication follows the job's runner
-  profile like any volume. Returns `{:error, :unseen}` for a repository not yet
-  seen using Docker.
+  use Docker never restart their daemon. Only default-branch jobs (`trusted`) whose
+  runner profile saves publish it; every other job reads it. Returns
+  `{:error, :unseen}` for a repository not yet seen using Docker.
   """
   def allocate_docker(%{"pod_name" => pod, "pod_uid" => uid, "node_name" => node} = params) do
     with {:ok, job, attrs} <- docker_job(params, &executing_job/2),
@@ -607,11 +607,16 @@ defmodule Tuist.Runners.CacheVolumes do
       # Lock the profile before the volume, in the same order as policy changes,
       # so their revocation sees every use granted under the previous policy.
       # A job's own checkout branch never publishes: the host publishes the master
-      # it builds from verified exports instead (`image/3`).
+      # it builds from verified exports instead (`image/3`). A Docker data root
+      # publishes only from the default branch whatever the profile allows: the job
+      # is root over the daemon that writes it, so any job that saves one can
+      # rewrite an image's layers under unchanged digests for every later job.
       grant =
-        if attrs.key == @checkout_key,
-          do: :denied,
-          else: writer_grant(identity, writer_profile(job))
+        cond do
+          attrs.key == @checkout_key -> :denied
+          attrs.key == @docker_key and not identity.trusted -> :denied
+          true -> writer_grant(identity, writer_profile(job))
+        end
 
       ensure_job_capacity!(job, identity, attrs)
       now = DateTime.utc_now()

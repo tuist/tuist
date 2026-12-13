@@ -715,7 +715,8 @@ The agent:
 - reports a finished Docker use with the inventory from the guest's `docker.json`,
   including whether the guest formatted it empty because the saved data root
   would not mount; the server counts such a use as a miss.
-  Publication follows the custom-volume rules; before it the host requires the
+  Only default-branch jobs publish it (the server grants no other job, whatever
+  the runner profile's branches); before it the host requires the
   guest's clean-unmount report, the same inode at the pod's link and an ext4
   superblock with no journal to recover and no errors, and withholds an unchanged
   data root or one above 30 GB.
