@@ -42,9 +42,13 @@ func (f *File) Size() int64      { return f.size }
 func (f *File) ChunkSize() int64 { return f.chunkSize }
 func (f *File) Close() error     { return f.f.Close() }
 
+// readaheadMax bounds one read ahead request: the kernel reads at most the
+// device's read ahead size (128 KiB by default) of each, and drops the rest.
+const readaheadMax = 128 << 10
+
 // Readahead asks the kernel to read chunks into the page cache
-// with runs of adjacent chunks merged into one request, so the disk sees a
-// few large reads instead of one small read per fault.
+// with runs of adjacent chunks merged into requests of up to readaheadMax,
+// so the disk sees a few large reads instead of one small read per fault.
 func (f *File) Readahead(chunks []int) {
 	// The working set is in touch order; the disk wants offset order.
 	chunks = slices.Sorted(slices.Values(chunks))
@@ -53,8 +57,10 @@ func (f *File) Readahead(chunks []int) {
 		for end < len(chunks) && chunks[end] == chunks[end-1]+1 {
 			end++
 		}
-		start := int64(chunks[n]) * f.chunkSize
-		_ = unix.Fadvise(int(f.f.Fd()), start, min(int64(chunks[end-1]+1)*f.chunkSize, f.size)-start, unix.FADV_WILLNEED)
+		runEnd := min(int64(chunks[end-1]+1)*f.chunkSize, f.size)
+		for start := int64(chunks[n]) * f.chunkSize; start < runEnd; start += readaheadMax {
+			_ = unix.Fadvise(int(f.f.Fd()), start, min(readaheadMax, runEnd-start), unix.FADV_WILLNEED)
+		}
 		n = end
 	}
 }

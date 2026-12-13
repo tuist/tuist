@@ -77,6 +77,11 @@ type Server struct {
 	// it was installed (Unix ns), whoever was fetching it.
 	faultedAt                                      []atomic.Int64
 	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
+	// readAround marks, by window of Options.FaultReadahead chunks, the
+	// windows a fault read ahead, and readAhead the chunks it asked for.
+	readAround                                    []atomic.Bool
+	readAhead                                     []atomic.Bool
+	readahead, faultReadahead, faultReadaheadRead atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -109,6 +114,10 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	s.state = make([]atomic.Uint32, chunks)
 	s.faultedAt = make([]atomic.Int64, chunks)
 	s.removed = make([]atomic.Uint64, (src.Size()/pageSize+63)/64)
+	if opts.FaultReadahead > 1 {
+		s.readAround = make([]atomic.Bool, (chunks+opts.FaultReadahead-1)/opts.FaultReadahead)
+		s.readAhead = make([]atomic.Bool, chunks)
+	}
 	s.chunks.Store(int64(chunks))
 	s.faultQ = make(chan int, chunks)
 
@@ -131,7 +140,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			for {
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.fetchFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -151,7 +160,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				for ctx.Err() == nil {
 					select {
 					case i := <-s.faultQ:
-						if err := s.fetch(ctx, i, &s.faulted); err != nil {
+						if err := s.fetchFault(ctx, i); err != nil {
 							cancel(err)
 							return
 						}
@@ -194,7 +203,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				// so the fill workers serve its faults too.
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.fetchFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -285,6 +294,8 @@ func (s *Server) Stats() Stats {
 		FaultQueue:   time.Duration(s.faultQueue.Load()),
 		FaultRead:    time.Duration(s.faultRead.Load()),
 		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
+		Readahead:    int(s.readahead.Load()), FaultReadahead: int(s.faultReadahead.Load()),
+		FaultReadaheadRead: time.Duration(s.faultReadaheadRead.Load()),
 	}
 }
 
@@ -427,6 +438,28 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 	return 0, false
 }
 
+// fetchFault fetches chunk i, which the guest waits on, after asking the
+// source to read the rest of its window of Options.FaultReadahead chunks:
+// the guest's next faults often fall next to this one, and then find their
+// chunks in the page cache instead of waiting on the disk.
+func (s *Server) fetchFault(ctx context.Context, i int) error {
+	if ra, ok := s.src.(Readaheader); ok && s.readAround != nil && s.readAround[i/s.opts.FaultReadahead].CompareAndSwap(false, true) {
+		start := i / s.opts.FaultReadahead * s.opts.FaultReadahead
+		var around []int
+		for j := start; j < min(start+s.opts.FaultReadahead, len(s.state)); j++ {
+			if j != i && s.state[j].Load() == chunkMissing {
+				s.readAhead[j].Store(true)
+				around = append(around, j)
+			}
+		}
+		if len(around) > 0 {
+			ra.Readahead(around)
+			s.readahead.Add(int64(len(around)))
+		}
+	}
+	return s.fetch(ctx, i, &s.faulted)
+}
+
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
 	var data []byte
 	var err error
@@ -464,6 +497,10 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		s.faultWait.Add(int64(wait))
 		s.faultQueue.Add(int64(read.Sub(faulted)))
 		s.faultRead.Add(int64(max(readEnd.Sub(read), 0)))
+		if s.readAhead != nil && s.readAhead[i].Load() {
+			s.faultReadahead.Add(1)
+			s.faultReadaheadRead.Add(int64(max(readEnd.Sub(read), 0)))
+		}
 		for {
 			longest := s.faultWaitMax.Load()
 			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {
