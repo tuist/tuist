@@ -27,8 +27,9 @@ dashboard:
 # and one step per deploy: off -> serve -> only. Back the same way.
 #   serve: TLS beside plaintext on the same ports ([http.tls] and
 #          [postgres.tls] mode prefer); clients move to https:// one by one.
-#   only:  TLS only (require). Move every client first: the Alloy writers,
-#          the server and its sentryPulse copies, symptoms, and Grafana.
+#   only:  TLS only (require). Move every client first: the Alloy writers and
+#          `tuist_pulse_frontend` scrape, the server and its sentryPulse copies,
+#          symptoms, and Grafana.
 # cert-manager issues the certificate from a CA of this release's own
 # (templates/tls.yaml); clients verify against `ca.crt` in Secret
 # `pulse-tls-ca`. Workload clusters only.

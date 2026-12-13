@@ -107,6 +107,7 @@ max_in_flight_write_bytes = "64MB"
 [http]
 addr = "0.0.0.0:4000"
 timeout = "30s"
+max_connections = 512
 {{- if ne (include "pulse.tlsMode" .) "off" }}
 [http.tls]
 {{ include "pulse.tlsOption" . }}
