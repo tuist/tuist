@@ -87,6 +87,14 @@ spec:
               { [ "$(cat /sys/module/kvm_amd/parameters/avic)" = {{ ternary "Y" "N" (eq (toString .) "1") | quote }} ] ||
                 { modprobe -r kvm_amd && modprobe kvm_amd avic={{ . }}; }; } &&
               echo "kvm_amd avic=$(cat /sys/module/kvm_amd/parameters/avic) nested=$(cat /sys/module/kvm_amd/parameters/nested)"
+              {{- end }} &&
+              w=/opt/kata/bin/qemu-system-x86_64-tuist
+              {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.alignWrapperModes | default list) }} &&
+              { [ -f $w.orig ] || cp -p $w $w.orig; } &&
+              printf '%s\n' '#!/bin/sh' 'for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
+              chmod 0755 $w.new && mv $w.new $w && echo "wrapper: aligned" && cat $w
+              {{- else }} &&
+              { [ ! -f $w.orig ] || mv $w.orig $w; } && echo "wrapper: stock"
               {{- end }}
           securityContext:
             runAsUser: 0
