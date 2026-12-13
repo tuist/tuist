@@ -338,4 +338,55 @@ for mode in serve only; do
     all(.[]; .kind != "Secret")
   ' | grep -qx true
 done
+# Kafka WAL TLS: off renders exactly what the chart rendered before it existed
+# (no listener, annotation or override); serve rolls only the brokers; use
+# moves the clients to 9094 behind a plaintext fallback the cap selects.
+for environment in staging canary production; do
+  values="$chart/values.yaml"
+  [[ "$environment" == production ]] && values="$chart/values-production.yaml"
+  for mode in off serve use; do
+    helm template pulse "$chart" -n observability -f "$values" \
+      --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
+      yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
+  done
+  jq -e -n --slurpfile off "$tmp/kafka-$environment-off.json" --slurpfile serve "$tmp/kafka-$environment-serve.json" \
+    --slurpfile use "$tmp/kafka-$environment-use.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    $off[0] as $off | $serve[0] as $serve | $use[0] as $use |
+    ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
+    ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
+      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and
+        any(.ports[]; .containerPort == 9094)) and
+      [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
+        ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["ssl.properties"] |
+      contains("listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL") and
+      contains("ssl.keystore.type=PEM")) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["server.properties"] | contains("inter.broker.listener.name=PLAINTEXT")) and
+    ($serve | one("Certificate"; "pulse-kafka-tls").spec | .privateKey.encoding == "PKCS8" and .issuerRef.name == "pulse-ca" and
+      (.dnsNames | index("pulse-kafka-2.pulse-kafka.observability.svc.cluster.local"))) and
+    ($serve | one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    # serve leaves the clients as off renders them; use leaves the brokers as serve does.
+    ([$serve | clients[] | .spec.template] == [$off | clients[] | .spec.template]) and
+    (($use | kafka.spec.template) == ($serve | kafka.spec.template)) and
+    all($use | clients[]; .spec.template.spec |
+      any(.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
+      all(.containers[0], (.initContainers // [])[];
+        any(.envFrom[]?; .configMapRef.name == "pulse-kafka-tls-override" and .configMapRef.optional) and
+        (.args[0] | contains("PULSE_KAFKA_TLS_CAP")))) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($use | one("ConfigMap"; $name).data) as $data |
+      $data["config.toml"] == ($off | one("ConfigMap"; $name).data["config.toml"]) and
+      ($data["config-kafka-tls.toml"] | contains(":9094\"") and (contains(":9092") | not) and
+        endswith("[wal.tls]\nserver_ca_cert_path = \"/etc/pulse/kafka-ca/ca.crt\"\n"))) and
+    all($use[], $serve[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka TLS rendering in $environment" >&2; exit 1; }
+done
+if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=only > /dev/null 2>&1 ||
+  helm template pulse "$chart" -n observability -f "$chart/values-management.yaml" --set cluster.kafka.tls.mode.management=serve > /dev/null 2>&1; then
+  echo "FAIL: an invalid Kafka TLS mode rendered" >&2
+  exit 1
+fi
 echo 'PASS: per-environment private backend, scoped auth, isolated S3 prefix, HA topology on every workload cluster, side-by-side standalone migration and hostPath management backend'
