@@ -2122,9 +2122,14 @@ over Redfish through an edge on the management segment:
   `cmd/rack-card-password` does not derive BMC passwords yet.
 - A reinstall power-cycles the host through the BMC instead of running the
   installer-once script on it: a graceful shutdown (forced off after three
-  minutes), the one-time network boot (`Pxe`), which the BMC takes only with
-  the host off, and power on. larch-store-a's firmware ignored a one-time boot
-  set from the running system twice (12 Dec 2026).
+  minutes), a one-time boot of the firmware's enabled UEFI PXE IPv4 entry for
+  the boot MAC (`UefiBootNext` with `BootNext`), which the BMC takes only with
+  the host off, and power on. Without such an entry, or with a BMC whose
+  allowed override targets lack `UefiBootNext`, it leaves the host running
+  (`ReinstallNotStarted`). larch-store-a's firmware ignored a one-time boot
+  set from the running system twice, and a generic one-time `Pxe` boot, which
+  starts the first network entry, an onboard port off the machines network,
+  never reached the boot server (12 Dec 2026).
 `spec.online` and `tuist.dev/reboot` still need AMT. Without either,
 `PowerReachable` is `AMTNotActivated`.
 Nothing powers on an edge while no edge is up: the edges need the firmware's

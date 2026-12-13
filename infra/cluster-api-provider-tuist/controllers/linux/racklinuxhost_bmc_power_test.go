@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -247,6 +248,10 @@ func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
 	h.r.BMCRootKeySecret = types.NamespacedName{Namespace: rackTestNamespace, Name: "rack-card-root"}
 	h.r.BMCPollInterval = time.Millisecond
 	link.bmc.PowerOn = true
+	// larch-store-a's entries (12 Dec 2026): the boot MAC's PXE entry comes
+	// after an onboard port's, which a generic one-time PXE boot picks.
+	link.bmc.BootOptions = larchBootOptions(svcMAC)
+	link.bmc.Targets = []string{"None", "Pxe", "Hdd", "Cd", "UefiBootNext"}
 	h.api.devices = []tailnet.Device{svcDevice("old", "2026-09-01T00:00:00Z", true)}
 
 	h.reconcile(t, svcUUID)
@@ -255,10 +260,10 @@ func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
 	got := h.reconcile(t, svcUUID)
 
 	link.bmc.Mu.Lock()
-	resets, override, on := link.bmc.Resets[resetsBefore:], link.bmc.Override, link.bmc.PowerOn
+	resets, override, next, on := link.bmc.Resets[resetsBefore:], link.bmc.Override, link.bmc.BootNext, link.bmc.PowerOn
 	link.bmc.Mu.Unlock()
-	if !slices.Equal(resets, []string{"GracefulShutdown", "On"}) || override != "Pxe" || !on {
-		t.Fatalf("resets %v, one-time boot %q, on %v; want a shutdown, a network boot once, and power on", resets, override, on)
+	if !slices.Equal(resets, []string{"GracefulShutdown", "On"}) || override != "UefiBootNext" || next != "Boot0006" || !on {
+		t.Fatalf("resets %v, one-time boot %q to %q, on %v; want a shutdown, the boot MAC's PXE entry Boot0006 once, and power on", resets, override, next, on)
 	}
 	if len(h.runner.runs) != 0 {
 		t.Fatalf("ran %d scripts on the host; the BMC alone reboots it", len(h.runner.runs))
@@ -274,5 +279,52 @@ func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
 	link.bmc.Mu.Unlock()
 	if again != 2 {
 		t.Fatalf("power-cycled the host again: %d resets", again)
+	}
+}
+
+// A host whose firmware has no enabled PXE entry for its boot MAC is left
+// running: another port's entry would only fall back to its disk.
+func TestRackInstallLeavesAHostWithoutABootMACEntryRunning(t *testing.T) {
+	host := reinstalling()
+	host.Spec.BMC = &infrav1.RackLinuxHostBMC{Address: "192.168.60.23", MAC: testBMCMAC}
+	h := newInstallHarness(t, host, otherEdge("ber1-edge-b", rackTestNamespace, "ber1", "edge", true), bmcRootKeySecret())
+	link := newFakeBMCLink(t)
+	h.r.BMCLink = link.link
+	h.r.BMCRootKeySecret = types.NamespacedName{Namespace: rackTestNamespace, Name: "rack-card-root"}
+	h.r.BMCPollInterval = time.Millisecond
+	link.bmc.PowerOn = true
+	link.bmc.BootOptions = larchBootOptions(svcMAC)
+	link.bmc.BootOptions[2]["BootOptionEnabled"] = false
+	h.api.devices = []tailnet.Device{svcDevice("old", "2026-09-01T00:00:00Z", true)}
+
+	h.reconcile(t, svcUUID)
+	h.servable(t, svcUUID)
+	resetsBefore := len(link.bmc.Resets)
+	got := h.reconcile(t, svcUUID)
+
+	link.bmc.Mu.Lock()
+	resets, override, on := link.bmc.Resets[resetsBefore:], link.bmc.Override, link.bmc.PowerOn
+	link.bmc.Mu.Unlock()
+	if len(resets) != 0 || override != "" || !on || got.Status.Install.TriggeredAt != nil {
+		t.Fatalf("resets %v, one-time boot %q, on %v, install %+v; want the host left running and the install not triggered", resets, override, on, got.Status.Install)
+	}
+	if c := conditions.Get(got, InstalledCondition); c == nil || c.Reason != "ReinstallNotStarted" || !strings.Contains(c.Message, "no enabled UEFI PXE IPv4 entry for boot MAC "+svcMAC) {
+		t.Fatalf("condition %+v, want ReinstallNotStarted naming the boot MAC", c)
+	}
+}
+
+// larchBootOptions are larch-store-a's boot entries as its BMC listed them on
+// 12 Dec 2026, with bootMAC on its machines-network port: Ubuntu, an onboard
+// port's PXE entry, then the machines-network port's PXE and HTTP entries.
+func larchBootOptions(bootMAC string) []map[string]any {
+	mac := strings.ToUpper(strings.ReplaceAll(bootMAC, ":", ""))
+	entry := func(ref, name, path string) map[string]any {
+		return map[string]any{"Id": ref, "BootOptionReference": ref, "DisplayName": name, "UefiDevicePath": path, "BootOptionEnabled": true}
+	}
+	return []map[string]any{
+		entry("Boot0001", "Ubuntu", `HD(1,GPT,EF4348B6-0316-4058-AA26-57490260F171,0x800,0x200000)/\EFI\ubuntu\shimx64.efi`),
+		entry("Boot0002", "UEFI: PXE IPv4 Intel(R) I350 Gigabit Network Connection", "PciRoot(0x5)/Pci(0x3,0x1)/Pci(0x0,0x0)/MAC(A0AD9F25C51F,0x1)/IPv4(0.0.0.0,0x0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)"),
+		entry("Boot0006", "UEFI: PXE IPv4 Broadcom Network Device", "PciRoot(0x6)/Pci(0x1,0x1)/Pci(0x0,0x0)/MAC("+mac+",0x1)/IPv4(0.0.0.0,0x0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)"),
+		entry("Boot000B", "UEFI: HTTP IPv4 Broadcom Network Device", "PciRoot(0x6)/Pci(0x1,0x1)/Pci(0x0,0x0)/MAC("+mac+",0x1)/IPv4(0.0.0.0,0x0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)/Uri()"),
 	}
 }

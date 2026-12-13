@@ -156,16 +156,29 @@ func readBMCPowerState(ctx context.Context, bmc *redfish.Client) (string, error)
 	return rackPowerOff, nil
 }
 
-// bootNetworkOnceOverBMC power-cycles the host into its firmware's network
-// boot, once, through its BMC: it shuts the host down, forcing it off when it
-// does not stop within bmcShutdownWait, sets the one-time boot, which the BMC
-// takes only while the host is off, and powers it on. It returns how the host
-// went off.
+// bootNetworkOnceOverBMC power-cycles the host into its firmware's PXE entry
+// for its boot MAC, once, through its BMC: it finds that entry, shuts the host
+// down, forcing it off when it does not stop within bmcShutdownWait, sets the
+// one-time boot to the entry, which the BMC takes only while the host is off,
+// and powers it on. Without an enabled entry for the boot MAC, or with a BMC
+// that does not take a one-time boot to an entry, it leaves the host as it
+// is. It returns how the host went off and the entry it boots.
 func (r *RackLinuxHostReconciler) bootNetworkOnceOverBMC(ctx context.Context, host *infrav1.RackLinuxHost) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, bmcBootTimeout)
 	defer cancel()
 	how := "it was off"
 	_, err := r.withBMC(ctx, host, func(bmc *redfish.Client) error {
+		boot, err := bmc.Boot(ctx)
+		if err != nil {
+			return fmt.Errorf("read the boot options: %w", err)
+		}
+		entry, ok := boot.PXEEntry(host.Status.BootMAC)
+		if !ok {
+			return fmt.Errorf("the firmware has no enabled UEFI PXE IPv4 entry for boot MAC %s", host.Status.BootMAC)
+		}
+		if !boot.CanBootOnceTo() {
+			return fmt.Errorf("the BMC does not take a one-time boot to a boot entry (UefiBootNext); it allows %s", strings.Join(boot.Targets, ", "))
+		}
 		state, err := readBMCPowerState(ctx, bmc)
 		if err != nil {
 			return err
@@ -191,12 +204,13 @@ func (r *RackLinuxHostReconciler) bootNetworkOnceOverBMC(ctx context.Context, ho
 				}
 			}
 		}
-		if err := bmc.BootOnce(ctx, redfish.BootPxe); err != nil {
-			return fmt.Errorf("set the one-time network boot: %w", err)
+		if err := bmc.BootOnceTo(ctx, entry.Reference); err != nil {
+			return fmt.Errorf("set the one-time boot to %s: %w", entry.Reference, err)
 		}
 		if err := bmc.Reset(ctx, redfish.ResetOn); err != nil {
 			return fmt.Errorf("power the host on: %w", err)
 		}
+		how += ", booting " + entry.Reference + " " + entry.Name
 		return nil
 	})
 	return how, err

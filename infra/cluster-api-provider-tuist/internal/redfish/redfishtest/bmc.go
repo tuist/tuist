@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -30,8 +31,12 @@ type BMC struct {
 	RMedia      bool
 	CDInstances int
 	Image       string
-	// Override is the one-time boot target, empty for none.
-	Override string
+	// Override is the one-time boot target, empty for none, and BootNext
+	// the entry it boots when that is UefiBootNext.
+	Override, BootNext string
+	// Targets are the override targets Systems/Self lists as allowed; when
+	// set, the fake refuses any other.
+	Targets []string
 	// BootOptions are the firmware's boot entries, served under
 	// Systems/Self/BootOptions by their Id.
 	BootOptions []map[string]any
@@ -123,12 +128,15 @@ func (b *BMC) get(w http.ResponseWriter, p string) {
 			"Manufacturer": "ASUSTeK COMPUTER INC.", "Model": "RS501A-E12-RS12U", "SerialNumber": "TAS0CG000177",
 			"UUID": "03DE3D42-4A8E-9278-EE1A-A0AD9F25C75F", "BiosVersion": "1301", "PowerState": power,
 			"TrustedModules": modules,
-			"Boot":           map[string]any{"BootOrder": b.bootOrder()},
+			"Boot":           b.systemBoot(),
 		})
 	case "/redfish/v1/Systems/Self/SD":
 		boot := map[string]string{"BootSourceOverrideTarget": b.Override}
 		if b.Override != "" {
 			boot["BootSourceOverrideEnabled"], boot["BootSourceOverrideMode"] = "Once", "UEFI"
+		}
+		if b.BootNext != "" {
+			boot["BootNext"] = b.BootNext
 		}
 		writeJSON(w, map[string]any{"Boot": boot})
 	case "/redfish/v1/Systems/Self/BootOptions":
@@ -240,8 +248,21 @@ func (b *BMC) patch(w http.ResponseWriter, p string, body map[string]any) {
 			return
 		}
 		boot, _ := body["Boot"].(map[string]any)
+		target, _ := boot["BootSourceOverrideTarget"].(string)
+		next, _ := boot["BootNext"].(string)
+		if len(b.Targets) > 0 && !slices.Contains(b.Targets, target) {
+			writeError(w, http.StatusBadRequest, "The value "+target+" for the property BootSourceOverrideTarget is not in the list of acceptable values.")
+			return
+		}
+		if target == "UefiBootNext" && !slices.Contains(b.bootOrder(), next) {
+			writeError(w, http.StatusBadRequest, "BootNext "+next+" is not a boot option")
+			return
+		}
 		if boot["BootSourceOverrideEnabled"] == "Once" && boot["BootSourceOverrideMode"] == "UEFI" {
-			b.Override, _ = boot["BootSourceOverrideTarget"].(string)
+			b.Override, b.BootNext = target, ""
+			if target == "UefiBootNext" {
+				b.BootNext = next
+			}
 		}
 	case "/redfish/v1/Managers/Self/NetworkProtocol":
 		if _, ok := body["SNMP"]; ok {
@@ -344,6 +365,16 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		"code": "Base.1.5.GeneralError", "message": msg,
 		"@Message.ExtendedInfo": []map[string]string{{"Message": msg}},
 	}})
+}
+
+// systemBoot is Systems/Self's Boot: the boot order, and the allowed
+// override targets when the fake has them.
+func (b *BMC) systemBoot() map[string]any {
+	boot := map[string]any{"BootOrder": b.bootOrder()}
+	if b.Targets != nil {
+		boot["BootSourceOverrideTarget@Redfish.AllowableValues"] = b.Targets
+	}
+	return boot
 }
 
 func (b *BMC) bootOrder() []string {

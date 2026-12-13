@@ -3,6 +3,7 @@ package redfish
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -178,6 +179,20 @@ func (c *Client) BootOnce(ctx context.Context, target string) error {
 	}}))
 }
 
+// bootNextTarget is the override target that boots the entry in BootNext.
+const bootNextTarget = "UefiBootNext"
+
+// BootOnceTo makes the host's next boot, and only that one, the firmware's
+// boot entry reference, such as Boot0006. It takes effect at the next reset.
+func (c *Client) BootOnceTo(ctx context.Context, reference string) error {
+	return hostOn(c.Patch(ctx, systemPath+"/SD", map[string]any{"Boot": map[string]string{
+		"BootSourceOverrideEnabled": "Once",
+		"BootSourceOverrideMode":    "UEFI",
+		"BootSourceOverrideTarget":  bootNextTarget,
+		"BootNext":                  reference,
+	}}))
+}
+
 // BootState is how the host will boot, as the BMC reports it.
 type BootState struct {
 	// Override is the boot override in effect, as "<enabled> <target>
@@ -188,6 +203,30 @@ type BootState struct {
 	Order []string
 	// Options are the firmware's boot options, in the BMC's order.
 	Options []BootOption
+	// Targets are the override targets the BMC lists as allowed, empty
+	// when it lists none.
+	Targets []string
+}
+
+// PXEEntry is the enabled UEFI PXE IPv4 entry of the port with MAC mac, in
+// any notation, and whether there is one. A generic one-time PXE boot starts
+// the first network entry in the boot order instead, which on larch-store-a
+// is an onboard port off the machines network (12 Dec 2026).
+func (s BootState) PXEEntry(mac string) (BootOption, bool) {
+	want := "MAC(" + strings.ToUpper(strings.NewReplacer(":", "", "-", "").Replace(mac)) + ","
+	for _, o := range s.Options {
+		path := strings.ToUpper(o.DevicePath)
+		if o.Enabled && strings.Contains(path, want) && strings.Contains(path, "/IPV4(") && !strings.Contains(path, "/URI(") {
+			return o, true
+		}
+	}
+	return BootOption{}, false
+}
+
+// CanBootOnceTo reports whether the BMC takes BootOnceTo: it does unless it
+// lists its allowed targets without UefiBootNext.
+func (s BootState) CanBootOnceTo() bool {
+	return len(s.Targets) == 0 || slices.Contains(s.Targets, bootNextTarget)
 }
 
 // BootOption is one of the firmware's boot entries.
@@ -205,6 +244,7 @@ type bootSettings struct {
 	Boot struct {
 		BootSourceOverrideEnabled, BootSourceOverrideTarget, BootSourceOverrideMode string
 		BootOrder                                                                   []string
+		Targets                                                                     []string `json:"BootSourceOverrideTarget@Redfish.AllowableValues"`
 	}
 }
 
@@ -226,7 +266,7 @@ func (c *Client) Boot(ctx context.Context) (BootState, error) {
 	if err := c.Get(ctx, systemPath+"/SD", &pending); err != nil {
 		return BootState{}, err
 	}
-	state := BootState{Override: current.override(), Pending: pending.override(), Order: current.Boot.BootOrder}
+	state := BootState{Override: current.override(), Pending: pending.override(), Order: current.Boot.BootOrder, Targets: current.Boot.Targets}
 	var list members
 	if err := c.Get(ctx, systemPath+"/BootOptions", &list); err != nil {
 		return BootState{}, err
