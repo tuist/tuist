@@ -478,7 +478,7 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 			return err
 		}
 		defer decoder.Close()
-		reader = decoder
+		reader = recoveringDecoder{decoder}
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(reader, e.size+1))
@@ -500,6 +500,21 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 		return err
 	}
 	return os.Rename(tmp, e.path)
+}
+
+// recoveringDecoder fails the fill when the decoder panics on a malformed
+// frame (GHSA-fpmh-frq8-7rj8 was one) instead of crashing the daemon and
+// every VM on the node. With concurrency 1 the decoder runs on the calling
+// goroutine, so the panic reaches this recover.
+type recoveringDecoder struct{ d *zstd.Decoder }
+
+func (r recoveringDecoder) Read(p []byte) (n int, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			n, err = 0, fmt.Errorf("zstd decoder panicked: %v", v)
+		}
+	}()
+	return r.d.Read(p)
 }
 
 // blobReader resets the stall timer on wire progress, not decoded output:
