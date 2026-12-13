@@ -10,9 +10,9 @@ defmodule Tuist.Runners.RemoteBuilds do
   writes it from the request, and `runner_remote_builds`
   (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job.
 
-  The job checks out a pushed commit of the project's connected GitHub
-  repository at the path CI checks it out at, applies the working-tree patch
-  the CLI uploaded (`create_source/1`), and attaches the repository's CI
+  The job checks out a commit at the path CI checks it out at, applies the
+  working-tree patch the CLI uploaded (`create_source/1`), and attaches the
+  project's connected GitHub repository's CI
   cache volumes: Tuist's Xcode and module caches and the keys
   `[[remote.macos.caches]]` lists. It reads them and never saves them
   (`CacheVolumes.Identity`), since the patch is unreviewed. It then runs the
@@ -22,11 +22,19 @@ defmodule Tuist.Runners.RemoteBuilds do
   `tuist xcodebuild`. A build whose product is an app is shared as a Preview,
   private and without notifications (`preview_upload/1`).
 
-  The clone token and the account token that uploads the Preview are minted
-  when a runner claims the job (`put_acquisition/2`), because a job can wait
-  in the queue longer than an installation token lives.
+  The CLI uploads the commit too, as a Git bundle of it alone, and sends the
+  repository's `tuist.toml`, so a build never reads the repository through
+  the GitHub App, whose permissions do not include its contents. Builds from
+  CLIs that predate the upload clone the pushed commit with an installation
+  token and read `tuist.toml` from the default branch.
 
-  The patch is customer source, so it is deleted once its job completes
+  The account token that uploads the Preview, the URLs the source downloads
+  from, the account's build secrets (`Tuist.Runners.Secrets`) and, for a
+  clone, the clone token are added when a runner claims the job
+  (`put_acquisition/2`), because a job can wait in the queue longer than
+  those tokens live.
+
+  The upload is customer source, so it is deleted once its job completes
   (`job_completed/1`), with its project (`delete_project_sources/1`) and
   account (`source_prefix/1`), and in any case once no job could still apply
   it, which also removes an upload no build used.
@@ -47,6 +55,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Secrets
   alias Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Storage
@@ -58,6 +67,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   @timeout_minutes 60
   @max_value_bytes 255
   @max_only_testing 100
+  @max_config_bytes 64 * 1024
   @source_upload_seconds 600
   # How long a queued build can still apply its patch: a day in the queue
   # (`APIJobs`' queue TTL) and the job's timeout, with an hour to spare. An
@@ -122,7 +132,10 @@ defmodule Tuist.Runners.RemoteBuilds do
   optionally `ref`, `configuration` (Debug by default), `destination`,
   `workspace` or `project_path` (a path relative to the repository root),
   `only_testing` (test only), `source_id` (from `create_source/1`),
-  `preview` (false skips the Preview) and `idempotency_key`, and who queued
+  `source_bundle` (true when the source includes the commit's bundle, which
+  the job checks out instead of cloning), `config` (the repository's
+  `tuist.toml`, read from GitHub when absent), `preview` (false skips the
+  Preview) and `idempotency_key`, and who queued
   it: `created_by_user_id` and `created_by_token_id`.
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
@@ -136,13 +149,16 @@ defmodule Tuist.Runners.RemoteBuilds do
     with {:ok, request} <- validate(attrs),
          :ok <- source_unused(request.source_id),
          {:ok, repository, installation} <- repository(project),
-         {:ok, setup} <- setup(project.account, repository),
+         {:ok, setup} <- setup(project.account, repository, request.config),
          {:ok, profile} <- profile(project.account, setup) do
       APIJobs.create_job(project.account, %{
         profile: profile.name,
         repository: repository,
         repository_url: "#{String.trim_trailing(installation.client_url, "/")}/#{repository}.git",
-        github_clone: %{"installation_id" => installation.id, "repository" => repository_name(repository)},
+        github_clone:
+          if(!request.source_bundle,
+            do: %{"installation_id" => installation.id, "repository" => repository_name(repository)}
+          ),
         commit_sha: request.commit_sha,
         ref: request.ref,
         name: "#{request.action} #{request.scheme}",
@@ -159,6 +175,7 @@ defmodule Tuist.Runners.RemoteBuilds do
             scheme: request.scheme,
             repository_id: repository_id(installation, repository),
             source_id: request.source_id,
+            source_bundle: request.source_bundle,
             created_by_user_id: attrs[:created_by_user_id],
             created_by_token_id: attrs[:created_by_token_id]
           })
@@ -178,9 +195,10 @@ defmodule Tuist.Runners.RemoteBuilds do
   end
 
   @doc """
-  Reserves the object a remote build's working-tree patch is uploaded to:
-  `{:ok, %{source_id: id, upload_url: url}}`. The URL takes one `PUT` for
-  ten minutes.
+  Reserves the objects a remote build's source is uploaded to:
+  `{:ok, %{source_id: id, upload_url: url, bundle_upload_url: url}}`. The
+  first takes the working-tree patch, the second a Git bundle of the commit;
+  each takes one `PUT` for ten minutes.
   """
   # The reservation's own deletion skips a patch a build applies: that build
   # deletes it when it completes or its own retention passes.
@@ -196,7 +214,9 @@ defmodule Tuist.Runners.RemoteBuilds do
      %{
        source_id: source_id,
        upload_url:
-         Storage.generate_upload_url(source_key(account.id, source_id), account, expires_in: @source_upload_seconds)
+         Storage.generate_upload_url(source_key(account.id, source_id), account, expires_in: @source_upload_seconds),
+       bundle_upload_url:
+         Storage.generate_upload_url(bundle_key(account.id, source_id), account, expires_in: @source_upload_seconds)
      }}
   end
 
@@ -212,7 +232,10 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc "The object key of an uploaded patch."
   def source_key(account_id, source_id), do: source_prefix(account_id) <> "#{source_id}.patch"
 
-  @doc "The prefix of all of an account's uploaded patches."
+  @doc "The object key of an uploaded commit bundle."
+  def bundle_key(account_id, source_id), do: source_prefix(account_id) <> "#{source_id}.bundle"
+
+  @doc "The prefix of all of an account's uploaded sources."
   def source_prefix(account_id), do: "runner-remote-builds/#{account_id}/"
 
   @doc "Deletes the patch of a completed job, when it is a remote build that uploaded one."
@@ -262,9 +285,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc """
   Adds to a claimed job's payload what a remote build needs besides the
   clone token: an account token that only writes the project's Previews,
-  the URL the patch downloads from, and the server's URL and the project's
-  handle for the `tuist` commands. A token minted for an earlier claim of
-  the same job is deleted. Any other job's payload is returned unchanged.
+  the URLs the patch and the commit's bundle (`source_url`, which the runner
+  checks out) download from, the account's build secrets, and the server's
+  URL and the project's handle for the `tuist` commands. A token minted for
+  an earlier claim of the same job is deleted. Any other job's payload is
+  returned unchanged.
   """
   def put_acquisition(payload, %{workflow_job_id: workflow_job_id, account_id: account_id}) do
     case Repo.one(
@@ -307,20 +332,15 @@ defmodule Tuist.Runners.RemoteBuilds do
         {:ok, _} = remote_build |> Ecto.Changeset.change(token_id: token.id) |> Repo.update()
         if previous, do: Repo.delete_all(from(t in Accounts.AccountToken, where: t.id == ^previous))
 
+        # Tuist's own variables win over a secret of the same name, which
+        # `Secrets` refuses anyway.
         secrets =
-          Map.merge(payload["secrets"] || %{}, %{"TUIST_TOKEN" => value}, fn _key, _old, new -> new end)
+          (payload["secrets"] || %{})
+          |> Map.merge(Secrets.values(account.id))
+          |> Map.put("TUIST_TOKEN", value)
 
-        secrets =
-          if remote_build.source_id,
-            do:
-              Map.put(
-                secrets,
-                "TUIST_REMOTE_BUILD_SOURCE_URL",
-                Storage.generate_download_url(source_key(account.id, remote_build.source_id), account,
-                  expires_in: payload["timeout_seconds"] || @timeout_minutes * 60
-                )
-              ),
-            else: secrets
+        {payload, secrets} =
+          put_source_urls(payload, secrets, remote_build, payload["timeout_seconds"] || @timeout_minutes * 60)
 
         env =
           Map.merge(payload["env"] || %{}, %{
@@ -333,6 +353,19 @@ defmodule Tuist.Runners.RemoteBuilds do
       _ ->
         {:error, :remote_build_token_unavailable}
     end
+  end
+
+  # The patch's URL reaches the script as a secret; the bundle's, the job
+  # runner, which fetches it in place of cloning.
+  defp put_source_urls(payload, secrets, %RemoteBuild{source_id: nil}, _expires_in), do: {payload, secrets}
+
+  defp put_source_urls(payload, secrets, %RemoteBuild{account: account} = remote_build, expires_in) do
+    url = &Storage.generate_download_url(&1, account, expires_in: expires_in)
+    secrets = Map.put(secrets, "TUIST_REMOTE_BUILD_SOURCE_URL", url.(source_key(account.id, remote_build.source_id)))
+
+    if remote_build.source_bundle,
+      do: {Map.put(payload, "source_url", url.(bundle_key(account.id, remote_build.source_id))), secrets},
+      else: {payload, secrets}
   end
 
   @doc """
@@ -388,7 +421,9 @@ defmodule Tuist.Runners.RemoteBuilds do
          {:ok, destination} <- value(attrs, :destination),
          {:ok, container} <- container(attrs),
          {:ok, only_testing} <- only_testing(attrs, action),
-         {:ok, source_id} <- source_id(attrs) do
+         {:ok, source_id} <- source_id(attrs),
+         {:ok, source_bundle} <- source_bundle(attrs, source_id),
+         {:ok, config} <- config(attrs) do
       {:ok,
        %{
          action: action,
@@ -398,6 +433,8 @@ defmodule Tuist.Runners.RemoteBuilds do
          container: container,
          only_testing: only_testing,
          source_id: source_id,
+         source_bundle: source_bundle,
+         config: config,
          preview: action == "build" and attrs[:preview] != false,
          commit_sha: attrs[:commit_sha],
          ref: attrs[:ref] || ""
@@ -415,6 +452,24 @@ defmodule Tuist.Runners.RemoteBuilds do
           {:ok, id} -> {:ok, id}
           :error -> {:error, {:invalid, "source_id"}}
         end
+    end
+  end
+
+  # A bundle is uploaded with the patch, under its source ID.
+  defp source_bundle(attrs, source_id) do
+    case attrs[:source_bundle] do
+      nil -> {:ok, false}
+      false -> {:ok, false}
+      true when is_binary(source_id) -> {:ok, true}
+      _ -> {:error, {:invalid, "source_bundle"}}
+    end
+  end
+
+  defp config(attrs) do
+    case attrs[:config] do
+      nil -> {:ok, nil}
+      config when is_binary(config) and byte_size(config) <= @max_config_bytes -> {:ok, config}
+      _ -> {:error, {:invalid, "config"}}
     end
   end
 
@@ -497,7 +552,14 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
-  defp setup(account, repository) do
+  defp setup(_account, _repository, config) when is_binary(config) do
+    case RepositorySetups.parse(config, :remote) do
+      {:ok, setup} -> {:ok, setup}
+      {:error, _reason} -> {:error, :invalid_repository_config}
+    end
+  end
+
+  defp setup(account, repository, nil) do
     case RepositorySetups.config(account, repository, :remote) do
       {:ok, setup} -> {:ok, setup}
       {:error, :invalid_repository_config} -> {:error, :invalid_repository_config}

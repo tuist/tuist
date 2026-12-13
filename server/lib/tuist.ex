@@ -449,6 +449,7 @@ defmodule Tuist do
       Runners.APIJobs,
       Runners.APIJobs.Job,
       Runners.RemoteBuilds,
+      Runners.Secrets,
       Runners.GitLab,
       Runners.GitLab.Cache,
       Runners.GitLab.Connection,

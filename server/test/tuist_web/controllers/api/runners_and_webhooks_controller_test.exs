@@ -12,6 +12,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Secrets
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -90,6 +91,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       assert {:ok, _} = Ecto.UUID.cast(response["source_id"])
       assert response["upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.patch"
+      assert response["bundle_upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.bundle"
     end
 
     test "a token restricted to one project cannot queue a build of another, and the build records who queued it", %{
@@ -496,6 +498,50 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       conn |> post(~p"/api/accounts/#{account.name}/runners/jobs", job_body()) |> json_response(:forbidden)
       conn |> post(~p"/api/accounts/#{account.name}/runners/jobs/1/cancel") |> json_response(:forbidden)
+    end
+  end
+
+  describe "build secrets" do
+    test "stores, lists without values, replaces and deletes a secret", %{conn: conn, user: user, account: account} do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      assert %{"name" => "NPM_TOKEN"} = conn |> put("#{path}/NPM_TOKEN", %{value: "first"}) |> json_response(:ok)
+      conn |> put("#{path}/NPM_TOKEN", %{value: "second"}) |> json_response(:ok)
+
+      assert %{"secrets" => [listed]} = conn |> get(path) |> json_response(:ok)
+      assert Map.keys(listed) == ["name", "updated_at"]
+      assert Secrets.values(account.id) == %{"NPM_TOKEN" => "second"}
+
+      conn |> delete("#{path}/NPM_TOKEN") |> response(:no_content)
+      conn |> delete("#{path}/NPM_TOKEN") |> json_response(:not_found)
+      assert %{"secrets" => []} = conn |> get(path) |> json_response(:ok)
+    end
+
+    test "refuses names that aren't variable names or that Tuist sets itself", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      for name <- ["NPM-TOKEN", "1TOKEN", "TUIST_TOKEN", "tuist_url"] do
+        assert %{"message" => "name " <> _} = conn |> put("#{path}/#{name}", %{value: "x"}) |> json_response(422)
+      end
+    end
+
+    test "only the account's admins can write them", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(user, organization, role: :user)
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> put(~p"/api/accounts/#{organization.account.name}/runners/secrets/NPM_TOKEN", %{value: "x"})
+      |> json_response(:forbidden)
+
+      assert Secrets.values(organization.account.id) == %{}
     end
   end
 
