@@ -16,6 +16,7 @@ defmodule TuistWeb.API.RunnersController do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.Secrets
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
@@ -38,7 +39,9 @@ defmodule TuistWeb.API.RunnersController do
               :create_job,
               :create_remote_build,
               :create_remote_build_source,
-              :cancel_job
+              :cancel_job,
+              :put_secret,
+              :delete_secret
             ]
 
   plug AuthorizationPlug,
@@ -52,6 +55,7 @@ defmodule TuistWeb.API.RunnersController do
               :index_job_logs,
               :index_workflows,
               :index_profiles,
+              :index_secrets,
               :catalog
             ]
 
@@ -691,9 +695,9 @@ defmodule TuistWeb.API.RunnersController do
   operation(:create_remote_build,
     summary: "Build or test an Apple project on a macOS runner.",
     description: """
-    Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
 
-    The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     """,
     operation_id: "createRemoteBuild",
     parameters: @account_parameters,
@@ -727,6 +731,17 @@ defmodule TuistWeb.API.RunnersController do
              format: :uuid,
              description:
                "The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies."
+           },
+           source_bundle: %Schema{
+             type: :boolean,
+             description:
+               "True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository."
+           },
+           config: %Schema{
+             type: :string,
+             maxLength: 65_536,
+             description:
+               "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
            },
            preview: %Schema{
              type: :boolean,
@@ -764,6 +779,8 @@ defmodule TuistWeb.API.RunnersController do
         :project_path,
         :only_testing,
         :source_id,
+        :source_bundle,
+        :config,
         :preview,
         :idempotency_key
       ])
@@ -820,7 +837,7 @@ defmodule TuistWeb.API.RunnersController do
       {:error, :invalid_repository_config} ->
         conn
         |> put_status(:unprocessable_entity)
-        |> json(%{message: "The [sandbox.macos] table of the repository's tuist.toml is invalid."})
+        |> json(%{message: "The [sandbox.macos] or [remote.macos] table of the repository's tuist.toml is invalid."})
 
       {:error, :repository_config_unavailable} ->
         conn
@@ -845,9 +862,9 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   operation(:create_remote_build_source,
-    summary: "Reserve the upload of a remote build's working-tree patch.",
+    summary: "Reserve the upload of a remote build's source.",
     description:
-      "Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.",
+      "Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit.",
     operation_id: "createRemoteBuildSource",
     parameters: @account_parameters,
     responses: %{
@@ -858,9 +875,10 @@ defmodule TuistWeb.API.RunnersController do
            type: :object,
            properties: %{
              source_id: %Schema{type: :string, format: :uuid},
-             upload_url: %Schema{type: :string}
+             upload_url: %Schema{type: :string},
+             bundle_upload_url: %Schema{type: :string}
            },
-           required: [:source_id, :upload_url]
+           required: [:source_id, :upload_url, :bundle_upload_url]
          }},
       forbidden: {"Forbidden", "application/json", Error},
       not_found: {"Runners are not enabled", "application/json", Error},
@@ -1397,6 +1415,115 @@ defmodule TuistWeb.API.RunnersController do
       runners_unavailable(conn)
     end
   end
+
+  @secret_schema %Schema{
+    title: "RunnerSecret",
+    type: :object,
+    properties: %{
+      name: %Schema{type: :string},
+      updated_at: %Schema{type: :string, format: :"date-time"}
+    },
+    required: [:name, :updated_at]
+  }
+
+  @secret_name_parameters [
+    name: [in: :path, type: :string, required: true, description: "The secret's name, an environment variable name."]
+  ]
+
+  operation(:index_secrets,
+    summary: "List the account's build secrets.",
+    description:
+      "The names of the secrets the account's remote builds receive as environment variables. Values are never returned.",
+    operation_id: "listRunnerSecrets",
+    parameters: @account_parameters,
+    responses: %{
+      ok:
+        {"Build secrets", "application/json",
+         %Schema{
+           title: "RunnerSecrets",
+           type: :object,
+           properties: %{secrets: %Schema{type: :array, items: @secret_schema}},
+           required: [:secrets]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def index_secrets(%{assigns: %{selected_account: account}} = conn, _params) do
+    if Environment.runners_available?() do
+      json(conn, %{secrets: account |> Secrets.list() |> Enum.map(&serialize_secret/1)})
+    else
+      runners_unavailable(conn)
+    end
+  end
+
+  operation(:put_secret,
+    summary: "Create or replace a build secret.",
+    description:
+      "Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.",
+    operation_id: "putRunnerSecret",
+    parameters: @account_parameters ++ @secret_name_parameters,
+    request_body:
+      {"Secret", "application/json",
+       %Schema{
+         title: "PutRunnerSecret",
+         type: :object,
+         properties: %{value: %Schema{type: :string, minLength: 1, maxLength: 32_768}},
+         required: [:value]
+       }},
+    responses: %{
+      ok: {"The stored secret", "application/json", @secret_schema},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Runners are not enabled", "application/json", Error},
+      unprocessable_entity: {"The name or value is invalid, or the account has 100 secrets", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def put_secret(
+        %{assigns: %{selected_account: account}, path_params: %{"name" => name}, body_params: %{value: value}} = conn,
+        _params
+      ) do
+    with true <- Environment.runners_available?(),
+         {:ok, secret} <- Secrets.put(account, name, value) do
+      json(conn, serialize_secret(secret))
+    else
+      false ->
+        runners_unavailable(conn)
+
+      {:error, :limit_reached} ->
+        conn |> put_status(:unprocessable_entity) |> json(%{message: "The account already has 100 build secrets."})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn |> put_status(:unprocessable_entity) |> json(%{message: changeset_message(changeset)})
+    end
+  end
+
+  operation(:delete_secret,
+    summary: "Delete a build secret.",
+    operation_id: "deleteRunnerSecret",
+    parameters: @account_parameters ++ @secret_name_parameters,
+    responses: %{
+      no_content: "The secret was deleted",
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"No such secret, or runners are not enabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def delete_secret(%{assigns: %{selected_account: account}, path_params: %{"name" => name}} = conn, _params) do
+    with true <- Environment.runners_available?(),
+         :ok <- Secrets.delete(account, name) do
+      send_resp(conn, :no_content, "")
+    else
+      false -> runners_unavailable(conn)
+      {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "The account has no secret #{name}."})
+    end
+  end
+
+  defp serialize_secret(secret), do: %{name: secret.name, updated_at: secret.updated_at}
 
   defp runners_unavailable(conn),
     do: conn |> put_status(:not_found) |> json(%{message: "Runners are not enabled for this account."})

@@ -1086,6 +1086,9 @@ defmodule TuistWeb.Router do
         post "/profiles", RunnersController, :create_profile
         patch "/profiles/:profile_name", RunnersController, :update_profile
         delete "/profiles/:profile_name", RunnersController, :delete_profile
+        get "/secrets", RunnersController, :index_secrets
+        put "/secrets/:name", RunnersController, :put_secret
+        delete "/secrets/:name", RunnersController, :delete_secret
         get "/volumes", RunnerVolumesController, :list
         get "/volumes/analytics", RunnerVolumesController, :analytics
         get "/volumes/:volume_id", RunnerVolumesController, :show

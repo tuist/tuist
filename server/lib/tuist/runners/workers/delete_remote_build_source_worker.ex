@@ -1,7 +1,8 @@
 defmodule Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker do
   @moduledoc """
-  Deletes a remote build's uploaded working-tree patch, customer source,
-  from the account's storage (`Tuist.Runners.RemoteBuilds`).
+  Deletes a remote build's uploaded source, customer code, from the
+  account's storage (`Tuist.Runners.RemoteBuilds`): the working-tree patch
+  and the commit's bundle.
 
   Deleting a patch that is already gone is a no-op, so the completion, project
   deletion and retention jobs for one patch can all run. An account deleted in
@@ -19,7 +20,10 @@ defmodule Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker do
   def perform(%Oban.Job{args: %{"account_id" => account_id, "source_id" => source_id} = args}) do
     with false <- args["unless_used"] == true and RemoteBuilds.source_used?(source_id),
          {:ok, account} <- Accounts.get_account_by_id(account_id) do
-      Storage.delete_object(RemoteBuilds.source_key(account_id, source_id), account)
+      Storage.delete_objects(
+        [RemoteBuilds.source_key(account_id, source_id), RemoteBuilds.bundle_key(account_id, source_id)],
+        account
+      )
     else
       _ -> :ok
     end

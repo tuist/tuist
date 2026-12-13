@@ -285,6 +285,79 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert {volume.provider, volume.scope_id, volume.repository_id} == {"github", "4242", 4242}
   end
 
+  describe "an uploaded commit" do
+    setup %{account: account} do
+      # The GitHub App cannot read a private repository's contents, so an
+      # uploaded build never asks it to.
+      reject(&RepositorySetups.config/3)
+      reject(&GitHub.App.create_scoped_installation_token/3)
+      {:ok, source} = RemoteBuilds.create_source(account)
+      %{source: source}
+    end
+
+    test "is checked out instead of a clone, with the uploaded tuist.toml and the account's secrets", %{
+      account: account,
+      project: project,
+      source: source
+    } do
+      assert source.bundle_upload_url != source.upload_url
+      {:ok, _secret} = Tuist.Runners.Secrets.put(account, "GITHUB_PACKAGES_TOKEN", "ghp_private")
+
+      config = """
+      [sandbox.macos]
+      xcode = "27.1"
+
+      [remote.macos]
+      prepare = "scripts/remote-prepare"
+      """
+
+      {:ok, job, :created} =
+        RemoteBuilds.create(project, attrs(%{source_id: source.source_id, source_bundle: true, config: config}))
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "b-new"
+
+      assert payload(job)["script"] =~ "./'scripts/remote-prepare'\n"
+      refute Map.has_key?(payload(job), "github_clone")
+
+      assert {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+      assert acquisition["clone_token"] == nil
+      assert acquisition["source_url"] =~ "runner-remote-builds/#{account.id}/#{source.source_id}.bundle"
+      assert acquisition["secrets"]["TUIST_REMOTE_BUILD_SOURCE_URL"] =~ "#{source.source_id}.patch"
+      assert acquisition["secrets"]["GITHUB_PACKAGES_TOKEN"] == "ghp_private"
+      assert "tuist_" <> _ = acquisition["secrets"]["TUIST_TOKEN"]
+    end
+
+    test "refuses an invalid tuist.toml and a bundle without a source", %{project: project, source: source} do
+      assert {:error, :invalid_repository_config} =
+               RemoteBuilds.create(
+                 project,
+                 attrs(%{source_id: source.source_id, source_bundle: true, config: "[sandbox.macos]\nxcode = 27"})
+               )
+
+      assert {:error, {:invalid, "source_bundle"}} = RemoteBuilds.create(project, attrs(%{source_bundle: true}))
+    end
+
+    test "deletes the bundle with the patch", %{account: account, project: project, source: source} do
+      {:ok, job, :created} =
+        RemoteBuilds.create(project, attrs(%{source_id: source.source_id, source_bundle: true, config: ""}))
+
+      test_pid = self()
+
+      stub(Storage, :delete_objects, fn keys, _actor ->
+        send(test_pid, {:deleted, keys})
+        :ok
+      end)
+
+      {:ok, _completed} = Jobs.complete(job.workflow_job_id, "success")
+      Oban.drain_queue(queue: :default)
+
+      prefix = "runner-remote-builds/#{account.id}/#{source.source_id}"
+      assert_received {:deleted, keys}
+      assert keys == [prefix <> ".patch", prefix <> ".bundle"]
+    end
+  end
+
   describe "the uploaded patch" do
     setup %{account: account, project: project} do
       stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
@@ -293,8 +366,8 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
       test_pid = self()
 
-      stub(Storage, :delete_object, fn key, actor ->
-        send(test_pid, {:deleted, key, actor.id})
+      stub(Storage, :delete_objects, fn keys, actor ->
+        for key <- keys, do: send(test_pid, {:deleted, key, actor.id})
         :ok
       end)
 
