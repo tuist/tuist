@@ -3311,6 +3311,10 @@ components:
       x-validate:
     RemoteBuildSource:
       properties:
+        bundle_upload_url:
+          type: string
+          x-struct:
+          x-validate:
         source_id:
           format: uuid
           type: string
@@ -3323,6 +3327,7 @@ components:
       required:
         - source_id
         - upload_url
+        - bundle_upload_url
       title: RemoteBuildSource
       type: object
       x-struct:
@@ -3627,6 +3632,20 @@ components:
       required:
         - token
       title: OIDCTokenExchangeRequest
+      type: object
+      x-struct:
+      x-validate:
+    PutRunnerSecret:
+      properties:
+        value:
+          maxLength: 32768
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - value
+      title: PutRunnerSecret
       type: object
       x-struct:
       x-validate:
@@ -8901,9 +8920,9 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
+              - execution_ms
               - status_code
               - mnemonic
-              - execution_ms
               - execution_path
               - cached_result
               - queued_at
@@ -11462,9 +11481,9 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
+        - execution_ms
         - status_code
         - mnemonic
-        - execution_ms
         - execution_path
         - cached_result
         - queued_at
@@ -12790,8 +12809,8 @@ components:
         - server_name
         - release
         - environment
-        - trace_id
         - account_handle
+        - trace_id
         - event_id
       title: PulseErrorEvent
       type: object
@@ -16175,8 +16194,8 @@ components:
               - server_name
               - release
               - environment
-              - trace_id
               - account_handle
+              - trace_id
               - event_id
             title: PulseErrorEvent
             type: object
@@ -16409,8 +16428,8 @@ components:
         - events
         - warnings
         - issue
-        - latest_event
         - occurrence_series
+        - latest_event
       title: PulseErrorIssue
       type: object
       x-struct:
@@ -17544,6 +17563,36 @@ components:
         - queued
         - running
       title: RemoteExecutionActivity
+      type: object
+      x-struct:
+      x-validate:
+    RunnerSecrets:
+      properties:
+        secrets:
+          items:
+            properties:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+              updated_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - name
+              - updated_at
+            title: RunnerSecret
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - secrets
+      title: RunnerSecrets
       type: object
       x-struct:
       x-validate:
@@ -20786,45 +20835,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - input_fetch_ms
-        - queue_ms
-        - stdout_truncated
-        - output_upload_ms
-        - action_digest
-        - execution_ms
-        - errors
-        - cached_result
-        - stderr_truncated
-        - status_message
-        - queued_at
-        - memory_gb
-        - duration_ms
-        - environment
-        - status_code
-        - stderr_size_bytes
-        - timeout_ms
-        - stderr
-        - mnemonic
-        - working_directory
-        - exit_code
-        - output_paths
-        - target
-        - output_count
-        - stdout
-        - do_not_cache
-        - invocation_id
-        - arguments
-        - tool_name
-        - id
         - stdout_size_bytes
-        - platform
-        - execution_path
-        - worker
-        - configuration_id
-        - timestamps
-        - tool_version
+        - tool_name
+        - stdout_truncated
+        - duration_ms
         - sandbox_id
+        - output_paths
+        - platform
+        - arguments
+        - configuration_id
+        - tool_version
+        - execution_path
+        - working_directory
+        - cached_result
+        - queued_at
+        - stderr_truncated
+        - input_fetch_ms
+        - status_code
+        - stderr
+        - execution_ms
+        - timeout_ms
+        - output_upload_ms
+        - stdout
+        - output_count
+        - stderr_size_bytes
+        - status_message
+        - memory_gb
+        - exit_code
+        - invocation_id
+        - id
+        - timestamps
+        - errors
+        - queue_ms
+        - target
+        - do_not_cache
+        - mnemonic
+        - environment
+        - worker
         - arguments_truncated
+        - action_digest
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22785,6 +22834,12 @@ components:
           type: string
           x-struct:
           x-validate:
+        config:
+          description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
+          maxLength: 65536
+          type: string
+          x-struct:
+          x-validate:
         configuration:
           description: Defaults to Debug.
           type: string
@@ -22832,6 +22887,11 @@ components:
           x-validate:
         scheme:
           type: string
+          x-struct:
+          x-validate:
+        source_bundle:
+          description: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+          type: boolean
           x-struct:
           x-validate:
         source_id:
@@ -24646,6 +24706,24 @@ components:
         - remote_blob_transfer_duration_ns
         - upload_drain_duration_ns
       title: CargoBuildCache
+      type: object
+      x-struct:
+      x-validate:
+    RunnerSecret:
+      properties:
+        name:
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - name
+        - updated_at
+      title: RunnerSecret
       type: object
       x-struct:
       x-validate:
@@ -45425,8 +45503,8 @@ paths:
                         - server_name
                         - release
                         - environment
-                        - trace_id
                         - account_handle
+                        - trace_id
                         - event_id
                       title: PulseErrorEvent
                       type: object
@@ -45659,8 +45737,8 @@ paths:
                   - events
                   - warnings
                   - issue
-                  - latest_event
                   - occurrence_series
+                  - latest_event
                 title: PulseErrorIssue
                 type: object
                 x-struct:
@@ -48321,45 +48399,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - input_fetch_ms
-                  - queue_ms
-                  - stdout_truncated
-                  - output_upload_ms
-                  - action_digest
-                  - execution_ms
-                  - errors
-                  - cached_result
-                  - stderr_truncated
-                  - status_message
-                  - queued_at
-                  - memory_gb
-                  - duration_ms
-                  - environment
-                  - status_code
-                  - stderr_size_bytes
-                  - timeout_ms
-                  - stderr
-                  - mnemonic
-                  - working_directory
-                  - exit_code
-                  - output_paths
-                  - target
-                  - output_count
-                  - stdout
-                  - do_not_cache
-                  - invocation_id
-                  - arguments
-                  - tool_name
-                  - id
                   - stdout_size_bytes
-                  - platform
-                  - execution_path
-                  - worker
-                  - configuration_id
-                  - timestamps
-                  - tool_version
+                  - tool_name
+                  - stdout_truncated
+                  - duration_ms
                   - sandbox_id
+                  - output_paths
+                  - platform
+                  - arguments
+                  - configuration_id
+                  - tool_version
+                  - execution_path
+                  - working_directory
+                  - cached_result
+                  - queued_at
+                  - stderr_truncated
+                  - input_fetch_ms
+                  - status_code
+                  - stderr
+                  - execution_ms
+                  - timeout_ms
+                  - output_upload_ms
+                  - stdout
+                  - output_count
+                  - stderr_size_bytes
+                  - status_message
+                  - memory_gb
+                  - exit_code
+                  - invocation_id
+                  - id
+                  - timestamps
+                  - errors
+                  - queue_ms
+                  - target
+                  - do_not_cache
+                  - mnemonic
+                  - environment
+                  - worker
                   - arguments_truncated
+                  - action_digest
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -50385,9 +50463,9 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
+                        - execution_ms
                         - status_code
                         - mnemonic
-                        - execution_ms
                         - execution_path
                         - cached_result
                         - queued_at
@@ -53484,9 +53562,9 @@ paths:
     post:
       callbacks: {}
       description: |
-        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
 
-        The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+        The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
       operationId: createRemoteBuild
       parameters:
         - description: The account handle.
@@ -53511,6 +53589,12 @@ paths:
                   x-validate:
                 commit_sha:
                   description: The full commit SHA to build.
+                  type: string
+                  x-struct:
+                  x-validate:
+                config:
+                  description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
+                  maxLength: 65536
                   type: string
                   x-struct:
                   x-validate:
@@ -53561,6 +53645,11 @@ paths:
                   x-validate:
                 scheme:
                   type: string
+                  x-struct:
+                  x-validate:
+                source_bundle:
+                  description: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+                  type: boolean
                   x-struct:
                   x-validate:
                 source_id:
@@ -61848,6 +61937,91 @@ paths:
       summary: List the files that changed since a test run's selection baseline.
       tags:
         - Tests
+  /api/accounts/{account_handle}/runners/secrets:
+    get:
+      callbacks: {}
+      description: The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
+      operationId: listRunnerSecrets
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  secrets:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - updated_at
+                      title: RunnerSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - secrets
+                title: RunnerSecrets
+                type: object
+                x-struct:
+                x-validate:
+          description: Build secrets
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List the account's build secrets.
+      tags:
+        - Runners
   /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}:
     get:
       callbacks: {}
@@ -67805,7 +67979,7 @@ paths:
   /api/accounts/{account_handle}/runners/remote-builds/sources:
     post:
       callbacks: {}
-      description: Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+      description: "Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit."
       operationId: createRemoteBuildSource
       parameters:
         - description: The account handle.
@@ -67822,6 +67996,10 @@ paths:
             application/json:
               schema:
                 properties:
+                  bundle_upload_url:
+                    type: string
+                    x-struct:
+                    x-validate:
                   source_id:
                     format: uuid
                     type: string
@@ -67834,6 +68012,7 @@ paths:
                 required:
                   - source_id
                   - upload_url
+                  - bundle_upload_url
                 title: RemoteBuildSource
                 type: object
                 x-struct:
@@ -67872,7 +68051,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Reserve the upload of a remote build's working-tree patch.
+      summary: Reserve the upload of a remote build's source.
       tags:
         - Runners
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete_artifacts_uploads:
@@ -81851,6 +82030,171 @@ paths:
       summary: Get a Bazel remote-cache event by its identifier.
       tags:
         - Bazel
+  /api/accounts/{account_handle}/runners/secrets/{name}:
+    delete:
+      callbacks: {}
+      operationId: deleteRunnerSecret
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, an environment variable name.
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: The secret was deleted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such secret, or runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a build secret.
+      tags:
+        - Runners
+    put:
+      callbacks: {}
+      description: Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
+      operationId: putRunnerSecret
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, an environment variable name.
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                value:
+                  maxLength: 32768
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - value
+              title: PutRunnerSecret
+              type: object
+              x-struct:
+              x-validate:
+        description: Secret
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - updated_at
+                title: RunnerSecret
+                type: object
+                x-struct:
+                x-validate:
+          description: The stored secret
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The name or value is invalid, or the account has 100 secrets
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create or replace a build secret.
+      tags:
+        - Runners
   /api/me/push-devices/{installation_id}:
     delete:
       callbacks: {}

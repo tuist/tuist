@@ -928,9 +928,9 @@ public protocol APIProtocol: Sendable {
     func buildDurationMetrics(_ input: Operations.buildDurationMetrics.Input) async throws -> Operations.buildDurationMetrics.Output
     /// Build or test an Apple project on a macOS runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
-    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -1219,6 +1219,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/get(listTestRunSelectiveTestingChangedFiles)`.
     func listTestRunSelectiveTestingChangedFiles(_ input: Operations.listTestRunSelectiveTestingChangedFiles.Input) async throws -> Operations.listTestRunSelectiveTestingChangedFiles.Output
+    /// List the account's build secrets.
+    ///
+    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
+    func listRunnerSecrets(_ input: Operations.listRunnerSecrets.Input) async throws -> Operations.listRunnerSecrets.Output
     /// Get a single bundle by ID
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}`.
@@ -1402,9 +1409,9 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/builds`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/post(createBuild (2))`.
     func createBuild_space__lpar_2_rpar_(_ input: Operations.createBuild_space__lpar_2_rpar_.Input) async throws -> Operations.createBuild_space__lpar_2_rpar_.Output
-    /// Reserve the upload of a remote build's working-tree patch.
+    /// Reserve the upload of a remote build's source.
     ///
-    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    /// Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
@@ -1926,6 +1933,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/cache-events/{cache_event_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bazel/cache-events/{cache_event_id}/get(getBazelCacheEvent)`.
     func getBazelCacheEvent(_ input: Operations.getBazelCacheEvent.Input) async throws -> Operations.getBazelCacheEvent.Output
+    /// Create or replace a build secret.
+    ///
+    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
+    func putRunnerSecret(_ input: Operations.putRunnerSecret.Input) async throws -> Operations.putRunnerSecret.Output
+    /// Delete a build secret.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
+    func deleteRunnerSecret(_ input: Operations.deleteRunnerSecret.Input) async throws -> Operations.deleteRunnerSecret.Output
     /// Registers this app installation for push notifications
     ///
     /// Associates the installation and its platform push token with the signed-in user. Only the signed-in Tuist app or Luft can register. The registration lasts while that sign-in remains active.
@@ -4314,9 +4333,9 @@ extension APIProtocol {
     }
     /// Build or test an Apple project on a macOS runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
-    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -5005,6 +5024,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List the account's build secrets.
+    ///
+    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
+    public func listRunnerSecrets(
+        path: Operations.listRunnerSecrets.Input.Path,
+        headers: Operations.listRunnerSecrets.Input.Headers = .init()
+    ) async throws -> Operations.listRunnerSecrets.Output {
+        try await listRunnerSecrets(Operations.listRunnerSecrets.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Get a single bundle by ID
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}`.
@@ -5452,9 +5486,9 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Reserve the upload of a remote build's working-tree patch.
+    /// Reserve the upload of a remote build's source.
     ///
-    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    /// Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
@@ -6720,6 +6754,36 @@ extension APIProtocol {
         headers: Operations.getBazelCacheEvent.Input.Headers = .init()
     ) async throws -> Operations.getBazelCacheEvent.Output {
         try await getBazelCacheEvent(Operations.getBazelCacheEvent.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Create or replace a build secret.
+    ///
+    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
+    public func putRunnerSecret(
+        path: Operations.putRunnerSecret.Input.Path,
+        headers: Operations.putRunnerSecret.Input.Headers = .init(),
+        body: Operations.putRunnerSecret.Input.Body? = nil
+    ) async throws -> Operations.putRunnerSecret.Output {
+        try await putRunnerSecret(Operations.putRunnerSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a build secret.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
+    public func deleteRunnerSecret(
+        path: Operations.deleteRunnerSecret.Input.Path,
+        headers: Operations.deleteRunnerSecret.Input.Headers = .init()
+    ) async throws -> Operations.deleteRunnerSecret.Output {
+        try await deleteRunnerSecret(Operations.deleteRunnerSecret.Input(
             path: path,
             headers: headers
         ))
@@ -12073,6 +12137,8 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/RemoteBuildSource`.
         public struct RemoteBuildSource: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RemoteBuildSource/bundle_upload_url`.
+            public var bundle_upload_url: Swift.String
             /// - Remark: Generated from `#/components/schemas/RemoteBuildSource/source_id`.
             public var source_id: Swift.String
             /// - Remark: Generated from `#/components/schemas/RemoteBuildSource/upload_url`.
@@ -12080,16 +12146,20 @@ public enum Components {
             /// Creates a new `RemoteBuildSource`.
             ///
             /// - Parameters:
+            ///   - bundle_upload_url:
             ///   - source_id:
             ///   - upload_url:
             public init(
+                bundle_upload_url: Swift.String,
                 source_id: Swift.String,
                 upload_url: Swift.String
             ) {
+                self.bundle_upload_url = bundle_upload_url
                 self.source_id = source_id
                 self.upload_url = upload_url
             }
             public enum CodingKeys: String, CodingKey {
+                case bundle_upload_url
                 case source_id
                 case upload_url
             }
@@ -12471,6 +12541,21 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case account_handle
                 case token
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PutRunnerSecret`.
+        public struct PutRunnerSecret: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PutRunnerSecret/value`.
+            public var value: Swift.String
+            /// Creates a new `PutRunnerSecret`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            public init(value: Swift.String) {
+                self.value = value
+            }
+            public enum CodingKeys: String, CodingKey {
+                case value
             }
         }
         /// The artifact exists in the cache and can be downloaded
@@ -34001,6 +34086,46 @@ public enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RunnerSecrets`.
+        public struct RunnerSecrets: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload`.
+            public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload/name`.
+                public var name: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload/updated_at`.
+                public var updated_at: Foundation.Date
+                /// Creates a new `secretsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - name:
+                ///   - updated_at:
+                public init(
+                    name: Swift.String,
+                    updated_at: Foundation.Date
+                ) {
+                    self.name = name
+                    self.updated_at = updated_at
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case name
+                    case updated_at
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secrets`.
+            public typealias secretsPayload = [Components.Schemas.RunnerSecrets.secretsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secrets`.
+            public var secrets: Components.Schemas.RunnerSecrets.secretsPayload
+            /// Creates a new `RunnerSecrets`.
+            ///
+            /// - Parameters:
+            ///   - secrets:
+            public init(secrets: Components.Schemas.RunnerSecrets.secretsPayload) {
+                self.secrets = secrets
+            }
+            public enum CodingKeys: String, CodingKey {
+                case secrets
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse`.
         public struct UploadCommitFilesResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse/reason`.
@@ -41495,6 +41620,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/commit_sha`.
             public var commit_sha: Swift.String
+            /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/config`.
+            public var config: Swift.String?
             /// Defaults to Debug.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/configuration`.
@@ -41527,6 +41656,10 @@ public enum Components {
             public var ref: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/scheme`.
             public var scheme: Swift.String
+            /// True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/source_bundle`.
+            public var source_bundle: Swift.Bool?
             /// The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/source_id`.
@@ -41540,6 +41673,7 @@ public enum Components {
             /// - Parameters:
             ///   - action:
             ///   - commit_sha: The full commit SHA to build.
+            ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
             ///   - configuration: Defaults to Debug.
             ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
             ///   - idempotency_key:
@@ -41549,11 +41683,13 @@ public enum Components {
             ///   - project_path: The .xcodeproj to build, relative to the repository root.
             ///   - ref: The ref the commit belongs to, such as refs/heads/main.
             ///   - scheme:
+            ///   - source_bundle: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
             ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
             ///   - workspace: The .xcworkspace to build, relative to the repository root.
             public init(
                 action: Components.Schemas.CreateRemoteBuild.actionPayload,
                 commit_sha: Swift.String,
+                config: Swift.String? = nil,
                 configuration: Swift.String? = nil,
                 destination: Swift.String? = nil,
                 idempotency_key: Swift.String? = nil,
@@ -41563,11 +41699,13 @@ public enum Components {
                 project_path: Swift.String? = nil,
                 ref: Swift.String? = nil,
                 scheme: Swift.String,
+                source_bundle: Swift.Bool? = nil,
                 source_id: Swift.String? = nil,
                 workspace: Swift.String? = nil
             ) {
                 self.action = action
                 self.commit_sha = commit_sha
+                self.config = config
                 self.configuration = configuration
                 self.destination = destination
                 self.idempotency_key = idempotency_key
@@ -41577,12 +41715,14 @@ public enum Components {
                 self.project_path = project_path
                 self.ref = ref
                 self.scheme = scheme
+                self.source_bundle = source_bundle
                 self.source_id = source_id
                 self.workspace = workspace
             }
             public enum CodingKeys: String, CodingKey {
                 case action
                 case commit_sha
+                case config
                 case configuration
                 case destination
                 case idempotency_key
@@ -41592,6 +41732,7 @@ public enum Components {
                 case project_path
                 case ref
                 case scheme
+                case source_bundle
                 case source_id
                 case workspace
             }
@@ -44408,6 +44549,29 @@ public enum Components {
                 case upload_drain_duration_ns
                 case uploaded_bytes
                 case verifications
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RunnerSecret`.
+        public struct RunnerSecret: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunnerSecret/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunnerSecret/updated_at`.
+            public var updated_at: Foundation.Date
+            /// Creates a new `RunnerSecret`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - updated_at:
+            public init(
+                name: Swift.String,
+                updated_at: Foundation.Date
+            ) {
+                self.name = name
+                self.updated_at = updated_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case name
+                case updated_at
             }
         }
         /// - Remark: Generated from `#/components/schemas/AppBuild`.
@@ -126561,9 +126725,9 @@ public enum Operations {
     }
     /// Build or test an Apple project on a macOS runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
-    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -126613,6 +126777,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/commit_sha`.
                     public var commit_sha: Swift.String
+                    /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/config`.
+                    public var config: Swift.String?
                     /// Defaults to Debug.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/configuration`.
@@ -126645,6 +126813,10 @@ public enum Operations {
                     public var ref: Swift.String?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/scheme`.
                     public var scheme: Swift.String
+                    /// True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/source_bundle`.
+                    public var source_bundle: Swift.Bool?
                     /// The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/source_id`.
@@ -126658,6 +126830,7 @@ public enum Operations {
                     /// - Parameters:
                     ///   - action:
                     ///   - commit_sha: The full commit SHA to build.
+                    ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
                     ///   - configuration: Defaults to Debug.
                     ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
                     ///   - idempotency_key:
@@ -126667,11 +126840,13 @@ public enum Operations {
                     ///   - project_path: The .xcodeproj to build, relative to the repository root.
                     ///   - ref: The ref the commit belongs to, such as refs/heads/main.
                     ///   - scheme:
+                    ///   - source_bundle: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
                     ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
                     ///   - workspace: The .xcworkspace to build, relative to the repository root.
                     public init(
                         action: Operations.createRemoteBuild.Input.Body.jsonPayload.actionPayload,
                         commit_sha: Swift.String,
+                        config: Swift.String? = nil,
                         configuration: Swift.String? = nil,
                         destination: Swift.String? = nil,
                         idempotency_key: Swift.String? = nil,
@@ -126681,11 +126856,13 @@ public enum Operations {
                         project_path: Swift.String? = nil,
                         ref: Swift.String? = nil,
                         scheme: Swift.String,
+                        source_bundle: Swift.Bool? = nil,
                         source_id: Swift.String? = nil,
                         workspace: Swift.String? = nil
                     ) {
                         self.action = action
                         self.commit_sha = commit_sha
+                        self.config = config
                         self.configuration = configuration
                         self.destination = destination
                         self.idempotency_key = idempotency_key
@@ -126695,12 +126872,14 @@ public enum Operations {
                         self.project_path = project_path
                         self.ref = ref
                         self.scheme = scheme
+                        self.source_bundle = source_bundle
                         self.source_id = source_id
                         self.workspace = workspace
                     }
                     public enum CodingKeys: String, CodingKey {
                         case action
                         case commit_sha
+                        case config
                         case configuration
                         case destination
                         case idempotency_key
@@ -126710,6 +126889,7 @@ public enum Operations {
                         case project_path
                         case ref
                         case scheme
+                        case source_bundle
                         case source_id
                         case workspace
                     }
@@ -150790,6 +150970,361 @@ public enum Operations {
             }
         }
     }
+    /// List the account's build secrets.
+    ///
+    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
+    public enum listRunnerSecrets {
+        public static let id: Swift.String = "listRunnerSecrets"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listRunnerSecrets.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRunnerSecrets.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRunnerSecrets.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listRunnerSecrets.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listRunnerSecrets.Input.Path,
+                headers: Operations.listRunnerSecrets.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secrets`.
+                        public var secrets: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - secrets:
+                        public init(secrets: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayload) {
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/application\/json`.
+                    case json(Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRunnerSecrets.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRunnerSecrets.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Build secrets
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listRunnerSecrets.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listRunnerSecrets.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRunnerSecrets.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRunnerSecrets.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listRunnerSecrets.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listRunnerSecrets.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRunnerSecrets.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRunnerSecrets.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listRunnerSecrets.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listRunnerSecrets.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listRunnerSecrets.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRunnerSecrets.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listRunnerSecrets.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listRunnerSecrets.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listRunnerSecrets.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listRunnerSecrets.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get a single bundle by ID
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}`.
@@ -166857,9 +167392,9 @@ public enum Operations {
             }
         }
     }
-    /// Reserve the upload of a remote build's working-tree patch.
+    /// Reserve the upload of a remote build's source.
     ///
-    /// Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+    /// Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds/sources`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/sources/post(createRemoteBuildSource)`.
@@ -166912,6 +167447,8 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json/bundle_upload_url`.
+                        public var bundle_upload_url: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json/source_id`.
                         public var source_id: Swift.String
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/sources/POST/responses/201/content/json/upload_url`.
@@ -166919,16 +167456,20 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - bundle_upload_url:
                         ///   - source_id:
                         ///   - upload_url:
                         public init(
+                            bundle_upload_url: Swift.String,
                             source_id: Swift.String,
                             upload_url: Swift.String
                         ) {
+                            self.bundle_upload_url = bundle_upload_url
                             self.source_id = source_id
                             self.upload_url = upload_url
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case bundle_upload_url
                             case source_id
                             case upload_url
                         }
@@ -207888,6 +208429,734 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create or replace a build secret.
+    ///
+    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
+    public enum putRunnerSecret {
+        public static let id: Swift.String = "putRunnerSecret"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The secret's name, an environment variable name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path/name`.
+                public var name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - name: The secret's name, an environment variable name.
+                public init(
+                    account_handle: Swift.String,
+                    name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.name = name
+                }
+            }
+            public var path: Operations.putRunnerSecret.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRunnerSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRunnerSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.putRunnerSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/json/value`.
+                    public var value: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - value:
+                    public init(value: Swift.String) {
+                        self.value = value
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case value
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/content/application\/json`.
+                case json(Operations.putRunnerSecret.Input.Body.jsonPayload)
+            }
+            public var body: Operations.putRunnerSecret.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.putRunnerSecret.Input.Path,
+                headers: Operations.putRunnerSecret.Input.Headers = .init(),
+                body: Operations.putRunnerSecret.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - name:
+                        ///   - updated_at:
+                        public init(
+                            name: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.name = name
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case name
+                            case updated_at
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/application\/json`.
+                    case json(Operations.putRunnerSecret.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.putRunnerSecret.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRunnerSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRunnerSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The stored secret
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.putRunnerSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.putRunnerSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRunnerSecret.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRunnerSecret.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.putRunnerSecret.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.putRunnerSecret.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRunnerSecret.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRunnerSecret.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.putRunnerSecret.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.putRunnerSecret.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRunnerSecret.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRunnerSecret.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The name or value is invalid, or the account has 100 secrets
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.putRunnerSecret.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.putRunnerSecret.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.putRunnerSecret.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRunnerSecret.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.putRunnerSecret.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.putRunnerSecret.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.putRunnerSecret.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.putRunnerSecret.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a build secret.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
+    public enum deleteRunnerSecret {
+        public static let id: Swift.String = "deleteRunnerSecret"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The secret's name, an environment variable name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path/name`.
+                public var name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - name: The secret's name, an environment variable name.
+                public init(
+                    account_handle: Swift.String,
+                    name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.name = name
+                }
+            }
+            public var path: Operations.deleteRunnerSecret.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRunnerSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRunnerSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteRunnerSecret.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteRunnerSecret.Input.Path,
+                headers: Operations.deleteRunnerSecret.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// The secret was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteRunnerSecret.Output.NoContent)
+            /// The secret was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteRunnerSecret.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRunnerSecret.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteRunnerSecret.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteRunnerSecret.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteRunnerSecret.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRunnerSecret.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteRunnerSecret.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteRunnerSecret.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteRunnerSecret.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteRunnerSecret.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRunnerSecret.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteRunnerSecret.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteRunnerSecret.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteRunnerSecret.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteRunnerSecret.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

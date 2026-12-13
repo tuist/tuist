@@ -1827,6 +1827,8 @@ public enum Module: String, CaseIterable {
                     .target(name: Module.server.targetName),
                     .target(name: Module.nooraTesting.targetName),
                     .external(name: "ArgumentParser"),
+                    .external(name: "FileSystem"),
+                    .external(name: "FileSystemTesting"),
                 ]
             case .xcodeGraph:
                 []

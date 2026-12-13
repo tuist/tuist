@@ -17,7 +17,6 @@ enum RemoteXcodeBuildError: LocalizedError, Equatable {
     case missingScheme
     case unsupportedArgument(String)
     case notAGitRepository
-    case noPushedBase
     case git(String)
     case jobFailed(conclusion: String)
 
@@ -31,15 +30,13 @@ enum RemoteXcodeBuildError: LocalizedError, Equatable {
         case let .unsupportedArgument(argument):
             "Remote builds don't support \(argument) yet. They take -scheme, -configuration, -destination, -workspace, -project and -only-testing."
         case .notAGitRepository: "Remote builds send the repository's changes, so run them inside a Git repository."
-        case .noPushedBase:
-            "None of this branch's history is on the connected repository's remote. Push a commit, or fetch the default branch, and try again."
         case let .git(message): "Git failed: \(message)"
         case let .jobFailed(conclusion): "The remote job finished as \(conclusion)."
         }
     }
 }
 
-/// `tuist xcodebuild build|test --remote`: sends the worktree's changes against a pushed commit to Tuist, which builds
+/// `tuist xcodebuild build|test --remote`: sends HEAD and the worktree's changes to Tuist, which builds
 /// or tests the scheme on a macOS runner (`Tuist.Runners.RemoteBuilds`), and follows the job.
 struct RemoteXcodeBuildService {
     struct Request: Equatable {
@@ -122,19 +119,21 @@ struct RemoteXcodeBuildService {
         let git = RemoteGit(directory: directory.pathString)
         let root = try git.root()
         let snapshot = try git.snapshot(root: root)
-        defer { try? FileManager.default.removeItem(atPath: snapshot.patch.path) }
+        defer { try? FileManager.default.removeItem(at: snapshot.directory) }
 
-        var sourceID: String?
-        if snapshot.changedFiles > 0 {
-            sourceID = try await remoteBuildsService.uploadSource(
-                accountHandle: handle.accountHandle,
-                serverURL: serverURL,
-                patch: snapshot.patch
-            )
-        }
-        note(
-            "✔ Sent \(snapshot.changedFiles) changed files (\(Self.bytes(snapshot.patchBytes))) on top of \(snapshot.base.prefix(10))"
+        // The commit travels as a bundle, so the runner never clones the repository, which a private one would
+        // need the GitHub App's read access for.
+        let sourceID = try await remoteBuildsService.uploadSource(
+            accountHandle: handle.accountHandle,
+            serverURL: serverURL,
+            bundle: snapshot.bundle,
+            patch: snapshot.patch
         )
+        note(
+            "✔ Sent \(snapshot.base.prefix(10)) (\(Self.bytes(snapshot.bundleBytes))) and \(snapshot.changedFiles) changed files (\(Self.bytes(snapshot.patchBytes)))"
+        )
+        let configPath = URL(fileURLWithPath: root).appendingPathComponent("tuist.toml").path
+        let repositoryConfig = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
 
         let jobID = try await remoteBuildsService.createRemoteBuild(
             accountHandle: handle.accountHandle,
@@ -142,6 +141,7 @@ struct RemoteXcodeBuildService {
             request: .init(
                 action: request.action == "test" ? .test : .build,
                 commit_sha: snapshot.base,
+                config: repositoryConfig,
                 configuration: request.configuration,
                 destination: request.destination,
                 idempotency_key: UUID().uuidString,
@@ -151,6 +151,7 @@ struct RemoteXcodeBuildService {
                 project_path: try request.project.map { try git.relative($0, root: root) },
                 ref: snapshot.ref,
                 scheme: request.scheme,
+                source_bundle: true,
                 source_id: sourceID,
                 workspace: try request.workspace.map { try git.relative($0, root: root) }
             )
@@ -273,16 +274,23 @@ struct RemoteJobFollower {
     }
 }
 
-/// The Git a remote build needs: a pushed commit to start from and a binary patch from it to the worktree, untracked
-/// files included, made with a scratch index so the user's staging area is untouched.
+/// The Git a remote build needs: HEAD as a bundle of that commit alone, and a binary patch from it to the worktree,
+/// untracked files included. Both are made in scratch space (an index, a repository) so the user's staging area and
+/// refs are untouched.
 struct RemoteGit {
     struct Snapshot {
         let base: String
         let ref: String?
+        let directory: URL
+        let bundle: URL
+        let bundleBytes: Int
         let patch: URL
         let patchBytes: Int
         let changedFiles: Int
     }
+
+    /// The bundle's one ref, which the runner fetches (`tuist-job-runner`).
+    static let bundleRef = "refs/tuist/remote-build"
 
     let directory: String
 
@@ -299,12 +307,26 @@ struct RemoteGit {
     }
 
     func snapshot(root: String) throws -> Snapshot {
-        _ = try? run(["fetch", "--quiet", "origin"], in: root)
-        let base = try pushedBase(root: root)
+        let base = try run(["rev-parse", "HEAD"], in: root)
         let branch = try? run(["symbolic-ref", "--quiet", "--short", "HEAD"], in: root)
 
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-remote-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+
+        // A depth-1 fetch into a scratch repository leaves the commit without its history, which the runner marks
+        // shallow, so the upload is one tree rather than the repository.
+        let bundleRepository = scratch.appendingPathComponent("bundle-repository").path
+        let bundle = scratch.appendingPathComponent("source.bundle")
+        _ = try run(["init", "--quiet", bundleRepository], in: root)
+        _ = try run(
+            ["-c", "protocol.version=2", "fetch", "--quiet", "--no-tags", "--depth=1", root, base],
+            in: bundleRepository
+        )
+        _ = try run(["update-ref", Self.bundleRef, base], in: bundleRepository)
+        _ = try run(["bundle", "create", "--quiet", bundle.path, Self.bundleRef], in: bundleRepository)
+        try? FileManager.default.removeItem(atPath: bundleRepository)
+        let bundleBytes = (try? FileManager.default.attributesOfItem(atPath: bundle.path)[.size] as? Int) ?? 0
+
         let index = scratch.appendingPathComponent("index").path
         let environment = ["GIT_INDEX_FILE": index]
         _ = try run(["read-tree", "HEAD"], in: root, environment: environment)
@@ -321,18 +343,13 @@ struct RemoteGit {
         return Snapshot(
             base: base,
             ref: branch.map { "refs/heads/\($0)" },
+            directory: scratch,
+            bundle: bundle,
+            bundleBytes: bundleBytes,
             patch: patch,
             patchBytes: data.count,
             changedFiles: names.split(separator: "\n").count
         )
-    }
-
-    /// The newest commit of HEAD's history that the remote has: the upstream's merge base, else the default branch's.
-    private func pushedBase(root: String) throws -> String {
-        for candidate in ["@{upstream}", "origin/HEAD", "origin/main", "origin/master"] {
-            if let base = try? run(["merge-base", "HEAD", candidate], in: root), !base.isEmpty { return base }
-        }
-        throw RemoteXcodeBuildError.noPushedBase
     }
 
     private func run(_ arguments: [String], in directory: String, environment: [String: String] = [:]) throws -> String {
