@@ -9,6 +9,7 @@ pub mod home;
 mod live;
 mod lounges;
 pub mod mcp_servers;
+pub mod model_routing;
 pub mod navigation;
 mod palette;
 mod presence;

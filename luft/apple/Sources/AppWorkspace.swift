@@ -1028,6 +1028,7 @@ struct ProfileView: View {
             // Organization-owned servers have a separate destination in the navigation list.
             if !account.rejected {
                 AISubscriptionsSection(client: client, sheet: $sheet)
+                ModelRoutingSection(client: client)
                 MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
             }
         }

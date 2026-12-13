@@ -113,7 +113,7 @@ struct AISubscriptionsSection: View {
 
     private var explanation: Text {
         Text(
-            "Threads run on the first ChatGPT subscription you connected. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
+            "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
         )
     }
 

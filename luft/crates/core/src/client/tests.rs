@@ -4,6 +4,9 @@ use crate::ai_subscriptions::{
     CLAUDE_TOKEN_REFUSED, NAME_REFUSED, UNAVAILABLE as AI_SUBSCRIPTIONS_UNAVAILABLE,
 };
 use crate::mcp_servers::{ADMINS_ONLY, CANCELLED as MCP_CANCELLED};
+use crate::model_routing::{
+    REFUSED as MODEL_ROUTE_REFUSED, UNAVAILABLE as MODEL_ROUTING_UNAVAILABLE,
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::VecDeque;
 
@@ -4855,6 +4858,161 @@ fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
         .push_back((404, json!({"message":"Not found."})));
     let unavailable = call(&mut c, &mut h, "ai_subscriptions", json!({}));
     assert_eq!(unavailable["error"], AI_SUBSCRIPTIONS_UNAVAILABLE);
+}
+
+#[test]
+fn model_routing_shapes_routes_and_changes_only_what_was_picked() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    const WORK: &str = "0192f0a0-0000-7000-8000-00000000000a";
+    const HOME: &str = "0192f0a0-0000-7000-8000-00000000000b";
+    let models = json!([
+        {"id":"gpt-6-sol","name":"GPT-6 Sol","efforts":["low","medium","high"]},
+        {"id":"fast","name":"Fast","efforts":["low"]}]);
+    // The server's answer: Threads pinned to the second subscription, a
+    // model and high effort; Home on Auto.
+    let settings = |threads_subscription: Value, available: bool| {
+        json!({
+            "subscriptions":[
+                {"id":WORK,"name":"Work","account":"ada@example.com"},
+                {"id":HOME,"name":null,"account":"ada@home.example"}],
+            "default_model":"gpt-6-sol",
+            "default_effort":"low",
+            "routes":[
+                {"route":"threads","subscription_id":threads_subscription,"model":"gpt-6-sol","effort":"high",
+                 "subscription_available":available,
+                 "efforts":["minimal","low","medium","high","xhigh"],"models":models},
+                {"route":"home","subscription_id":null,"model":null,"effort":null,
+                 "subscription_available":true,"efforts":["minimal","low","medium"],"models":models}]
+        })
+    };
+
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    let listed = call(&mut c, &mut h, "model_routing", json!({}));
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/me/model-routing"
+    );
+    let threads = &listed["data"]["routes"][0];
+    assert_eq!(listed["data"]["available"], true);
+    assert_eq!(threads["title"], "New Threads");
+    // An unnamed subscription shows its account.
+    assert_eq!(threads["summary"], "ada@home.example · GPT-6 Sol · High");
+    assert_eq!(threads["warning"], Value::Null);
+    // Auto says what it runs on now: the first subscription, Luft's model and effort.
+    assert_eq!(
+        threads["subscriptions"],
+        json!([
+            {"id":null,"label":"Auto (Work)"},
+            {"id":WORK,"label":"Work"},
+            {"id":HOME,"label":"ada@home.example"}])
+    );
+    assert_eq!(
+        threads["models"][0],
+        json!({"id":null,"label":"Auto (GPT-6 Sol)"})
+    );
+    // Only the efforts both the route and its model allow.
+    let efforts = |route: &Value| -> Vec<Value> {
+        route["efforts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["label"].clone())
+            .collect()
+    };
+    assert_eq!(efforts(threads), ["Auto (Low)", "Low", "Medium", "High"]);
+    let home = &listed["data"]["routes"][1];
+    assert_eq!(home["summary"], "Work · GPT-6 Sol · Low");
+    assert_eq!(efforts(home), ["Auto (Low)", "Low", "Medium"]);
+
+    // A model that can't run at high sets the effort back to Auto.
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    call(
+        &mut c,
+        &mut h,
+        "set_model_route",
+        json!({"route":"threads","model":"fast"}),
+    );
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "PUT");
+    assert_eq!(
+        request["url"],
+        "https://one.test/api/me/model-routing/threads"
+    );
+    assert_eq!(
+        sent_body(&h),
+        json!({"subscription_id":HOME,"model":"fast","effort":null})
+    );
+
+    // An effort alone keeps the subscription and model.
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    call(
+        &mut c,
+        &mut h,
+        "set_model_route",
+        json!({"route":"threads","effort":"medium"}),
+    );
+    assert_eq!(
+        sent_body(&h),
+        json!({"subscription_id":HOME,"model":"gpt-6-sol","effort":"medium"})
+    );
+
+    // Another subscription may not offer them, so model and effort go back to Auto.
+    h.responses.push_back((200, settings(json!(HOME), true)));
+    h.responses.push_back((422, json!({"message":"no"})));
+    let refused = call(
+        &mut c,
+        &mut h,
+        "set_model_route",
+        json!({"route":"threads","subscription_id":WORK}),
+    );
+    assert_eq!(
+        sent_body(&h),
+        json!({"subscription_id":WORK,"model":null,"effort":null})
+    );
+    assert_eq!(refused["error"], MODEL_ROUTE_REFUSED);
+
+    // Nothing is sent for a route, subscription or value the server can't have.
+    let sent = h.actions.len();
+    for args in [
+        json!({"route":"other"}),
+        json!({"route":"threads","subscription_id":"../x"}),
+        json!({"route":"threads","model":7}),
+    ] {
+        assert!(call(&mut c, &mut h, "set_model_route", args)["error"].is_string());
+    }
+    assert_eq!(h.actions.len(), sent);
+
+    // A pinned subscription that was disconnected stays selected, and says why
+    // the route won't run.
+    h.responses.push_back((
+        200,
+        settings(json!("0192f0a0-0000-7000-8000-0000000000ff"), false),
+    ));
+    let listed = call(&mut c, &mut h, "model_routing", json!({}));
+    let threads = &listed["data"]["routes"][0];
+    assert!(
+        threads["warning"]
+            .as_str()
+            .unwrap()
+            .contains("disconnected")
+    );
+    assert_eq!(
+        threads["subscriptions"].as_array().unwrap().last().unwrap()["label"],
+        "Disconnected subscription"
+    );
+    assert!(
+        threads["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("Disconnected subscription")
+    );
+
+    h.responses.push_back((404, json!({})));
+    let unavailable = call(&mut c, &mut h, "model_routing", json!({}));
+    assert_eq!(unavailable["error"], MODEL_ROUTING_UNAVAILABLE);
 }
 
 #[test]

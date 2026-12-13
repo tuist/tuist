@@ -684,7 +684,9 @@ impl MobileClient {
             | "poll_chatgpt_login"
             | "cancel_chatgpt_login"
             | "rename_ai_subscription"
-            | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
+            | "disconnect_ai_subscription"
+            | "model_routing"
+            | "set_model_route") => self.ai_subscriptions(op, args, host),
             op @ ("github_connection" | "disconnect_github") => {
                 let index = self.profile(args)?;
                 let server = server_url(&self.vault.profiles[index].server)?;
@@ -1600,12 +1602,18 @@ impl MobileClient {
         }
     }
 
-    /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
-    /// selected settings profile's session (the active one by default).
+    /// The person's AI subscriptions (`crate::ai_subscriptions`) and model
+    /// routing (`crate::model_routing`) with the selected settings profile's
+    /// session (the active one by default).
     fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
         let index = self.profile(args)?;
         let server = server_url(&self.vault.profiles[index].server)?;
-        crate::ai_subscriptions::call(
+        let call = if op.contains("model_rout") {
+            crate::model_routing::call
+        } else {
+            crate::ai_subscriptions::call
+        };
+        call(
             &server,
             op,
             args,

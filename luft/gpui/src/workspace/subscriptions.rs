@@ -6,7 +6,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
-use tuist_app_core::{AI_SUBSCRIPTIONS, ai_subscriptions};
+use tuist_app_core::{AI_SUBSCRIPTIONS, ai_subscriptions, model_routing};
 use tuist_session::Session;
 
 use super::threads::Http;
@@ -43,6 +43,11 @@ pub struct SubscriptionsPanel {
     /// The subscription being renamed, with the field its name is edited in.
     renaming: Option<String>,
     name: Entity<TextInput>,
+    /// Model routing as `model_routing` shapes it; None until loaded or when
+    /// the server doesn't offer it.
+    routing: Option<Value>,
+    /// The route whose choices show.
+    route: Option<String>,
     visible: bool,
     active: bool,
     live: Option<Task<()>>,
@@ -68,6 +73,8 @@ impl SubscriptionsPanel {
             login: None,
             renaming: None,
             name,
+            routing: None,
+            route: None,
             visible: false,
             active: window.is_window_active(),
             live: None,
@@ -134,8 +141,13 @@ impl SubscriptionsPanel {
         cx: &mut Context<Self>,
     ) -> Task<Result<Value, &'static str>> {
         let session = self.session.clone();
+        let call = if operation.contains("model_rout") {
+            model_routing::call
+        } else {
+            ai_subscriptions::call
+        };
         cx.background_executor().spawn(async move {
-            ai_subscriptions::call(
+            call(
                 session.server(),
                 operation,
                 &args,
@@ -156,6 +168,17 @@ impl SubscriptionsPanel {
                 cx.notify();
             });
         }));
+        // Routes pick from the subscriptions, so they reload together.
+        let routing = self.run("model_routing", json!({}), cx);
+        cx.spawn(async move |this, cx| {
+            if let Ok(data) = routing.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.routing = Some(data);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn show(&mut self, data: &Value) {
@@ -181,6 +204,7 @@ impl SubscriptionsPanel {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
+                    Ok(data) if data.get("routes").is_some() => this.routing = Some(data),
                     Ok(data) => {
                         this.show(&data);
                         this.claude = false;
@@ -460,6 +484,175 @@ impl SubscriptionsPanel {
     }
 }
 
+impl SubscriptionsPanel {
+    /// Which subscription, model and effort each route runs on: one row per
+    /// route with its summary, which opens its choices, each saved when picked.
+    fn routing_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let theme = Theme::for_appearance(window.appearance(), cx);
+        let Some(routing) = self.routing.clone() else {
+            return Vec::new();
+        };
+        let mut rows = vec![
+            div()
+                .pt_4()
+                .pb_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Model routing")
+                .into_any_element(),
+        ];
+        if routing["available"] != true {
+            rows.push(
+                div()
+                    .py_2()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Connect a ChatGPT subscription to choose the models Luft uses.")
+                    .into_any_element(),
+            );
+            return rows;
+        }
+        for route in routing["routes"].as_array().cloned().unwrap_or_default() {
+            let id = route["route"].as_str().unwrap_or_default().to_owned();
+            let open = self.route.as_deref() == Some(id.as_str());
+            let warning = route["warning"].as_str().map(str::to_owned);
+            let summary = if warning.is_some() {
+                "Subscription disconnected".to_owned()
+            } else {
+                route["summary"].as_str().unwrap_or_default().to_owned()
+            };
+            let toggle = Button::new(
+                SharedString::from(format!("route-{id}")),
+                if open { "Done" } else { "Change…" },
+                Variant::Secondary,
+            )
+            .render(None, window, cx, {
+                let id = id.clone();
+                move |this, _, cx| {
+                    this.route = if this.route.as_deref() == Some(id.as_str()) {
+                        None
+                    } else {
+                        Some(id.clone())
+                    };
+                    cx.notify();
+                }
+            });
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .min_h(px(44.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(gpui::text!(
+                                route["title"].as_str().unwrap_or_default().to_owned()
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if warning.is_some() {
+                                        theme.error
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .child(gpui::text!(summary)),
+                            ),
+                    )
+                    .child(toggle)
+                    .into_any_element(),
+            );
+            if !open {
+                continue;
+            }
+            if let Some(warning) = warning {
+                rows.push(
+                    div()
+                        .py_1()
+                        .text_xs()
+                        .text_color(theme.error)
+                        .child(gpui::text!(warning))
+                        .into_any_element(),
+                );
+            }
+            for (label, key, list) in [
+                ("Subscription", "subscription_id", "subscriptions"),
+                ("Model", "model", "models"),
+                ("Reasoning effort", "effort", "efforts"),
+            ] {
+                let buttons: Vec<_> = route[list]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, choice)| {
+                        let selected = choice["id"] == route[key];
+                        Button::new(
+                            SharedString::from(format!("route-{id}-{key}-{index}")),
+                            SharedString::from(
+                                choice["label"].as_str().unwrap_or_default().to_owned(),
+                            ),
+                            if selected {
+                                Variant::Primary
+                            } else {
+                                Variant::Secondary
+                            },
+                        )
+                        .enabled(!self.busy && !selected)
+                        .render(None, window, cx, {
+                            let id = id.clone();
+                            move |this, _, cx| {
+                                this.change(
+                                    "set_model_route",
+                                    json!({"route": id, key: choice["id"]}),
+                                    cx,
+                                )
+                            }
+                        })
+                    })
+                    .collect();
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .py_2()
+                        .child(div().text_xs().text_color(theme.text_muted).child(label))
+                        .child(div().flex().flex_wrap().gap_2().children(buttons))
+                        .into_any_element(),
+                );
+            }
+            rows.push(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(gpui::text!(
+                        route["detail"].as_str().unwrap_or_default().to_owned()
+                    ))
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .py_2()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child("Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another.")
+                .into_any_element(),
+        );
+        rows
+    }
+}
+
 /// A provider's display name; unknown providers show by their ID.
 fn name(provider: &str) -> String {
     match provider {
@@ -496,6 +689,7 @@ impl Render for SubscriptionsPanel {
             }
             None => vec![note("Loading…".into()).into_any_element()],
         };
+        let routing = self.routing_rows(window, cx);
         let claude = self.claude.then(|| {
             div()
                 .flex()
@@ -591,8 +785,9 @@ impl Render for SubscriptionsPanel {
             .children(login)
             .children(self.error.clone().map(|error| div().py_2().text_color(theme.error).child(gpui::text!(error))))
             .child(note(
-                "Threads run on the first ChatGPT subscription you connected. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
+                "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
                     .into(),
             ))
+            .children(routing)
     }
 }
