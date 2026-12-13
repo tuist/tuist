@@ -470,7 +470,7 @@ public struct GitController: GitControlling {
 
         let remoteURLOrigin: String?
         if try await hasUrlOrigin(workingDirectory: workingDirectory) {
-            remoteURLOrigin = try await urlOrigin(workingDirectory: workingDirectory)
+            remoteURLOrigin = try await Self.remoteWithoutCredentials(urlOrigin(workingDirectory: workingDirectory))
         } else {
             remoteURLOrigin = nil
         }
@@ -482,6 +482,23 @@ public struct GitController: GitControlling {
             remoteURLOrigin: remoteURLOrigin,
             baseBranch: baseBranch,
             pullRequestNumber: pullRequestNumber
+        )
+    }
+
+    // The userinfo of an http(s) or ftp(s) remote, also behind a git remote helper (`https::https://…`):
+    // everything up to the authority's last `@`, as the Gradle plugin, `tuist_ex` and the server remove it.
+    // swiftlint:disable:next force_try
+    private static let remoteCredentials = try! NSRegularExpression(
+        pattern: "^((?:[a-z][a-z0-9+.-]*::)?(?:https?|ftps?)://)[^/?#]*@",
+        options: [.caseInsensitive]
+    )
+
+    /// `remote` without the token a CI checkout often authenticates with (`https://user:token@host/repo.git`),
+    /// which identifies nothing about the repository and must not leave the machine. scp-style, `ssh://` and
+    /// other helpers' remotes (`codecommit::us-east-1://profile@repo`) are returned unchanged.
+    public static func remoteWithoutCredentials(_ remote: String) -> String {
+        remoteCredentials.stringByReplacingMatches(
+            in: remote, range: NSRange(remote.startIndex..., in: remote), withTemplate: "$1"
         )
     }
 

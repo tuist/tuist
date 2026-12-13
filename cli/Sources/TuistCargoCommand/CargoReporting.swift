@@ -75,7 +75,7 @@ struct CargoReporting {
         // Like `gitInfo`: the environment's branch first, and a detached checkout, which git names `HEAD`, has none.
         result["git_branch"] = await ciBranch ?? (lines.count == 2 && lines[1] != "HEAD" ? lines[1] : nil)
         result["git_commit_sha"] = lines.count == 2 ? lines[0] : nil
-        result["git_remote_url_origin"] = await origin
+        result["git_remote_url_origin"] = await origin.map(GitController.remoteWithoutCredentials)
         result["ci_provider"] = ci.map { String(describing: $0.provider) }
         result["ci_run_id"] = ci?.runId
         result["ci_project_handle"] = ci?.projectHandle
