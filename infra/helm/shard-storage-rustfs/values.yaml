@@ -128,7 +128,11 @@ resources:
   limits:
     memory: 2Gi
 gateway:
-  image: nginxinc/nginx-unprivileged:1.28-alpine
+  # Stay on the maintained 1.30 stable line: the 1.28 line is frozen (last
+  # pushed Feb 2026) and never received the 2026 nginx CVE fixes. This gateway
+  # speaks plain HTTP on 8080 (public TLS ends at the ingress controller), so
+  # the TLS-path CVEs do not reach it; this is upkeep, not an exposed fix.
+  image: nginxinc/nginx-unprivileged:1.30-alpine
   # Path-style buckets the public gateway forwards; every other path is 404.
   # Each bucket still needs its own credentials and policy in RustFS.
   buckets: [shards]
