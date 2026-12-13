@@ -1265,12 +1265,12 @@ components:
           x-validate:
       required:
         - page
+        - total_pages
+        - end_at
         - page_size
         - total_count
-        - total_pages
-        - has_previous_page
         - has_next_page
-        - end_at
+        - has_previous_page
       title: PulsePagination
       type: object
       x-struct:
@@ -8100,12 +8100,12 @@ components:
               x-validate:
           required:
             - page
+            - total_pages
+            - end_at
             - page_size
             - total_count
-            - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -8903,12 +8903,12 @@ components:
               - action_digest
               - status_code
               - mnemonic
+              - execution_ms
               - execution_path
               - cached_result
               - queued_at
               - queue_ms
               - input_fetch_ms
-              - execution_ms
               - output_upload_ms
             title: BazelRemoteAction
             type: object
@@ -10683,7 +10683,7 @@ components:
       x-struct:
       x-validate:
     SandboxAgentEnvironment:
-      description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+      description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
       properties:
         account_image_id:
           description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -10735,6 +10735,11 @@ components:
           type: boolean
           x-struct:
           x-validate:
+        environment_id:
+          description: The provider's environment identifier.
+          type: string
+          x-struct:
+          x-validate:
         federation_issuer_url:
           description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
           type: string
@@ -10761,9 +10766,7 @@ components:
           x-validate:
         kind:
           default: managed_agents
-          enum:
-            - managed_agents
-            - claude_code
+          description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
           type: string
           x-struct:
           x-validate:
@@ -11461,12 +11464,12 @@ components:
         - action_digest
         - status_code
         - mnemonic
+        - execution_ms
         - execution_path
         - cached_result
         - queued_at
         - queue_ms
         - input_fetch_ms
-        - execution_ms
         - output_upload_ms
       title: BazelRemoteAction
       type: object
@@ -12160,7 +12163,7 @@ components:
           x-struct:
           x-validate:
         anthropic_environment_id:
-          description: 'The Anthropic environment identifier: env_... or, for claude_code, ccpool_...'
+          description: 'The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.'
           type: string
           x-struct:
           x-validate:
@@ -12188,17 +12191,28 @@ components:
           type: string
           x-struct:
           x-validate:
+        environment_id:
+          description: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+          type: string
+          x-struct:
+          x-validate:
         environment_key:
-          description: 'The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.'
+          description: 'The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.'
+          type: string
+          x-struct:
+          x-validate:
+        gemini_api_key:
+          description: "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
           type: string
           x-struct:
           x-validate:
         kind:
           default: managed_agents
-          description: "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+          description: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
           enum:
             - managed_agents
             - claude_code
+            - gemini_managed_agents
           type: string
           x-struct:
           x-validate:
@@ -12276,9 +12290,6 @@ components:
           type: string
           x-struct:
           x-validate:
-      required:
-        - anthropic_environment_id
-        - environment_key
       title: CreateSandboxAgentEnvironment
       type: object
       x-struct:
@@ -12779,8 +12790,8 @@ components:
         - server_name
         - release
         - environment
-        - account_handle
         - trace_id
+        - account_handle
         - event_id
       title: PulseErrorEvent
       type: object
@@ -16164,8 +16175,8 @@ components:
               - server_name
               - release
               - environment
-              - account_handle
               - trace_id
+              - account_handle
               - event_id
             title: PulseErrorEvent
             type: object
@@ -16354,12 +16365,12 @@ components:
               x-validate:
           required:
             - page
+            - total_pages
+            - end_at
             - page_size
             - total_count
-            - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -16398,8 +16409,8 @@ components:
         - events
         - warnings
         - issue
-        - occurrence_series
         - latest_event
+        - occurrence_series
       title: PulseErrorIssue
       type: object
       x-struct:
@@ -20775,45 +20786,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - errors
-        - timeout_ms
-        - environment
-        - tool_version
+        - input_fetch_ms
         - queue_ms
+        - stdout_truncated
+        - output_upload_ms
+        - action_digest
+        - execution_ms
+        - errors
+        - cached_result
+        - stderr_truncated
+        - status_message
         - queued_at
+        - memory_gb
         - duration_ms
-        - stdout_size_bytes
+        - environment
+        - status_code
+        - stderr_size_bytes
+        - timeout_ms
+        - stderr
+        - mnemonic
+        - working_directory
+        - exit_code
+        - output_paths
+        - target
+        - output_count
+        - stdout
+        - do_not_cache
+        - invocation_id
+        - arguments
         - tool_name
+        - id
+        - stdout_size_bytes
+        - platform
+        - execution_path
         - worker
         - configuration_id
-        - platform
-        - stderr_truncated
-        - memory_gb
-        - stderr
-        - stderr_size_bytes
-        - arguments
-        - target
-        - output_paths
-        - stdout_truncated
-        - sandbox_id
-        - execution_ms
-        - arguments_truncated
-        - action_digest
-        - stdout
-        - status_message
-        - input_fetch_ms
-        - status_code
-        - mnemonic
-        - output_count
-        - id
-        - invocation_id
-        - execution_path
-        - working_directory
-        - cached_result
         - timestamps
-        - do_not_cache
-        - exit_code
-        - output_upload_ms
+        - tool_version
+        - sandbox_id
+        - arguments_truncated
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -45414,8 +45425,8 @@ paths:
                         - server_name
                         - release
                         - environment
-                        - account_handle
                         - trace_id
+                        - account_handle
                         - event_id
                       title: PulseErrorEvent
                       type: object
@@ -45604,12 +45615,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - total_pages
+                      - end_at
                       - page_size
                       - total_count
-                      - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -45648,8 +45659,8 @@ paths:
                   - events
                   - warnings
                   - issue
-                  - occurrence_series
                   - latest_event
+                  - occurrence_series
                 title: PulseErrorIssue
                 type: object
                 x-struct:
@@ -48310,45 +48321,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - errors
-                  - timeout_ms
-                  - environment
-                  - tool_version
+                  - input_fetch_ms
                   - queue_ms
+                  - stdout_truncated
+                  - output_upload_ms
+                  - action_digest
+                  - execution_ms
+                  - errors
+                  - cached_result
+                  - stderr_truncated
+                  - status_message
                   - queued_at
+                  - memory_gb
                   - duration_ms
-                  - stdout_size_bytes
+                  - environment
+                  - status_code
+                  - stderr_size_bytes
+                  - timeout_ms
+                  - stderr
+                  - mnemonic
+                  - working_directory
+                  - exit_code
+                  - output_paths
+                  - target
+                  - output_count
+                  - stdout
+                  - do_not_cache
+                  - invocation_id
+                  - arguments
                   - tool_name
+                  - id
+                  - stdout_size_bytes
+                  - platform
+                  - execution_path
                   - worker
                   - configuration_id
-                  - platform
-                  - stderr_truncated
-                  - memory_gb
-                  - stderr
-                  - stderr_size_bytes
-                  - arguments
-                  - target
-                  - output_paths
-                  - stdout_truncated
-                  - sandbox_id
-                  - execution_ms
-                  - arguments_truncated
-                  - action_digest
-                  - stdout
-                  - status_message
-                  - input_fetch_ms
-                  - status_code
-                  - mnemonic
-                  - output_count
-                  - id
-                  - invocation_id
-                  - execution_path
-                  - working_directory
-                  - cached_result
                   - timestamps
-                  - do_not_cache
-                  - exit_code
-                  - output_upload_ms
+                  - tool_version
+                  - sandbox_id
+                  - arguments_truncated
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -50376,12 +50387,12 @@ paths:
                         - action_digest
                         - status_code
                         - mnemonic
+                        - execution_ms
                         - execution_path
                         - cached_result
                         - queued_at
                         - queue_ms
                         - input_fetch_ms
-                        - execution_ms
                         - output_upload_ms
                       title: BazelRemoteAction
                       type: object
@@ -55426,7 +55437,7 @@ paths:
                 properties:
                   agent_environments:
                     items:
-                      description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                      description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                       properties:
                         account_image_id:
                           description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -55478,6 +55489,11 @@ paths:
                           type: boolean
                           x-struct:
                           x-validate:
+                        environment_id:
+                          description: The provider's environment identifier.
+                          type: string
+                          x-struct:
+                          x-validate:
                         federation_issuer_url:
                           description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                           type: string
@@ -55504,9 +55520,7 @@ paths:
                           x-validate:
                         kind:
                           default: managed_agents
-                          enum:
-                            - managed_agents
-                            - claude_code
+                          description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                           type: string
                           x-struct:
                           x-validate:
@@ -55683,7 +55697,7 @@ paths:
                   x-struct:
                   x-validate:
                 anthropic_environment_id:
-                  description: 'The Anthropic environment identifier: env_... or, for claude_code, ccpool_...'
+                  description: 'The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.'
                   type: string
                   x-struct:
                   x-validate:
@@ -55711,17 +55725,28 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                environment_id:
+                  description: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+                  type: string
+                  x-struct:
+                  x-validate:
                 environment_key:
-                  description: 'The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.'
+                  description: 'The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.'
+                  type: string
+                  x-struct:
+                  x-validate:
+                gemini_api_key:
+                  description: "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
                   type: string
                   x-struct:
                   x-validate:
                 kind:
                   default: managed_agents
-                  description: "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+                  description: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
                   enum:
                     - managed_agents
                     - claude_code
+                    - gemini_managed_agents
                   type: string
                   x-struct:
                   x-validate:
@@ -55799,9 +55824,6 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
-              required:
-                - anthropic_environment_id
-                - environment_key
               title: CreateSandboxAgentEnvironment
               type: object
               x-struct:
@@ -55813,7 +55835,7 @@ paths:
           content:
             application/json:
               schema:
-                description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                 properties:
                   account_image_id:
                     description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -55865,6 +55887,11 @@ paths:
                     type: boolean
                     x-struct:
                     x-validate:
+                  environment_id:
+                    description: The provider's environment identifier.
+                    type: string
+                    x-struct:
+                    x-validate:
                   federation_issuer_url:
                     description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                     type: string
@@ -55891,9 +55918,7 @@ paths:
                     x-validate:
                   kind:
                     default: managed_agents
-                    enum:
-                      - managed_agents
-                      - claude_code
+                    description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                     type: string
                     x-struct:
                     x-validate:
@@ -56020,7 +56045,13 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Connect an Anthropic environment.
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Upstream provider error
+      summary: Connect a self-hosted agent environment.
       tags:
         - Sandbox agent environments
   /api/projects/{account_handle}/{project_handle}/tests/git-history/commits:
@@ -56587,12 +56618,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - total_pages
+                      - end_at
                       - page_size
                       - total_count
-                      - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -62954,7 +62985,7 @@ paths:
           content:
             application/json:
               schema:
-                description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                 properties:
                   account_image_id:
                     description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -63006,6 +63037,11 @@ paths:
                     type: boolean
                     x-struct:
                     x-validate:
+                  environment_id:
+                    description: The provider's environment identifier.
+                    type: string
+                    x-struct:
+                    x-validate:
                   federation_issuer_url:
                     description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                     type: string
@@ -63032,9 +63068,7 @@ paths:
                     x-validate:
                   kind:
                     default: managed_agents
-                    enum:
-                      - managed_agents
-                      - claude_code
+                    description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                     type: string
                     x-struct:
                     x-validate:

@@ -141,12 +141,62 @@ defmodule Tuist.Sandboxes do
   # ----- Agent environments -----
 
   def create_agent_environment(%Account{id: account_id}, attrs) when is_map(attrs) do
-    attrs = attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
+    {api_key, base_attrs} = Map.pop(attrs, :gemini_api_key)
+    base_attrs = base_attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
 
-    with {:ok, agent_environment} <-
+    with :ok <- validate_before_gemini_provision(base_attrs, api_key),
+         {:ok, attrs} <- maybe_provision_gemini_environment(base_attrs, api_key),
+         {:ok, agent_environment} <-
            %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1) do
       reconcile_claude_code(agent_environment)
+      reconcile_gemini(agent_environment)
       {:ok, agent_environment}
+    end
+  end
+
+  defp needs_gemini_provision?(attrs, api_key) do
+    kind = Map.get(attrs, :kind)
+    has_key = is_binary(Map.get(attrs, :environment_key)) and Map.get(attrs, :environment_key) != ""
+    kind in [:gemini_managed_agents, "gemini_managed_agents"] and is_binary(api_key) and api_key != "" and not has_key
+  end
+
+  # Validate local attributes and account-image preconditions before calling
+  # Google's `POST /v1beta/environments`, which mints a one-time key we would
+  # otherwise discard on a local validation failure.
+  defp validate_before_gemini_provision(attrs, api_key) do
+    if needs_gemini_provision?(attrs, api_key) do
+      probe_attrs =
+        Map.merge(attrs, %{
+          anthropic_environment_id: "pending-provision",
+          environment_key: "pending-provision"
+        })
+
+      {:error, result} =
+        Repo.transaction(fn ->
+          changeset = %AgentEnvironment{} |> AgentEnvironment.create_changeset(probe_attrs) |> put_account_image()
+          Repo.rollback(if changeset.valid?, do: :valid, else: changeset)
+        end)
+
+      case result do
+        :valid -> :ok
+        %Ecto.Changeset{} = changeset -> {:error, changeset}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp maybe_provision_gemini_environment(attrs, api_key) do
+    if needs_gemini_provision?(attrs, api_key) do
+      case Tuist.Sandboxes.Gemini.Client.create_environment(api_key) do
+        {:ok, %{environment_id: environment_id, environment_key: environment_key}} ->
+          {:ok, Map.merge(attrs, %{anthropic_environment_id: environment_id, environment_key: environment_key})}
+
+        {:error, reason} ->
+          {:error, {:gemini_create_failed, reason}}
+      end
+    else
+      {:ok, attrs}
     end
   end
 
@@ -215,6 +265,11 @@ defmodule Tuist.Sandboxes do
     do: {:ok, _job} = Oban.insert(Tuist.Sandboxes.ClaudeCodeReconciler.new(%{}))
 
   defp reconcile_claude_code(_agent_environment), do: :ok
+
+  defp reconcile_gemini(%AgentEnvironment{kind: :gemini_managed_agents}),
+    do: Tuist.Sandboxes.Gemini.Manager.notify_changed()
+
+  defp reconcile_gemini(_agent_environment), do: :ok
 
   @doc """
   Fills the shape and template `attrs` leave out with the defaults of their
@@ -422,6 +477,7 @@ defmodule Tuist.Sandboxes do
 
     with {:ok, deleted} <- Repo.delete(agent_environment) do
       reconcile_claude_code(deleted)
+      reconcile_gemini(deleted)
       {:ok, deleted}
     end
   end

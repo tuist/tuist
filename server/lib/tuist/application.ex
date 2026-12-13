@@ -573,7 +573,7 @@ defmodule Tuist.Application do
   # Tests drive the poller and manager directly.
   defp sandboxes_children do
     if Environment.web?() and not Environment.test?() do
-      [Tuist.Sandboxes.Anthropic.Supervisor]
+      [Tuist.Sandboxes.Anthropic.Supervisor, Tuist.Sandboxes.Gemini.Supervisor]
     else
       []
     end

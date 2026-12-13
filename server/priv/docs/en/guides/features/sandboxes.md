@@ -15,6 +15,7 @@ Linux and macOS sandboxes are available to every Tuist account. You can use them
 
 - **<.localized_link href="/guides/features/sandboxes/amp">Amp</.localized_link>**: run your Amp workspace's orbs on Tuist, or give any Amp thread a Mac for Xcode builds with the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link>.
 - **<.localized_link href="/guides/features/sandboxes/claude">Claude</.localized_link>**: run Claude Managed Agents sessions and Claude Code cloud sessions (claude.ai, the desktop and mobile apps, and `claude --cloud`) on Tuist.
+- **<.localized_link href="/guides/features/sandboxes/gemini">Gemini</.localized_link>**: run Google's Gemini Managed Agents self-hosted environments on Tuist, on Linux or macOS.
 - **[The Tuist CLI](#cli)**: create sandboxes and run commands in them from your terminal, or from your own tools through the API.
 
 ## Get started with the CLI {#cli}
@@ -335,6 +336,7 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 | Tuist Mac plugin for Amp | `tuist_mac_start` with `xcode` |
 | Amp orbs | The orb type `macos-xcode-26-1-1` (see <.localized_link href="/guides/features/sandboxes/amp#xcode">Amp</.localized_link>) |
 | Claude Code and Claude Managed Agents | `xcode_version` on the environment, or per Managed Agents session (see <.localized_link href="/guides/features/sandboxes/claude#xcode">Claude</.localized_link>) |
+| Gemini Managed Agents | `xcode_version` on the environment (see <.localized_link href="/guides/features/sandboxes/gemini#connect">Gemini</.localized_link>) |
 
 - **Without a version**, a Mac gets the default, or the Xcode its repository [pins](#repository-toolchain) when it's created for one.
 - **A version Tuist doesn't offer is refused**, and the error lists the versions you can choose, so you know what is available right now.
@@ -433,7 +435,7 @@ Compare total charges for the same workload, including running sandbox usage, pr
 - **Disks and memory:** on Linux and macOS, a sandbox's disks and a paused sandbox's memory sit on an encrypted volume on every machine. Each machine has its own key, which Tuist's servers release when the machine starts.
 - **Linux archives and snapshots** are encrypted on the machine with a key for your account before they're uploaded, so they stay encrypted wherever they're stored.
 - **macOS archives and snapshots** follow the storage's own encryption settings. A key for your account is coming, as on Linux.
-- **Integration credentials**, such as an Amp provider token or a Claude environment key, are stored encrypted and never shown again.
+- **Integration credentials**, such as an Amp provider token or a Claude or Gemini environment key, are stored encrypted and never shown again.
 
 If your account stores its artifacts in its own S3 bucket, sandbox archives go there too, encrypted as above, and that bucket's own settings apply on top.
 

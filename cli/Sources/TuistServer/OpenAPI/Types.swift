@@ -1015,7 +1015,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-environments`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)`.
     func listSandboxAgentEnvironments(_ input: Operations.listSandboxAgentEnvironments.Input) async throws -> Operations.listSandboxAgentEnvironments.Output
-    /// Connect an Anthropic environment.
+    /// Connect a self-hosted agent environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -4509,7 +4509,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Connect an Anthropic environment.
+    /// Connect a self-hosted agent environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -23338,7 +23338,7 @@ public enum Components {
                 ])
             }
         }
-        /// An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.
+        /// A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.
         ///
         /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment`.
         public struct SandboxAgentEnvironment: Codable, Hashable, Sendable {
@@ -23366,6 +23366,10 @@ public enum Components {
             public var anthropic_workspace_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/enabled`.
             public var enabled: Swift.Bool
+            /// The provider's environment identifier.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/environment_id`.
+            public var environment_id: Swift.String?
             /// The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/federation_issuer_url`.
@@ -23382,13 +23386,10 @@ public enum Components {
             public var id: Swift.Int
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/inserted_at`.
             public var inserted_at: Foundation.Date
+            /// The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
+            ///
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/kind`.
-            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case managed_agents = "managed_agents"
-                case claude_code = "claude_code"
-            }
-            /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/kind`.
-            public var kind: Components.Schemas.SandboxAgentEnvironment.kindPayload?
+            public var kind: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/macos_setup_script`.
             public var macos_setup_script: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SandboxAgentEnvironment/max_idle_seconds`.
@@ -23433,12 +23434,13 @@ public enum Components {
             ///   - anthropic_service_account_id:
             ///   - anthropic_workspace_id:
             ///   - enabled:
+            ///   - environment_id: The provider's environment identifier.
             ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
             ///   - federation_subject: The sub claim of the tokens Tuist signs for this environment.
             ///   - has_api_key: Whether an Anthropic API key is stored. Tuist starts agent sessions with it unless the federation ids are set.
             ///   - id:
             ///   - inserted_at:
-            ///   - kind:
+            ///   - kind: The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
             ///   - macos_setup_script:
             ///   - max_idle_seconds:
             ///   - memory_mb:
@@ -23462,12 +23464,13 @@ public enum Components {
                 anthropic_service_account_id: Swift.String? = nil,
                 anthropic_workspace_id: Swift.String? = nil,
                 enabled: Swift.Bool,
+                environment_id: Swift.String? = nil,
                 federation_issuer_url: Swift.String,
                 federation_subject: Swift.String,
                 has_api_key: Swift.Bool,
                 id: Swift.Int,
                 inserted_at: Foundation.Date,
-                kind: Components.Schemas.SandboxAgentEnvironment.kindPayload? = nil,
+                kind: Swift.String? = nil,
                 macos_setup_script: Swift.String? = nil,
                 max_idle_seconds: Swift.Int,
                 memory_mb: Swift.Int,
@@ -23491,6 +23494,7 @@ public enum Components {
                 self.anthropic_service_account_id = anthropic_service_account_id
                 self.anthropic_workspace_id = anthropic_workspace_id
                 self.enabled = enabled
+                self.environment_id = environment_id
                 self.federation_issuer_url = federation_issuer_url
                 self.federation_subject = federation_subject
                 self.has_api_key = has_api_key
@@ -23521,6 +23525,7 @@ public enum Components {
                 case anthropic_service_account_id
                 case anthropic_workspace_id
                 case enabled
+                case environment_id
                 case federation_issuer_url
                 case federation_subject
                 case has_api_key
@@ -25351,10 +25356,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/anthropic_api_key`.
             public var anthropic_api_key: Swift.String?
-            /// The Anthropic environment identifier: env_... or, for claude_code, ccpool_...
+            /// The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/anthropic_environment_id`.
-            public var anthropic_environment_id: Swift.String
+            public var anthropic_environment_id: Swift.String?
             /// Workload Identity Federation: the federation rule (fdrl_...) that maps Tuist's tokens to the service account.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/anthropic_federation_rule_id`.
@@ -25371,18 +25376,27 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/anthropic_workspace_id`.
             public var anthropic_workspace_id: Swift.String?
-            /// The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.
+            /// The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/environment_id`.
+            public var environment_id: Swift.String?
+            /// The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/environment_key`.
-            public var environment_key: Swift.String
-            /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+            public var environment_key: Swift.String?
+            /// For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/gemini_api_key`.
+            public var gemini_api_key: Swift.String?
+            /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/kind`.
             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case managed_agents = "managed_agents"
                 case claude_code = "claude_code"
+                case gemini_managed_agents = "gemini_managed_agents"
             }
-            /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+            /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandboxAgentEnvironment/kind`.
             public var kind: Components.Schemas.CreateSandboxAgentEnvironment.kindPayload?
@@ -25449,13 +25463,15 @@ public enum Components {
             ///   - agent_model: The model agent sessions run.
             ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
             ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
-            ///   - anthropic_environment_id: The Anthropic environment identifier: env_... or, for claude_code, ccpool_...
+            ///   - anthropic_environment_id: The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.
             ///   - anthropic_federation_rule_id: Workload Identity Federation: the federation rule (fdrl_...) that maps Tuist's tokens to the service account.
             ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
             ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
             ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
-            ///   - environment_key: The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.
-            ///   - kind: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+            ///   - environment_id: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+            ///   - environment_key: The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
+            ///   - gemini_api_key: For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
+            ///   - kind: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
             ///   - macos_setup_script: Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
             ///   - max_idle_seconds:
             ///   - memory_mb:
@@ -25472,12 +25488,14 @@ public enum Components {
                 agent_model: Swift.String? = nil,
                 agent_system_prompt: Swift.String? = nil,
                 anthropic_api_key: Swift.String? = nil,
-                anthropic_environment_id: Swift.String,
+                anthropic_environment_id: Swift.String? = nil,
                 anthropic_federation_rule_id: Swift.String? = nil,
                 anthropic_organization_id: Swift.String? = nil,
                 anthropic_service_account_id: Swift.String? = nil,
                 anthropic_workspace_id: Swift.String? = nil,
-                environment_key: Swift.String,
+                environment_id: Swift.String? = nil,
+                environment_key: Swift.String? = nil,
+                gemini_api_key: Swift.String? = nil,
                 kind: Components.Schemas.CreateSandboxAgentEnvironment.kindPayload? = nil,
                 macos_setup_script: Swift.String? = nil,
                 max_idle_seconds: Swift.Int? = nil,
@@ -25500,7 +25518,9 @@ public enum Components {
                 self.anthropic_organization_id = anthropic_organization_id
                 self.anthropic_service_account_id = anthropic_service_account_id
                 self.anthropic_workspace_id = anthropic_workspace_id
+                self.environment_id = environment_id
                 self.environment_key = environment_key
+                self.gemini_api_key = gemini_api_key
                 self.kind = kind
                 self.macos_setup_script = macos_setup_script
                 self.max_idle_seconds = max_idle_seconds
@@ -25524,7 +25544,9 @@ public enum Components {
                 case anthropic_organization_id
                 case anthropic_service_account_id
                 case anthropic_workspace_id
+                case environment_id
                 case environment_key
+                case gemini_api_key
                 case kind
                 case macos_setup_script
                 case max_idle_seconds
@@ -132855,7 +132877,7 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.
+                        /// A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload`.
                         public struct agent_environmentsPayloadPayload: Codable, Hashable, Sendable {
@@ -132883,6 +132905,10 @@ public enum Operations {
                             public var anthropic_workspace_id: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/enabled`.
                             public var enabled: Swift.Bool
+                            /// The provider's environment identifier.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/environment_id`.
+                            public var environment_id: Swift.String?
                             /// The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/federation_issuer_url`.
@@ -132899,13 +132925,10 @@ public enum Operations {
                             public var id: Swift.Int
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/inserted_at`.
                             public var inserted_at: Foundation.Date
+                            /// The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
+                            ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/kind`.
-                            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                                case managed_agents = "managed_agents"
-                                case claude_code = "claude_code"
-                            }
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/kind`.
-                            public var kind: Operations.listSandboxAgentEnvironments.Output.Ok.Body.jsonPayload.agent_environmentsPayloadPayload.kindPayload?
+                            public var kind: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/macos_setup_script`.
                             public var macos_setup_script: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/GET/responses/200/content/json/agent_environmentsPayload/max_idle_seconds`.
@@ -132950,12 +132973,13 @@ public enum Operations {
                             ///   - anthropic_service_account_id:
                             ///   - anthropic_workspace_id:
                             ///   - enabled:
+                            ///   - environment_id: The provider's environment identifier.
                             ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                             ///   - federation_subject: The sub claim of the tokens Tuist signs for this environment.
                             ///   - has_api_key: Whether an Anthropic API key is stored. Tuist starts agent sessions with it unless the federation ids are set.
                             ///   - id:
                             ///   - inserted_at:
-                            ///   - kind:
+                            ///   - kind: The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
                             ///   - macos_setup_script:
                             ///   - max_idle_seconds:
                             ///   - memory_mb:
@@ -132979,12 +133003,13 @@ public enum Operations {
                                 anthropic_service_account_id: Swift.String? = nil,
                                 anthropic_workspace_id: Swift.String? = nil,
                                 enabled: Swift.Bool,
+                                environment_id: Swift.String? = nil,
                                 federation_issuer_url: Swift.String,
                                 federation_subject: Swift.String,
                                 has_api_key: Swift.Bool,
                                 id: Swift.Int,
                                 inserted_at: Foundation.Date,
-                                kind: Operations.listSandboxAgentEnvironments.Output.Ok.Body.jsonPayload.agent_environmentsPayloadPayload.kindPayload? = nil,
+                                kind: Swift.String? = nil,
                                 macos_setup_script: Swift.String? = nil,
                                 max_idle_seconds: Swift.Int,
                                 memory_mb: Swift.Int,
@@ -133008,6 +133033,7 @@ public enum Operations {
                                 self.anthropic_service_account_id = anthropic_service_account_id
                                 self.anthropic_workspace_id = anthropic_workspace_id
                                 self.enabled = enabled
+                                self.environment_id = environment_id
                                 self.federation_issuer_url = federation_issuer_url
                                 self.federation_subject = federation_subject
                                 self.has_api_key = has_api_key
@@ -133038,6 +133064,7 @@ public enum Operations {
                                 case anthropic_service_account_id
                                 case anthropic_workspace_id
                                 case enabled
+                                case environment_id
                                 case federation_issuer_url
                                 case federation_subject
                                 case has_api_key
@@ -133284,7 +133311,7 @@ public enum Operations {
             }
         }
     }
-    /// Connect an Anthropic environment.
+    /// Connect a self-hosted agent environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -133340,10 +133367,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/anthropic_api_key`.
                     public var anthropic_api_key: Swift.String?
-                    /// The Anthropic environment identifier: env_... or, for claude_code, ccpool_...
+                    /// The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/anthropic_environment_id`.
-                    public var anthropic_environment_id: Swift.String
+                    public var anthropic_environment_id: Swift.String?
                     /// Workload Identity Federation: the federation rule (fdrl_...) that maps Tuist's tokens to the service account.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/anthropic_federation_rule_id`.
@@ -133360,18 +133387,27 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/anthropic_workspace_id`.
                     public var anthropic_workspace_id: Swift.String?
-                    /// The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.
+                    /// The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/environment_id`.
+                    public var environment_id: Swift.String?
+                    /// The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/environment_key`.
-                    public var environment_key: Swift.String
-                    /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+                    public var environment_key: Swift.String?
+                    /// For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/gemini_api_key`.
+                    public var gemini_api_key: Swift.String?
+                    /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/kind`.
                     @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case managed_agents = "managed_agents"
                         case claude_code = "claude_code"
+                        case gemini_managed_agents = "gemini_managed_agents"
                     }
-                    /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+                    /// managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/requestBody/json/kind`.
                     public var kind: Operations.createSandboxAgentEnvironment.Input.Body.jsonPayload.kindPayload?
@@ -133438,13 +133474,15 @@ public enum Operations {
                     ///   - agent_model: The model agent sessions run.
                     ///   - agent_system_prompt: System prompt of the agent Tuist creates. Defaults to a sandbox-aware coding prompt.
                     ///   - anthropic_api_key: An Anthropic API key with access to the environment's organization. Never returned.
-                    ///   - anthropic_environment_id: The Anthropic environment identifier: env_... or, for claude_code, ccpool_...
+                    ///   - anthropic_environment_id: The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.
                     ///   - anthropic_federation_rule_id: Workload Identity Federation: the federation rule (fdrl_...) that maps Tuist's tokens to the service account.
                     ///   - anthropic_organization_id: Workload Identity Federation: the Anthropic organization UUID. Set it with the other three federation ids to start sessions without an API key.
                     ///   - anthropic_service_account_id: Workload Identity Federation: the service account (svac_...) the tokens act as.
                     ///   - anthropic_workspace_id: Workload Identity Federation: the workspace (wrkspc_...) the minted tokens are scoped to.
-                    ///   - environment_key: The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.
-                    ///   - kind: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform.
+                    ///   - environment_id: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+                    ///   - environment_key: The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.
+                    ///   - gemini_api_key: For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned.
+                    ///   - kind: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
                     ///   - macos_setup_script: Linux Claude Code environments: a Bash script that prepares the Macs the environment's sessions create with the `create_sandbox` MCP tool for a repository connected to one of the account's projects, such as `mise install`, generating the project and building the scheme the session will run. When such a Mac finds no snapshot for its repository and Xcode, a builder Mac clones the default branch to `$HOME/work/<name>`, runs the script there for up to an hour and saves the disks; later Macs of that Xcode boot from that snapshot. A build starts only on a host with no other VM and both VM slots free. At most 64 KB.
                     ///   - max_idle_seconds:
                     ///   - memory_mb:
@@ -133461,12 +133499,14 @@ public enum Operations {
                         agent_model: Swift.String? = nil,
                         agent_system_prompt: Swift.String? = nil,
                         anthropic_api_key: Swift.String? = nil,
-                        anthropic_environment_id: Swift.String,
+                        anthropic_environment_id: Swift.String? = nil,
                         anthropic_federation_rule_id: Swift.String? = nil,
                         anthropic_organization_id: Swift.String? = nil,
                         anthropic_service_account_id: Swift.String? = nil,
                         anthropic_workspace_id: Swift.String? = nil,
-                        environment_key: Swift.String,
+                        environment_id: Swift.String? = nil,
+                        environment_key: Swift.String? = nil,
+                        gemini_api_key: Swift.String? = nil,
                         kind: Operations.createSandboxAgentEnvironment.Input.Body.jsonPayload.kindPayload? = nil,
                         macos_setup_script: Swift.String? = nil,
                         max_idle_seconds: Swift.Int? = nil,
@@ -133489,7 +133529,9 @@ public enum Operations {
                         self.anthropic_organization_id = anthropic_organization_id
                         self.anthropic_service_account_id = anthropic_service_account_id
                         self.anthropic_workspace_id = anthropic_workspace_id
+                        self.environment_id = environment_id
                         self.environment_key = environment_key
+                        self.gemini_api_key = gemini_api_key
                         self.kind = kind
                         self.macos_setup_script = macos_setup_script
                         self.max_idle_seconds = max_idle_seconds
@@ -133513,7 +133555,9 @@ public enum Operations {
                         case anthropic_organization_id
                         case anthropic_service_account_id
                         case anthropic_workspace_id
+                        case environment_id
                         case environment_key
+                        case gemini_api_key
                         case kind
                         case macos_setup_script
                         case max_idle_seconds
@@ -133552,7 +133596,7 @@ public enum Operations {
             public struct Created: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.
+                    /// A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
@@ -133580,6 +133624,10 @@ public enum Operations {
                         public var anthropic_workspace_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/enabled`.
                         public var enabled: Swift.Bool
+                        /// The provider's environment identifier.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/environment_id`.
+                        public var environment_id: Swift.String?
                         /// The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/federation_issuer_url`.
@@ -133596,13 +133644,10 @@ public enum Operations {
                         public var id: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/kind`.
-                        @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                            case managed_agents = "managed_agents"
-                            case claude_code = "claude_code"
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/kind`.
-                        public var kind: Operations.createSandboxAgentEnvironment.Output.Created.Body.jsonPayload.kindPayload?
+                        public var kind: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/macos_setup_script`.
                         public var macos_setup_script: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/201/content/json/max_idle_seconds`.
@@ -133647,12 +133692,13 @@ public enum Operations {
                         ///   - anthropic_service_account_id:
                         ///   - anthropic_workspace_id:
                         ///   - enabled:
+                        ///   - environment_id: The provider's environment identifier.
                         ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                         ///   - federation_subject: The sub claim of the tokens Tuist signs for this environment.
                         ///   - has_api_key: Whether an Anthropic API key is stored. Tuist starts agent sessions with it unless the federation ids are set.
                         ///   - id:
                         ///   - inserted_at:
-                        ///   - kind:
+                        ///   - kind: The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
                         ///   - macos_setup_script:
                         ///   - max_idle_seconds:
                         ///   - memory_mb:
@@ -133676,12 +133722,13 @@ public enum Operations {
                             anthropic_service_account_id: Swift.String? = nil,
                             anthropic_workspace_id: Swift.String? = nil,
                             enabled: Swift.Bool,
+                            environment_id: Swift.String? = nil,
                             federation_issuer_url: Swift.String,
                             federation_subject: Swift.String,
                             has_api_key: Swift.Bool,
                             id: Swift.Int,
                             inserted_at: Foundation.Date,
-                            kind: Operations.createSandboxAgentEnvironment.Output.Created.Body.jsonPayload.kindPayload? = nil,
+                            kind: Swift.String? = nil,
                             macos_setup_script: Swift.String? = nil,
                             max_idle_seconds: Swift.Int,
                             memory_mb: Swift.Int,
@@ -133705,6 +133752,7 @@ public enum Operations {
                             self.anthropic_service_account_id = anthropic_service_account_id
                             self.anthropic_workspace_id = anthropic_workspace_id
                             self.enabled = enabled
+                            self.environment_id = environment_id
                             self.federation_issuer_url = federation_issuer_url
                             self.federation_subject = federation_subject
                             self.has_api_key = has_api_key
@@ -133735,6 +133783,7 @@ public enum Operations {
                             case anthropic_service_account_id
                             case anthropic_workspace_id
                             case enabled
+                            case environment_id
                             case federation_issuer_url
                             case federation_subject
                             case has_api_key
@@ -133981,6 +134030,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSandboxAgentEnvironment.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSandboxAgentEnvironment.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// Upstream provider error
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/post(createSandboxAgentEnvironment)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.createSandboxAgentEnvironment.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.createSandboxAgentEnvironment.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
                             response: self
                         )
                     }
@@ -154109,7 +154209,7 @@ public enum Operations {
             public struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.
+                    /// A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
@@ -154137,6 +154237,10 @@ public enum Operations {
                         public var anthropic_workspace_id: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/enabled`.
                         public var enabled: Swift.Bool
+                        /// The provider's environment identifier.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/environment_id`.
+                        public var environment_id: Swift.String?
                         /// The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/federation_issuer_url`.
@@ -154153,13 +154257,10 @@ public enum Operations {
                         public var id: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/inserted_at`.
                         public var inserted_at: Foundation.Date
+                        /// The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/kind`.
-                        @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                            case managed_agents = "managed_agents"
-                            case claude_code = "claude_code"
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/kind`.
-                        public var kind: Operations.updateSandboxAgentEnvironment.Output.Ok.Body.jsonPayload.kindPayload?
+                        public var kind: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/macos_setup_script`.
                         public var macos_setup_script: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/PATCH/responses/200/content/json/max_idle_seconds`.
@@ -154204,12 +154305,13 @@ public enum Operations {
                         ///   - anthropic_service_account_id:
                         ///   - anthropic_workspace_id:
                         ///   - enabled:
+                        ///   - environment_id: The provider's environment identifier.
                         ///   - federation_issuer_url: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                         ///   - federation_subject: The sub claim of the tokens Tuist signs for this environment.
                         ///   - has_api_key: Whether an Anthropic API key is stored. Tuist starts agent sessions with it unless the federation ids are set.
                         ///   - id:
                         ///   - inserted_at:
-                        ///   - kind:
+                        ///   - kind: The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.
                         ///   - macos_setup_script:
                         ///   - max_idle_seconds:
                         ///   - memory_mb:
@@ -154233,12 +154335,13 @@ public enum Operations {
                             anthropic_service_account_id: Swift.String? = nil,
                             anthropic_workspace_id: Swift.String? = nil,
                             enabled: Swift.Bool,
+                            environment_id: Swift.String? = nil,
                             federation_issuer_url: Swift.String,
                             federation_subject: Swift.String,
                             has_api_key: Swift.Bool,
                             id: Swift.Int,
                             inserted_at: Foundation.Date,
-                            kind: Operations.updateSandboxAgentEnvironment.Output.Ok.Body.jsonPayload.kindPayload? = nil,
+                            kind: Swift.String? = nil,
                             macos_setup_script: Swift.String? = nil,
                             max_idle_seconds: Swift.Int,
                             memory_mb: Swift.Int,
@@ -154262,6 +154365,7 @@ public enum Operations {
                             self.anthropic_service_account_id = anthropic_service_account_id
                             self.anthropic_workspace_id = anthropic_workspace_id
                             self.enabled = enabled
+                            self.environment_id = environment_id
                             self.federation_issuer_url = federation_issuer_url
                             self.federation_subject = federation_subject
                             self.has_api_key = has_api_key
@@ -154292,6 +154396,7 @@ public enum Operations {
                             case anthropic_service_account_id
                             case anthropic_workspace_id
                             case enabled
+                            case environment_id
                             case federation_issuer_url
                             case federation_subject
                             case has_api_key

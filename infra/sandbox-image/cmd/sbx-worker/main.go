@@ -49,6 +49,11 @@ func run(logger *slog.Logger) int {
 		defer stop()
 		return runClaudeCode(ctx, logger, workdir, workOrder)
 	}
+	if os.Getenv(geminiInteractionIDEnv) != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		return runGemini(ctx, logger, workdir)
+	}
 	maxIdle := defaultMaxIdle
 	if raw := os.Getenv("SBX_MAX_IDLE"); raw != "" {
 		parsed, err := time.ParseDuration(raw)

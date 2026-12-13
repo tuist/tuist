@@ -2884,6 +2884,28 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  Base URL override for the Gemini Managed Agents self-hosted environment
+  poller and in-guest worker, or `nil` to use the public Gemini API. Set
+  `TUIST_GEMINI_API_URL` to point both at a stub.
+  """
+  def gemini_api_url_override do
+    case System.get_env("TUIST_GEMINI_API_URL") do
+      value when is_binary(value) ->
+        case value |> String.trim() |> String.trim_trailing("/") do
+          "" -> nil
+          url -> url
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def gemini_api_url do
+    gemini_api_url_override() || "https://generativelanguage.googleapis.com"
+  end
+
+  @doc """
   Tuist's Claude Platform OAuth app for linked billing
   (`Tuist.Accounts.ClaudeLinkedBilling`): its client ID, the client
   assertion audience its Client authentication tab shows, and the

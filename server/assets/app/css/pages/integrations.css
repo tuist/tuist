@@ -661,7 +661,8 @@
   }
 }
 
-#integrations > [data-part="claude-card-section"] {
+#integrations > [data-part="claude-card-section"],
+#integrations > [data-part="gemini-card-section"] {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-6);
@@ -701,7 +702,8 @@
     }
   }
 
-  & > [data-part="claude-environments"] {
+  & > [data-part="claude-environments"],
+  & > [data-part="gemini-environments"] {
     display: flex;
     flex-direction: column;
     margin: 0;
@@ -709,7 +711,8 @@
     padding: 0;
     list-style: none;
 
-    & > [data-part="claude-environment"] {
+    & > [data-part="claude-environment"],
+    & > [data-part="gemini-environment"] {
       display: flex;
       flex-direction: row;
       align-items: center;
@@ -741,14 +744,16 @@
   }
 }
 
-#connect-claude-modal > [data-part="positioner"] > [data-part="content"] {
+#connect-claude-modal > [data-part="positioner"] > [data-part="content"],
+#connect-gemini-modal > [data-part="positioner"] > [data-part="content"] {
   width: min(640px, 92vw);
   /* The federated form is tall; scroll it on short windows. */
   max-height: 92vh;
   overflow-y: auto;
 }
 
-#connect-claude-modal [data-part="claude-connect"] {
+#connect-claude-modal [data-part="claude-connect"],
+#connect-gemini-modal [data-part="gemini-connect"] {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-6);

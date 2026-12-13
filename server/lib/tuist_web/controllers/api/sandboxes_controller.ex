@@ -18,6 +18,8 @@ defmodule TuistWeb.API.SandboxesController do
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.SandboxError, as: Error
 
+  require Logger
+
   plug(TuistWeb.Plugs.LoaderPlug)
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -120,11 +122,19 @@ defmodule TuistWeb.API.SandboxesController do
   @agent_environment_schema %Schema{
     title: "SandboxAgentEnvironment",
     description:
-      "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.",
+      "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.",
     type: :object,
     properties: %{
       id: %Schema{type: :integer},
-      kind: %Schema{type: :string, enum: ["managed_agents", "claude_code"], default: "managed_agents"},
+      kind: %Schema{
+        type: :string,
+        description: "The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.",
+        default: "managed_agents"
+      },
+      environment_id: %Schema{
+        type: :string,
+        description: "The provider's environment identifier."
+      },
       anthropic_environment_id: %Schema{type: :string},
       name: %Schema{type: :string, nullable: true},
       platform: %Schema{type: :string, enum: ["linux", "darwin"], default: "linux"},
@@ -382,7 +392,7 @@ defmodule TuistWeb.API.SandboxesController do
 
   operation(:create_agent_environment,
     tags: ["Sandbox agent environments"],
-    summary: "Connect an Anthropic environment.",
+    summary: "Connect a self-hosted agent environment.",
     description:
       "Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.",
     operation_id: "createSandboxAgentEnvironment",
@@ -398,30 +408,42 @@ defmodule TuistWeb.API.SandboxesController do
            |> Map.merge(%{
              kind: %Schema{
                type: :string,
-               enum: ["managed_agents", "claude_code"],
+               enum: ["managed_agents", "claude_code", "gemini_managed_agents"],
                default: "managed_agents",
                description:
-                 "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+                 "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment."
+             },
+             environment_id: %Schema{
+               type: :string,
+               description:
+                 "The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`)."
              },
              anthropic_environment_id: %Schema{
                type: :string,
-               description: "The Anthropic environment identifier: env_... or, for claude_code, ccpool_..."
+               description:
+                 "The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents."
              },
              environment_key: %Schema{
                type: :string,
                description:
-                 "The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned."
+                 "The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned."
+             },
+             gemini_api_key: %Schema{
+               type: :string,
+               description:
+                 "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
              },
              name: %Schema{type: :string, maxLength: 100, nullable: true},
              max_idle_seconds: %Schema{type: :integer, minimum: 1, maximum: 3600},
              pause_grace_seconds: %Schema{type: :integer, minimum: 0, maximum: 3600}
            }),
-         required: [:anthropic_environment_id, :environment_key]
+         required: []
        }},
     responses:
       Map.merge(@error_responses, %{
         created: {"Agent environment", "application/json", @agent_environment_schema},
-        bad_request: {"Invalid params", "application/json", Error}
+        bad_request: {"Invalid params", "application/json", Error},
+        bad_gateway: {"Upstream provider error", "application/json", Error}
       })
   )
 
@@ -431,6 +453,7 @@ defmodule TuistWeb.API.SandboxesController do
         :kind,
         :anthropic_environment_id,
         :environment_key,
+        :gemini_api_key,
         :anthropic_api_key,
         :agent_model,
         :agent_system_prompt,
@@ -452,10 +475,30 @@ defmodule TuistWeb.API.SandboxesController do
         :pause_grace_seconds
       ])
 
+    attrs =
+      case Map.get(body_params, :environment_id) do
+        id when is_binary(id) and id != "" -> Map.put_new(attrs, :anthropic_environment_id, id)
+        _ -> attrs
+      end
+
     case Sandboxes.create_agent_environment(account, attrs) do
       {:ok, agent_environment} ->
         log_setup_scripts(conn, agent_environment, attrs)
         conn |> put_status(:created) |> json(serialize_agent_environment(agent_environment))
+
+      {:error, {:gemini_create_failed, :unauthorized}} ->
+        conn |> put_status(:bad_request) |> json(%{message: "Gemini rejected the provided gemini_api_key."})
+
+      {:error, {:gemini_create_failed, reason}} ->
+        Logger.warning(
+          "sandboxes: failed to create Gemini self-hosted environment",
+          account_id: account.id,
+          reason: inspect(reason)
+        )
+
+        conn
+        |> put_status(:bad_gateway)
+        |> json(%{message: "Failed to create a Gemini self-hosted environment. Try again."})
 
       {:error, %Ecto.Changeset{} = changeset} ->
         sandbox_error(conn, changeset)
@@ -2157,6 +2200,7 @@ defmodule TuistWeb.API.SandboxesController do
       :inserted_at,
       :updated_at
     ])
+    |> Map.put(:environment_id, agent_environment.anthropic_environment_id)
     |> Map.put(:has_api_key, is_binary(agent_environment.anthropic_api_key))
     |> Map.put(:federation_issuer_url, Federation.issuer(agent_environment.account_id))
     |> Map.put(:federation_subject, Federation.subject(agent_environment))

@@ -303,6 +303,23 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `{:global, {Poller, agent_environment_id}}`), kept in sync with the
   table by `Manager` every 30s. Started on web pods outside tests
   (`sandboxes_children/0` in `Tuist.Application`).
+- `Tuist.Sandboxes.Gemini.{Client, Router, Poller, Manager, Supervisor}`:
+  self-hosted environment integration for Google's Gemini Managed Agents
+  (`kind: :gemini_managed_agents`, `TUIST_GEMINI_API_URL` overrides
+  `https://generativelanguage.googleapis.com`). `Manager` reconciles one
+  `:global` `Poller` per enabled environment across web replicas; `Client`
+  polls `POST /v1beta/environments:leaseInteractions` with the encrypted
+  `environment_key`. All interactions for a Gemini environment share one
+  persistent sandbox (`anthropic_session_id` = Gemini `environment_id`),
+  auto-pausing between turns and resuming on the next interaction. While a
+  sandbox boots, resumes, or waits for capacity, `Router` heartbeats the
+  lease every 5 s (`max_new_interactions: 0`), then starts `sbx-worker` with
+  only `SBX_GEMINI_INTERACTION_ID` and the short-lived
+  `SBX_GEMINI_LEASE_TOKEN` (never the environment key or API key).
+  `create_agent_environment/2` also accepts a one-time `gemini_api_key`
+  (never persisted) to create the `self_hosted` environment via
+  `Client.create_environment/1` and starts the poller immediately via
+  `Manager.notify_changed/0`.
 - `Router.session_environment/2` decides the OS and Xcode a session runs
   on, for the poller's admission (`Router.admission/2`) and the router
   alike: an existing sandbox keeps its platform and template; a new one

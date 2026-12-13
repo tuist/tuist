@@ -394,6 +394,8 @@ defmodule Tuist do
       Sandboxes.Files,
       Sandboxes.Anthropic.Client,
       Sandboxes.Anthropic.Federation,
+      Sandboxes.Gemini.Client,
+      Sandboxes.Gemini.Router,
       Sandboxes.Analytics,
       Sandboxes.Concurrency,
       Sandboxes.NodeKeys,

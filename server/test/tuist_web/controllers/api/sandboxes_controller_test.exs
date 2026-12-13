@@ -667,6 +667,103 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "does not name a claude_code environment"
     end
 
+    test "connects a Gemini Managed Agents environment with environment_id and rejects invalid ids", %{
+      conn: conn,
+      account: account
+    } do
+      response =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "2d08f6d4-gemini-env",
+          environment_key: "ek_live_gemini_secret",
+          name: "Gemini Linux",
+          platform: "linux"
+        })
+        |> json_response(:created)
+
+      assert %{
+               "kind" => "gemini_managed_agents",
+               "environment_id" => "2d08f6d4-gemini-env",
+               "anthropic_environment_id" => "2d08f6d4-gemini-env",
+               "platform" => "linux",
+               "enabled" => true
+             } = response
+
+      refute Map.has_key?(response, "environment_key")
+      refute inspect(response) =~ "ek_live_gemini_secret"
+
+      invalid =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "environments/2d08f6d4",
+          environment_key: "ek_live_gemini_secret"
+        })
+        |> json_response(:bad_request)
+
+      assert invalid["message"] =~ "does not name a gemini_managed_agents environment"
+    end
+
+    test "provisions a Gemini Managed Agents environment in one step using a one-time gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_one_time" ->
+        {:ok, %{environment_id: "gem-auto-1", environment_key: "ek_auto_secret"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_one_time",
+          name: "Gemini One Step"
+        })
+        |> json_response(:created)
+
+      assert body["kind"] == "gemini_managed_agents"
+      assert body["environment_id"] == "gem-auto-1"
+      assert body["name"] == "Gemini One Step"
+      refute Map.has_key?(body, "environment_key")
+      refute Map.has_key?(body, "gemini_api_key")
+    end
+
+    test "does not call Google when local attributes are invalid alongside gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      reject(Tuist.Sandboxes.Gemini.Client, :create_environment, 1)
+
+      conn
+      |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+        kind: "gemini_managed_agents",
+        gemini_api_key: "AIza_never_called",
+        setup_script: "echo nope"
+      })
+      |> json_response(:bad_request)
+    end
+
+    test "returns a generic 502 message without leaking upstream details on Gemini provisioning failure", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_boom" ->
+        {:error, {:http, 500, "internal upstream stack trace"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_boom"
+        })
+        |> json_response(:bad_gateway)
+
+      assert body["message"] == "Failed to create a Gemini self-hosted environment. Try again."
+      refute body["message"] =~ "stack trace"
+    end
+
     test "a Claude Code environment selects and clears an account image", %{conn: conn, account: account} do
       sha256 = String.duplicate("d4", 32)
 
