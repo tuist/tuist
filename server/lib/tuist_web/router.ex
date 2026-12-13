@@ -1714,6 +1714,16 @@ defmodule TuistWeb.Router do
     delete "/", BazelChatGPTController, :disconnect
   end
 
+  # The model access Zero to Bazel's agent runs on: Sign in with OpenRouter or
+  # a pasted API key, billed to the user's own account.
+  scope "/zero-to-bazel", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/openrouter/connect", BazelModelKeysController, :openrouter
+    get "/openrouter/callback", BazelModelKeysController, :openrouter_callback
+    post "/model-key", BazelModelKeysController, :key
+    delete "/model-key", BazelModelKeysController, :disconnect
+  end
+
   # Zero to Bazel: the indexable landing page, then the signed-in flow.
   scope "/zero-to-bazel", TuistWeb.ZeroToBazel do
     pipe_through [:open_api, :zero_to_bazel_landing, :zero_to_bazel]

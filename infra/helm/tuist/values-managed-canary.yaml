@@ -117,9 +117,10 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
-    # Sign in with ChatGPT (Zero to Bazel): CHATGPT/client_id in this env's vault.
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
     chatgpt:
-      enabled: true
+      enabled: false
     # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
     zeroToBazelGithubApp:
       enabled: true

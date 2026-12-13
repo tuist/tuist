@@ -149,6 +149,7 @@ defmodule Tuist do
       BazelMigrations.BazelMigration,
       BazelMigrations.ChatGPT,
       BazelMigrations.GitHubApp,
+      BazelMigrations.ModelKeys,
       Bazel.Invocation,
       Bazel.Profile,
       Bazel.ProfileUpload,

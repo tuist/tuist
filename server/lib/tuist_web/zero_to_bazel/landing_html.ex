@@ -19,7 +19,7 @@ defmodule TuistWeb.ZeroToBazel.LandingHTML do
       {"Does the agent change my source code?",
        "Only build files may change. A run that edits source files fails its checks, and nothing is offered."},
       {"Which coding agent runs, and who pays for it?",
-       "Codex, by OpenAI, on your own ChatGPT plan. You connect ChatGPT once, and each run uses your plan only for that run."},
+       "Tuist's own coding agent, on your own model account: pick a provider such as Anthropic, OpenAI, Google Gemini or OpenRouter, then sign in where the provider offers it or paste an API key you create there. Model usage is billed to that account, only for your own runs, and Tuist pays for none of it."},
       {"What do I get at the end?",
        "A Tuist project with a remote cache, and a pull request that adds the Bazel files, the cache configuration and a GitHub Actions workflow that authenticates to that project without a stored secret. Nothing is written to the repository until you approve."},
       {"Is my code stored?",
@@ -47,8 +47,11 @@ defmodule TuistWeb.ZeroToBazel.LandingHTML do
           <p>Your Tuist account, created on the spot if you don't have one.</p>
         </li>
         <li>
-          <h3>Connect ChatGPT</h3>
-          <p>The coding agent, Codex, runs on your own ChatGPT plan.</p>
+          <h3>Connect a model</h3>
+          <p>
+            Pick a provider and sign in, or paste an API key. Tuist's coding agent runs on
+            your own account there.
+          </p>
         </li>
         <li>
           <h3>Pick a repository and start</h3>

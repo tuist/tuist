@@ -3835,3 +3835,19 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't connect your ChatGPT account. Try again."
 msgstr ""
+
+#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:36
+#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:43
+#, elixir-autogen, elixir-format
+msgid "Tuist couldn't connect your OpenRouter account. Try again."
+msgstr ""
+
+#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:59
+#, elixir-autogen, elixir-format
+msgid "%{provider} didn't accept that API key. Check it and try again."
+msgstr ""
+
+#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:70
+#, elixir-autogen, elixir-format
+msgid "Tuist couldn't reach %{provider} to check the key. Try again."
+msgstr ""

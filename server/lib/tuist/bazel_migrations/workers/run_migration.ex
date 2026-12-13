@@ -25,9 +25,11 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
 
   alias Tuist.Accounts
   alias Tuist.BazelMigrations
+  alias Tuist.BazelMigrations.AgentSandbox
   alias Tuist.BazelMigrations.BazelMigration
-  alias Tuist.BazelMigrations.ChatGPT
   alias Tuist.BazelMigrations.Deliverable
+  alias Tuist.BazelMigrations.MigrationAgent
+  alias Tuist.BazelMigrations.ModelKeys
   alias Tuist.Projects
   alias Tuist.Repo
 
@@ -37,6 +39,12 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
   @snooze_seconds 15
   @max_run_hours 12
   @failed_check "A check failed; the pull request was not offered."
+  # A Condukt agent runs inside this job, so it ends at most this long after
+  # the job's `@follow_ms`, well before Lifeline's 30-minute `rescue_after`
+  # would start a second copy of the job.
+  @agent_grace_ms to_timeout(minute: 5)
+  @agent_max_turns 200
+  @agent_receive_timeout_ms to_timeout(minute: 5)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"migration_id" => id}} = job) do
@@ -135,11 +143,11 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     else
       migration = BazelMigrations.put_step(migration, "migrate", "running", %{"agent" => "running"})
 
-      with {:ok, argv, env} <- agent_command(executor, workspace, migration),
-           {:ok, 0} <- executor.run(workspace, argv, env: env, timeout_ms: to_timeout(hour: 1), deadline: deadline) do
-        {:ok, BazelMigrations.put_step(migration, "migrate", "running", %{"agent" => "done"})}
-      else
-        # The run waits out an OpenAI outage, up to `@max_run_hours`.
+      case run_agent(executor, workspace, migration, deadline) do
+        {:ok, 0} ->
+          {:ok, BazelMigrations.put_step(migration, "migrate", "running", %{"agent" => "done"})}
+
+        # The run waits out a ChatGPT outage, up to `@max_run_hours`.
         {:error, reason} when reason in [:still_running, :chatgpt_unavailable] ->
           :still_running
 
@@ -154,48 +162,110 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     end
   end
 
-  # The agent runs inside the executor, next to the checkout, so the
-  # repository never leaves it. It is Codex on the user's ChatGPT plan, with
-  # that user's own access token (only ever for their own run). `:replay`
-  # applies a migration recorded earlier and exists for development and
-  # tests only.
-  defp agent_command(executor, workspace, migration) do
+  # The agent works on the model access the user connected
+  # (`ModelKeys.agent_provider/1`), only ever for their own run. On a stored
+  # key it is a Condukt session on this server: the model is called from here
+  # with the key, and its tools (Pi's set: read, bash, edit, write) run in the
+  # agent workspace through `AgentSandbox`, so the key never enters the
+  # workspace and the repository never leaves it. On a ChatGPT plan it is
+  # Codex inside the workspace. `:replay` applies a migration recorded earlier
+  # and exists for development and tests only.
+  defp run_agent(executor, workspace, migration, deadline) do
     case Application.get_env(:tuist, :bazel_migrations_replay) do
       dir when is_binary(dir) ->
         patch = Path.join([dir, migration.repository |> Path.basename() |> String.downcase(), "migration.patch"])
-        {:ok, ["git", "apply", "--whitespace=nowarn", patch], []}
+        executor.run(workspace, ["git", "apply", "--whitespace=nowarn", patch], deadline: deadline)
 
       nil ->
-        codex_command(executor, workspace, migration)
+        with {:ok, provider} <- ModelKeys.agent_provider(Accounts.get_user_by_id(migration.user_id)),
+             {:ok, prompt} <- prompt(executor, workspace) do
+          run_agent(provider, executor, workspace, migration, prompt, deadline)
+        end
     end
   end
 
-  defp codex_command(executor, workspace, migration) do
-    with {:ok, token} <- ChatGPT.access_token(Accounts.get_user_by_id(migration.user_id)),
-         {:ok, prompt} <- prompt(executor, workspace) do
-      argv = [
-        "codex",
-        "exec",
-        "--sandbox",
-        "danger-full-access",
-        "-c",
-        ~s(model_provider="openai_chatgpt_plan"),
-        "-c",
-        ~s(model_providers.openai_chatgpt_plan.name="ChatGPT plan"),
-        "-c",
-        ~s(model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"),
-        "-c",
-        ~s(model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"),
-        "-c",
-        ~s(model_providers.openai_chatgpt_plan.wire_api="responses"),
-        "-c",
-        "model_providers.openai_chatgpt_plan.requires_openai_auth=false",
-        prompt
-      ]
+  defp run_agent(%{harness: :condukt} = provider, executor, workspace, migration, prompt, deadline) do
+    {:ok, agent} =
+      MigrationAgent.start_link(
+        model: streaming_model(provider.model),
+        api_key: provider.token,
+        tools: [Condukt.Tools.Read, Condukt.Tools.Bash, Condukt.Tools.Edit, Condukt.Tools.Write],
+        sandbox: {AgentSandbox, executor: executor, workspace: workspace},
+        cwd: workspace.repo,
+        thinking_level: :high,
+        # Reasoning models can think for minutes before their first token,
+        # past ReqLLM's 30-second stream read timeout when it can't tell the
+        # model is thinking, as on OpenAI-compatible gateways such as Together.
+        llm_request_options: [receive_timeout: @agent_receive_timeout_ms],
+        # Old command output dominates a long run's context, and every model
+        # call resends it. Pruning it in batches keeps the provider's prompt
+        # cache serving the unchanged start of the history.
+        compactor: {Condukt.Compactor.ToolResultPrune, keep_recent: 10},
+        load_project_instructions: false
+      )
 
-      {:ok, argv, [{"ACCESS_TOKEN", token}, {"SKILL_DIR", workspace.skill}]}
+    try do
+      agent
+      |> Condukt.stream(prompt,
+        max_turns: @agent_max_turns,
+        timeout: max(deadline - System.monotonic_time(:millisecond), 0) + @agent_grace_ms
+      )
+      |> Enum.reduce({:ok, 0}, fn
+        {:tool_call, tool, _id, args}, result ->
+          activity = %{tool: tool, summary: activity_summary(args)}
+          Phoenix.PubSub.broadcast(Tuist.PubSub, BazelMigrations.topic(migration), {:bazel_migration_agent, activity})
+          result
+
+        {:error, reason}, _result ->
+          {:error, {:agent, reason}}
+
+        _event, result ->
+          result
+      end)
+    after
+      GenServer.stop(agent)
     end
   end
+
+  defp run_agent(%{harness: :codex, token: token}, executor, workspace, _migration, prompt, deadline) do
+    config =
+      Enum.flat_map(
+        [
+          ~s(model_provider="openai_chatgpt_plan"),
+          ~s(model_providers.openai_chatgpt_plan.name="ChatGPT plan"),
+          ~s(model_providers.openai_chatgpt_plan.base_url="https://api.openai.com/v1"),
+          ~s(model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"),
+          ~s(model_providers.openai_chatgpt_plan.wire_api="responses"),
+          "model_providers.openai_chatgpt_plan.requires_openai_auth=false"
+        ],
+        &["-c", &1]
+      )
+
+    executor.run(workspace, ["codex", "exec", "--sandbox", "danger-full-access"] ++ config ++ [prompt],
+      env: [{"ACCESS_TOKEN", token}, {"SKILL_DIR", workspace.skill}],
+      timeout_ms: to_timeout(hour: 1),
+      deadline: deadline
+    )
+  end
+
+  # Condukt streams every model call. ReqLLM's catalog lists Together's
+  # models as streaming tool calls but not text, and its OpenAI-compatible
+  # gateway refuses to stream a model without the text flag. Every model in
+  # the picker streams text, so the flag is set here.
+  defp streaming_model(spec) do
+    model = ReqLLM.model!(spec)
+    capabilities = model.capabilities || %{}
+    streaming = Map.put(capabilities[:streaming] || %{}, :text, true)
+    %{model | capabilities: Map.put(capabilities, :streaming, streaming)}
+  end
+
+  # The live run page shows which tool the agent called and on what: the
+  # command's first line or the file path. Nothing is stored.
+  defp activity_summary(%{"command" => command}) when is_binary(command), do: first_line(command)
+  defp activity_summary(%{"path" => path}) when is_binary(path), do: first_line(path)
+  defp activity_summary(_args), do: nil
+
+  defp first_line(text), do: text |> String.split("\n", parts: 2) |> hd() |> String.slice(0, 160)
 
   # Read before the agent starts, so the file is still the pipeline's.
   defp prompt(executor, workspace) do
@@ -261,13 +331,8 @@ defmodule Tuist.BazelMigrations.Workers.RunMigration do
     end
   end
 
-  # The agent ran with the user's ChatGPT token; it must not end up in a file.
-  defp secrets(migration) do
-    case ChatGPT.connection(Accounts.get_user_by_id(migration.user_id)) do
-      nil -> []
-      connection -> [connection.access_token, connection.refresh_token]
-    end
-  end
+  # The agent ran with the user's model credentials; they must not end up in a file.
+  defp secrets(migration), do: ModelKeys.secrets(Accounts.get_user_by_id(migration.user_id))
 
   defp rejection(:source_edits), do: "The agent changed files other than Bazel build files."
   defp rejection(:no_changes), do: "The agent added no Bazel files."
