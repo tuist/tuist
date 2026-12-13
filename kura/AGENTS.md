@@ -74,7 +74,8 @@ does not repair embedded/native verification or qualify running processes.
   Every peer client comes from `PeerClientFactory`, which applies the managed
   dial policy (`crates/kura-core/src/peer_dial.rs`, TUIST-X8-06) through its
   resolver; a new dial path must also call `check_url`, because reqwest skips
-  the resolver for IP-literal hosts.
+  the resolver for IP-literal hosts. Managed peer clients are https-only in
+  every policy mode, so a peer-advertised URL never receives a plain request.
   Analytics outbox delivery uses its own control-plane client, independent of
   peer certificates, proxy suppression and redirect policy.
   Rollout gates and unresolved provider setup are in

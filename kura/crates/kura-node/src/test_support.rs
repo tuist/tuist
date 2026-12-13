@@ -167,7 +167,8 @@ where
     .expect("failed to build Bazel test artifact delivery");
     let usage = Usage::from_config(config.usage.as_ref(), &config.node_url, metrics.clone())
         .expect("failed to build test usage");
-    let peer_client_factory = PeerClientFactory::plain();
+    let peer_client_factory = PeerClientFactory::plain()
+        .with_dial_policy(config.peer_dial_policy.clone(), metrics.clone());
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .build()

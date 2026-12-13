@@ -166,7 +166,14 @@ impl PeerClientFactory {
             builder = builder.no_proxy();
         }
         if let Some(guard) = &self.dial_guard {
-            builder = builder.dns_resolver(Arc::new(guard.clone()));
+            // Every managed peer URL is https, and the client trusts only the
+            // account CA, so a peer-advertised URL that points elsewhere fails
+            // the handshake before any request bytes leave. Plain http would
+            // send an attacker-chosen path to whatever answers, in any policy
+            // mode (TUIST-X8-06).
+            builder = builder
+                .https_only(true)
+                .dns_resolver(Arc::new(guard.clone()));
         }
         if timeouts == PeerClientTimeouts::Download {
             // Idle/read timeout, NOT a total request timeout. A backfill
@@ -526,12 +533,15 @@ mod tests {
             .unwrap();
         let address = listener.local_addr().unwrap();
         let port = address.port();
+        // Counts dials, not requests: managed clients speak only https, so a
+        // permitted dial opens a connection whose handshake then fails here.
         let counter = hits.clone();
-        let app = Router::new().fallback(move || {
-            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async { "ok" }
+        tokio::spawn(async move {
+            while let Ok((connection, _)) = listener.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(connection);
+            }
         });
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let sibling = "kura-acme-1.kura-acme-headless.kura.svc.cluster.local";
         let metrics = Metrics::new("eu-west".into(), "tenant".into());
         let enforce = PeerClientFactory::plain().with_dial_policy(
@@ -546,7 +556,7 @@ mod tests {
         let refused = enforce
             .build()
             .unwrap()
-            .get(format!("http://localhost:{port}/_internal/status"))
+            .get(format!("https://localhost:{port}/_internal/status"))
             .send()
             .await;
         assert!(refused.is_err());
@@ -560,26 +570,24 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         // A sibling in the pod's own namespace still connects to its pod address.
-        enforce
+        let _ = enforce
             .build_resolving(sibling, address)
             .unwrap()
-            .get(format!("http://{sibling}:{port}/_internal/status"))
+            .get(format!("https://{sibling}:{port}/_internal/status"))
             .send()
-            .await
-            .unwrap();
+            .await;
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         let audit = PeerClientFactory::plain().with_dial_policy(
             Some(PeerDialPolicy::new(PeerDialMode::Audit, [])),
             metrics.clone(),
         );
-        audit
+        let _ = audit
             .build()
             .unwrap()
-            .get(format!("http://localhost:{port}/_internal/status"))
+            .get(format!("https://localhost:{port}/_internal/status"))
             .send()
-            .await
-            .unwrap();
+            .await;
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
         let rendered = metrics.render();
         // Audit counts every refused address `localhost` resolves to.

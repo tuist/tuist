@@ -634,6 +634,45 @@ mod tests {
         assert_eq!(ctx.state.peer_views.load()[0].region, "remote");
     }
 
+    // TUIST-X8-06: a same-account peer advertises any `node_url` in its status
+    // response, and pulls go to it with an attacker-chosen path. A managed node
+    // (one with a dial policy, even in audit mode) must never send that request
+    // over plain HTTP, where nothing authenticates the server it reaches.
+    #[tokio::test]
+    async fn managed_node_never_sends_peer_requests_to_an_advertised_http_url() {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let (advertised, target) = spawn_server(Router::new().fallback(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "secret" }
+        }))
+        .await;
+        let ctx = test_context(|config| {
+            let own = config.node_url.clone();
+            config.peer_dial_policy = Some(crate::peer_dial::PeerDialPolicy::new(
+                crate::peer_dial::PeerDialMode::Audit,
+                [own.as_str()],
+            ));
+        })
+        .await;
+        ctx.state.client.store(std::sync::Arc::new(
+            ctx.state.peer_client_factory.build().unwrap(),
+        ));
+
+        let request = ctx.state.peer_request(
+            reqwest::Method::GET,
+            &advertised,
+            &format!("{advertised}/latest/meta-data/iam/security-credentials/"),
+        );
+        let sent = match request {
+            Ok(request) => request.send().await.ok().map(|response| response.status()),
+            Err(_) => None,
+        };
+        target.abort();
+        assert_eq!(sent, None, "managed node dialled {advertised}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
     #[tokio::test]
     async fn wrong_tenant_status_completes_discovery_without_adopting_peer() {
         let app = Router::new().route(
