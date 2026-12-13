@@ -313,15 +313,17 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
            },
            tracked_files: %Schema{
              type: :array,
-             items: %Schema{type: :string},
+             maxItems: 1000,
+             items: %Schema{type: :string, maxLength: 256},
              description:
-               "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+               "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run."
            },
            paths: %Schema{
              type: :array,
-             items: %Schema{type: :string},
+             maxItems: 1000,
+             items: %Schema{type: :string, maxLength: 256},
              description:
-               "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+               "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run."
            },
            xcode: @xcode_schema,
            mix: @mix_schema,
