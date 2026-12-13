@@ -210,6 +210,8 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts
         run: python3 infra/helm/k8s-monitoring/test-threat-indicator-alerts.py
+      - name: Test nginx worker crash alert
+        run: python3 infra/helm/k8s-monitoring/test-ingress-nginx-worker-crash-alert.py
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts
