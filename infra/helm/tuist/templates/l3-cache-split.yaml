@@ -62,14 +62,27 @@ spec:
       initContainers:
         - name: mount-resctrl
           image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
-          command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          # The host's network too, so the test kernel download uses the
+          # host's resolver.
+          command: [nsenter, --target, "1", --mount, --net, --, /bin/sh, -c]
           # Kata backs guest RAM with a file in the host's /dev/shm; its huge=
           # option decides whether that RAM can use 2 MiB pages.
+          # testKernel installs a test guest kernel at its own path, which a
+          # pool selects with the io.katacontainers.config.hypervisor.kernel
+          # annotation; the stock kernels stay as they are.
           args:
             - >-
               { mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl; } &&
               mount -o remount,huge={{ index $.Values.runnersFleetLinux.l3CacheSplit.shmHuge $mode | default "never" }} /dev/shm &&
               grep ' /dev/shm ' /proc/mounts
+              {{- with $.Values.runnersFleetLinux.l3CacheSplit.testKernel }}
+              {{- if .url }} &&
+              { echo "{{ .sha256 }}  {{ .path }}" | sha256sum -c ||
+                { curl -fsSL -o {{ .path }}.partial {{ .url }} &&
+                  echo "{{ .sha256 }}  {{ .path }}.partial" | sha256sum -c &&
+                  mv {{ .path }}.partial {{ .path }}; }; }
+              {{- end }}
+              {{- end }}
           securityContext:
             runAsUser: 0
             privileged: true

@@ -3908,6 +3908,12 @@ runnersFleetLinux:
     shmHuge:
       huge: advise
       pinhuge: advise
+    # A test guest kernel the init container installs on labelled hosts:
+    # {url, sha256, path}. Empty url installs nothing.
+    testKernel:
+      url: ""
+      sha256: ""
+      path: /opt/kata/share/kata-containers/vmlinux-tuist-test.container
   # Whole physical cores per runner Pod, shared by the runner and its
   # sidecars, so a job does not share cores with another job or an Orb.
   # A pool with `exclusiveCPUs: true` gives its Pods one Guaranteed

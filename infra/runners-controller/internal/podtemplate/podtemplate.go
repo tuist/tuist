@@ -873,7 +873,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		// because the containerd kata runtime whitelists
 		// `io.katacontainers.*` pod annotations.
 		annotations[KataKernelParamsAnnotation] = KataKernelParams(pool)
-		if pool.Spec.NestedVirtualization {
+		// Staging experiment: a pool's own kernel annotation (a test guest
+		// kernel with KVM built in) wins over the stock KVM kernel.
+		if pool.Spec.NestedVirtualization && pool.Annotations[kataKernelAnnotation] == "" {
 			annotations[kataKernelAnnotation] = KVMGuestKernelPath
 		}
 		if kvmThroughNRI {
