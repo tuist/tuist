@@ -2623,20 +2623,30 @@ defmodule Tuist.Kura do
   # copy: the reconciler holds a deployment across Kubernetes calls, and a
   # drain or a newer image may have closed it in between. A closed row stays
   # closed: closing it again keeps the first outcome, and reopening it fails.
+  # A row deleted in between, with its server, is treated the same way:
+  # closing it is a no-op, and reopening it fails with `:not_found`.
   defp update_deployment_status(deployment, %{status: status} = attrs) do
     Repo.transaction(fn ->
-      current = Repo.one!(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE"))
+      case Repo.one(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE")) do
+        nil ->
+          if status in @open_deployment_statuses, do: Repo.rollback(:not_found), else: deployment
 
-      if current.status == status or
-           (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
-        current
-      else
-        case current |> Deployment.status_changeset(attrs) |> Repo.update() do
-          {:ok, updated} -> updated
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
+        current ->
+          transition_stored_deployment(current, attrs)
       end
     end)
+  end
+
+  defp transition_stored_deployment(current, %{status: status} = attrs) do
+    if current.status == status or
+         (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
+      current
+    else
+      case current |> Deployment.status_changeset(attrs) |> Repo.update() do
+        {:ok, updated} -> updated
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end
   end
 
   defp now_truncated, do: DateTime.truncate(DateTime.utc_now(), :second)

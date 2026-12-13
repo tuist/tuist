@@ -1688,6 +1688,20 @@ defmodule Tuist.KuraTest do
       assert Repo.reload!(stale).status == :cancelled
     end
 
+    test "a deployment read before its server row was deleted cannot reopen and closes as a no-op", %{server: server} do
+      stale = Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
+
+      Repo.delete!(Repo.get!(Server, server.id))
+      refute Repo.reload(stale)
+
+      assert {:error, :not_found} = Kura.mark_running(stale)
+      assert {:ok, _} = Kura.mark_succeeded(stale)
+      assert {:ok, _} = Kura.mark_failed(stale, "rollout failed")
+      assert {:ok, _} = Kura.mark_cancelled(stale, "server destroyed")
+      assert {:ok, _} = Kura.mark_superseded(stale, "superseded")
+      refute Repo.reload(stale)
+    end
+
     test "cancel_drain/1 refuses a server destroyed since it was read", %{account: account, server: server} do
       {:ok, draining} = Kura.begin_drain(server)
       {:ok, _} = Kura.destroy_server(draining)
