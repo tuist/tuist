@@ -2488,7 +2488,7 @@ rackLinuxFleet:
         mac: "a0:ad:9f:25:c5:21"
       kuraStorageLayout: lvm-v1
       kuraDataLVSize: 6656G
-      reinstallGeneration: 3
+      reinstallGeneration: 4
   authorizedKeys:
     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB/Y8pQ/HHZ1BKE+DILq/gE7cd8tSiGHcT8pj5wR2f4W marek@tuist.dev"
   preinstall:
