@@ -10,8 +10,6 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistWeb.Errors.UnauthorizedError
 
-  require Logger
-
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture()
 

@@ -18,8 +18,6 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
   alias TuistWeb.API.WorkspaceCapabilitiesController
   alias TuistWeb.Authentication
 
-  require Logger
-
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
     {:ok, client} = Clients.create_client(%{redirect_uris: ["https://luft.invalid/callback"], name: "capability"})
