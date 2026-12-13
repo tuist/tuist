@@ -7,7 +7,7 @@
 ---
 # Rex {#rex}
 
-Open a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link> in a pane of the [Rex](https://rex.dev) terminal, next to your coding agent: a shell on a Mac with Xcode, a shell on Linux, or a live iOS simulator you can tap and type into.
+Open a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link> in a pane of the [Rex](https://www.superlogical.com/rex) terminal, next to your coding agent: a shell on a Mac with Xcode, a shell on Linux, or a live iOS simulator you can tap and type into.
 
 ## Install {#install}
 
