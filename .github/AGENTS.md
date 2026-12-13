@@ -156,8 +156,11 @@ Every `1password/install-cli-action` step sets `with: version:` to the
 `1password-cli` version in the root `mise.toml`, and the same check fails on
 any other value, including a missing one. Without it the action resolves
 "latest" from app-updates.agilebits.com at run time next to the
-service-account token; the v2.0.2 pin also skips signature verification and
-failed a production deploy when that service answered with empty JSON. Bump
+service-account token, and an empty answer from that service failed a
+production deploy. Every step also uses the same commit of the action,
+`1a3160d5…` (v4.1.0), which verifies the CLI's signature (gpg on Linux,
+pkgutil on macOS); the check fails on any other commit, so a bump of the
+action also updates `OP_INSTALLER_COMMIT` in `scripts/action-pins-check.py`. Bump
 the version by hand in `mise.toml`, `mise.lock` (checksums from the release
 zips), `atlas/mise.toml`, `atlas/mise.lock`,
 `luft/mise.toml`, `swifterpm/mise.toml` and every workflow step at once.

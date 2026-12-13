@@ -66,7 +66,7 @@ jobs:
       github.event.workflow_run.conclusion == 'cancelled'))
     runs-on: ubuntu-latest
     steps:
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.43.0
       - name: Load secrets from 1Password

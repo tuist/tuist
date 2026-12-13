@@ -16,10 +16,15 @@ Every 1password/install-cli-action step in .github must also install the
 1password-cli version the root mise.toml pins, in `with: version:`. Without
 one the action installs "latest", which it resolves from
 app-updates.agilebits.com at run time, right before the job runs `op` with a
-service-account token; the v2.0.2 pin also installs it without verifying its
-signature, and failed a production deploy when that service answered with
-empty JSON. Holding the workflows to mise.toml means a bump there fails this
+service-account token, and an empty answer from that service failed a
+production deploy. Holding the workflows to mise.toml means a bump there fails this
 check until every step moves with it.
+
+All those steps must also use one commit of the action, the one every
+1Password install verifies the CLI's signature with (v4.1.0 runs gpg on
+Linux and pkgutil on macOS; v2.0.2 verified nothing), so an older pin
+cannot slip back in. Bumping the action means changing OP_INSTALLER_COMMIT
+in the same change.
 
 Usage: action-pins-check.py [repository root]
 """
@@ -37,6 +42,7 @@ USES = re.compile(r"^\s*(?:-\s*)?uses:\s*[\"']?([^\s\"'#]+)[\"']?\s*(#.*)?$")
 LOCAL_WORKFLOW = re.compile(r"^\./(\.github/workflows/[^@]+)$")
 PINNED = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 OP_INSTALLER = "1password/install-cli-action@"
+OP_INSTALLER_COMMIT = "1a3160d5e9de1ae0803eaa08a88746f5ae3daa50"  # v4.1.0
 
 
 def steps(node):
@@ -60,6 +66,11 @@ def op_cli_version_errors(root):
             if not str(step.get("uses", "")).lower().startswith(OP_INSTALLER):
                 continue
             version = (step.get("with") or {}).get("version")
+            commit = str(step["uses"]).split("@", 1)[1].split("#")[0].strip()
+            if commit != OP_INSTALLER_COMMIT:
+                errors.append(
+                    f"{name}: {step['uses'].split('#')[0].strip()} must use 1password/install-cli-action@{OP_INSTALLER_COMMIT} (v4.1.0), which verifies the CLI's signature"
+                )
             if version != pinned:
                 errors.append(
                     f"{name}: {step['uses'].split('#')[0].strip()} must set `with: version: {pinned}`, the 1password-cli version in mise.toml, not {version!r}"
@@ -121,7 +132,7 @@ def main():
         print(f"::error::{error}")
     if errors:
         return 1
-    print("Deploy and release paths run third-party actions by commit SHA, and every 1Password CLI install names its version.")
+    print("Deploy and release paths run third-party actions by commit SHA, and every 1Password CLI install names its version and uses install-cli-action v4.1.0.")
     return 0
 
 
