@@ -30,6 +30,25 @@ defmodule Condukt.Compactor.ToolResultPruneTest do
     assert c_result.content == big
   end
 
+  test "sizes an error result as the model sees it instead of crashing" do
+    messages = [
+      Message.user("u"),
+      tool_call_msg("a"),
+      Message.tool_result("a", {:error, String.duplicate("e", 5_000)}),
+      tool_call_msg("b"),
+      Message.tool_result("b", {:error, "Offset 816 is beyond end of file"}),
+      tool_call_msg("c"),
+      Message.tool_result("c", "recent")
+    ]
+
+    {:ok, pruned} = ToolResultPrune.compact(messages, keep_recent: 1, max_size: 1_000)
+
+    [_, _, big_error, _, small_error, _, _] = pruned
+
+    assert big_error.content =~ "<elided"
+    assert small_error.content == {:error, "Offset 816 is beyond end of file"}
+  end
+
   test "after a context-length rejection, elides oversized recent tool results too" do
     big = String.duplicate("x", 5_000)
 

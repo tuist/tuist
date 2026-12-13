@@ -38,6 +38,7 @@ defmodule Condukt.Compactor.ToolResultPrune do
   @behaviour Condukt.Compactor
 
   alias Condukt.Message
+  alias Condukt.Session.Translate
 
   @default_keep_recent 5
   @default_max_size 4096
@@ -78,8 +79,10 @@ defmodule Condukt.Compactor.ToolResultPrune do
     end
   end
 
+  # Measures the text the model is sent, so a non-JSON result such as a
+  # tool's `{:error, reason}` is sized as it is translated.
   defp elide(%Message{content: content} = msg, max_size) do
-    encoded = JSON.encode!(content)
+    encoded = Translate.encode_tool_result(content)
 
     if byte_size(encoded) > max_size do
       %{msg | content: "<elided: #{byte_size(encoded)} bytes>"}
