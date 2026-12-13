@@ -29,7 +29,11 @@ defmodule TuistWeb.Endpoint do
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:user_agent, session: @session_options]],
+    # Join replies carry a view's whole rendered page (hundreds of KB). Unlike
+    # HTTP responses, websocket frames are not compressed unless the socket
+    # negotiates permessage-deflate, and on long round trips the uncompressed
+    # reply costs several extra round trips per navigation.
+    websocket: [compress: true, connect_info: [:user_agent, session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]
 
   socket "/socket", TuistWeb.Socket,
