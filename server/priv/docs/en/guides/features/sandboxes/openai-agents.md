@@ -7,11 +7,6 @@
 ---
 # OpenAI Agents SDK {#openai-agents}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access for your account.
-
 A `SandboxAgent` from the [OpenAI Agents SDK](https://developers.openai.com/api/docs/guides/agents/sandboxes) runs its shell commands and edits its files in a sandbox that a sandbox client creates. The `@tuist/openai-agents-sandbox` package provides a client whose sandboxes are Tuist <.localized_link href="/guides/features/sandboxes">sandboxes</.localized_link>, on Linux or on a Mac with Xcode, so a sandbox agent can build and test Apple-platform code.
 
 ## Install {#install}
