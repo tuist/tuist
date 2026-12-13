@@ -9,6 +9,7 @@ defmodule TuistWeb.API.OIDCAmpControllerTest do
   alias Tuist.OAuth2.SSRFGuard
   alias Tuist.OIDC.JWKSClient
   alias Tuist.Repo
+  alias Tuist.Sandboxes.Ports
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   @issuer "https://ampcode.com/api/workload-identity"
@@ -172,6 +173,45 @@ defmodule TuistWeb.API.OIDCAmpControllerTest do
     |> put_req_header("authorization", "Bearer #{response["access_token"]}")
     |> get(~p"/api/accounts/#{project.account.name}/sandboxes")
     |> json_response(:forbidden)
+  end
+
+  test "an Orb's port access token is its connection's, and ends when the workspace is disconnected", %{
+    conn: conn,
+    key: key,
+    project: project
+  } do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    account = project.account
+    sandbox = TuistTestSupport.Fixtures.SandboxesFixtures.sandbox_fixture(account: account, platform: :darwin)
+    {:ok, connection} = Accounts.create_amp_workspace_connection(account, %{workspace_id: @workspace_id})
+    other_workspace = "5b3ca4b4-55a2-4d33-9c87-1d0b0f2f3c11"
+    {:ok, _} = Accounts.create_amp_workspace_connection(account, %{workspace_id: other_workspace})
+
+    expose = fn orb_token ->
+      %{"access_token" => bearer} = conn |> exchange(orb_token) |> json_response(:ok)
+
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{bearer}")
+      |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3000")
+      |> json_response(:ok)
+    end
+
+    %{"id" => id, "access_token" => token} = expose.(sign(key))
+
+    other_orb = %{
+      "workspace_id" => other_workspace,
+      "sub" => "workspace:#{other_workspace}:project:#{@project_id}:user:user_1:thread:T-2"
+    }
+
+    %{"access_token" => other_token} = expose.(sign(key, other_orb))
+    assert {:ok, _} = Ports.validate_access(id, token)
+
+    {:ok, _} = Accounts.delete_amp_workspace_connection(account, connection.id)
+    assert conn |> exchange(sign(key)) |> json_response(:forbidden)
+    assert {:error, :unauthorized} = Ports.validate_access(id, token)
+    assert {:ok, _} = Ports.validate_access(id, other_token)
+    refute other_token == token
   end
 
   defp exchange(conn, token, account_handle \\ nil) do

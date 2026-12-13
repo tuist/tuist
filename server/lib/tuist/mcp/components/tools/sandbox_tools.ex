@@ -95,9 +95,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(:delete_snapshot, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
-  # The tokens are judged on every use as `guest_access/4` judged this call.
+  # The tokens are judged on every use as `guest_access/4` judged this call,
+  # and end with the OAuth grant this call came through.
   defp run(action, account, args, conn) when action in [:expose_port, :list_ports] do
-    Query.run(action, account, args, guest_subject(action, conn))
+    Query.run(action, account, args, Sandboxes.Ports.viewer(guest_subject(action, conn), bearer(conn)))
   end
 
   defp run(:install_simulator_app, account, args, conn) do

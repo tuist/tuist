@@ -69,11 +69,12 @@ defmodule TuistWeb.AuthenticationPlug do
          token when is_binary(token) <- TuistWeb.Authentication.get_authorization_token_from_conn(conn),
          {:ok, identity} <- OIDC.agent_claims(token, instance_origin()) do
       case agent_account(identity) do
-        {:ok, account} ->
+        {:ok, account, connection} ->
           assign(conn, :current_subject, %AuthenticatedAccount{
             account: account,
             scopes: [AccountToken.mcp_scope()],
-            all_projects: true
+            all_projects: true,
+            connection: connection
           })
 
         error ->
@@ -251,13 +252,17 @@ defmodule TuistWeb.AuthenticationPlug do
 
   defp put_claimed_agent_user(conn, _subject), do: conn
 
-  defp agent_account(%{amp_workspace_id: workspace_id, amp_project_id: project_id}) when is_binary(workspace_id),
-    do: Accounts.amp_workspace_account(workspace_id, project_id, nil)
+  defp agent_account(%{amp_workspace_id: workspace_id, amp_project_id: project_id}) when is_binary(workspace_id) do
+    with {:ok, account, id} <- Accounts.amp_workspace_account(workspace_id, project_id, nil),
+         do: {:ok, account, {:amp_workspace_connection, id}}
+  end
 
   defp agent_account(%{amp_workspace_id: nil}), do: {:error, :amp_workspace_not_connected}
 
-  defp agent_account(%{claude_code_environment_id: environment_id}),
-    do: Sandboxes.claude_code_environment_account(environment_id)
+  defp agent_account(%{claude_code_environment_id: environment_id}) do
+    with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id),
+         do: {:ok, account, {:agent_environment, id}}
+  end
 
   defp agent_identity_error({:error, :amp_workspace_not_connected}),
     do:

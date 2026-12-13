@@ -287,7 +287,8 @@ defmodule Tuist.Sandboxes do
   The account whose enabled Claude Code environment is `environment_id`
   (`ccpool_...`), for exchanging its sessions' identity tokens. Connecting
   the environment for sandboxes is what lets its sessions use the account's
-  Tuist cache, as connecting an Amp workspace does for Orbs.
+  Tuist cache, as connecting an Amp workspace does for Orbs. Returns the
+  environment's own ID too, which the session's token names.
   """
   def claude_code_environment_account(environment_id) when is_binary(environment_id) do
     query =
@@ -296,9 +297,9 @@ defmodule Tuist.Sandboxes do
         preload: [:account]
 
     case Repo.one(query) do
-      %AgentEnvironment{account: account} ->
+      %AgentEnvironment{id: id, account: account} ->
         if Tuist.FeatureFlags.sandboxes_enabled?(account),
-          do: {:ok, account},
+          do: {:ok, account, id},
           else: {:error, :claude_code_environment_not_connected}
 
       nil ->

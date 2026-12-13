@@ -228,6 +228,43 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
   end
 
+  test "a Claude Code session's access token ends when its environment is disabled", %{user: user} do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account)
+    {:ok, port} = Ports.expose(sandbox, 3000, by: user)
+
+    claude_code = fn ->
+      SandboxesFixtures.agent_environment_fixture(
+        account: user.account,
+        kind: :claude_code,
+        anthropic_environment_id: "ccpool_#{TuistTestSupport.Utilities.unique_integer()}"
+      )
+    end
+
+    environment = claude_code.()
+    other = claude_code.()
+
+    session = fn environment ->
+      %AuthenticatedAccount{
+        account: user.account,
+        scopes: ["ci", "account:sandboxes:write"],
+        all_projects: true,
+        connection: {:agent_environment, environment.id}
+      }
+    end
+
+    token = Ports.access_token(port, session.(environment))
+    other_token = Ports.access_token(port, session.(other))
+    assert {:ok, _} = Ports.validate_access(port.id, token)
+
+    environment |> Ecto.Changeset.change(enabled: false) |> Repo.update!()
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, token)
+    assert {:ok, _} = Ports.validate_access(port.id, other_token)
+    # The credential is under the MAC: naming another one forges nothing.
+    [_, mac] = String.split(token, ".", parts: 2)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, "x~e#{other.id}.#{mac}")
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, "x.#{mac}")
+  end
+
   test "token use, visibility changes and rotations are logged with who did them, never the token", %{user: user} do
     sandbox = SandboxesFixtures.sandbox_fixture(account: user.account)
     Logger.put_module_level(Sandboxes, :info)
@@ -250,6 +287,37 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert [_] = Regex.scan(~r/HTTPS port 3000 access token use #{by}/, log)
     refute log =~ token
     refute log =~ token |> String.split(".") |> List.last()
+  end
+
+  test "tokens minted before they named a credential work, rechecked, until the account rejects them", %{user: user} do
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account)
+    {:ok, port} = Ports.expose(sandbox, 3000, by: user)
+    # The format and key every token had before (`u<id>` under the old label).
+    legacy = fn holder ->
+      key = :crypto.mac(:hmac, :sha256, Environment.secret_key_base(), "tuist sandbox port access")
+
+      mac =
+        :hmac
+        |> :crypto.mac(:sha256, key, "#{port.id}:#{port.token_generation}:#{holder}")
+        |> Base.url_encode64(padding: false)
+
+      "#{holder}.#{mac}"
+    end
+
+    Logger.put_module_level(Sandboxes, :info)
+    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+    log = capture_log([level: :info], fn -> assert {:ok, _} = Ports.validate_access(port.id, legacy.("u#{user.id}")) end)
+    assert log =~ "HTTPS port 3000 legacy access token use"
+    # The old key never signed a credential, so it can't vouch for one.
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, legacy.("u#{user.id}~a1"))
+    # The holder is still rechecked.
+    other = AccountsFixtures.user_fixture()
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, legacy.("u#{other.id}"))
+
+    FunWithFlags.enable(:sandbox_port_legacy_tokens_rejected, for_actor: user.account)
+    assert {:error, :unauthorized} = Ports.validate_access(port.id, legacy.("u#{user.id}"))
+    assert {:ok, _} = Ports.validate_access(port.id, Ports.access_token(port, user))
   end
 
   defp challenge(nonce), do: Base.encode16(:crypto.hash(:sha256, nonce), case: :lower)

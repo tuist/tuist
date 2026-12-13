@@ -219,8 +219,13 @@ defmodule TuistWeb.API.OIDCController do
       # it can also start sandboxes and run commands in them, such as a Mac to
       # build on. Custom Amp trust policies stay CI-only, like other workload
       # policies.
-      {:ok, account} ->
-        {:ok, account, %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"]}}
+      {:ok, account, connection_id} ->
+        {:ok, account,
+         %{
+           "all_projects" => true,
+           "scopes" => ["ci", "account:sandboxes:write"],
+           "amp_workspace_connection_id" => connection_id
+         }}
 
       {:error, :amp_workspace_not_connected} = error when is_binary(account_handle) ->
         with {:ok, identity} <- OIDC.amp_policy_claims(token, account_handle),
@@ -240,8 +245,9 @@ defmodule TuistWeb.API.OIDCController do
   # Amp Orb, it can also start sandboxes and run commands in them, such as a
   # Mac to build on.
   defp authorized_account(%{claude_code_environment_id: environment_id}, _token, _account_handle) do
-    with {:ok, account} <- Sandboxes.claude_code_environment_account(environment_id) do
-      {:ok, account, %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"]}}
+    with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id) do
+      {:ok, account,
+       %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"], "agent_environment_id" => id}}
     end
   end
 

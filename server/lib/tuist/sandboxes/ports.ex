@@ -10,7 +10,11 @@ defmodule Tuist.Sandboxes.Ports do
   viewer, under a key derived from the server secret. Every request
   rechecks that the viewer still has access to the sandbox (`authorize/2`),
   as browser grants do, so leaving the organization, creator-only access or
-  a narrower `guest_grant` shuts their token out at once. `rotate_token`
+  a narrower `guest_grant` shuts their token out at once. A token issued to
+  a credential that can be revoked on its own, an OAuth grant, an `auth.md`
+  registration, an Amp workspace connection, a Claude Code environment or a
+  workload trust policy, also names it and works only while it stands
+  (`viewer/2`). `rotate_token`
   bumps the generation, which revokes every token; unexposing revokes
   everything. A `public` exposure admits anyone with the URL.
   """
@@ -18,7 +22,11 @@ defmodule Tuist.Sandboxes.Ports do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.AgentAuthCredential
+  alias Tuist.Accounts.AgentRegistration
+  alias Tuist.Accounts.AmpWorkspaceConnection
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.OIDCTrustPolicy
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
@@ -26,13 +34,18 @@ defmodule Tuist.Sandboxes.Ports do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.KeyValueStore
+  alias Tuist.MCP.Events.OAuthGrants
+  alias Tuist.OAuth.Clients
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.PortSession
 
   @visibilities ~w(members public)
+  @access_key_label "tuist sandbox port access 2"
+  @legacy_access_key_label "tuist sandbox port access"
 
   @doc """
   Exposes `port`, idempotently. Options: `visibility` (`"members"` or
@@ -128,9 +141,31 @@ defmodule Tuist.Sandboxes.Ports do
   It names the viewer, whose access every request rechecks.
   """
   def access_token(%ExposedPort{} = port, viewer) do
-    holder = holder(viewer)
+    holder = holder(viewer) <> credential(viewer)
     "#{holder}.#{mac(port, holder)}"
   end
+
+  @doc """
+  `subject`, the request's authenticated subject, with the OAuth grant its
+  `bearer` belongs to, so the access tokens it gets end with that grant
+  rather than outliving it as long as its user keeps access. Only the grant
+  knows it: the bearer is read for nothing else.
+  """
+  def viewer({:mcp_user, subject}, bearer), do: {:mcp_user, viewer(subject, bearer)}
+
+  def viewer(%AuthenticatedAccount{issued_by: %User{id: user_id}, connection: nil} = subject, bearer)
+      when is_binary(bearer) do
+    with %{claims: %{"client_id" => client_id}} when is_binary(client_id) <- Tuist.Guardian.peek(bearer),
+         {:ok, _} <- Ecto.UUID.cast(client_id),
+         %Boruta.Ecto.Token{} = grant <- OAuthGrants.find_access_token(bearer, client_id, user_id),
+         {:ok, grant_id} <- OAuthGrants.root_id(grant) do
+      %{subject | connection: {:oauth_grant, client_id, grant_id}}
+    else
+      _ -> subject
+    end
+  end
+
+  def viewer(subject, _bearer), do: subject
 
   # Who the token was issued to, and how to recheck them: `u` a user, `m` a
   # user through MCP's device tools (`CommandCredentials.guest_access?/2`),
@@ -145,14 +180,27 @@ defmodule Tuist.Sandboxes.Ports do
   defp holder(%AuthenticatedAccount{token_id: id}) when is_binary(id), do: "t#{id}"
   defp holder(_subject), do: "x"
 
-  defp mac(port, holder) do
+  # The credential the token was issued through, after `~`, when revoking it
+  # must end the token too (`AuthenticatedAccount`'s `connection`).
+  defp credential({:mcp_user, subject}), do: credential(subject)
+  defp credential(%AuthenticatedAccount{connection: {:oauth_grant, client, grant}}), do: "~o#{client},#{grant}"
+  defp credential(%AuthenticatedAccount{connection: {:agent_registration, id}}), do: "~r#{id}"
+  defp credential(%AuthenticatedAccount{connection: {:amp_workspace_connection, id}}), do: "~a#{id}"
+  defp credential(%AuthenticatedAccount{connection: {:agent_environment, id}}), do: "~e#{id}"
+  defp credential(%AuthenticatedAccount{connection: {:oidc_trust_policy, id}}), do: "~p#{id}"
+  defp credential(_subject), do: ""
+
+  defp mac(port, holder, label \\ @access_key_label) do
     :hmac
-    |> :crypto.mac(:sha256, access_key(), "#{port.id}:#{port.token_generation}:#{holder}")
+    |> :crypto.mac(:sha256, access_key(label), "#{port.id}:#{port.token_generation}:#{holder}")
     |> Base.url_encode64(padding: false)
   end
 
-  # A key for this purpose only, not the session-signing secret.
-  defp access_key, do: :crypto.mac(:hmac, :sha256, Environment.secret_key_base(), "tuist sandbox port access")
+  # A key for this purpose only, not the session-signing secret. Its label
+  # changed when tokens started naming their credential: a token under the
+  # legacy label names none, so it is admitted only until
+  # `FeatureFlags.sandbox_port_legacy_tokens_rejected?/1` is on.
+  defp access_key(label), do: :crypto.mac(:hmac, :sha256, Environment.secret_key_base(), label)
 
   @doc """
   Admits a gateway request without a browser grant: one presenting a
@@ -175,16 +223,36 @@ defmodule Tuist.Sandboxes.Ports do
 
   defp admit(port, token) when is_binary(token) do
     with [holder, mac] <- String.split(token, ".", parts: 2),
-         true <- Plug.Crypto.secure_compare(mac, mac(port, holder)),
-         {:ok, subject} <- reload(holder, port.sandbox.account),
+         {:ok, kind} <- verify(port, holder, mac),
+         [subject_holder | credential] = String.split(holder, "~", parts: 2),
+         {:ok, subject} <- reload(subject_holder, port.sandbox.account),
+         true <- credential_stands?(credential, subject, port.sandbox.account),
          :ok <- recheck(subject, port.sandbox) do
-      log_token_use(port, holder, subject)
+      log_token_use(port, holder, subject, kind)
     else
       _ -> {:error, :unauthorized}
     end
   end
 
   defp admit(_port, _token), do: {:error, :unauthorized}
+
+  # A token minted before tokens named their credential holds none, so its
+  # holder is checked alone; the use log says `legacy` so the rollout can see
+  # when they stop arriving before rejecting them.
+  defp verify(port, holder, mac) do
+    cond do
+      Plug.Crypto.secure_compare(mac, mac(port, holder)) ->
+        {:ok, :current}
+
+      not String.contains?(holder, "~") and
+        Plug.Crypto.secure_compare(mac, mac(port, holder, @legacy_access_key_label)) and
+          not FeatureFlags.sandbox_port_legacy_tokens_rejected?(port.sandbox.account) ->
+        {:ok, :legacy}
+
+      true ->
+        {:error, :unauthorized}
+    end
+  end
 
   defp reload("u" <> id, _account), do: user(id)
 
@@ -230,6 +298,69 @@ defmodule Tuist.Sandboxes.Ports do
     end
   end
 
+  # Whether the credential a token names is still in force, as its own
+  # revocation path decides: an OAuth grant until it is revoked or its
+  # refresh window lapses (`OAuthGrants.active_scope/4`), a claimed `auth.md`
+  # registration while it holds a live credential, and the account's Amp
+  # workspace connection, Claude Code environment or WAG trust policy while
+  # it exists.
+  defp credential_stands?([], _subject, _account), do: true
+
+  defp credential_stands?(["o" <> ids], subject, _account) do
+    with [client_id, grant_id] <- String.split(ids, ",", parts: 2),
+         {:ok, client_id} <- Ecto.UUID.cast(client_id),
+         {:ok, grant_id} <- Ecto.UUID.cast(grant_id),
+         %User{id: user_id} <- token_user(subject),
+         %{refresh_token_ttl: ttl} = client <- Clients.get_client(client_id) do
+      # The gateway asks on every HTTP request and the check walks the
+      # grant's refresh history, so its answer is kept on this node for 30
+      # seconds: a revocation ends the token within that.
+      KeyValueStore.get_or_update(
+        [__MODULE__, :oauth_grant, client.id, grant_id, user_id],
+        [ttl: to_timeout(second: 30)],
+        fn -> OAuthGrants.active?(grant_id, client_id, user_id, ttl) end
+      )
+    else
+      _ -> false
+    end
+  end
+
+  defp credential_stands?(["r" <> id], subject, _account) do
+    now = DateTime.utc_now()
+
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         %User{id: user_id} <- token_user(subject),
+         %AgentRegistration{status: :claimed, claimed_by_user_id: ^user_id} <- Repo.get(AgentRegistration, id) do
+      Repo.exists?(
+        from c in AgentAuthCredential,
+          where: c.agent_registration_id == ^id and is_nil(c.revoked_at) and c.expires_at > ^now
+      )
+    else
+      _ -> false
+    end
+  end
+
+  defp credential_stands?(["a" <> id], _subject, account), do: account_record?(AmpWorkspaceConnection, id, account)
+
+  defp credential_stands?(["e" <> id], _subject, account),
+    do: account_record?(from(e in AgentEnvironment, where: e.kind == :claude_code and e.enabled), id, account)
+
+  defp credential_stands?(["p" <> id], _subject, account),
+    do: account_record?(from(p in OIDCTrustPolicy, where: p.grant_profile == :wag), id, account)
+
+  defp credential_stands?(_credential, _subject, _account), do: false
+
+  defp account_record?(queryable, id, account) do
+    case Integer.parse(id) do
+      {id, ""} -> Repo.exists?(from r in queryable, where: r.id == ^id and r.account_id == ^account.id)
+      _ -> false
+    end
+  end
+
+  defp token_user({:mcp_user, %User{} = user}), do: user
+  defp token_user(%User{} = user), do: user
+  defp token_user(_subject), do: nil
+
   # A credential with nothing to reload keeps only the checks that don't
   # depend on who holds it; rotating the token revokes the rest.
   defp recheck({:unrecorded, account}, sandbox) do
@@ -243,12 +374,13 @@ defmodule Tuist.Sandboxes.Ports do
   # The gateway asks on every HTTP request; one line per holder and
   # exposure every ten minutes records who used a token without one per
   # asset. Never log the token.
-  defp log_token_use(port, holder, subject) do
+  defp log_token_use(port, holder, subject, kind) do
     KeyValueStore.get_or_update(
-      [__MODULE__, :token_use, port.id, port.token_generation, holder],
+      [__MODULE__, :token_use, port.id, port.token_generation, holder, kind],
       [ttl: to_timeout(minute: 10)],
       fn ->
-        Sandboxes.log_guest_action(port.sandbox, "HTTPS port #{port.port} access token use", token_actor(subject))
+        label = if kind == :legacy, do: "legacy access token use", else: "access token use"
+        Sandboxes.log_guest_action(port.sandbox, "HTTPS port #{port.port} #{label}", token_actor(subject))
         true
       end
     )

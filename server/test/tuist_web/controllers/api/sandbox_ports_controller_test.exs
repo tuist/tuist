@@ -138,6 +138,96 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
     gateway |> post("/_internal/sandboxes/ports", validate) |> response(401)
   end
 
+  test "an OAuth client's access token ends with the grant it was issued through, over the API and MCP", %{
+    user: user,
+    sandbox: sandbox
+  } do
+    # Revocation must be seen at once here, not after the gateway's cache.
+    stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, fetch -> fetch.() end)
+    {:ok, port} = Ports.expose(sandbox, 3000, by: user)
+    {:ok, client} = Tuist.OAuth.Clients.create_client(%{redirect_uris: ["https://example.com/cb"], name: "ports-test"})
+    scope = "mcp account:sandboxes:write"
+
+    # A grant with a refresh token, or, as a client without the
+    # `refresh_token` grant type gets, a lone expiring access token.
+    authorize = fn refreshable ->
+      claims = %{
+        "type" => "account",
+        "user_id" => user.id,
+        "client_id" => client.id,
+        "scopes" => String.split(scope),
+        "all_projects" => true
+      }
+
+      {:ok, bearer, _} =
+        Tuist.Guardian.encode_and_sign(user.account, claims, token_type: "access_token", ttl: {1, :hour})
+
+      grant =
+        Repo.insert!(%Boruta.Ecto.Token{
+          type: "access_token",
+          value: bearer,
+          refresh_token: if(refreshable, do: Ecto.UUID.generate()),
+          expires_at: System.system_time(:second) + 3600,
+          client_id: client.id,
+          sub: to_string(user.id),
+          scope: scope
+        })
+
+      {grant, bearer}
+    end
+
+    api_token = fn bearer ->
+      %{"ports" => [%{"access_token" => token}]} =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{bearer}")
+        |> get("/api/accounts/#{user.account.name}/sandboxes/#{sandbox.id}/ports")
+        |> json_response(200)
+
+      token
+    end
+
+    mcp_token = fn bearer ->
+      subject = %AuthenticatedAccount{
+        account: user.account,
+        scopes: String.split(scope),
+        all_projects: true,
+        issued_by: user
+      }
+
+      conn =
+        :post
+        |> build_conn("/mcp")
+        |> put_req_header("authorization", "Bearer #{bearer}")
+        |> assign(:current_subject, subject)
+        |> assign(:current_user, user)
+
+      args = %{"account_handle" => user.account.name, "sandbox_id" => sandbox.id}
+      {:ok, %{ports: [%{access_token: token}]}} = SandboxTools.execute(:list_ports, conn, args)
+      token
+    end
+
+    {grant, bearer} = authorize.(true)
+    {_other_grant, other_bearer} = authorize.(true)
+    {lone_grant, lone_bearer} = authorize.(false)
+    tokens = [api_token.(bearer), mcp_token.(bearer)]
+    lone_tokens = [api_token.(lone_bearer), mcp_token.(lone_bearer)]
+    other_token = api_token.(other_bearer)
+
+    for token <- tokens ++ lone_tokens, do: assert({:ok, _} = Ports.validate_access(port.id, token))
+
+    grant
+    |> Ecto.Changeset.change(revoked_at: DateTime.utc_now(), refresh_token_revoked_at: DateTime.utc_now())
+    |> Repo.update!()
+
+    for token <- tokens, do: assert({:error, :unauthorized} = Ports.validate_access(port.id, token))
+    assert {:ok, _} = Ports.validate_access(port.id, other_token)
+    refute other_token in tokens
+
+    # A lone access token's grant ends when it expires.
+    lone_grant |> Ecto.Changeset.change(expires_at: System.system_time(:second) - 1) |> Repo.update!()
+    for token <- lone_tokens, do: assert({:error, :unauthorized} = Ports.validate_access(port.id, token))
+  end
+
   test "untrusted gateways and foreign browsers cannot authorize", %{sandbox: sandbox} do
     {:ok, port} = Ports.expose(sandbox, 3200)
     foreign = AccountsFixtures.user_fixture()

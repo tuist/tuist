@@ -255,6 +255,21 @@ defmodule Tuist.FeatureFlags do
     )
   end
 
+  @doc """
+  Default-off switch that stops admitting sandbox port access tokens minted
+  before they named their credential (`Tuist.Sandboxes.Ports`). Until it is on,
+  those keep working with the holder recheck alone, so a deploy breaks no
+  program still holding one; turn it on per account, then globally, once
+  callers have listed or exposed their ports again.
+  """
+  def sandbox_port_legacy_tokens_rejected?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_port_legacy_tokens_rejected,
+      account,
+      flag_enabled?(:sandbox_port_legacy_tokens_rejected, account, flags)
+    )
+  end
+
   @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
   def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
