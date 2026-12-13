@@ -3921,6 +3921,7 @@ runnersFleetLinux:
       avic: [--ways-per-core=0]
       hugeall: [--ways-per-core=0]
       hugealign: [--ways-per-core=0]
+      alignadvise: [--ways-per-core=0]
     # kvm_amd's avic per mode (0 or 1): the init container reloads kvm_amd
     # when it differs, which fails harmlessly while any VM runs.
     kvmAmdAvic:
@@ -3928,17 +3929,19 @@ runnersFleetLinux:
       avic: "1"
       hugeall: "0"
       hugealign: "0"
+      alignadvise: "0"
     # Modes that also count KVM exits by reason.
-    kvmExitModes: [exits, avic, hugeall, hugealign]
+    kvmExitModes: [exits, avic, hugeall, hugealign, alignadvise]
     # Modes that swap the QEMU wrapper for one that 2 MiB-aligns guest RAM;
     # every other mode puts the original back.
-    alignWrapperModes: [hugealign]
+    alignWrapperModes: [hugealign, alignadvise]
     # The host /dev/shm mount's huge= option per mode (default never).
     shmHuge:
       huge: advise
       pinhuge: advise
       hugeall: always
       hugealign: always
+      alignadvise: advise
     # A test guest kernel the init container installs on labelled hosts:
     # {url, sha256, path}. Empty url installs nothing.
     testKernel:
