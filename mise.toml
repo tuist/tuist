@@ -13,7 +13,7 @@
     sops = "3.9.3"
     age = "1.2.1"
     protoc = "32.1"
-    "1password-cli" = "2.32.0"
+    "1password-cli" = "2.43.0"
     bats = "1.12.0"
     rclone = "1.73.3"
     jq = "1.8.1"

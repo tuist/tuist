@@ -71,6 +71,8 @@ jobs:
           # controllers committed in infra/flux/mgmt/flux-system/.
           version: 2.9.5
       - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+        with:
+          version: 2.43.0
       - name: Load flux-diff kubeconfig from 1Password
         id: kubeconfig
         # Tolerate the mgmt-side not being bootstrapped yet: if the flux-diff

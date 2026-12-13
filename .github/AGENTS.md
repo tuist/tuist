@@ -152,6 +152,16 @@ workflows they call, such as `sandbox-image.yml`, follow the same rule:
 `renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
 a tag reference. Pin new references in called workflows by hand.
 
+Every `1password/install-cli-action` step sets `with: version:` to the
+`1password-cli` version in the root `mise.toml`, and the same check fails on
+any other value, including a missing one. Without it the action resolves
+"latest" from app-updates.agilebits.com at run time next to the
+service-account token; the v2.0.2 pin also skips signature verification and
+failed a production deploy when that service answered with empty JSON. Bump
+the version by hand in `mise.toml`, `mise.lock` (checksums from the release
+zips), `atlas/mise.toml`, `atlas/mise.lock`,
+`luft/mise.toml`, `swifterpm/mise.toml` and every workflow step at once.
+
 `sandbox-image.yml` and `sandboxd-image.yml` attest every image they push
 (GitHub build provenance) in a separate `attest` job, so the OIDC token that
 signs is never in the build job. Both deploy workflows run "Verify sandbox image

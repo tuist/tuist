@@ -62,6 +62,8 @@ jobs:
           install_args: "--locked kubectl jq"
           cache: "false"
       - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+        with:
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
