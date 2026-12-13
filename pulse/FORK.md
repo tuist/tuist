@@ -279,6 +279,16 @@ covered by this list.
   it. Keep those versions when importing upstream's lockfile;
   `prom_store.rs`'s `test_zstd_decoder_includes_the_cve_2026_124851_fix` fails
   below libzstd 1.6.0.
+- **serde_json 1.0.157** (`Cargo.lock`). `axum` and `vrl` compile in
+  serde_json's `raw_value` feature, and before 1.0.157 (RUSTSEC-2026-0650)
+  parsing into `serde_json::Value` restarted the 128-level depth limit inside
+  each `"$serde_json::private::RawValue"` key. A Sentry envelope header under
+  the 1 MiB limit then overflowed an 8 MiB worker stack and aborted the
+  frontend. The same release fixes RUSTSEC-2026-0649 (a `RawValue` built
+  from a map skipped validation), and 1.0.156 fixed RUSTSEC-2026-0659 (bool
+  map keys). Keep 1.0.157 or later
+  when importing upstream's lockfile; `sentry.rs`'s
+  `rejects_headers_nesting_raw_values` aborts below it.
 - **TLS on the HTTP port** ([`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
   `[http.tls]` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
   Upstream's HTTP server only spoke plaintext; collectors and the server
