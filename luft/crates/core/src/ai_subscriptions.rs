@@ -10,11 +10,14 @@ use url::Url;
 use crate::request::{Result, Transport, successful, text};
 
 pub(crate) const UNAVAILABLE: &str = "AI subscriptions are not available for this account.";
+pub(crate) const NAME_REFUSED: &str = "Use a name of at most 60 characters on one line.";
+const NAME_MAX: usize = 60;
 pub(crate) const CLAUDE_TOKEN_REFUSED: &str =
     "That is not a Claude subscription token. Paste the token `claude setup-token` prints.";
 
 /// Runs `ai_subscriptions`, `connect_claude`, `start_chatgpt_login`,
-/// `poll_chatgpt_login`, `cancel_chatgpt_login` or `disconnect_ai_subscription`
+/// `poll_chatgpt_login`, `cancel_chatgpt_login`, `rename_ai_subscription` or
+/// `disconnect_ai_subscription`
 /// (see the crate README) on `server`. Changes answer with the whole list, as
 /// `ai_subscriptions` does, except the ChatGPT sign-in steps, which answer
 /// with the sign-in and its status (`pending`, `connected`, or `failed` once
@@ -56,17 +59,26 @@ pub fn call(
                 .append_pair("login_id", login_id()?);
             transport.send("DELETE", cancel, None)?
         }
-        "disconnect_ai_subscription" => {
-            let provider = text(args, "provider")?;
-            if !matches!(provider, "claude" | "chatgpt") {
-                return Err("Unknown provider");
+        "rename_ai_subscription" => {
+            let id = subscription_id(args)?;
+            let name = args["name"]
+                .as_str()
+                .ok_or("Missing required argument")?
+                .trim();
+            if name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+                return Err(NAME_REFUSED);
             }
-            transport.send("DELETE", url(&format!("/{provider}")), None)?
+            transport.send("PATCH", url(&format!("/{id}")), Some(json!({"name": name})))?
+        }
+        "disconnect_ai_subscription" => {
+            let id = subscription_id(args)?;
+            transport.send("DELETE", url(&format!("/{id}")), None)?
         }
         _ => return Err("Unknown operation"),
     };
-    match (operation, status) {
+    let result = match (operation, status) {
         ("connect_claude", 422) => Err(CLAUDE_TOKEN_REFUSED),
+        ("rename_ai_subscription", 422) => Err(NAME_REFUSED),
         ("start_chatgpt_login", 429) => {
             Err("Too many ChatGPT sign-in attempts. Try again in a few minutes.")
         }
@@ -77,5 +89,65 @@ pub fn call(
         ("cancel_chatgpt_login", 404) => Ok(Value::Null),
         (_, 404) => Err(UNAVAILABLE),
         _ => successful((status, data)),
+    };
+    match operation {
+        "ai_subscriptions"
+        | "connect_claude"
+        | "rename_ai_subscription"
+        | "disconnect_ai_subscription" => result.map(listed),
+        _ => result,
     }
+}
+
+/// A subscription's ID, a UUID, so it can only name one path segment.
+fn subscription_id(args: &Value) -> Result<&str> {
+    let id = text(args, "id")?;
+    let uuid = id.len() == 36
+        && id.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    if uuid {
+        Ok(id)
+    } else {
+        Err("Unknown subscription")
+    }
+}
+
+/// What Account settings shows from the server's answer: every subscription
+/// in the order it was added, each with its ID, provider, the name the person
+/// gave it (null for none), the account it signed in as (null when unknown, as
+/// for every Claude token) and whether threads run on it; then the providers a
+/// subscription can be added for. A person may add several of a provider.
+fn listed(data: Value) -> Value {
+    let Some(connections) = data["connections"].as_array() else {
+        return data;
+    };
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let subscriptions: Vec<Value> = connections
+        .iter()
+        .filter(|item| item["connected"] == true)
+        .map(|item| {
+            json!({
+                "id": item["id"],
+                "provider": item["provider"],
+                "name": text(&item["name"]),
+                "account": text(&item["account"]),
+                "runs_threads": item["runs_threads"] == true,
+            })
+        })
+        .collect();
+    let available: Vec<Value> = data["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["login_available"] != false)
+        .map(|item| json!({"provider": item["provider"]}))
+        .collect();
+    json!({"subscriptions": subscriptions, "available": available})
 }

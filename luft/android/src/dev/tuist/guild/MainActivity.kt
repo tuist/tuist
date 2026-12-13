@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.InputType
@@ -104,6 +105,8 @@ class MainActivity : Activity() {
     private var inboxLiveKey: String? = null
     /** The person's AI subscriptions while Profile shows, kept live by their own socket. */
     private var subscriptions: List<JSONObject>? = null
+    /** Subscription types not connected yet that can be added. */
+    private var availableSubscriptions: List<String> = emptyList()
     private var subscriptionsUnavailable = false
     /** The GitHub login Tuist checks repository access with, or null when none is connected. */
     private var githubLogin: String? = null
@@ -1222,7 +1225,7 @@ class MainActivity : Activity() {
                 ) return@runOnUiThread
                 val data = result.optJSONObject("data")
                 if (data != null) {
-                    subscriptions = data.optJSONArray("subscriptions").objects()
+                    takeSubscriptions(data)
                     subscriptionsUnavailable = false
                 } else if (subscriptions == null) subscriptionsUnavailable = true
                 if (!busy) render()
@@ -1232,8 +1235,13 @@ class MainActivity : Activity() {
 
     /** Takes the list a connect or disconnect answered with. */
     private fun showSubscriptions(data: Any?) {
-        (data as? JSONObject)?.optJSONArray("subscriptions")?.let { subscriptions = it.objects() }
+        (data as? JSONObject)?.let { takeSubscriptions(it) }
         render()
+    }
+
+    private fun takeSubscriptions(data: JSONObject) {
+        subscriptions = data.optJSONArray("subscriptions").objects()
+        availableSubscriptions = data.optJSONArray("available").objects().map { it.optString("provider") }
     }
 
     /** Profile's AI subscriptions, which threads run on. */
@@ -1241,22 +1249,24 @@ class MainActivity : Activity() {
         text(getString(R.string.ai_subscriptions), 20f)
         val list = subscriptions
         when {
-            list != null -> list.forEach { item ->
-                val provider = item.optString("provider")
-                val name = subscriptionName(provider)
-                val connected = item.optBoolean("connected")
-                val state = getString(when {
-                    connected -> R.string.subscription_connected
-                    !item.optBoolean("login_available", true) -> R.string.subscription_unavailable
-                    else -> R.string.subscription_not_connected
-                })
-                button("$name · $state") {
-                    when {
-                        connected -> confirmDisconnect(provider, name)
-                        !item.optBoolean("login_available", true) -> Unit
-                        provider == "claude" -> connectClaude()
-                        provider == "chatgpt" -> connectChatGPT()
-                    }
+            // The connected subscriptions, each with the session it is, then the types to add.
+            list != null -> {
+                list.forEach { item ->
+                    val type = subscriptionName(item.optString("provider"))
+                    val name = item.optString("name").takeIf { !item.isNull("name") && it.isNotEmpty() }
+                    val session = item.optString("account").takeIf { !item.isNull("account") && it.isNotEmpty() }
+                        ?: getString(if (item.optString("provider") == "claude") R.string.subscription_token else R.string.subscription_connected)
+                    // The name the person gave it, or its type; then which session it is.
+                    val label = if (name == null) "$type · $session" else "$name · $type · $session"
+                    button(label) { subscriptionActions(item, name ?: type) }
+                }
+                val available = availableSubscriptions
+                if (available.isNotEmpty()) button(R.string.add_subscription) {
+                    AlertDialog.Builder(this).setTitle(R.string.add_subscription)
+                        .setItems(available.map { subscriptionName(it) }.toTypedArray()) { _, index ->
+                            if (available[index] == "claude") connectClaude() else connectChatGPT()
+                        }
+                        .setNegativeButton(R.string.cancel, null).show()
                 }
             }
             subscriptionsUnavailable -> text(getString(R.string.ai_subscriptions_unavailable))
@@ -1532,10 +1542,37 @@ class MainActivity : Activity() {
         else -> provider
     }
 
-    private fun confirmDisconnect(provider: String, name: String) {
+    /** Rename or disconnect one subscription. */
+    private fun subscriptionActions(item: JSONObject, title: String) {
+        val id = item.optString("id")
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(arrayOf(getString(R.string.rename_subscription), getString(R.string.disconnect))) { _, index ->
+                if (index == 0) renameSubscription(item, id) else confirmDisconnect(id, title)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun renameSubscription(item: JSONObject, id: String) {
+        val input = EditText(this).apply {
+            setText(if (item.isNull("name")) "" else item.optString("name"))
+            hint = subscriptionName(item.optString("provider"))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            filters = arrayOf(InputFilter.LengthFilter(60))
+        }
+        AlertDialog.Builder(this).setTitle(R.string.rename_subscription)
+            .setMessage(R.string.rename_subscription_help)
+            .setView(input)
+            .setPositiveButton(R.string.save) { _, _ ->
+                call("rename_ai_subscription", JSONObject().put("id", id).put("name", input.text.toString())) {
+                    showSubscriptions(it)
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun confirmDisconnect(id: String, name: String) {
         AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_subscription, name))
             .setPositiveButton(R.string.disconnect) { _, _ ->
-                call("disconnect_ai_subscription", JSONObject().put("provider", provider)) { showSubscriptions(it) }
+                call("disconnect_ai_subscription", JSONObject().put("id", id)) { showSubscriptions(it) }
             }.setNegativeButton(R.string.cancel, null).show()
     }
 

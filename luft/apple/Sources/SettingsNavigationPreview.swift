@@ -167,7 +167,22 @@
                 ]
             case "snooze_options": return ["options": []]
             case "ai_subscriptions":
-                return ["subscriptions": [["provider": "chatgpt", "connected": profileID == "alex", "login_available": false]]]
+                return subscriptionList(profileID)
+            case "connect_claude":
+                subscriptions[profileID ?? "", default: []].append([
+                    "id": UUID().uuidString.lowercased(), "provider": "claude", "name": NSNull(),
+                    "account": NSNull(), "runs_threads": false,
+                ])
+                return subscriptionList(profileID)
+            case "rename_ai_subscription":
+                let name = (args["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                if let index = subscriptions[profileID ?? ""]?.firstIndex(where: { $0["id"] as? String == args["id"] as? String }) {
+                    subscriptions[profileID ?? ""]?[index]["name"] = name.isEmpty ? NSNull() : name
+                }
+                return subscriptionList(profileID)
+            case "disconnect_ai_subscription":
+                subscriptions[profileID ?? ""]?.removeAll { $0["id"] as? String == args["id"] as? String }
+                return subscriptionList(profileID)
             case "mcp_servers":
                 if args["account_handle"] as? String == "alex-team", profileID != "alex" {
                     throw unavailable
@@ -221,6 +236,32 @@
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable
             }
+        }
+
+        /// Subscriptions per profile, as the core lists them: two ChatGPT
+        /// accounts, one named, for the preview profile.
+        private static var subscriptions: [String: [[String: Any]]] = [
+            "preview": [
+                [
+                    "id": "00000000-0000-4000-8000-00000000000a", "provider": "chatgpt", "name": "Work",
+                    "account": "preview@example.invalid", "runs_threads": true,
+                ],
+                [
+                    "id": "00000000-0000-4000-8000-00000000000b", "provider": "chatgpt", "name": NSNull(),
+                    "account": "personal@example.invalid", "runs_threads": false,
+                ],
+            ],
+            "alex": [[
+                "id": "00000000-0000-4000-8000-00000000000c", "provider": "chatgpt", "name": NSNull(),
+                "account": "alex@example.invalid", "runs_threads": true,
+            ]],
+        ]
+
+        private static func subscriptionList(_ profileID: String?) -> [String: Any] {
+            [
+                "subscriptions": subscriptions[profileID ?? ""] ?? [],
+                "available": [["provider": "claude"], ["provider": "chatgpt"]],
+            ]
         }
 
         private static var unavailable: AppClientError {

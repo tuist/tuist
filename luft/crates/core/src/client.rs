@@ -683,6 +683,7 @@ impl MobileClient {
             | "start_chatgpt_login"
             | "poll_chatgpt_login"
             | "cancel_chatgpt_login"
+            | "rename_ai_subscription"
             | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
             op @ ("github_connection" | "disconnect_github") => {
                 let index = self.profile(args)?;

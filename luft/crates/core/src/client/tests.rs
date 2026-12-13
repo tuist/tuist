@@ -1,6 +1,8 @@
 use super::*;
 use crate::THREADS_UNAVAILABLE;
-use crate::ai_subscriptions::{CLAUDE_TOKEN_REFUSED, UNAVAILABLE as AI_SUBSCRIPTIONS_UNAVAILABLE};
+use crate::ai_subscriptions::{
+    CLAUDE_TOKEN_REFUSED, NAME_REFUSED, UNAVAILABLE as AI_SUBSCRIPTIONS_UNAVAILABLE,
+};
 use crate::mcp_servers::{ADMINS_ONLY, CANCELLED as MCP_CANCELLED};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::VecDeque;
@@ -4654,15 +4656,57 @@ fn a_refreshed_first_page_keeps_the_pages_loaded_after_it() {
 fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
-    let list = |claude: bool| {
-        json!({"subscriptions":[
-            {"provider":"claude","connected":claude,"updated_at":null,"login_available":true,"runs_threads":false},
-            {"provider":"chatgpt","connected":false,"updated_at":null,"login_available":true,"runs_threads":true}]})
+    const ADA: &str = "0192f0a0-0000-7000-8000-00000000000a";
+    const GRACE: &str = "0192f0a0-0000-7000-8000-00000000000b";
+    const CLAUDE: &str = "0192f0a0-0000-7000-8000-00000000000c";
+    // The server's answer: every subscription, then what can be added.
+    let index = |claude: bool| {
+        let mut connections = vec![
+            json!({"id":ADA,"provider":"chatgpt","name":"Work","account":"ada@example.com","connected":true,"runs_threads":true}),
+            json!({"id":GRACE,"provider":"chatgpt","name":"","account":"grace@example.com","connected":true,"runs_threads":false}),
+        ];
+        if claude {
+            connections.push(json!({"id":CLAUDE,"provider":"claude","name":null,"account":null,"connected":true,"runs_threads":false}));
+        }
+        json!({
+            "subscriptions":[],
+            "connections":connections,
+            "providers":[
+                {"provider":"claude","login_available":true},
+                {"provider":"chatgpt","login_available":true}]
+        })
     };
+    let chatgpt = json!([
+        {"id":ADA,"provider":"chatgpt","name":"Work","account":"ada@example.com","runs_threads":true},
+        {"id":GRACE,"provider":"chatgpt","name":null,"account":"grace@example.com","runs_threads":false}
+    ]);
 
-    h.responses.push_back((200, list(false)));
+    // Several subscriptions of one provider are listed, each with its name
+    // and account; a provider stays offered while connected, but not one this
+    // server can't sign in to, and a sign-in that never finished isn't listed.
+    h.responses.push_back((
+        200,
+        json!({
+            "connections":[
+                {"id":ADA,"provider":"chatgpt","name":"Work","account":"ada@example.com","connected":true,"runs_threads":true},
+                {"id":GRACE,"provider":"chatgpt","name":null,"account":"grace@example.com","connected":true,"runs_threads":false},
+                {"id":CLAUDE,"provider":"chatgpt","name":null,"account":null,"connected":false,"runs_threads":false}],
+            "providers":[
+                {"provider":"claude","login_available":true},
+                {"provider":"chatgpt","login_available":false}]
+        }),
+    ));
     let listed = call(&mut c, &mut h, "ai_subscriptions", json!({}));
-    assert_eq!(listed["data"], list(false));
+    assert_eq!(
+        listed["data"],
+        json!({"subscriptions":chatgpt,"available":[{"provider":"claude"}]})
+    );
+    h.responses.push_back((200, index(false)));
+    let listed = call(&mut c, &mut h, "ai_subscriptions", json!({}));
+    assert_eq!(
+        listed["data"]["available"],
+        json!([{"provider":"claude"},{"provider":"chatgpt"}])
+    );
     assert_eq!(
         h.actions.last().unwrap()["url"],
         "https://one.test/api/me/ai-subscriptions"
@@ -4679,14 +4723,18 @@ fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
     );
     assert_eq!(refused["error"], CLAUDE_TOKEN_REFUSED);
 
-    h.responses.push_back((200, list(true)));
+    h.responses.push_back((200, index(true)));
     let connected = call(
         &mut c,
         &mut h,
         "connect_claude",
         json!({"token":"  sk-ant-oat01-x \n"}),
     );
-    assert_eq!(connected["data"], list(true));
+    // A Claude token names no account.
+    assert_eq!(
+        connected["data"]["subscriptions"][2],
+        json!({"id":CLAUDE,"provider":"claude","name":null,"account":null,"runs_threads":false})
+    );
     let request = h.actions.last().unwrap();
     assert_eq!(request["method"], "PUT");
     assert_eq!(
@@ -4742,25 +4790,64 @@ fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
         "https://one.test/api/me/ai-subscriptions/chatgpt/login?login_id=l%261"
     );
 
-    h.responses.push_back((200, list(false)));
-    call(
+    // Renaming names one subscription; an empty name goes back to the provider's.
+    h.responses.push_back((200, index(true)));
+    let renamed = call(
         &mut c,
         &mut h,
-        "disconnect_ai_subscription",
-        json!({"provider":"claude"}),
+        "rename_ai_subscription",
+        json!({"id":GRACE,"name":"  Personal "}),
     );
+    assert!(renamed.get("error").is_none(), "{renamed}");
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "PATCH");
     assert_eq!(
-        h.actions.last().unwrap()["url"],
-        "https://one.test/api/me/ai-subscriptions/claude"
+        request["url"],
+        format!("https://one.test/api/me/ai-subscriptions/{GRACE}")
     );
-    let requests = h.actions.len();
-    let unknown = call(
+    assert_eq!(sent_body(&h), json!({"name":"Personal"}));
+    h.responses
+        .push_back((422, json!({"message":"Use a name"})));
+    let refused = call(
+        &mut c,
+        &mut h,
+        "rename_ai_subscription",
+        json!({"id":GRACE,"name":"x"}),
+    );
+    assert_eq!(refused["error"], NAME_REFUSED);
+
+    // Disconnecting names one subscription, never a whole provider.
+    h.responses.push_back((200, index(false)));
+    let disconnected = call(
         &mut c,
         &mut h,
         "disconnect_ai_subscription",
-        json!({"provider":"../x"}),
+        json!({"id":CLAUDE}),
     );
-    assert!(unknown["error"].is_string());
+    assert_eq!(disconnected["data"]["subscriptions"], chatgpt);
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "DELETE");
+    assert_eq!(
+        request["url"],
+        format!("https://one.test/api/me/ai-subscriptions/{CLAUDE}")
+    );
+    // Nothing reaches the server for an ID that isn't one, or a bad name.
+    let requests = h.actions.len();
+    for (operation, args) in [
+        ("disconnect_ai_subscription", json!({"id":"../x"})),
+        ("disconnect_ai_subscription", json!({"provider":"claude"})),
+        (
+            "rename_ai_subscription",
+            json!({"id":GRACE,"name":"two\nlines"}),
+        ),
+        (
+            "rename_ai_subscription",
+            json!({"id":GRACE,"name":"x".repeat(61)}),
+        ),
+    ] {
+        let refused = call(&mut c, &mut h, operation, args);
+        assert!(refused["error"].is_string(), "{operation}: {refused}");
+    }
     assert_eq!(h.actions.len(), requests);
 
     // A server or account without the feature.
@@ -4785,7 +4872,7 @@ fn account_settings_use_the_selected_identity_without_switching_workspace() {
         ),
         (
             "disconnect_ai_subscription",
-            json!({"provider":"chatgpt"}),
+            json!({"id":id}),
             json!({"subscriptions":[]}),
         ),
         ("mcp_servers", json!({}), json!({"servers":[]})),
