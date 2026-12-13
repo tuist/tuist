@@ -80,4 +80,37 @@ defmodule Condukt.Compactor.ToolResultPruneTest do
     assert a_result.content =~ "<elided"
     assert b_result.content == "recent"
   end
+
+  # A session feeds each compacted history into its next request. Already sent
+  # messages must change only when a batch is elided, so a provider's prompt
+  # cache can serve the requests in between.
+  test "elides old tool results a batch at a time" do
+    big = String.duplicate("x", 5_000)
+
+    {_history, changed} =
+      Enum.reduce(1..12, {[], []}, fn i, {history, changed} ->
+        id = "c#{i}"
+
+        {:ok, next} =
+          ToolResultPrune.compact(history ++ [tool_call_msg(id), Message.tool_result(id, big)], keep_recent: 3)
+
+        {next, if(Enum.take(next, length(history)) == history, do: changed, else: [i | changed])}
+      end)
+
+    assert Enum.reverse(changed) == [4, 7, 10]
+  end
+
+  test "keeps between keep_recent - batch + 1 and keep_recent results intact" do
+    big = String.duplicate("x", 5_000)
+    messages = Enum.flat_map(1..4, fn i -> [tool_call_msg("c#{i}"), Message.tool_result("c#{i}", big)] end)
+
+    intact = fn opts ->
+      {:ok, pruned} = ToolResultPrune.compact(messages, opts)
+      Enum.count(pruned, &(&1.role == :tool_result and &1.content == big))
+    end
+
+    assert intact.(keep_recent: 3) == 1
+    assert intact.(keep_recent: 3, batch: 2) == 2
+    assert intact.(keep_recent: 3, batch: 0) == 3
+  end
 end
