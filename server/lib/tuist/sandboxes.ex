@@ -1165,7 +1165,7 @@ defmodule Tuist.Sandboxes do
         # its node reports `memory_loaded`; any other restore deletes it now.
         with {:ok, running} <- result, true <- restored, do: Archives.delete_restored(running)
 
-        result
+        with {:ok, running} <- result, do: {:ok, %{running | booted_disk_snapshot_id: data["disk_snapshot_id"]}}
 
       # The archive is the only copy of the sandbox, so a failed restore
       # leaves it archived for the next spawn to retry. Placement set

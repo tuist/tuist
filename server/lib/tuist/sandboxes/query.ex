@@ -583,7 +583,8 @@ defmodule Tuist.Sandboxes.Query do
       # claimed Mac, 2026-12-11), so they run side by side rather than one
       # after the other.
       if source do
-        setup = Task.async(fn -> start_repository_setup(account, held, source, created_by) end)
+        setup_source = booted_source(source, created)
+        setup = Task.async(fn -> start_repository_setup(account, held, setup_source, created_by) end)
         boot_device_in_background(held, created_by)
         Task.await(setup, :infinity)
       end
@@ -1294,6 +1295,16 @@ defmodule Tuist.Sandboxes.Query do
     do: {:repository_mac, created_by}
 
   defp boot_subject(_params, created_by), do: created_by
+
+  # A snapshot only its busy host holds, before its archive is uploaded,
+  # boots the template instead, which then sets the repository up as if no
+  # snapshot were ready (`RepositoryBoot`). On 2026-12-13 such a Mac came up
+  # with neither the snapshot nor a clone, and its first sync sent the whole
+  # checkout.
+  defp booted_source(%{snapshot: %DiskSnapshot{id: id}} = source, %Sandbox{booted_disk_snapshot_id: booted})
+       when booted != id, do: %{source | snapshot: nil}
+
+  defp booted_source(source, _created), do: source
 
   defp start_repository_setup(account, sandbox, source, created_by) do
     case RepositoryBoot.start(account, sandbox, source, created_by) do

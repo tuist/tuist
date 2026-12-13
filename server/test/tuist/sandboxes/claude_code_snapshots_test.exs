@@ -573,6 +573,25 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert [script] = for({:exec, %{env: %{"TUIST_COMMAND" => script}}} <- node_calls(), do: script)
     assert script =~ ~s|d="$HOME/.cache/tuist/commands/#{id}"|
     assert String.ends_with?(script, "tuist build")
+
+    # A ready snapshot only its full host holds, not archived yet, boots the
+    # template elsewhere: that Mac clones and runs the prebuild too.
+    from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin)
+    |> Repo.one!()
+    |> Ecto.Changeset.change(state: :ready, node_name: "node-b", template_tag: "sha-new", commit_sha: "c1")
+    |> Repo.update!()
+
+    stub(Capacity, :place, fn _sandbox, _filter, _opts -> {:error, :no_capacity} end)
+
+    assert {:ok, %{id: fallback_id}} =
+             Query.run(
+               :create,
+               account,
+               %{"platform" => "darwin", "repository" => "acme/app"},
+               {:mcp_user, user_fixture()}
+             )
+
+    assert Repo.get!(SandboxCommand, fallback_id).command =~ "'https://github.com/acme/app' 'bin/prebuild' 'bin/boot'"
   end
 
   test "a GitLab project's prebuild is read and cloned with the account's GitLab connection, never in members' Macs", %{
