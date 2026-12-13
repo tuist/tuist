@@ -79,7 +79,9 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert payload["github_clone"]["repository"] == "app"
     assert payload["script"] =~ "./'sandbox/macos-boot'\n"
     # The prepare script's mise tools, tuist among them, reach the commands after it.
-    assert payload["script"] =~ ~s|eval "$(mise activate bash --shims)"\nfi\n./'sandbox/macos-boot'|
+    assert payload["script"] =~
+             ~s|eval "$(mise activate bash --shims)"\nfi\nexport PATH="$PATH:/opt/tuist/cli/bin"\n./'sandbox/macos-boot'|
+
     assert payload["script"] =~ "tuist_project_dir='.'\n"
     assert payload["script"] =~ ~s|(cd "$tuist_project_dir" && tuist install && tuist generate --no-open)|
 

@@ -590,10 +590,13 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   # The prepare script installs the checkout's mise tools in its own process;
   # the shims make them, `tuist` among them, available to the commands after it.
+  # The image's preinstalled Tuist comes last, for repositories that pin none,
+  # as for sandbox commands: CI jobs' PATH leaves it out.
   @mise_shims """
   if command -v mise >/dev/null 2>&1; then
     eval "$(mise activate bash --shims)"
   fi
+  export PATH="$PATH:/opt/tuist/cli/bin"
   """
 
   @doc false
