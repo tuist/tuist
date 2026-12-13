@@ -75,7 +75,6 @@ config :tuist, Tuist.Kura.Demand, write_through_repo: true
 # checks instead of the seven seconds production allows, but left wide enough
 # that the check-count cap is reached long before it on a loaded machine.
 config :tuist, Tuist.Kura.Workers.AwaitActivationWorker, check_interval_ms: 0, run_budget_ms: 1_500
-config :tuist, Tuist.Webhooks.Workers.DeliveryWorker, delivery_deadline_ms: 1_000
 
 # Configures Bamboo API Client
 config :tuist, Tuist.Mailer, adapter: Bamboo.TestAdapter
@@ -133,6 +132,7 @@ config :tuist, Tuist.TestImpactAnalysis.Storage, param_bytes: 2_000
 # parts of its suites, as a large run does.
 config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20, confirm_interval_ms: 0
 config :tuist, Tuist.Tests.Coverage.Deltas, confirm_interval_ms: 0
+config :tuist, Tuist.Webhooks.Workers.DeliveryWorker, delivery_deadline_ms: 1_000
 
 # Keep ClickHouse buffer writes in the calling test process so they share the sandboxed transaction.
 config :tuist, TuistCommon.Ingestion.Bufferable, write_through_repo: true

@@ -101,10 +101,11 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
         {:ok, socket} = :gen_tcp.accept(listen)
         {:ok, _request} = :gen_tcp.recv(socket, 0)
 
-        Stream.repeatedly(fn ->
+        fn ->
           Process.sleep(50)
           :gen_tcp.send(socket, "HTTP/1.1 102 Processing\r\nx-progress: 1\r\n\r\n")
-        end)
+        end
+        |> Stream.repeatedly()
         |> Enum.find(&(&1 != :ok))
       end)
 
