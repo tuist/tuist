@@ -548,12 +548,20 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Main only: this volume's contents are copied into _build and shipped,
+      # and `mix compile` reuses a restored BEAM whose manifest still matches
+      # the checked-out source without recompiling it. Any same-repo branch
+      # may save this key, so attaching (and therefore saving) it off main
+      # would let a branch plant BEAMs that a later main build ships unreviewed.
+      # A branch dispatch builds cold instead. See .github/AGENTS.md
+      # "Server production deployment".
       - name: Restore production project builds
         id: project-volume
+        if: github.ref == 'refs/heads/main'
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v2
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache

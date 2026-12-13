@@ -519,13 +519,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Historical deploy SHAs without the bridge keep the registry-only path.
+      # Main's own head only: this volume's contents are copied into _build and
+      # shipped, and `mix compile` reuses a restored BEAM without recompiling
+      # it when its Mix manifest still matches the checked-out source.
+      # Attaching it also lets the job save it, so neither a branch dispatch
+      # nor a run from main that names another commit_sha may attach it; those
+      # builds are cold. See .github/AGENTS.md "Server production deployment".
       - name: Restore production project builds
         id: project-volume
-        if: hashFiles('.github/scripts/server-docker-mix-cache.sh') != ''
+        if: github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && hashFiles('.github/scripts/server-docker-mix-cache.sh') != ''
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v2
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache

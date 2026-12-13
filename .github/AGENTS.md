@@ -567,7 +567,7 @@ Only manually dispatched jobs get package-write permissions, and all writes go
 to the isolated `tuist-mix-benchmark` package, never the deployment cache or image
 tags. Count restore/export and asynchronous publication separately; a compilation
 speedup alone does not establish a net win. The deployment workflows share the
-stable `server-image-prod-hosted-amd64-projects-v1` volume after a measured win.
+stable `server-image-prod-hosted-amd64-projects-v2` volume after a measured win.
 Keep fetched dependencies layer-cached, retain only the four local projects
 and their `phoenix-colocated` assets (commit rejects snapshots without them),
 and make attachment/preparation/export failures fall back without failing the
@@ -585,7 +585,41 @@ not describe this as default-branch-only protection; deployments requiring that
 boundary need server-enforced per-key restrictions or account-wide writer policy.
 No workflow-side check can fence another job that can publish the same key.
 If a snapshot causes compilation to fail, clear that volume in Runners → Volumes
-or rotate its `-v1` key; do not retry the image build automatically.
+or rotate its `-vN` key; do not retry the image build automatically.
+
+The deploy workflows attach the `server-image-prod-hosted-…-projects-v2`
+volume only when they build the main commit the run was started for, because
+attaching also lets the job save it: `mix compile` reuses a restored BEAM whose
+Mix manifest still matches the checked-out source without recompiling it, so
+whoever saves this key can plant BEAMs a later main build ships unreviewed. The
+restore step runs only if `github.ref == 'refs/heads/main'`, and in
+`server-deployment.yml` also `env.DEPLOY_SHA == github.sha`: a run dispatched
+from main can name any `commit_sha`, including a branch commit, and the
+production source guard checks that only for production. Branch dispatches and
+manual builds of other commits build cold. The key moved from `-v1` to `-v2`
+with this gate, because branches could save `-v1` before it. A rerun of an
+older main run still saves that older main commit's snapshot; Mix recompiles
+what changed since, and the next main build replaces it.
+
+`scripts/main-only-secrets-check.py` fails when any job, privileged or not,
+attaches a `server-image-prod-hosted-` key or the `tuist-server-docker-mix`
+directory, through local composites too, with any `if:` other than an `&&`
+conjunction of exactly these terms: the main-ref test, one
+`<ref> == github.sha` for every other ref an `actions/checkout` in the job or
+its composites names, and `hashFiles('…') != ''` checks. Nothing else is
+accepted, so parentheses, negation, `||` and function wrappers fail, and a
+`run:` step that runs `git checkout` (or switch, reset, restore, worktree)
+makes the job fail outright. Keys and paths resolve `${{ env.NAME }}` from the
+step, job and workflow env; a key or path made only of other expressions counts
+as this cache when the job, its workflow env or the composite mentions it.
+Action names compare case-insensitively. The manual benchmark's isolated
+`server-image-prod-amd64-mix-benchmark-v1` key never feeds a deployed image and
+is exempt. Deliberate obfuscation, such as a key assembled in a shell step,
+still passes. These checks govern only the repository's own workflows: a branch
+that adds or modifies a workflow can still save the key, and a main-only
+**Save cache from** profile policy would not stop a run from main that builds
+another commit either. Closing that needs server-enforced per-key writer
+restrictions.
 
 The Docker smoke eval also runs the shipped activity-log parser with no arguments
 and requires its usage message and exit code 2. Keep that assertion: app startup
