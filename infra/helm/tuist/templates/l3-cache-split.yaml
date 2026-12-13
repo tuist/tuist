@@ -63,8 +63,13 @@ spec:
         - name: mount-resctrl
           image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
           command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          # Kata backs guest RAM with a file in the host's /dev/shm; its huge=
+          # option decides whether that RAM can use 2 MiB pages.
           args:
-            - mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl
+            - >-
+              { mountpoint -q /sys/fs/resctrl || mount -t resctrl resctrl /sys/fs/resctrl; } &&
+              mount -o remount,huge={{ index $.Values.runnersFleetLinux.l3CacheSplit.shmHuge $mode | default "never" }} /dev/shm &&
+              grep ' /dev/shm ' /proc/mounts
           securityContext:
             runAsUser: 0
             privileged: true

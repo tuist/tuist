@@ -45,6 +45,8 @@ type Topology struct {
 	Domains map[int]cpuset.CPUSet
 	// ThreadsPerCore is the SMT width.
 	ThreadsPerCore int
+	// Siblings maps each CPU to its core's threads.
+	Siblings map[int]cpuset.CPUSet
 }
 
 // Group is one resctrl control group the plan wants.
@@ -204,6 +206,7 @@ func ReadTopology(sys string) (Topology, error) {
 	}
 	domains := map[int][]int{}
 	threads := 1
+	siblingsOf := map[int]cpuset.CPUSet{}
 	for _, cpu := range online.List() {
 		dir := filepath.Join(cpuDir, fmt.Sprintf("cpu%d", cpu))
 		id, err := l3ID(dir)
@@ -214,10 +217,11 @@ func ReadTopology(sys string) (Topology, error) {
 		if siblings, err := readTrimmed(filepath.Join(dir, "topology", "thread_siblings_list")); err == nil {
 			if set, err := cpuset.Parse(siblings); err == nil {
 				threads = max(threads, set.Size())
+				siblingsOf[cpu] = set
 			}
 		}
 	}
-	topology := Topology{Domains: map[int]cpuset.CPUSet{}, ThreadsPerCore: threads}
+	topology := Topology{Domains: map[int]cpuset.CPUSet{}, ThreadsPerCore: threads, Siblings: siblingsOf}
 	for id, cpus := range domains {
 		topology.Domains[id] = cpuset.New(cpus...)
 	}
@@ -244,9 +248,14 @@ func l3ID(cpuDir string) (int, error) {
 
 var podUIDPattern = regexp.MustCompile(`pod([0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12})`)
 
-// ScanVMs returns the QEMU processes under proc whose CPUs are disjoint from
-// this process's, which runs on the shared pool: the exclusive-CPU VMs.
-func ScanVMs(proc string) ([]VM, error) {
+type qemuProcess struct {
+	pid  string
+	cpus cpuset.CPUSet
+}
+
+// exclusiveQEMUs returns the QEMU processes under proc whose CPUs are
+// disjoint from this process's, which runs on the shared pool.
+func exclusiveQEMUs(proc string) ([]qemuProcess, error) {
 	shared, err := allowedCPUs(filepath.Join(proc, "self"))
 	if err != nil {
 		return nil, err
@@ -255,7 +264,7 @@ func ScanVMs(proc string) ([]VM, error) {
 	if err != nil {
 		return nil, err
 	}
-	byKey := map[string]cpuset.CPUSet{}
+	var qemus []qemuProcess
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
@@ -269,13 +278,27 @@ func ScanVMs(proc string) ([]VM, error) {
 		if err != nil || cpus.IsEmpty() || !cpus.Intersection(shared).IsEmpty() {
 			continue
 		}
-		key := "pid" + entry.Name()
-		if cgroup, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
+		qemus = append(qemus, qemuProcess{pid: entry.Name(), cpus: cpus})
+	}
+	return qemus, nil
+}
+
+// ScanVMs returns the QEMU processes under proc whose CPUs are disjoint from
+// this process's, which runs on the shared pool: the exclusive-CPU VMs.
+func ScanVMs(proc string) ([]VM, error) {
+	qemus, err := exclusiveQEMUs(proc)
+	if err != nil {
+		return nil, err
+	}
+	byKey := map[string]cpuset.CPUSet{}
+	for _, q := range qemus {
+		key := "pid" + q.pid
+		if cgroup, err := os.ReadFile(filepath.Join(proc, q.pid, "cgroup")); err == nil {
 			if match := podUIDPattern.FindStringSubmatch(string(cgroup)); match != nil {
 				key = strings.ReplaceAll(match[1], "_", "-")
 			}
 		}
-		byKey[key] = byKey[key].Union(cpus)
+		byKey[key] = byKey[key].Union(q.cpus)
 	}
 	vms := make([]VM, 0, len(byKey))
 	for key, cpus := range byKey {

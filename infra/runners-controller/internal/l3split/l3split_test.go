@@ -205,3 +205,24 @@ func TestScanVMsAndApply(t *testing.T) {
 		t.Errorf("default after Reset = %q", got)
 	}
 }
+
+func TestPinPlan_GivesEachOnlineVCPUItsOwnCore(t *testing.T) {
+	// A 9900X host: CPU n and n+12 are one core. The VM has cores 6, 7, 8, 9.
+	siblings := map[int]cpuset.CPUSet{}
+	for cpu := 0; cpu < 12; cpu++ {
+		siblings[cpu] = cpuset.New(cpu, cpu+12)
+		siblings[cpu+12] = cpuset.New(cpu, cpu+12)
+	}
+	threads := map[int]string{
+		10: "CPU 0/KVM", 11: "CPU 1/KVM", 12: "CPU 2/KVM", 13: "CPU 3/KVM",
+		14: "CPU 4/KVM", // offline in the guest
+		20: "IO tuist-blk", 21: "vhost-1",
+	}
+	plan := PinPlan(mustParse(t, "6-9,18-21"), siblings, threads)
+	want := map[int]string{10: "6", 11: "7", 12: "8", 13: "9", 14: "18-21", 20: "18-21", 21: "18-21"}
+	for tid, cpus := range want {
+		if got := plan[tid].String(); got != cpus {
+			t.Errorf("thread %d (%s) on %s, want %s", tid, threads[tid], got, cpus)
+		}
+	}
+}

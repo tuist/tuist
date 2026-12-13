@@ -3901,6 +3901,13 @@ runnersFleetLinux:
       monitor: [--ways-per-core=0]
       mba16: [--ways-per-core=0, --shared-mb=128]
       mba8: [--ways-per-core=0, --shared-mb=64]
+      pin: [--ways-per-core=0, --pin-vcpus]
+      huge: [--ways-per-core=0]
+      pinhuge: [--ways-per-core=0, --pin-vcpus]
+    # The host /dev/shm mount's huge= option per mode (default never).
+    shmHuge:
+      huge: advise
+      pinhuge: advise
   # Whole physical cores per runner Pod, shared by the runner and its
   # sidecars, so a job does not share cores with another job or an Orb.
   # A pool with `exclusiveCPUs: true` gives its Pods one Guaranteed

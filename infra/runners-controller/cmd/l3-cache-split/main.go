@@ -9,7 +9,10 @@ import (
 	"flag"
 	"log"
 	"math/bits"
+	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +28,7 @@ func main() {
 	waysPerCore := flag.Int("ways-per-core", 1, "L3 ways each physical core of a runner VM owns")
 	sharedMB := flag.Uint64("shared-mb", 0, "memory-bandwidth limit of everything outside the runner VMs, in resctrl MB units (AMD: eighths of a GB/s, so 64 is 8 GB/s); 0 leaves it uncapped")
 	runnerMB := flag.Uint64("runner-mb", 0, "memory-bandwidth limit of each runner VM, in the same units; 0 leaves it uncapped")
+	pinVCPUs := flag.Bool("pin-vcpus", false, "pin each online vCPU of an exclusive runner VM to its own core's first thread, and QEMU's other threads to the cores' other threads")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -77,6 +81,13 @@ func main() {
 	}
 	for {
 		reconcile(*resctrl, *proc, allocator, cache.Full)
+		if *pinVCPUs {
+			if moved, err := l3split.PinVCPUs(*proc, topology); err != nil {
+				log.Printf("pin: %v", err)
+			} else if len(moved) > 0 {
+				log.Printf("pinned %v", moved)
+			}
+		}
 		if uncapped != nil {
 			if changed, err := l3split.ApplyMB(*resctrl, uncapped, mbLimit(*sharedMB), mbLimit(*runnerMB)); err != nil {
 				log.Printf("apply MB: %v", err)
@@ -99,6 +110,13 @@ func main() {
 		case <-monitor:
 			for _, line := range l3split.Monitor(*resctrl) {
 				log.Print("monitor ", line)
+			}
+			if meminfo, err := os.ReadFile(filepath.Join(*proc, "meminfo")); err == nil {
+				for _, line := range strings.Split(string(meminfo), "\n") {
+					if strings.HasPrefix(line, "ShmemHugePages:") || strings.HasPrefix(line, "AnonHugePages:") {
+						log.Print("monitor ", strings.Join(strings.Fields(line), " "))
+					}
+				}
 			}
 		case <-ticker.C:
 		}
