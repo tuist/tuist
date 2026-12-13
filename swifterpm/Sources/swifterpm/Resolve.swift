@@ -205,14 +205,24 @@ enum PackageResolver {
                 let version = try await SystemProcess.run("swift", ["--version"], customEnvironment: base).stdoutString
                 supportsEnvironmentCredentials = NativeRegistryAuthentication.supportsEnvironmentCredentials(version)
             }
+            // Older toolchains only lose the variables, so they need no registry settings. Settings native SwiftPM
+            // cannot read the same way, such as a `--config-path` naming a file, are unknown: credentials are withheld.
+            var registryHosts: [String]? = []
+            if supportsEnvironmentCredentials {
+                do {
+                    registryHosts = try await RegistryConfig.loadForNativeResolution(
+                        packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
+                    ).registryURLs.compactMap(\.host)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    registryHosts = nil
+                }
+            }
             let credentials = HTTPAuthorization.nativeCredentials(
                 environment: base,
                 netrc: Environment.netrc,
-                registryHosts: hasCredential
-                    ? try await RegistryConfig.loadForNativeResolution(
-                        packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
-                    ).registryURLs.compactMap(\.host)
-                    : [],
+                registryHosts: registryHosts,
                 supportsEnvironmentCredentials: supportsEnvironmentCredentials
             )
             if hasCredential {

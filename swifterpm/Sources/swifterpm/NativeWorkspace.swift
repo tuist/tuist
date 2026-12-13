@@ -86,17 +86,28 @@ extension SwifterPM {
             return SwifterPMNativeCredentials(environment: credentials.environment)
         }
         let netrc = try await Netrc.resolve(parsed.netrc, environment: environment)
-        let registryHosts = try await Environment.$values.withValue(environment) {
-            try await RegistryConfig.loadForNativeResolution(
-                packageDir: parsed.packageDirectory,
-                configPath: parsed.registryConfigurationPath,
-                defaultRegistryURL: parsed.defaultRegistryURL
-            ).registryURLs.compactMap(\.host)
-        }
         let version = try await SystemProcess.run("swift", ["--version"], customEnvironment: environment).stdoutString
+        let supportsEnvironmentCredentials = NativeRegistryAuthentication.supportsEnvironmentCredentials(version)
+        // As in SwifterPM's own native resolutions: unreadable registry settings are unknown, so credentials are withheld.
+        var registryHosts: [String]? = []
+        if supportsEnvironmentCredentials {
+            do {
+                registryHosts = try await Environment.$values.withValue(environment) {
+                    try await RegistryConfig.loadForNativeResolution(
+                        packageDir: parsed.packageDirectory,
+                        configPath: parsed.registryConfigurationPath,
+                        defaultRegistryURL: parsed.defaultRegistryURL
+                    ).registryURLs.compactMap(\.host)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                registryHosts = nil
+            }
+        }
         let credentials = HTTPAuthorization.nativeCredentials(
             environment: environment, netrc: netrc, registryHosts: registryHosts,
-            supportsEnvironmentCredentials: NativeRegistryAuthentication.supportsEnvironmentCredentials(version)
+            supportsEnvironmentCredentials: supportsEnvironmentCredentials
         )
         return SwifterPMNativeCredentials(
             environment: credentials.environment, netrcFile: credentials.netrcFile, netrcArguments: credentials.netrcArguments
