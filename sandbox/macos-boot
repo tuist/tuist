@@ -9,4 +9,7 @@
 set -euo pipefail
 mise trust --quiet mise.toml
 MISE_YES=1 mise install --quiet
-echo "Ready: $(xcodebuild -version | head -1), tuist $(mise exec -- tuist version), checkout $(git rev-parse --short HEAD 2> /dev/null || echo unknown)"
+# The versions come from files: launching xcodebuild and tuist only to print
+# them took 1.7 s of a cold boot's 5.3 s (Xcode 27.2, measured 2026-12-13).
+xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${DEVELOPER_DIR:-$(xcode-select -p)}/../Info.plist" 2> /dev/null || echo unknown)
+echo "Ready: Xcode $xcode, tuist $(mise current tuist), checkout $(git rev-parse --short HEAD 2> /dev/null || echo unknown)"
