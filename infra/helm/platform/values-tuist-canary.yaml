@@ -125,6 +125,9 @@ kuraGatewayNetworkPolicy:
 kuraEgressFence:
   enabled: true
   serverNamespace: tuist-canary
+  # Canary first; staging and production after it has soaked.
+  nodeAddresses:
+    restrict: true
 
 clusterPortsHostPolicy:
   enabled: true

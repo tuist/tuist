@@ -544,6 +544,14 @@ kuraEgressFence:
   serverNamespace: tuist
   # Where the OTLP receiver and Pulse run.
   observabilityNamespace: observability
+  # Also deny node addresses (Cilium's host and remote-node) every port but
+  # the peer port and the NodePort range 30000-32767. Off by default so each
+  # environment can adopt it after the one before it has soaked.
+  nodeAddresses:
+    restrict: false
+    # kura-controller's `peerPort`, the only node port peers dial outside the
+    # NodePort range.
+    peerPort: 7443
 
 # Host policy that drops the cluster-internal node ports from `world`. Needs
 # Cilium with the host firewall enabled. See
