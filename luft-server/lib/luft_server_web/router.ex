@@ -72,6 +72,7 @@ defmodule LuftServerWeb.Router do
     post "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :start_chatgpt_login
     post "/me/ai-subscriptions/chatgpt/login/poll", AISubscriptionsController, :poll_chatgpt_login
     delete "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :cancel_chatgpt_login
+    patch "/me/ai-subscriptions/:id", AISubscriptionsController, :update
     delete "/me/ai-subscriptions/:provider", AISubscriptionsController, :delete
 
     for prefix <- ["/me", "/accounts/:account_handle"] do
