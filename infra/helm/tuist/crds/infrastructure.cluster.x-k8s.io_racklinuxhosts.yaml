@@ -511,6 +511,21 @@ spec:
                         error:
                           description: Error is why the settings could not be read.
                           type: string
+                        settings:
+                          description: |-
+                            Settings lists every BIOS setting as of the last POST, as "<menu> /
+                            <name> [<attribute>]: <value>", named from the BIOS's attribute
+                            registry, for example "Advanced/Network Stack Configuration / IPv4
+                            PXE Support [NWSK001]: Enabled". An attribute the registry does not
+                            name is "[<attribute>]: <value>".
+                          items:
+                            type: string
+                          type: array
+                        settingsError:
+                          description: |-
+                            SettingsError is why the registry could not be read, which leaves
+                            Settings unnamed.
+                          type: string
                       required:
                         - at
                       type: object

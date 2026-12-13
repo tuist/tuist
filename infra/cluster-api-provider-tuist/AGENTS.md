@@ -2106,7 +2106,9 @@ over Redfish through an edge on the management segment:
   locked).
 - Each successful power read also compares the BIOS settings as of the last
   POST with `redfish.Baseline`, in the same session, into `status.bmc.bios`
-  (`drift`, or `error` when they could not be read). It only reads; applying
+  (`drift`, or `error` when they could not be read), with every setting
+  named from the BIOS's attribute registry (`settings`; unnamed, with
+  `settingsError`, when the registry cannot be read). It only reads; applying
   the baseline stays with `cmd/rack-bmc apply`. The same read records the
   boot override in effect and the one pending in the BMC's settings object
   (`Systems/Self/SD`), the boot order and every boot option with its UEFI

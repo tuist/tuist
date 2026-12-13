@@ -37,6 +37,8 @@ type BMC struct {
 	// Targets are the override targets Systems/Self lists as allowed; when
 	// set, the fake refuses any other.
 	Targets []string
+	// Registry is the BIOS attribute registry's entries.
+	Registry []map[string]any
 	// BootOptions are the firmware's boot entries, served under
 	// Systems/Self/BootOptions by their Id.
 	BootOptions []map[string]any
@@ -148,7 +150,7 @@ func (b *BMC) get(w http.ResponseWriter, p string) {
 	case "/redfish/v1/Systems/Self/SecureBoot":
 		writeJSON(w, map[string]any{"SecureBootEnable": b.SecureBoot, "SecureBootCurrentBoot": map[bool]string{true: "Enabled", false: "Disabled"}[b.SecureBootActive]})
 	case "/redfish/v1/Systems/Self/Bios":
-		writeJSON(w, map[string]any{"Attributes": b.BIOS})
+		writeJSON(w, map[string]any{"AttributeRegistry": "BiosAttributeRegistryS0310.en-US.13.1.0", "Attributes": b.BIOS})
 	case "/redfish/v1/Systems/Self/Bios/SD":
 		merged := map[string]any{}
 		for k, v := range b.BIOS {
@@ -161,7 +163,7 @@ func (b *BMC) get(w http.ResponseWriter, p string) {
 	case "/redfish/v1/Registries/BiosAttributeRegistryS0310.en-US.13.1.0.json":
 		var buf bytes.Buffer
 		zw := gzip.NewWriter(&buf)
-		_ = json.NewEncoder(zw).Encode(map[string]any{"RegistryEntries": map[string]any{"Attributes": []any{}}})
+		_ = json.NewEncoder(zw).Encode(map[string]any{"RegistryEntries": map[string]any{"Attributes": b.Registry}})
 		_ = zw.Close()
 		_, _ = w.Write(buf.Bytes())
 	case "/redfish/v1/Managers/Self":

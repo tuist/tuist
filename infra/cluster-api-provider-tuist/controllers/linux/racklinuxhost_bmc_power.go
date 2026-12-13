@@ -120,6 +120,17 @@ func checkBIOS(ctx context.Context, bmc *redfish.Client, now time.Time) *infrav1
 	for _, d := range drift {
 		check.Drift = append(check.Drift, fmt.Sprintf("%s: have %v", d.What, d.Have))
 	}
+	settings, err := bmc.BIOSSettings(ctx)
+	if err != nil {
+		check.SettingsError = err.Error()
+	}
+	for _, s := range settings {
+		entry := fmt.Sprintf("[%s]: %v", s.Attribute, s.Value)
+		if s.Name != "" {
+			entry = strings.TrimPrefix(s.Menu+" / ", " / ") + s.Name + " " + entry
+		}
+		check.Settings = append(check.Settings, entry)
+	}
 	return check
 }
 

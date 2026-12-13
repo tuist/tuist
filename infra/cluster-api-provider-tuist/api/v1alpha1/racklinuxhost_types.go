@@ -618,6 +618,19 @@ type RackLinuxHostBIOSCheck struct {
 	// +optional
 	Drift []string `json:"drift,omitempty"`
 
+	// Settings lists every BIOS setting as of the last POST, as "<menu> /
+	// <name> [<attribute>]: <value>", named from the BIOS's attribute
+	// registry, for example "Advanced/Network Stack Configuration / IPv4
+	// PXE Support [NWSK001]: Enabled". An attribute the registry does not
+	// name is "[<attribute>]: <value>".
+	// +optional
+	Settings []string `json:"settings,omitempty"`
+
+	// SettingsError is why the registry could not be read, which leaves
+	// Settings unnamed.
+	// +optional
+	SettingsError string `json:"settingsError,omitempty"`
+
 	// Error is why the settings could not be read.
 	// +optional
 	Error string `json:"error,omitempty"`

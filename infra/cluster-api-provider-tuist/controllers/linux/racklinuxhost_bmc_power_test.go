@@ -111,6 +111,14 @@ func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
 	h, link := newBMCHarness(t, bmcEdge(), otherConnectedEdge())
 	link.bmc.PowerOn = true
 	link.bmc.BIOS["NWSK001"] = "Disabled"
+	link.bmc.BIOS["FBO001"] = "FBO001_1"
+	link.bmc.Registry = []map[string]any{
+		{"AttributeName": "NWSK001", "DisplayName": "IPv4 PXE Support", "MenuPath": "./Advanced/Network Stack Configuration",
+			"Value": []map[string]string{{"ValueName": "Enabled", "ValueDisplayName": "Enabled"}, {"ValueName": "Disabled", "ValueDisplayName": "Disabled"}}},
+		{"AttributeName": "FBO001", "DisplayName": "Fast Boot", "MenuPath": "./Boot",
+			"Value": []map[string]string{{"ValueName": "FBO001_0", "ValueDisplayName": "Disabled"}, {"ValueName": "FBO001_1", "ValueDisplayName": "Enabled"}}},
+		{"AttributeName": "CSM000", "DisplayName": "CSM Support", "MenuPath": "./Advanced/CSM Configuration"},
+	}
 	link.bmc.Override = "Pxe"
 	link.bmc.BootOptions = []map[string]any{
 		{"Id": "Boot0004", "BootOptionReference": "Boot0004", "DisplayName": "ubuntu", "UefiDevicePath": "HD(1,GPT,0A1B)/\\EFI\\ubuntu\\shimx64.efi", "BootOptionEnabled": true},
@@ -129,6 +137,17 @@ func TestRackBMCAdoptsAFactoryBMCAndReadsItsPower(t *testing.T) {
 	}
 	if bios := got.Status.BMC.BIOS; bios == nil || bios.Error != "" || !slices.Equal(bios.Drift, wantDrift) || len(link.bmc.Pending) != 0 {
 		t.Fatalf("BIOS check %+v, pending %v; want drift %q and nothing written", bios, link.bmc.Pending, wantDrift)
+	}
+	// It lists every setting, named from the registry with its displayed
+	// value, then those the registry does not name; MAPIDS is left out.
+	wantSettings := []string{
+		"Advanced/Network Stack Configuration / IPv4 PXE Support [NWSK001]: Disabled",
+		"Boot / Fast Boot [FBO001]: Enabled",
+		"[AridApmLastState]: Last State", "[NWSK000]: Enabled", "[NWSK006]: Enabled",
+		"[SECB001]: Disabled", "[TCG001]: Enabled", "[TER002]: false",
+	}
+	if bios := got.Status.BMC.BIOS; !slices.Equal(bios.Settings, wantSettings) || bios.SettingsError != "" {
+		t.Fatalf("BIOS settings %q (error %q), want %q", bios.Settings, bios.SettingsError, wantSettings)
 	}
 	// So are the boot override and the firmware's boot entries.
 	wantOptions := []string{
