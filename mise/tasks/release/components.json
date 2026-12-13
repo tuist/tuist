@@ -295,6 +295,14 @@
       "include_paths": ["mastra-sandbox/**/*"]
     },
     {
+      "name": "openai-agents-sandbox",
+      "tag_prefix": "openai-agents-sandbox@",
+      "tag_regex": "^openai-agents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "openai-agents-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["openai-agents-sandbox/**/*"]
+    },
+    {
       "name": "smolagents-sandbox",
       "tag_prefix": "smolagents-sandbox@",
       "tag_regex": "^smolagents-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
