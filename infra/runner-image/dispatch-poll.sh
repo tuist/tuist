@@ -320,15 +320,19 @@ check_tcc_approvals() {
 # grow_disk_container claims, before the first poll, the space the host
 # added to the VM's disk (tart-kubelet's `tart set --disk-size`, for pools
 # with `podDiskGB`). The image's container already fills the image's
-# disk, so on every other VM nothing is unclaimed and this returns at
-# once. Same judgement as the image build's resize in runner.pkr.hcl: the
-# live resize intermittently fails with -69606 and rolls itself back, so
-# each attempt is judged by the sizes afterwards, and space outside the
+# disk, so on every other VM nothing is unclaimed. tart-kubelet stages
+# TUIST_GUEST_DISK_GROW=0 for those, and this skips the look, whose
+# diskutil calls held 8-vCPU VMs about 7 s before their first poll. A
+# host too old to stage it leaves it unset, and the guest looks. Same
+# judgement as the image build's resize in runner.pkr.hcl: the live
+# resize intermittently fails with -69606 and rolls itself back, so each
+# attempt is judged by the sizes afterwards, and space outside the
 # container up to 10 GB (the macOS 27 base keeps about 5.9 GB there) is
 # not worth claiming. Best-effort: a VM that cannot grow still serves its
 # job on the image's disk, so this never stops the poll loop.
 grow_disk_container() {
   local store disk unclaimed attempt i sum s
+  [ "${TUIST_GUEST_DISK_GROW:-1}" = "0" ] && return 0
   store=$(diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2 }')
   [ -n "${store}" ] || return 0
   disk="${store%s*}"
