@@ -1407,7 +1407,10 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Why each of `node_names` cannot take the sandbox, read right after a
-  placement on them was refused, for its log: `:not_ready`, `:disk_budget`,
+  placement on them was refused, for its log, as a list per node: every
+  disk and CPU check it fails, since the first one alone hid the others
+  (2026-12-11: `:disk_budget` hid `:filesystem` on most refusing nodes),
+  else one of the memory reasons. The reasons are `:not_ready`, `:disk_budget`,
   `:disk_space`, `:filesystem` when free space above the kubelet's
   eviction line cannot take its whole ceiling (`filesystem_room?/2`), the
   grant's outcome when the runners controller does not allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
@@ -1424,7 +1427,7 @@ defmodule Tuist.Sandboxes.Capacity do
     Map.new(node_names, fn node_name ->
       reason =
         case Map.fetch(ready, node_name) do
-          :error -> :not_ready
+          :error -> [:not_ready]
           {:ok, node} -> node_refusal(node, sandbox, charge)
         end
 
@@ -1441,23 +1444,24 @@ defmodule Tuist.Sandboxes.Capacity do
         else: :allowed
 
     cond do
-      (placement = placement_refusal(node, sandbox)) != nil -> placement
-      grant != :allowed -> grant
-      memory_fits?(node, reserved, charge) -> :room
-      not elastic?(node) -> :no_memory
-      node.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved < charge -> :ceiling
-      true -> :growth_failed
+      (placement = placement_refusals(node, sandbox)) != [] -> placement
+      grant != :allowed -> [grant]
+      memory_fits?(node, reserved, charge) -> [:room]
+      not elastic?(node) -> [:no_memory]
+      node.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved < charge -> [:ceiling]
+      true -> [:growth_failed]
     end
   end
 
-  defp placement_refusal(node, sandbox) do
-    cond do
-      not disk_room?(node, sandbox) -> :disk_budget
-      not disk_space?(node, sandbox) -> :disk_space
-      not filesystem_room?(node, sandbox) -> :filesystem
-      not cpu_room?(node, sandbox) -> :cpu
-      true -> nil
-    end
+  defp placement_refusals(node, sandbox) do
+    for {reason, fits?} <- [
+          disk_budget: &disk_room?/2,
+          disk_space: &disk_space?/2,
+          filesystem: &filesystem_room?/2,
+          cpu: &cpu_room?/2
+        ],
+        not fits?.(node, sandbox),
+        do: reason
   end
 
   # Preferred nodes go first: their room, then a growth of their carve-out

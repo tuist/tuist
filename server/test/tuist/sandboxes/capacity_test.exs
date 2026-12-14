@@ -613,10 +613,22 @@ defmodule Tuist.Sandboxes.CapacityTest do
           disk: %{total_bytes: 1000 * @gib, available_bytes: 221 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
+      # The same free space under a budget a ceiling no longer fits: the
+      # budget refusal must not hide the filesystem one.
+      both =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 221 * @gib, sandboxes_bytes: 0, budget_bytes: 10 * @gib}
+        })
+
       sandbox = new_sandbox(template, workspace_gb: 10)
 
       assert {:error, :no_capacity} = Capacity.place(sandbox)
-      assert Capacity.refusal_reasons(sandbox, [node]) == %{node => :filesystem}
+
+      assert Capacity.refusal_reasons(sandbox, [node, both]) == %{
+               node => [:filesystem],
+               both => [:disk_budget, :filesystem]
+             }
     end
 
     test "counts the ceilings placed since the node's last report against its free space, not the reported ones",
@@ -1803,11 +1815,11 @@ defmodule Tuist.Sandboxes.CapacityTest do
       roomy = connect_elastic(template)
 
       assert Capacity.refusal_reasons(new_sandbox(template), [reclaiming, limited, unsized, roomy, "gone"]) == %{
-               reclaiming => :ci_reclaim,
-               limited => :allocation_limit,
-               unsized => :growth_failed,
-               roomy => :room,
-               "gone" => :not_ready
+               reclaiming => [:ci_reclaim],
+               limited => [:allocation_limit],
+               unsized => [:growth_failed],
+               roomy => [:room],
+               "gone" => [:not_ready]
              }
     end
 

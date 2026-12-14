@@ -1477,7 +1477,7 @@ defmodule Tuist.Sandboxes do
           refusals:
             sandbox
             |> Capacity.refusal_reasons(held)
-            |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
+            |> Enum.map_join(",", fn {node_name, refusals} -> "#{node_name}=#{Enum.join(refusals, "+")}" end)
         )
 
         if user_snapshot?(disk_snapshot) and is_nil(disk_snapshot.archived_at) do
@@ -2090,7 +2090,7 @@ defmodule Tuist.Sandboxes do
   defp placement_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
     sandbox
     |> Capacity.refusal_reasons(Enum.map(Capacity.ready_nodes(sandbox.template), & &1.name))
-    |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
+    |> Enum.map_join(",", fn {node_name, refusals} -> "#{node_name}=#{Enum.join(refusals, "+")}" end)
   end
 
   defp placement_refusals(_sandbox, _reason), do: nil
