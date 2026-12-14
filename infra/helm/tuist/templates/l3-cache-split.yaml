@@ -92,7 +92,7 @@ spec:
               {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.alignWrapperModes | default list) }} &&
               { [ -f $w.orig ] || cp -p $w $w.orig; } &&
               {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.topoWrapperModes | default list) }}
-              printf '%s\n' '#!/bin/sh' 'p=; for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; if [ "$p" = -smp ]; then case "$a" in *maxcpus=*) m=${a##*maxcpus=}; m=${m%%,*}; a="${a%%,*},sockets=1,dies=1,cores=$m,threads=1,maxcpus=$m" ;; esac; fi; p=$a; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
+              printf '%s\n' '#!/bin/sh' 'p=; for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; if [ "$p" = -smp ]; then case "$a" in *maxcpus=*) m=${a##*maxcpus=}; m=${m%%,*}; a="${a%%,*},sockets=1,dies=1,cores=$m,threads=1,maxcpus=$m" ;; esac; fi; {{ if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.cpuFeatureModes | default list) }}if [ "$p" = -cpu ]; then case "$a" in host*) a="$a,+topoext,+invtsc,migratable=off" ;; esac; fi; {{ end }}p=$a; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
               {{- else }}
               printf '%s\n' '#!/bin/sh' 'for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
               {{- end }}
@@ -108,6 +108,33 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}
       containers:
+        {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.topoWrapperModes | default list) }}
+        # Prints each new QEMU process's command line, to check what the
+        # wrapper passed.
+        - name: qemu-args
+          image: "{{ $.Values.runnersFleetLinux.cacheVolumes.image.repository }}:{{ $.Values.runnersFleetLinux.cacheVolumes.image.tag | default $imageTag }}"
+          command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          args:
+            - |
+              seen=" "
+              while true; do
+                for d in /proc/[0-9]*; do
+                  case "$(cat $d/comm 2>/dev/null)" in qemu-system*) ;; *) continue ;; esac
+                  p=${d#/proc/}
+                  case "$seen" in *" $p "*) continue ;; esac
+                  seen="$seen$p "
+                  echo "== $(date -u +%FT%TZ) pid $p"; tr '\0' ' ' < $d/cmdline; echo
+                done
+                sleep 10
+              done
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+        {{- end }}
         {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.kvmExitModes | default list) }}
         # Counts the host's KVM exits by reason and AVIC inhibits with tracefs
         # histograms, printed every 20 s; removes the triggers on exit.
