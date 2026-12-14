@@ -1068,16 +1068,18 @@ defmodule TuistWeb.Coverage.Components do
           # leaves room on its right for half of it, as much as the y axis's
           # labels take on the left.
           grid: %{left: "0.4%", right: "24px", height: "88%", top: "5%"},
+          # One category per point, in order: commits can share a timestamp
+          # (a rebase or cherry-pick commits several in one second), and
+          # points keyed by their time would share a category, which the
+          # axis tooltip then lists all of. Points address it by index.
           xAxis: %{
             boundaryGap: false,
             type: "category",
+            data: Enum.map(@points, &point_time/1),
             axisLabel: %{
               color: "var:noora-surface-label-secondary",
               formatter: "fn:toLocaleDate",
-              customValues: [
-                @points |> List.first() |> point_time(),
-                @points |> List.last() |> point_time()
-              ],
+              customValues: [0, length(@points) - 1],
               padding: [10, 0, 0, 0]
             }
           },
@@ -1096,7 +1098,7 @@ defmodule TuistWeb.Coverage.Components do
       series={[
         %{
           color: @color,
-          data: Enum.map(@points, &chart_point(&1, @metric, @point_href)),
+          data: @points |> Enum.with_index() |> Enum.map(&chart_point(&1, @metric, @point_href)),
           name: @series_name,
           type: "line",
           smooth: 0.1,
@@ -1110,9 +1112,9 @@ defmodule TuistWeb.Coverage.Components do
     """
   end
 
-  defp chart_point(point, metric, nil), do: [point_time(point), metric_value(point, metric)]
+  defp chart_point({point, index}, metric, nil), do: [index, metric_value(point, metric)]
 
-  defp chart_point(point, metric, href), do: %{value: [point_time(point), metric_value(point, metric)], url: href.(point)}
+  defp chart_point({point, index}, metric, href), do: %{value: [index, metric_value(point, metric)], url: href.(point)}
 
   defp date_format(:commit), do: "minute"
   defp date_format(grouping) when grouping in [:day, :week, :month], do: Atom.to_string(grouping)

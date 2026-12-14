@@ -2193,7 +2193,7 @@ msgstr ""
 #: lib/tuist_web/live/coverage/components.ex:351
 #: lib/tuist_web/live/coverage/components.ex:747
 #: lib/tuist_web/live/coverage/components.ex:953
-#: lib/tuist_web/live/coverage/components.ex:1124
+#: lib/tuist_web/live/coverage/components.ex:1126
 #: lib/tuist_web/live/coverage_commits_live.html.heex:3
 #: lib/tuist_web/live/coverage_detail_live.ex:55
 #: lib/tuist_web/live/coverage_detail_live.ex:135
@@ -2217,7 +2217,7 @@ msgstr ""
 
 #: lib/tuist_web/live/coverage/components.ex:758
 #: lib/tuist_web/live/coverage/components.ex:972
-#: lib/tuist_web/live/coverage/components.ex:1125
+#: lib/tuist_web/live/coverage/components.ex:1127
 #: lib/tuist_web/live/coverage_detail_live.html.heex:124
 #: lib/tuist_web/live/coverage_file_live.ex:202
 #: lib/tuist_web/live/coverage_file_live.html.heex:155
@@ -2226,7 +2226,7 @@ msgid "Covered lines"
 msgstr ""
 
 #: lib/tuist_web/live/coverage/components.ex:989
-#: lib/tuist_web/live/coverage/components.ex:1126
+#: lib/tuist_web/live/coverage/components.ex:1128
 #: lib/tuist_web/live/coverage_detail_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Executable lines"
