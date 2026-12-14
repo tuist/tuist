@@ -37,13 +37,14 @@ defmodule Tuist.Sandboxes.Simulators do
   @idle_seconds 900
   # A simulator still `creating` after this lost its caller.
   @stuck_seconds 300
-  # Pinned to Xcode 27.2 on Tahoe (`macos-bundle-27-xcode-27-2`), where
-  # simulators were tested (production, 2026-12-11). On a fresh Mac its first
-  # simulator call took 0.7 s; Xcode 26.6's image mounts and scans all 16 of
-  # its runtimes first, which took 45 to 51 s of every first create. Without
-  # an Xcode the Mac takes the sandbox default, which can move to macOS 27;
-  # an `os_version` alone keeps the default Xcode, so both are pinned.
-  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-26"}
+  # Pinned to Xcode 27.2 on macOS 27 (`macos-bundle-27-macos-27-xcode-27-2`),
+  # the image the macOS sandbox warm pools hold (production, 2026-12-14: the
+  # Mac came warm in 0.7 s, the first simulator call took 2.4 s, and cloning
+  # and booting an iPhone 18 Pro 9 s). Xcode 26.6's image mounts and scans all
+  # 16 of its runtimes first, which took 45 to 51 s of every first create.
+  # Without an Xcode the Mac takes the sandbox default, which can move; an
+  # `os_version` alone keeps the default Xcode, so both are pinned.
+  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not
   # both take the last slot of a Mac. Booting a new Mac happens outside it.
