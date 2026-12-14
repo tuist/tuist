@@ -82,6 +82,31 @@ struct RemoteXcodeBuildServiceTests {
     }
 }
 
+struct RemoteGradleTests {
+    @Test(.inTemporaryDirectory) func gradle_runs_the_nearest_wrapper_within_the_repository() throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).pathString
+        try FileManager.default.createDirectory(atPath: "\(root)/android/app/src", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: "\(root)/android/gradlew", contents: nil)
+
+        #expect(try RemoteXcodeBuildService.gradleWrapperDirectory(from: "\(root)/android/app/src", root: root) == "android")
+        #expect(try RemoteXcodeBuildService.gradleWrapperDirectory(from: "\(root)/android", root: root) == "android")
+        // Without one up to the root, there is nothing to run.
+        #expect(throws: RemoteXcodeBuildError.missingGradleWrapper) {
+            try RemoteXcodeBuildService.gradleWrapperDirectory(from: root, root: root)
+        }
+        FileManager.default.createFile(atPath: "\(root)/gradlew", contents: nil)
+        #expect(try RemoteXcodeBuildService.gradleWrapperDirectory(from: root, root: root) == ".")
+    }
+
+    @Test func command_keeps_gradles_options_and_takes_its_own() throws {
+        let command = try RemoteGradleCommand.parse([":app:assembleDebug", "--remote", "-Pflavor=demo", "--detach", "--info"])
+        let (arguments, options) = RemoteXcodeBuildCommand.split(command.gradleArguments, options: .init())
+
+        #expect(arguments == [":app:assembleDebug", "-Pflavor=demo", "--info"])
+        #expect(options == .init(detach: true, preview: true))
+    }
+}
+
 @discardableResult
 private func git(_ arguments: [String], in directory: String) throws -> String {
     let process = Process()

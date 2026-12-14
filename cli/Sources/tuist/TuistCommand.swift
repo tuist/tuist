@@ -92,6 +92,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                         InspectCommand.self,
                         CoverageCommand.self,
                         XcodeBuildCommand.self,
+                        RemoteGradleCommand.self,
                     ]
                 ),
                 CommandGroup(
@@ -129,6 +130,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
                     InspectCommand.self,
                     CoverageCommand.self,
                     RemoteXcodeBuildCommand.self,
+                    RemoteGradleCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
