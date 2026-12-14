@@ -26,7 +26,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .missingAccount:
-            return "Pass --account or configure a project full handle."
+            return "No sandbox account selected. Pass --account <account-handle> or run the command from a Tuist project with a configured full handle."
         case .commandKilled:
             return "The command was killed before it exited."
         case let .lostTrack(reason):
