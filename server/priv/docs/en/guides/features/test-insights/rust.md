@@ -33,7 +33,7 @@ tuist cargo test authentication
 
 - Passed, failed, and ignored tests from completed test suites.
 - Unit tests, integration tests, and doctests.
-- Whole-suite durations.
+- Whole-suite durations, and each test's duration when Tuist runs the test in a process of its own.
 - Available branch, commit, CI, and runner metadata.
 
 Filtered tests and tests not executed after a failure are never reported as passing. Results appear under **Tests** in the dashboard.
@@ -68,7 +68,7 @@ Doctests run with your usual test command, including `compile_fail`, `should_pan
 tuist cargo test --doc
 ```
 
-Stable libtest reports whole-suite time but not individual test durations. Unavailable timings are excluded from per-case duration histories and duration analytics, while test outcomes still contribute to reliability and run counts.
+Tuist times each test it runs in a process of its own, which it does in test targets that collect code coverage or have tests skipped by quarantine or test selection. Elsewhere, stable libtest reports whole-suite time but not individual test durations. Unavailable timings are excluded from per-case duration histories and duration analytics, while test outcomes still contribute to reliability and run counts.
 
 ## Reporting limits {#reporting-limits}
 

@@ -4597,7 +4597,7 @@ defmodule Tuist.TestsTest do
       assert first_page_meta.has_next_page?
     end
 
-    test "plain Cargo outcomes preserve measured timing history, including real zero durations" do
+    test "plain Cargo outcomes preserve measured timing history, including real zero durations and timed Cargo cases" do
       project = ProjectsFixtures.project_fixture()
 
       for {scheme, duration, status} <- [
@@ -4605,7 +4605,8 @@ defmodule Tuist.TestsTest do
             {"cargo test", 0, "failure"},
             {"cargo test · local", 0, "success"},
             {"test", 0, "success"},
-            {"cargo nextest run · cargo test", 20, "success"}
+            {"cargo nextest run · cargo test", 20, "success"},
+            {"cargo test · ci", 60, "success"}
           ] do
         {:ok, _} =
           RunsFixtures.test_fixture(
@@ -4625,17 +4626,17 @@ defmodule Tuist.TestsTest do
       end
 
       {[test_case], _meta} = Tests.list_test_cases(project.id, %{})
-      assert test_case.recent_durations == [20, 0, 100]
-      assert test_case.avg_duration == 40
+      assert test_case.recent_durations == [60, 20, 0, 100]
+      assert test_case.avg_duration == 45
 
       summary = Analytics.test_case_analytics_by_id(project.id, test_case.id)
-      assert summary.total_count == 5
+      assert summary.total_count == 6
       assert summary.failed_count == 1
-      assert summary.avg_duration == 40
-      assert summary.p50_duration == 20
+      assert summary.avg_duration == 45
+      assert summary.p50_duration == 40
 
       duration = Analytics.test_case_run_duration_analytics(project.id)
-      assert duration.total_average_duration == 40
+      assert duration.total_average_duration == 45
     end
 
     test "Cargo duration migration keeps unsigned reports out of authoritative case history" do
@@ -4646,6 +4647,7 @@ defmodule Tuist.TestsTest do
             {"nextest", 0, "token"},
             {"cargo test", 0, "token"},
             {"cargo test · local", 0, "token"},
+            {"cargo test", 80, "token"},
             {"nextest", 999_999, "network_trusted"}
           ] do
         {:ok, _} =
@@ -4665,7 +4667,7 @@ defmodule Tuist.TestsTest do
           )
       end
 
-      assert %{rows: [[2, 50.0]]} =
+      assert %{rows: [[3, 60.0]]} =
                IngestRepo.query!(
                  """
                  SELECT uniqExactMerge(run_count), avgMerge(avg_duration)

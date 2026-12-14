@@ -1381,7 +1381,7 @@ defmodule Tuist.Tests do
   def create_test_cases(project_id, test_case_data_list, existing_test_cases, opts \\ []) do
     test_run_id = Keyword.get(opts, :test_run_id)
     is_ci = Keyword.get(opts, :is_ci, false)
-    record_durations = Keyword.get(opts, :record_durations, true)
+    record_zero_durations = Keyword.get(opts, :record_zero_durations, true)
     build_system = Keyword.get(opts, :build_system, "xcode")
     now = NaiveDateTime.utc_now()
 
@@ -1398,7 +1398,7 @@ defmodule Tuist.Tests do
         existing = Map.get(existing_data, id, %{recent_durations: []})
 
         new_durations =
-          if record_durations,
+          if record_zero_durations or data.duration > 0,
             do: Enum.take([data.duration | existing.recent_durations], 50),
             else: existing.recent_durations
 
@@ -2978,7 +2978,9 @@ defmodule Tuist.Tests do
           test_run_id: test.id,
           is_ci: test.is_ci,
           build_system: test.build_system,
-          record_durations: not (test.scheme == "cargo test" or String.starts_with?(test.scheme || "", "cargo test · "))
+          # Plain `cargo test` reports 0 for the tests a binary ran whole, which nothing timed.
+          record_zero_durations:
+            not (test.scheme == "cargo test" or String.starts_with?(test.scheme || "", "cargo test · "))
         )
       end
 

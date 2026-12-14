@@ -24,9 +24,10 @@ defmodule Tuist.Tests.Analytics do
   defmacrop measured_case_duration(duration, scheme) do
     quote do
       fragment(
-        "if(? = 'cargo test' OR startsWith(?, 'cargo test · '), NULL, toNullable(?))",
+        "if((? = 'cargo test' OR startsWith(?, 'cargo test · ')) AND ? = 0, NULL, toNullable(?))",
         unquote(scheme),
         unquote(scheme),
+        unquote(duration),
         unquote(duration)
       )
     end
