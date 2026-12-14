@@ -240,7 +240,10 @@ class CachedManifestLoaderTests {
         _ = try await subject.loadProject(at: path, disableSandbox: false)
 
         // When
-        mockEnvironment.manifestLoadingVariables = ["NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b"]
+        mockEnvironment.manifestLoadingVariables = [
+            "NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b",
+            "TUIST_CACHE_ENDPOINT": "https://ber1.example", "TUIST_CONFIG_VERBOSE": "true",
+        ]
         let result = try await subject.loadProject(at: path, disableSandbox: false)
 
         // Then

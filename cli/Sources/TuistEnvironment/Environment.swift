@@ -202,10 +202,12 @@ public struct Environment: Environmenting {
     @TaskLocal public static var additionalManifestEnvironmentKeys: [String] = []
 
     /// Manifest loading variables that cache keys leave out: a Tuist sandbox sets them afresh for
-    /// every command, and only on the Mac building a repository's disk snapshot, so keying on them
-    /// reused no manifest or helpers module across commands.
+    /// every command, only on the Mac building a repository's disk snapshot, or per region (the
+    /// cache endpoint) and per run (verbose logging), so keying on them reused no manifest or
+    /// helpers module across commands or across the Macs that boot from one snapshot.
     public static let perInvocationVariableKeys: Set<String> = [
         "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
+        "TUIST_CACHE_ENDPOINT", "TUIST_CONFIG_VERBOSE",
     ]
 
     public var processId: String
