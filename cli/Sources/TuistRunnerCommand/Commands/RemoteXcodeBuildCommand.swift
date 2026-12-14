@@ -10,9 +10,9 @@ public struct RemoteXcodeBuildCommand: AsyncParsableCommand {
         commandName: "xcodebuild",
         abstract: "Builds or tests an Apple project on Tuist's macOS runners.",
         discussion: """
-        Sends the worktree's changes against the newest pushed commit and runs `tuist xcodebuild` on a macOS runner \
-        with the repository's CI caches. An app build is shared as a private Preview, which \
-        `tuist simulator install <simulator> --preview <id>` installs on a cloud simulator.
+        Sends the checked-out commit and the worktree's changes, so nothing needs to be pushed, and runs \
+        `tuist xcodebuild` on a macOS runner with the repository's CI caches. An app build is shared as a \
+        private Preview, which `tuist simulator install <simulator> --preview <id>` installs on a cloud simulator.
         """
     )
 
