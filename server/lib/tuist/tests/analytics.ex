@@ -2041,7 +2041,7 @@ defmodule Tuist.Tests.Analytics do
         value:
           case duration do
             nil -> 0
-            duration when is_float(duration) -> duration
+            duration when is_number(duration) -> duration
             _ -> Decimal.to_float(duration)
           end
       }
