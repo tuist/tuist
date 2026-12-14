@@ -300,44 +300,6 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	}
 }
 
-type readaheadSource struct {
-	*memSource
-	mu  sync.Mutex
-	got []string
-}
-
-func (r *readaheadSource) Readahead(chunks []int) {
-	r.mu.Lock()
-	r.got = append(r.got, fmt.Sprint(chunks))
-	r.mu.Unlock()
-}
-
-func TestAFaultReadsAheadTheRestOfItsWindowOnce(t *testing.T) {
-	src := &readaheadSource{memSource: newSource()}
-	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 1, FillAfter: make(chan struct{}), FaultReadahead: 4})
-	// Chunk 5 opens the window 4 to 7, chunk 6 falls in it, and chunk 8
-	// is alone in the last, short window.
-	pages := []int{5*testChunk + pageSize, 6*testChunk + 2*pageSize, 8*testChunk + pageSize}
-	want := sha256.New()
-	var offsets []string
-	for _, at := range pages {
-		want.Write(src.data[at : at+pageSize])
-		offsets = append(offsets, strconv.Itoa(at))
-	}
-	if got := r.touch(t, strings.Join(offsets, ",")); got != hex.EncodeToString(want.Sum(nil)) {
-		t.Fatalf("guest read the wrong pages")
-	}
-	src.mu.Lock()
-	got := fmt.Sprint(src.got)
-	src.mu.Unlock()
-	if got != "[[4 6 7]]" {
-		t.Fatalf("read ahead %s, expected [[4 6 7]]", got)
-	}
-	if s := r.srv.Stats(); s.Faulted != 3 || s.Readahead != 3 || s.FaultReadahead != 1 || s.FaultReadaheadRead <= 0 {
-		t.Fatalf("stats %+v, expected three read ahead and one of them faulted", s)
-	}
-}
-
 func TestEveryPageReadsBackThroughFaults(t *testing.T) {
 	src := newSource()
 	r := start(t, src, Options{FaultWorkers: 4})

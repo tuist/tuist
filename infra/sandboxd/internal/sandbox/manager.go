@@ -832,11 +832,6 @@ const (
 	// The prefetch installs the working set while the guest boots, taking
 	// the guest's faults first like the fill.
 	resumePrefetchWorkers = 4
-	// A fault asks for the rest of its aligned 1 MiB of the image too: the
-	// working set predicted only 10% of a resume's faults (2026-12-12),
-	// and three quarters of the wait was reading 64 KiB chunks one fault
-	// at a time.
-	resumeFaultReadahead = 16
 	// workingSetFile holds, beside the jail's memory file, the chunks its
 	// last served resume touched (uffd.Server.WorkingSet), in the order
 	// it touched them, as little-endian uint32 indexes.
@@ -955,7 +950,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
-			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers, FaultReadahead: resumeFaultReadahead,
+			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
 				if stats.Released {
@@ -997,8 +992,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
 		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
-		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed,
-		"readahead", stats.Readahead, "fault_readahead", stats.FaultReadahead, "fault_readahead_read", stats.FaultReadaheadRead)
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
 	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}
