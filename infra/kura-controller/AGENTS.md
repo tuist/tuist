@@ -260,6 +260,12 @@ Already-LVM volume growth retains its normal per-replica path.
 - A shrink on `tuist.dev/kura-disk` rebuilds a claim only when it exceeds the declared size by at least 8 GiB and 25% (`oversizedClaim`), through the same one-ordinal-at-a-time path as a grown claim; single-copy instances keep their volumes. Below that, a smaller thin `storageSize` leaves larger volumes bound. `templateDiskReservation` reserves the largest verified thin volume bound to any replica, or the scheduler undercounts the pool and keeps choosing a host whose CSI refuses the next volume. Like fast probes, the raise is adopted only on a new StatefulSet or an image change and kept afterwards.
 - Release an LVM resize's OnDelete hold only after every replacement has a fresh, valid Ready runtime observation with completed initial backfill and no exhausted backfill budget. Kubernetes Ready alone can release a queued template rollout before the last replacement has copied its donor's data.
 
+A primary the client Services move off is annotated before the move and asked
+to retire the connections open at that demotion once another pod serves the
+client Service (`primary_demotion.go`). Only runtimes advertising
+`demoted_connection_retirement` are asked; retirement never fails or holds a
+reconcile, and a promoted-again, deleted or five-minute-old demotion is dropped.
+
 Thin migration additionally requires the runtime's incarnation-bound public
 connection retirement endpoint over the existing peer mTLS identity. After
 observed endpoint handoff, wait for its original public connection cohort to reach

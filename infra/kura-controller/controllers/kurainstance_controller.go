@@ -281,18 +281,21 @@ func (tlsPeerPathProber) Probe(ctx context.Context, address string, serverName s
 }
 
 type runtimeStatus struct {
-	ConnectionIncarnation      string `json:"connection_incarnation"`
-	invalidObservation         bool
-	Ready                      bool   `json:"ready"`
-	State                      string `json:"state"`
-	RingMembers                int    `json:"ring_members"`
-	RingFingerprint            string `json:"ring_fingerprint"`
-	WriterLockOwned            bool   `json:"writer_lock_owned"`
-	Generation                 uint64 `json:"generation"`
-	BackfillingPeers           int64  `json:"backfill_backfilling_peers"`
-	MemoryPressureState        int64  `json:"memory_pressure_state"`
-	FDTimeoutCount             uint64 `json:"fd_timeout_count"`
-	PeerConnectionFailureCount uint64 `json:"peer_connection_failure_count"`
+	ConnectionIncarnation string `json:"connection_incarnation"`
+	// DemotedConnectionRetirement reports a release that serves
+	// /_internal/connections/retire-demoted.
+	DemotedConnectionRetirement bool `json:"demoted_connection_retirement"`
+	invalidObservation          bool
+	Ready                       bool   `json:"ready"`
+	State                       string `json:"state"`
+	RingMembers                 int    `json:"ring_members"`
+	RingFingerprint             string `json:"ring_fingerprint"`
+	WriterLockOwned             bool   `json:"writer_lock_owned"`
+	Generation                  uint64 `json:"generation"`
+	BackfillingPeers            int64  `json:"backfill_backfilling_peers"`
+	MemoryPressureState         int64  `json:"memory_pressure_state"`
+	FDTimeoutCount              uint64 `json:"fd_timeout_count"`
+	PeerConnectionFailureCount  uint64 `json:"peer_connection_failure_count"`
 	// BackfillInitialCycle reports whether a pod's initial peer catch-up has
 	// settled. Primary selection deliberately does NOT consume it (see
 	// primaryPodHealth): a rolling deploy has to promote a caught-up standby
@@ -614,9 +617,13 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.reconcileGRPCIngress(ctx, instance, pods, r.retainedRuntimeStatuses(instance, pods), primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.markDemotedPrimary(ctx, instance, pods, primaryPod); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.reconcileService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	demotionPending := r.retireDemotedPrimaryConnections(ctx, instance, pods, primaryPod, samples)
 	if err := r.reconcileGRPCService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -806,8 +813,9 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
 	// A held rollout advances on runtime catch-up and endpoint changes, which
-	// raise no pod event, so it is polled rather than left to the resync.
-	if handoffRollout {
+	// raise no pod event, so it is polled rather than left to the resync. A
+	// demoted primary's retirement waits on the same endpoint change.
+	if handoffRollout || demotionPending {
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
