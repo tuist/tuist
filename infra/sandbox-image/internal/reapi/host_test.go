@@ -129,7 +129,7 @@ func TestCorruptHostBlobIsReadFromTheCASInstead(t *testing.T) {
 	}
 }
 
-func TestInputsImageBlobsAreLinkedReadOnlyAndTheRestDownloaded(t *testing.T) {
+func TestInputsImageBlobsAreLinkedAndTheRestDownloaded(t *testing.T) {
 	w, m := harness(t)
 	inputs := filepath.Join(filepath.Dir(w.Root), "inputs")
 	if err := os.Mkdir(inputs, 0o700); err != nil {
@@ -180,7 +180,10 @@ func TestInputsImageBlobsAreLinkedReadOnlyAndTheRestDownloaded(t *testing.T) {
 		}
 		return cmd.Start()
 	}
-	response, _ := w.Execute(context.Background(), action(t, m, "cat decoy lib.so missing other tool > output", tree, []string{"output"}))
+	// Two paths of one linked digest copied onto one name, as Kura's
+	// include_dir copies lz4.h: the second cp overwrites the first's copy,
+	// which has the linked inode's mode.
+	response, _ := w.Execute(context.Background(), action(t, m, "cp lib.so copy && cp other copy && cat decoy lib.so missing other tool > output", tree, []string{"output"}))
 	if response.Status.Code != 0 || response.Result.GetExitCode() != 0 {
 		t.Fatalf("execution: %v", response)
 	}
@@ -195,12 +198,12 @@ func TestInputsImageBlobsAreLinkedReadOnlyAndTheRestDownloaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(linked, source) || !os.SameFile(other, source) || linked.Mode().Perm() != 0o444 {
-		t.Fatalf("shared input not linked read-only: lib.so %v, other %v", linked.Mode(), other.Mode())
+	if !os.SameFile(linked, source) || !os.SameFile(other, source) || linked.Mode().Perm() != 0o644 {
+		t.Fatalf("shared input not linked with a downloaded input's mode: lib.so %v, other %v", linked.Mode(), other.Mode())
 	}
 	// The executable path of the same digest is a copy with its own mode.
 	if os.SameFile(copied, source) || copied.Mode().Perm()&0o111 == 0 {
-		t.Fatalf("executable path shares the read-only inode: %v", copied.Mode())
+		t.Fatalf("executable path shares the linked inode: %v", copied.Mode())
 	}
 	if read[shared.Hash] != 0 || read[missing.Hash] != 1 || read[wrongSize.Hash] != 1 {
 		t.Fatalf("CAS reads %v: want only the missing and the wrong-size blob", read)

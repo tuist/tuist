@@ -967,9 +967,13 @@ func emptyDirectory(p string) bool {
 }
 
 // linkInputs hard-links the inputs found in w.Inputs into the input root
-// and returns the files still to download. A linked input is read-only and
-// root's: every path of one digest shares the inode, so an action writing
-// one would change the others. The first path's executable bit decides the
+// and returns the files still to download. A linked input is root's, so the
+// action's user cannot write it: every path of one digest shares the inode,
+// so an action writing one would change the others. Its mode is the one a
+// downloaded input gets (0644, 0755), not read-only: `cp` gives the copy the
+// source's mode, and Kura's include_dir copies lz4.h twice into one
+// directory, so a 0444 inode failed the second copy (2026-12-14). The first
+// path's executable bit decides the
 // inode's mode; paths of the other mode are copied from it like a repeated
 // streamed blob. A blob the directory lacks, or any error, leaves the file
 // to the usual download.
@@ -998,9 +1002,9 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if err != nil || !info.Mode().IsRegular() || info.Size() != first.node.Digest.SizeBytes {
 			continue
 		}
-		mode := os.FileMode(0o444)
+		mode := os.FileMode(0o644)
 		if first.node.IsExecutable {
-			mode = 0o555
+			mode = 0o755
 		}
 		if info.Mode().Perm() != mode && os.Chmod(src, mode) != nil {
 			continue
