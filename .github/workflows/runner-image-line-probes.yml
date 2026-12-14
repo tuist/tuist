@@ -115,7 +115,10 @@ jobs:
     name: macOS ${{ matrix.line.line }} (${{ matrix.line.dispatch_label }})
     needs: plan
     if: needs.plan.outputs.probe_jobs != '0' && inputs.platform != 'linux'
-    runs-on: ${{ matrix.line.dispatch_label }}
+    # Staging dispatches the same pool labels for the same organization;
+    # the environment label (added at JIT mint, Tuist.Runners) keeps its
+    # runners, which run staging's image, off this environment's probe.
+    runs-on: ['${{ matrix.line.dispatch_label }}', 'tuist-env-${{ inputs.environment }}']
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -184,7 +187,8 @@ jobs:
     name: Linux ${{ matrix.line.line }} (${{ matrix.line.dispatch_label }})
     needs: plan
     if: needs.plan.outputs.probe_jobs != '0' && inputs.platform == 'linux'
-    runs-on: ${{ matrix.line.dispatch_label }}
+    # See the macOS job: only this environment's runners.
+    runs-on: ['${{ matrix.line.dispatch_label }}', 'tuist-env-${{ inputs.environment }}']
     timeout-minutes: 10
     strategy:
       fail-fast: false

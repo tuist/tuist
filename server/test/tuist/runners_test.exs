@@ -1151,6 +1151,7 @@ defmodule Tuist.RunnersTest do
 
       assert_receive {:jit_labels, labels}
       assert "shape-linux-4vcpu-16gb" in labels
+      assert "tuist-env-test" in labels
     end
 
     test "tries the next queued job after losing a claim race" do

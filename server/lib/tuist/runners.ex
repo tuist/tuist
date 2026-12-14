@@ -2140,7 +2140,11 @@ defmodule Tuist.Runners do
     # `["self-hosted", "Linux", "X64"]` for the Hetzner Cloud
     # fleet); `dispatch_label` is appended so the customer's
     # `runs-on` matches and GitHub binds the workflow_job to this
-    # specific pool's runner.
+    # specific pool's runner. `tuist-env-<environment>` names the
+    # deployment that minted it: staging and production dispatch the
+    # same pool labels for the same organization, so a job that must run
+    # on one environment's image (runner-image-line-probes.yml) adds it
+    # to `runs-on`.
     # Match GitHub-hosted's workspace path so on-disk artifacts
     # that bake absolute paths (SwiftPM `.build/checkouts/`,
     # DerivedData, `actions/cache` payloads) work interchangeably
@@ -2163,7 +2167,7 @@ defmodule Tuist.Runners do
          {:ok, %{encoded_jit_config: jit, runner_name: runner_name}} <-
            GitHubClient.generate_jit_config(installation, github_org, %{
              name: runner_name,
-             labels: runner_labels ++ [dispatch_label],
+             labels: runner_labels ++ [dispatch_label, "tuist-env-#{Tuist.Environment.deploy_env_name()}"],
              work_folder: work_folder,
              repository_full_handle: Map.get(candidate, :repository)
            }) do
