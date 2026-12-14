@@ -1,0 +1,161 @@
+#!/bin/bash
+# Shared simulator VMs: locks the system down for tenant users and creates,
+# runs commands as, and removes them. Run as root. See README.md.
+#
+#   tenants.sh harden              system-wide lockdown (image build)
+#   tenants.sh create <name>       new tenant with a never-reused UID
+#   tenants.sh exec <name> cmd...  run a command as the tenant
+#   tenants.sh remove <name>       kill, delete the user and every file it owns
+set -euo pipefail
+
+TENANT_UID_MIN=${TENANT_UID_MIN:-600}
+TENANT_UID_MAX=${TENANT_UID_MAX:-59999}
+STATE_DIR=/var/db/tuist-tenants
+# Directories every user can write to. Tenants may create entries but not list
+# or read others' (1733); removal sweeps them for the tenant's files.
+SHARED_DIRS=(/private/tmp /private/var/tmp /Users/Shared)
+
+die() { echo "tenants.sh: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run as root"
+
+valid_name() { [[ "$1" =~ ^t[a-z0-9]{1,15}$ ]] || die "tenant names match ^t[a-z0-9]{1,15}\$: $1"; }
+tenant_uid() { dscl . -read "/Users/$1" UniqueID 2>/dev/null | awk '{print $2}'; }
+is_tenant() {
+  local uid; uid=$(tenant_uid "$1")
+  [ -n "$uid" ] && [ "$uid" -ge "$TENANT_UID_MIN" ] && [ "$uid" -le "$TENANT_UID_MAX" ]
+}
+
+harden() {
+  mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+
+  # Group nesting gives every local user print-operator rights and the Tart and
+  # runner share-point groups. _developer nests staff and admin, which tenants
+  # are not in (private primary group, see create).
+  dseditgroup -o edit -d localaccounts -t group _lpoperator 2>/dev/null || true
+  for g in com.apple.sharepoint.group.1 com.apple.sharepoint.group.2; do
+    dseditgroup -o edit -d everyone -t group "$g" 2>/dev/null || true
+  done
+
+  for d in "${SHARED_DIRS[@]}"; do chmod 1733 "$d"; done
+
+  # macOS ships world-writable directories without the sticky bit (one tenant
+  # could replace another's files in /private/var/db/DiagnosticsReporter) and
+  # world-writable files (trustd analytics, spindump's UUID map). Searched as
+  # nobody, so only what an unprivileged user reaches. Under SIP some paths
+  # stay as Apple ships them; the escape test reports those.
+  sudo -u nobody find / -xdev \( -path /dev -o -path /Users \) -prune -o \
+    -type d -perm -0002 ! -perm -1000 -print0 2>/dev/null | xargs -0 chmod +t 2>/dev/null || true
+  sudo -u nobody find / -xdev \( -path /dev -o -path /Users \) -prune -o \
+    -type f -perm -0002 -print0 2>/dev/null | xargs -0 chmod o-w 2>/dev/null || true
+
+  # Default umask for every launchd user domain (applies from the next boot);
+  # exec sets it for commands started before then.
+  launchctl config user umask 077 >/dev/null
+
+  # Only root may use cron and at: both outlive a tenant's session.
+  printf 'root\n' > /usr/lib/cron/cron.allow
+  printf 'root\n' > /usr/lib/cron/at.allow
+  chmod 644 /usr/lib/cron/cron.allow /usr/lib/cron/at.allow
+
+  # SSH and Screen Sharing already admit only admin; keep it explicit.
+  for g in com.apple.access_ssh com.apple.access_screensharing; do
+    dseditgroup -o read "$g" >/dev/null 2>&1 || dseditgroup -o create "$g"
+    dseditgroup -o edit -d staff -t group "$g" 2>/dev/null || true
+  done
+}
+
+next_uid() {
+  # UIDs are never reused within a VM's life, so a file a removal missed still
+  # belongs to no live tenant.
+  local f="$STATE_DIR/last-uid" last
+  last=$(cat "$f" 2>/dev/null || echo $((TENANT_UID_MIN - 1)))
+  last=$((last + 1))
+  while dscl . -search /Users UniqueID "$last" | grep -q . || dscl . -search /Groups PrimaryGroupID "$last" | grep -q .; do
+    last=$((last + 1))
+  done
+  [ "$last" -le "$TENANT_UID_MAX" ] || die "tenant UIDs exhausted; recycle the VM"
+  echo "$last" > "$f"
+  echo "$last"
+}
+
+create() {
+  local name=$1 uid home
+  valid_name "$name"
+  dscl . -read "/Users/$name" >/dev/null 2>&1 && die "user exists: $name"
+  dscl . -read "/Groups/$name" >/dev/null 2>&1 && die "group exists: $name"
+  mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+  uid=$(next_uid); home=/Users/$name
+
+  # A private primary group keeps the tenant out of staff, and through it out
+  # of _developer. No password: tenants never log in, we start their processes.
+  dscl . -create "/Groups/$name"
+  dscl . -create "/Groups/$name" PrimaryGroupID "$uid"
+  dscl . -create "/Groups/$name" RealName "Tuist tenant $name"
+  dscl . -create "/Groups/$name" Password '*'
+  dscl . -create "/Users/$name"
+  dscl . -create "/Users/$name" UniqueID "$uid"
+  dscl . -create "/Users/$name" PrimaryGroupID "$uid"
+  dscl . -create "/Users/$name" UserShell /bin/zsh
+  dscl . -create "/Users/$name" NFSHomeDirectory "$home"
+  dscl . -create "/Users/$name" RealName "Tuist tenant $name"
+  dscl . -create "/Users/$name" Password '*'
+  dscl . -create "/Users/$name" IsHidden 1
+  createhomedir -c -u "$name" >/dev/null
+  chown -R "$name:$name" "$home"
+  chmod 700 "$home"
+  echo "$uid"
+}
+
+exec_as() {
+  local name=$1; shift
+  is_tenant "$name" || die "not a tenant: $name"
+  local uid tmp
+  uid=$(tenant_uid "$name")
+  tmp=$(sudo -u "$name" getconf DARWIN_USER_TEMP_DIR)
+  # The tenant's launchd user domain, its home as the working directory, a
+  # clean environment, and umask 077.
+  cd "/Users/$name"
+  exec launchctl asuser "$uid" sudo -u "$name" -H /usr/bin/env -i \
+    HOME="/Users/$name" USER="$name" LOGNAME="$name" SHELL=/bin/zsh \
+    PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$tmp" \
+    /bin/sh -c 'umask 077; exec "$@"' sh "$@"
+}
+
+remove() {
+  local name=$1 uid
+  valid_name "$name"
+  is_tenant "$name" || die "not a tenant: $name"
+  uid=$(tenant_uid "$name")
+
+  # Stop everything the tenant runs, then make sure nothing came back.
+  launchctl bootout "user/$uid" 2>/dev/null || true
+  launchctl bootout "gui/$uid" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    pkill -9 -U "$uid" 2>/dev/null || true
+    pgrep -U "$uid" >/dev/null || break
+    sleep 1
+  done
+  pgrep -U "$uid" >/dev/null && die "processes of $name survived"
+
+  local userdir
+  userdir=$(dirname "$(sudo -u "$name" getconf DARWIN_USER_DIR)")
+  dscl . -delete "/Users/$name"
+  dscl . -delete "/Groups/$name"
+  rm -rf "/Users/$name" "$userdir" "/private/var/db/mds/messages/$uid"
+  rm -f "/private/var/db/com.apple.xpc.launchd/disabled.$uid.plist" \
+    "/private/var/db/com.apple.xpc.launchd/loginitems.$uid.plist"
+  for d in "${SHARED_DIRS[@]}" /private/var/folders /Library/Caches /private/var/db/diagnostics; do
+    find "$d" -xdev -user "$uid" -prune -exec rm -rf {} + 2>/dev/null || true
+  done
+  local left
+  left=$(find / -xdev -user "$uid" -print -quit 2>/dev/null || true)
+  [ -z "$left" ] || echo "tenants.sh: $name still owns $left (UID $uid is never reused)" >&2
+}
+
+case "${1-}" in
+  harden) harden ;;
+  create) create "${2:?name}" ;;
+  exec) shift; exec_as "${1:?name}" "${@:2}" ;;
+  remove) remove "${2:?name}" ;;
+  *) die "usage: tenants.sh harden | create <name> | exec <name> cmd... | remove <name>" ;;
+esac
