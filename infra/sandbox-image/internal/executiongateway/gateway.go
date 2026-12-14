@@ -399,7 +399,7 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 					}
 				}
 				if record != nil && !response.CachedResult && response.Result != nil {
-					g.metrics.observePhases(response.Result.ExecutionMetadata, op.QueueWaitsMS)
+					g.metrics.observePhases(account+"/"+project, response.Result.ExecutionMetadata, op.QueueWaitsMS)
 				}
 				// The operation itself succeeded, so the Execute call counts
 				// as OK; only the response says the executor gave up on it.
