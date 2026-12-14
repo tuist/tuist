@@ -614,6 +614,11 @@ func inputBatches(n int, size func(int) int64) [][]int {
 
 const inputDownloadConcurrency = 8
 
+// inputLinkConcurrency bounds the hard links made from the inputs image at
+// once. One at a time, a link cost 88 to 731 µs on the guest's ext4 under
+// load (2026-12-14), so a 6,000-file tree spent up to a second linking.
+const inputLinkConcurrency = 8
+
 // materializeFiles downloads the input files of the whole tree. Small files
 // share batches across directories; large files, and every file when the CAS
 // has no BatchReadBlobs, stream one blob per call. Batches and streams share
@@ -991,25 +996,25 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		}
 		byDigest[k] = append(byDigest[k], i)
 	}
+	// Each file belongs to one digest, so the workers write disjoint
+	// entries of done and linked.
 	done := make([]bool, len(files))
-	var blobs int
-	var bytes int64
-	for _, k := range order {
-		paths := byDigest[k]
+	linked := make([]string, len(order))
+	_ = inParallel(context.Background(), len(order), inputLinkConcurrency, func(_ context.Context, j int) error {
+		paths := byDigest[order[j]]
 		first := files[paths[0]]
-		src := filepath.Join(w.Inputs, k)
+		src := filepath.Join(w.Inputs, order[j])
 		info, err := os.Lstat(src)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != first.node.Digest.SizeBytes {
-			continue
+			return nil
 		}
 		mode := os.FileMode(0o644)
 		if first.node.IsExecutable {
 			mode = 0o755
 		}
 		if info.Mode().Perm() != mode && os.Chmod(src, mode) != nil {
-			continue
+			return nil
 		}
-		var linkedPath string
 		for _, i := range paths {
 			f := files[i]
 			if f.node.IsExecutable != first.node.IsExecutable {
@@ -1021,11 +1026,17 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 				continue
 			}
 			done[i] = true
-			linkedPath = f.path
+			linked[j] = f.path
 		}
-		if linkedPath == "" {
+		return nil
+	})
+	var blobs int
+	var bytes int64
+	for j, k := range order {
+		if linked[j] == "" {
 			continue
 		}
+		first := files[byDigest[k][0]]
 		blobs++
 		bytes += first.node.Digest.SizeBytes
 		// Paths of the other mode copy the linked file.
@@ -1035,7 +1046,7 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if w.streamed == nil {
 			w.streamed = map[string]*streamedInput{}
 		}
-		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linkedPath}
+		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linked[j]}
 		w.streamedMu.Unlock()
 	}
 	rest := files[:0:0]
