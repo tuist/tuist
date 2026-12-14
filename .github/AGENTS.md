@@ -708,7 +708,13 @@ are rejected.
 ## CLI Linux release
 
 `release-cli-linux` in `workflows/cli-build-publish.yml` builds both Linux
-tarballs on `tuist-linux-large` inside `swift:6.4.1-noble`. The fleet is amd64-only,
+tarballs inside `swift:6.4.1-noble`, x86_64 on `tuist-linux-large` (16 GB) and
+aarch64 on `tuist-linux-xlarge` (32 GB): the aarch64 cross-compile of TuistServer's
+generated OpenAPI code went past 16 GB while x86_64 peaks near 10 GB. Swift Build
+does not report a compiler the kernel kills for memory and links the stale objects
+in `.build`, so the job's memory check fails on any kill and warns above 75% of the
+limit. Treat undefined `TuistServer` symbols at link time as memory, not cache,
+until that check says otherwise. The fleet is amd64-only,
 so aarch64 is cross-compiled through the static Linux SDK and the bundle
 script checks the architecture and that the binary is static before packaging.
 The job builds `inputs.ref` with the bundler and SDK setup from the
