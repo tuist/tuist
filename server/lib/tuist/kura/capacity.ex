@@ -50,6 +50,7 @@ defmodule Tuist.Kura.Capacity do
   alias Tuist.Kura.AccountPolicies
   alias Tuist.Kura.Admission
   alias Tuist.Kura.Identity
+  alias Tuist.Kura.PlacerClaims
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Repo
@@ -745,11 +746,11 @@ defmodule Tuist.Kura.Capacity do
   # What a replica with nothing placed yet asks the scheduler for: every
   # resource `room_for?/3` reads, at the instance's own claim. Disk alone is not
   # what binds on every pool; a small storage node runs out of memory first.
-  defp new_replica_request(region, server, pool, %{thin?: thin?, disk: disk, request: disk_request}) do
+  defp new_replica_request(region, server, pool, %{thin?: thin?, disk: disk, request: disk_request, claim: claim}) do
     plan = if match?(%Server{account: %Account{}}, server), do: AccountPolicies.sizing_plan(server.account)
 
     region
-    |> pod_request(plan, pool, thin?)
+    |> pod_request(plan, claim, pool, thin?)
     |> Map.put(disk, disk_request)
   end
 
@@ -1011,10 +1012,15 @@ defmodule Tuist.Kura.Capacity do
   saying no is enough for `false`; one that cannot be read, while the other
   says yes, is `nil`.
 
-  The request is the plan's, not the account's: the plan's starting claim
-  rather than one sizing has already grown, and the region's egress floor for
-  the plans entitled to one rather than a per-account override. Both understate
-  in the direction that admits, and the scheduler is still the last word.
+  Given the account, the disk asked for is the account's claim
+  (`PlacerClaims.effective_claim_size/1`), the one `Kura.create_server/1`
+  pins the instance at, where the region sizes storage per account. A grown
+  account read at its plan's starting claim was told a region had room its
+  instance could never be placed in: admission then refused it on every pass,
+  or admitted it on a reading it could not take, and either way it sat
+  Pending. Without the account, the plan's starting claim stands in. The
+  egress floor stays the region's for the plans entitled to one rather than a
+  per-account override, which understates in the direction that admits.
 
   Given the account, an instance it would build on thin volumes
   (`Regions.thin_volumes?/2`) is read the way the controller requests it: each
@@ -1041,8 +1047,9 @@ defmodule Tuist.Kura.Capacity do
     with {:ok, region} <- Regions.fetch(region_id),
          thin = not is_nil(account) and Regions.thin_volumes?(region, account),
          spread = Regions.host_spread?(region, account),
-         schedulable when schedulable != false <- schedulable_room?(region, plan, thin, spread),
-         admissible when admissible != false <- admissible_room?(region, plan, thin) do
+         claim = room_claim_bytes(region, plan, account),
+         schedulable when schedulable != false <- schedulable_room?(region, plan, claim, thin, spread),
+         admissible when admissible != false <- admissible_room?(region, claim, thin) do
       schedulable && admissible
     else
       false -> false
@@ -1050,10 +1057,20 @@ defmodule Tuist.Kura.Capacity do
     end
   end
 
-  defp schedulable_room?(region, plan, thin, spread) do
+  defp room_claim_bytes(region, plan, %Account{} = account) do
+    if Regions.storage_governed?(region) do
+      parse_quantity(PlacerClaims.effective_claim_size(account)) || claim_bytes(region, plan)
+    else
+      claim_bytes(region, plan)
+    end
+  end
+
+  defp room_claim_bytes(region, plan, nil), do: claim_bytes(region, plan)
+
+  defp schedulable_room?(region, plan, claim, thin, spread) do
     case node_headroom(region) do
       %{nodes: [_ | _] = nodes} = pool ->
-        request = pod_request(region, plan, pool, thin)
+        request = pod_request(region, plan, claim, pool, thin)
 
         nodes
         |> Enum.filter(&(&1.thin_ready? or not thin))
@@ -1078,10 +1095,10 @@ defmodule Tuist.Kura.Capacity do
     cached([__MODULE__, "admission_headroom", region_id], fn -> Admission.headroom_gib(region) end)
   end
 
-  defp admissible_room?(%Regions{} = region, plan, thin) do
+  defp admissible_room?(%Regions{} = region, claim, thin) do
     case admission_headroom_gib(region) do
       :unbounded -> true
-      headroom when is_integer(headroom) -> replica_gib(region, plan, thin) * replicas(region) <= headroom
+      headroom when is_integer(headroom) -> replica_gib(claim, thin) * replicas(region) <= headroom
       nil -> nil
     end
   end
@@ -1115,14 +1132,14 @@ defmodule Tuist.Kura.Capacity do
   # the plan floor; a floor the controller has since raised
   # (`memory_autosize.go`) is on the live pods, which the node reservations
   # and `grows?/6` read instead.
-  defp pod_request(%Regions{} = region, plan, pool, thin) do
+  defp pod_request(%Regions{} = region, plan, claim, pool, thin) do
     memory = memory_profile(region, plan)
     disk = if thin, do: @kura_disk, else: Regions.disk_resource(region)
 
     %{
       @cpu => @pod_cpu_millicores,
       @memory => memory.floor_mib * @mib,
-      disk => replica_disk_bytes(region, plan, thin),
+      disk => replica_disk_bytes(claim, thin),
       @memory_ceiling => if(ceiling_bin_packed?(region, pool), do: memory.ceiling_mib, else: 0),
       @egress => egress_floor_mbps(region, plan),
       @pods => 1
@@ -1130,11 +1147,11 @@ defmodule Tuist.Kura.Capacity do
   end
 
   # A thin replica asks for its whole virtual device, as resident_gib/2 charges it.
-  defp replica_disk_bytes(region, plan, true), do: thin_reservation_bytes(claim_bytes(region, plan))
-  defp replica_disk_bytes(region, plan, false), do: claim_bytes(region, plan)
+  defp replica_disk_bytes(claim, true), do: thin_reservation_bytes(claim)
+  defp replica_disk_bytes(claim, false), do: claim
 
-  defp replica_gib(region, plan, true), do: div(replica_disk_bytes(region, plan, true) + @gib - 1, @gib)
-  defp replica_gib(region, plan, false), do: div(claim_bytes(region, plan), @gib)
+  defp replica_gib(claim, true), do: div(replica_disk_bytes(claim, true) + @gib - 1, @gib)
+  defp replica_gib(claim, false), do: div(claim, @gib)
 
   defp memory_profile(region, plan) do
     if Regions.memory_governed?(region),

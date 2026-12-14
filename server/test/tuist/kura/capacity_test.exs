@@ -9,6 +9,7 @@ defmodule Tuist.Kura.CapacityTest do
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura.Admission
   alias Tuist.Kura.Capacity
+  alias Tuist.Kura.PlacerClaims
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Repo
@@ -924,6 +925,18 @@ defmodule Tuist.Kura.CapacityTest do
 
       assert Capacity.room_for?(@region, :enterprise) == false
       assert Capacity.room_for?(@region, :air) == true
+    end
+
+    test "sizes an account's instance at the claim the account would be created with" do
+      # 300 GiB takes two replicas at the Enterprise starting claim, but not
+      # two of the 256Gi an account the placer has grown is created at.
+      stub_pool([pool_box("box-1", allocatable: %{"ephemeral-storage" => "300Gi"})])
+      grown = account(:enterprise)
+      :ok = PlacerClaims.put(grown, "256Gi")
+
+      assert Capacity.room_for?(@region, :enterprise) == true
+      assert Capacity.room_for?(@region, :enterprise, account(:enterprise)) == true
+      assert Capacity.room_for?(@region, :enterprise, grown) == false
     end
 
     test "places replicas split across nodes, since the affinity only prefers co-location" do
