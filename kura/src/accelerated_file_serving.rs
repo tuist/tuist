@@ -232,7 +232,9 @@ async fn serve_connection(
             )
             .await;
         };
-        let keep_alive = request_wants_keep_alive(&parsed) && !state.runtime.retiring_connections();
+        let keep_alive = request_wants_keep_alive(&parsed)
+            && !state.runtime.retiring_connections()
+            && !*retirement.borrow();
         let request_started_at = Instant::now();
         let Ok(permit) = semaphore.clone().try_acquire_owned() else {
             return serve_hyper(
@@ -455,8 +457,12 @@ where
     };
     let mut builder = HttpBuilder::new(TokioExecutor::new());
     configure_http2(&mut builder);
-    let service = service_fn(move |request: Request<Incoming>| {
+    let connection_retirement = crate::runtime::ConnectionRetirement(retirement.clone());
+    let service = service_fn(move |mut request: Request<Incoming>| {
         let router = router.clone();
+        request
+            .extensions_mut()
+            .insert(connection_retirement.clone());
         async move {
             router
                 .oneshot(crate::utils::guard_incoming_request(request))
