@@ -41,7 +41,7 @@ echo "::endgroup::"
 echo "::group::sbx-imagebuild $template"
 start=$(date +%s)
 docker run --rm --network none -v "$work/layout:/layout:ro" -v "$out:/out" sbx-imagebuild:local \
-  -layout /layout -out /out -template "$template" -kernel "$kernel" -rootfs-source "${ROOTFS_SOURCE:-}"
+  -layout /layout -out /out -template "$template" -kernel "$kernel" -rootfs-source "${ROOTFS_SOURCE:-}" -embedded-executor
 echo "sbx-imagebuild took $(( $(date +%s) - start ))s"
 rm -rf "$work/layout"
 cat "$out/metadata.json"
