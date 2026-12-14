@@ -469,7 +469,9 @@ defmodule TuistWeb.SandboxNodeWebSock do
       sandboxes_bytes: disk["sandboxes_bytes"],
       templates_bytes: disk["templates_bytes"],
       snapshots_bytes: disk["snapshots_bytes"],
-      budget_bytes: disk["budget_bytes"]
+      budget_bytes: disk["budget_bytes"],
+      host_total_bytes: disk["host_total_bytes"],
+      host_available_bytes: disk["host_available_bytes"]
     }
   end
 

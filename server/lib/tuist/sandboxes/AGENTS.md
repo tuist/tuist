@@ -101,7 +101,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   free space above the kubelet's 15% line to hold its whole ceiling plus
   the ceilings of rows placed on the node that its report does not list
   yet (`filesystem_room?/2`, under the node's lock; refusal reason
-  `:filesystem`). A runner host's agent daemon and execution worker each
+  `:filesystem`). On an encrypted node that free space is the sandbox
+  volume's, so the daemon also reports the host's /data
+  (`disk.host_available_bytes`, `HOST_DATA_DIR`) and a new sandbox's ceiling
+  must fit above 25% of /data free too (`@host_free_percent`): the disk guard
+  acts only at 80% used, and running sandboxes kept growing to 711-717 GB of
+  889 GB on 12-13 Dec, about 40 GB under eviction (Marek, 2026-12-14). A runner host's agent daemon and execution worker each
   have a budget but share one filesystem with the runner cache and the
   Kata pool, so only free space bounds both (2026-12-02: 470 GiB of
   budgets against about 213 GiB of room). Resumes skip this check. `admission/2` is the check the

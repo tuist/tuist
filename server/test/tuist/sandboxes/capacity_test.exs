@@ -631,6 +631,32 @@ defmodule Tuist.Sandboxes.CapacityTest do
              }
     end
 
+    test "keeps 25% of the host's /data free when the daemon reports it apart from its volume", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      sandbox = new_sandbox(template, workspace_gb: 10)
+      # The encrypted volume has 236 GiB above its own line.
+      volume = %{total_bytes: 320 * @gib, available_bytes: 300 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+
+      # /data at 74% used: 260 GiB free is above the disk guard's 20% but only
+      # 10 GiB above 25%, short of the 10 + 8 + 4 GiB ceiling.
+      full =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: Map.merge(volume, %{host_total_bytes: 1000 * @gib, host_available_bytes: 260 * @gib})
+        })
+
+      assert {:error, :no_capacity} = Capacity.place(sandbox)
+      assert Capacity.refusal_reasons(sandbox, [full]) == %{full => [:filesystem]}
+
+      roomy =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: Map.merge(volume, %{host_total_bytes: 1000 * @gib, host_available_bytes: 280 * @gib})
+        })
+
+      assert {:ok, ^roomy} = Capacity.place(new_sandbox(template, workspace_gb: 10))
+    end
+
     test "counts the ceilings placed since the node's last report against its free space, not the reported ones",
          %{template: template} do
       templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]

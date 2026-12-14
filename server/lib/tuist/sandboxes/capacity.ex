@@ -101,8 +101,16 @@ defmodule Tuist.Sandboxes.Capacity do
   # cache-volumes agent taints the host tuist.dev/disk-guard, which then takes
   # no new sandboxes and archives its paused ones. A placement that left the
   # host between 15% and 20% free would trip it (it held xnmp9 and jdkg4 on
-  # 2026-12-04).
+  # 2026-12-04). It applies to the filesystem the daemon measures, which on an
+  # encrypted node is its 320 GB sandbox volume, not /data.
   @kubelet_free_percent 20
+  # Share of the host's /data a new sandbox must leave free, when the daemon
+  # reports /data apart from its volume (HOST_DATA_DIR). The disk guard taints
+  # a host only after /data crosses 80% used, and running sandboxes keep
+  # growing after placement: on 12-13 Dec hosts reached 711-717 GB of 889 GB,
+  # about 40 GB under the kubelet's eviction at 85%. Stopping placements at
+  # 75% leaves running sandboxes room to grow before the guard.
+  @host_free_percent 25
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -880,7 +888,7 @@ defmodule Tuist.Sandboxes.Capacity do
       over_filesystem =
         case node do
           %{disk: %{available_bytes: available}} when is_integer(available) ->
-            fs_needed.(node) + @disk_headroom_bytes + kubelet_free_bytes(node) - available
+            filesystem_shortfall(node, fs_needed.(node))
 
           _node ->
             0
@@ -1033,14 +1041,32 @@ defmodule Tuist.Sandboxes.Capacity do
   the kubelet's line. Resumes are not checked: refusing one strands the
   sandbox, and its jail already holds most of what it writes. The measured
   jails of cached sandboxes count as free, as in `disk_space?/2`: the
-  placement drops what it needs of them.
+  placement drops what it needs of them. When the daemon reports the host's
+  /data apart from its sandbox volume, the ceiling must also fit above 25%
+  of /data free.
   """
   def filesystem_room?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
-    available + cached_free_bytes(node, nil) >=
-      unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node) + @disk_headroom_bytes + kubelet_free_bytes(node)
+    filesystem_shortfall(node, unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node)) <=
+      cached_free_bytes(node, nil)
   end
 
   def filesystem_room?(_node, _sandbox), do: true
+
+  # How far the node's free space falls short of `needed` plus the headroom
+  # and the line each filesystem keeps: the daemon's data filesystem and, when
+  # reported, the host's /data. Positive means it does not fit.
+  defp filesystem_shortfall(%{disk: %{available_bytes: available} = disk} = node, needed) do
+    volume = needed + @disk_headroom_bytes + kubelet_free_bytes(node) - available
+
+    case disk do
+      %{host_available_bytes: host_available, host_total_bytes: host_total}
+      when is_integer(host_available) and is_integer(host_total) ->
+        max(volume, needed + @disk_headroom_bytes + div(host_total * @host_free_percent, 100) - host_available)
+
+      _disk ->
+        volume
+    end
+  end
 
   # A new sandbox's ceiling against its daemon's budget and the host's free space.
   defp new_disk_room?(node, sandbox), do: disk_room?(node, sandbox) and filesystem_room?(node, sandbox)
