@@ -282,7 +282,22 @@ func TestInputsImageMaterializesRepeatedDirectoriesFromVerifiedBlobs(t *testing.
 		socket, _ := serve(t, c, s)
 		want(t, socket, list)
 	}
+	// Downloads finish in the background; an image built before them lacks
+	// the trees, and the next waits for rebuildInterval.
 	deadline := time.Now().Add(5 * time.Second)
+	for _, d := range []*repb.Digest{crate, include, linked, mixed, header, source, tool} {
+		key := s.Key() + "/" + d.Hash + "-" + itoa(d.SizeBytes)
+		for {
+			c.mu.Lock()
+			e := c.entries[key]
+			ready := e != nil && e.elem != nil
+			c.mu.Unlock()
+			if ready || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
 	var tree map[string]file
 	for time.Now().Before(deadline) {
 		image, ok := c.Image(s, 64<<20)

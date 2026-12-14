@@ -1,6 +1,7 @@
 package blobcache
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // An inputs image is an ext4 workspace image holding a scope's most requested
@@ -30,9 +33,14 @@ const (
 	maxImageBlobBytes = 4 << 30
 	// maxImages bounds how many scopes keep an image.
 	maxImages = 4
-	// rebuildInterval spaces a scope's rebuilds.
+	// rebuildInterval is the least time between a scope's rebuilds.
 	rebuildInterval = time.Minute
-	buildTimeout    = 5 * time.Minute
+	// rebuildDuty spaces a scope's rebuilds at least this many times its
+	// last build's duration apart. mkfs rewrites every byte of the image,
+	// about 28 s for a 2.6 GB image on a staging node (2026-12-14), on the
+	// node that runs the actions; this keeps that under a tenth of its time.
+	rebuildDuty  = 10
+	buildTimeout = 5 * time.Minute
 )
 
 type image struct {
@@ -48,6 +56,7 @@ type imageState struct {
 	current  *image
 	building bool
 	builtAt  time.Time
+	took     time.Duration // the last build's duration
 }
 
 // Image returns the scope's inputs image for a workspace of the given size,
@@ -72,7 +81,7 @@ func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
 		st = &imageState{}
 		c.images[ns] = st
 	}
-	if !st.building && time.Since(st.builtAt) >= rebuildInterval {
+	if !st.building && time.Since(st.builtAt) >= max(rebuildInterval, rebuildDuty*st.took) {
 		hot := c.hot(ns)
 		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs)) {
 			st.building = true
@@ -125,6 +134,7 @@ func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
 	defer c.mu.Unlock()
 	st := c.images[ns]
 	st.building = false
+	st.took = time.Since(start)
 	if err == nil {
 		err = c.installImage(st, img)
 	}
@@ -254,11 +264,20 @@ func (c *Cache) dropImage(st *imageState) {
 	st.current = nil
 }
 
+// runMkfs formats the image at the lowest CPU priority, so a rebuild yields to
+// the actions running on the node.
 func runMkfs(ctx context.Context, image, root string) error {
-	out, err := exec.CommandContext(ctx, "mkfs.ext4", "-q", "-F", "-L", "workspace",
-		"-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", "-d", root, image).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "mkfs.ext4", "-q", "-F", "-L", "workspace",
+		"-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", "-d", root, image)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Start()
+	if err == nil {
+		_ = unix.Setpriority(unix.PRIO_PROCESS, cmd.Process.Pid, 19)
+		err = cmd.Wait()
+	}
 	if err != nil {
-		return fmt.Errorf("mkfs.ext4: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("mkfs.ext4: %w: %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }
