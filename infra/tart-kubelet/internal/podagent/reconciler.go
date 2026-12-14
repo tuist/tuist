@@ -2189,8 +2189,9 @@ func (s *Store) Snapshot() map[string]*Entry {
 }
 
 // nodeAccessRetry is how long to wait before retrying a Pod whose references
-// this host may not read yet: 2 s, doubling with each 403 in a row, up to
-// the usual 30 s.
+// this host may not read yet: 250 ms, doubling with each 403 in a row, up to
+// the usual 30 s. The grant usually lands within a second of the bind, and a
+// cold runner's whole boot waits on it, so the first retries are short.
 func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	r.accessMu.Lock()
 	defer r.accessMu.Unlock()
@@ -2199,7 +2200,7 @@ func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
 	}
 	n := r.accessWaits[uid]
 	r.accessWaits[uid] = n + 1
-	retry := 2 * time.Second
+	retry := 250 * time.Millisecond
 	for i := 0; i < n && retry < 30*time.Second; i++ {
 		retry *= 2
 	}
