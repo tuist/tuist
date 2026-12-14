@@ -83,7 +83,9 @@ defmodule Tuist.Runners.RemoteBuildsTest do
              ~s|eval "$(mise activate bash --shims)"\nfi\nexport PATH="$PATH:/opt/tuist/cli/bin"\n./'sandbox/macos-boot'|
 
     assert payload["script"] =~ "tuist_project_dir='.'\n"
-    assert payload["script"] =~ ~s|(cd "$tuist_project_dir" && tuist install && tuist generate --no-open)|
+    # The Xcode cache proxy runs before generation wires the compilation cache to it.
+    assert payload["script"] =~
+             ~s|(cd "$tuist_project_dir" && { tuist setup cache \|\| echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist generate --no-open)|
 
     assert payload["script"] =~
              "tuist xcodebuild build -scheme 'App' -configuration 'Debug' -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$tuist_derived_data\"\n"

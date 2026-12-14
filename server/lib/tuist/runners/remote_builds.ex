@@ -744,7 +744,10 @@ defmodule Tuist.Runners.RemoteBuilds do
   defp prepare(_setup), do: nil
 
   # A Tuist project generates in the directory of the workspace or project
-  # the build names, which a monorepo keeps below the repository root.
+  # the build names, which a monorepo keeps below the repository root. As in
+  # CI, `tuist setup cache` starts the Xcode cache proxy before generating,
+  # since the project's compilation cache reaches Tuist's remote cache only
+  # through it.
   defp generate(request) do
     directory =
       case request.container do
@@ -755,7 +758,7 @@ defmodule Tuist.Runners.RemoteBuilds do
     """
     tuist_project_dir=#{quote_arg(directory)}
     if [ -f "$tuist_project_dir/Tuist.swift" ] || [ -f "$tuist_project_dir/Project.swift" ] || [ -f "$tuist_project_dir/Workspace.swift" ] || [ -f "$tuist_project_dir/Tuist/Config.swift" ]; then
-      (cd "$tuist_project_dir" && tuist install && tuist generate --no-open)
+      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist generate --no-open)
     fi
     unset tuist_project_dir
     """
