@@ -105,6 +105,21 @@ defmodule Tuist.Kura.OriginMapTest do
     end
   end
 
+  describe "preferred_nearby/2" do
+    test "stays inside the origin's own area" do
+      assert OriginMap.preferred_nearby("FR", ["eu-east", "eu-west"]) == "eu-west"
+      assert OriginMap.preferred_nearby("LT", ["eu-west"]) == "eu-west"
+      assert OriginMap.preferred_nearby("BR", ["us-east"]) == "us-east"
+    end
+
+    test "answers nothing across an ocean, where preferred/2 still answers" do
+      assert OriginMap.preferred("US-VA", ["eu-east", "eu-west"]) == "eu-west"
+      assert OriginMap.preferred_nearby("US-VA", ["eu-east", "eu-west"]) == nil
+      assert OriginMap.preferred_nearby("FR", ["us-east", "us-west"]) == nil
+      assert OriginMap.preferred_nearby("SG", ["us-west"]) == nil
+    end
+  end
+
   describe "distance/2" do
     test "orders regions by how near they are to the origin" do
       assert OriginMap.distance("FR", "eu-west") < OriginMap.distance("FR", "us-east")

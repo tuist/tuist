@@ -16,8 +16,9 @@ defmodule Tuist.Kura.OriginMap do
   """
 
   # Bumped when an entry moves. Recorded on decisions rather than compared
-  # against anything: it dates a verdict, it does not gate one.
-  @version 5
+  # against anything: it dates a verdict, it does not gate one. 6: placement
+  # reads an origin only inside its own area (`preferred_nearby/2`).
+  @version 6
 
   # Nearest first, and every list names every candidate region. An origin
   # always has an answer, so a region being unserved or unfunded narrows the
@@ -41,6 +42,29 @@ defmodule Tuist.Kura.OriginMap do
       "ap-southeast",
       "sa-west"
     ]
+  }
+
+  # The regions on each zone's side of an ocean. Inside an area the zone's
+  # order says which region is nearer; across one it only says which coast is
+  # crossed to, which the routes decide far more than the list does. From
+  # Virginia, Gravelines and Warsaw are both a transatlantic hop, and the list
+  # naming eu-west first is not a reason to open it.
+  @zone_areas %{
+    us_east: :americas,
+    us_central: :americas,
+    us_west: :americas,
+    canada_east: :americas,
+    south_america: :americas,
+    europe: :emea,
+    europe_east: :emea,
+    africa_middle_east: :emea,
+    apac: :apac
+  }
+
+  @area_regions %{
+    americas: ["us-east", "ca-east", "us-central", "us-west", "sa-west"],
+    emea: ["eu-west", "eu-east"],
+    apac: ["ap-southeast"]
   }
 
   # Where an origin no entry covers is served from. The same region an account
@@ -169,6 +193,22 @@ defmodule Tuist.Kura.OriginMap do
     origin
     |> candidates()
     |> Enum.find(&MapSet.member?(permitted, &1))
+  end
+
+  @doc """
+  `preferred/2` restricted to the regions in `origin`'s own area, so `nil`
+  when residency, availability or room leave none of them permitted.
+
+  What placement reads traffic through. An account must be placed somewhere,
+  which is why `preferred/2` always falls back across an ocean; a region
+  opened or moved into on the strength of that fallback is not nearer the
+  traffic, only listed first. Traffic from outside every permitted area is
+  evidence for no region.
+  """
+  def preferred_nearby(origin, permitted) do
+    area = Map.fetch!(@area_regions, Map.fetch!(@zone_areas, zone(origin)))
+
+    preferred(origin, Enum.filter(permitted, &(&1 in area)))
   end
 
   @doc """
