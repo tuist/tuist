@@ -524,6 +524,7 @@ defmodule Tuist.Kura.CapacityTest do
     test "engages while admission still admits, once a new enterprise instance no longer fits" do
       installed(1)
       stub_region_pods([reserved_pod(@pressure_line_gib - @air_instance_gib)])
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       assert :ok = Admission.admit?(region(), new_instance("6Gi"))
       assert {:error, :capacity_exhausted} = Admission.admit?(region(), new_instance("16Gi"))
@@ -533,6 +534,7 @@ defmodule Tuist.Kura.CapacityTest do
     test "stays off while admission can still take a new enterprise instance" do
       installed(1)
       stub_region_pods([reserved_pod(@pressure_line_gib - @enterprise_instance_gib)])
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       assert :ok = Admission.admit?(region(), new_instance("16Gi"))
       refute Capacity.under_pressure?(@region)

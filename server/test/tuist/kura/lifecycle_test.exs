@@ -647,6 +647,7 @@ defmodule Tuist.Kura.LifecycleTest do
         end
 
       under_pressure()
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       {:ok, region} = Regions.fetch(@region)
       assert :ok = Admission.admit?(region, %Server{region: @region, status: :provisioning, storage_claim_size: "6Gi"})
@@ -769,6 +770,7 @@ defmodule Tuist.Kura.LifecycleTest do
     test "returns an instance archived under pressure when the account asks for the cache" do
       account = account()
       server = archive_under_pressure(account)
+      stub(Capacity, :placeable?, fn _region, _server -> true end)
 
       Demand.record(account.id)
       assert :ok = Lifecycle.reconcile()

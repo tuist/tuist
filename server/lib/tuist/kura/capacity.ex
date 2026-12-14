@@ -699,9 +699,12 @@ defmodule Tuist.Kura.Capacity do
   cannot be read, a node whose pods cannot be listed or whose allocatable
   cannot be parsed, a region with no Ready, schedulable node, an instance with a
   replica on a node the scheduler places nothing on, or a replica whose data
-  claim cannot be read. All of them admit, deliberately. A false refusal here
-  stops every legitimate claim growth in the region and produces nothing an
-  operator would see, while the scheduler still refuses to overfill a node.
+  claim cannot be read. A claim growth or a move admits on all of them,
+  deliberately: a false refusal there stops every legitimate claim growth in
+  the region and produces nothing an operator would see, while the scheduler
+  still refuses to overfill a node. A new instance or a cold return holds no
+  replica for the reading to be missing about, so admission refuses it as
+  `:capacity_unknown` instead and the lifecycle retries on its next tick.
   """
   def placeable?(%Regions{} = region, %Server{} = server) do
     with handle when is_binary(handle) <- account_handle(server),
