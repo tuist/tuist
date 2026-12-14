@@ -56,6 +56,24 @@ finds them ready and moves the pools. A deploy that runs first, for another
 change, holds and stages as below. The job only warns on failure or timeout and
 dispatches the deploy anyway, as macOS does.
 
+In production the default Ubuntu release's shape pools do not move with that
+deploy. The `rollout` job lists them (`linux-runner-image-rollout-lines.sh`, one
+line `linux.<shape>` per shape) and reports the release to
+`POST /api/internal/runners/image-releases`, which pins each line to the image it
+runs in the `tuist-runner-line-images` ConfigMap (the chart renders the pin over
+the values and any staging hold) and starts a Linux rollout
+(`Tuist.Runners.ImageRollouts`): wave 0 (Tuist's own accounts) soaks 15 minutes,
+waves 1 to 3 soak 5, each judged by its candidate's job failures against the
+line's, and completion patches the pools. If the report fails, the deploy is not
+dispatched. As on macOS, the `probe` job then dispatches one line probe per
+candidate (`runner-image-line-probes.yml`, `platform=linux`: the expected digest
+and `linux-runtime.sh`), and wave 0 does not soak before every line's probe
+passed. The candidates keep no warm runner and start no Pod while their line has
+a queued job, so a rollout never takes a seat a customer job is waiting for; a
+probe that cannot get a seat waits, and the wave deadline pauses the rollout.
+See `server/lib/tuist/runners/AGENTS.md`. The
+Ubuntu 22.04 pools, account image pools and canary still move with the deploy.
+
 One temporary DaemonSet per unique namespace/fleet/preparation-runtime/image starts only
 `/bin/sleep`, with no dispatch token, host mounts, or job registration. Managed
 `kata-qemu` pools use a native preparation pod: Kata and the default runtime

@@ -130,6 +130,7 @@ jobs:
       - name: Test Linux rollout gate and layer comparison
         run: |
           bash .github/scripts/linux-runner-image-prepare.test.sh
+          bash .github/scripts/linux-runner-image-rollout-lines.test.sh
           bash .github/scripts/ghcr-manifest-digest.test.sh
           node --test infra/linux-runner-image/compare-layers.test.mjs
 

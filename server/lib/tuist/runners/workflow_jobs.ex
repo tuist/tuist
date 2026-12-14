@@ -1079,6 +1079,24 @@ defmodule Tuist.Runners.WorkflowJobs do
   end
 
   @doc """
+  How many of `fleet_name`'s queued jobs name a pool label rather than a
+  profile, so no other pool's runner may take them (`pick_queued_top_k/7`),
+  such as a line probe on a candidate pool.
+  """
+  def queued_pinned_count(fleet_name, %DateTime{} = enqueued_floor) when is_binary(fleet_name) do
+    profile_labels = Profile.prefix() <> "%"
+
+    Repo.one(
+      from(j in WorkflowJob,
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: not like(j.requested_dispatch_label, ^profile_labels),
+        where: ^not_held(),
+        select: count()
+      )
+    )
+  end
+
+  @doc """
   Postgres twin of `Tuist.Runners.Jobs.list_orphaned_running/1`,
   feeding `OrphanedRunnersWorker`'s candidate scan: `running` rows
   whose `started_at` is older than `threshold`, in the same map shape

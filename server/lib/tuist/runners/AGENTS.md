@@ -85,7 +85,8 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   off and let them drain first, whether promoting or rolling back.
   Nothing sets those maps anymore; the rollouts below create candidate pools
   themselves.
-- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout at a time, account waves frozen at
+- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout per platform (`platform`
+  `:macos` for `runner-image`, `:linux` for `linux-runner-image`), account waves frozen at
   creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
   macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
   a `judge()` per line against its control: the routed accounts' jobs on
@@ -104,6 +105,21 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   staged from the Nodes' golden labels, leaving out hosts whose
   `tuist.dev/budget-golden-*` labels (tart-kubelet) do not keep the target;
   the line probes report to `.../image-releases/probes`.
+- Linux rollouts move one line per shape, the default Ubuntu release's pool
+  (`linux.<vcpus>vcpu-<gb>gb`); other releases and `-images` pools still move
+  with the deploy. `linux-runner-image-release.yml` reports them after its
+  stage job, so a Linux line counts as staged at once; its `probe` job then
+  dispatches `runner-image-line-probes.yml` with `platform=linux`, whose report
+  carries `"platform": "linux"`, and the gate is the macOS one. Linux hosts
+  have no spare seat at peak, so a Linux candidate keeps no runner warm
+  (`minWarmPoolFloor` 0, created with 0 replicas). Its scaling signals
+  (`Runners.scaling_signals_for_fleet/1`) report nothing while its line's pool
+  has a queued job (the peak guard); while the line has an idle runner they
+  report only pinned jobs (explicit labels, such as the probe's), so customer
+  jobs keep the warm baseline; otherwise every queued job. The controller sets
+  no Pod priority, so a Pod already asked for can still take a seat. Dispatch
+  routes a Linux profile to `<pool>-candidate` only while a rollout has it
+  open.
 - A rollout owns its pools through `LineImages`, not Helm. Reporting a
   release pins each line to its baseline in the `tuist-runner-line-images`
   ConfigMap, which the chart renders the line's pools on, so the deploy that

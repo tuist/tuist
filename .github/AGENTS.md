@@ -859,7 +859,14 @@ covered only by the production schedule.
   staging is expedited and promotes as soon as the server ticks.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
-  and production (up to an hour), then dispatch the deployment.
+  and production (up to an hour), report production's default Ubuntu shapes to
+  the same endpoint (`scripts/linux-runner-image-rollout-lines.sh`, tested by its
+  `.test.sh` in `linux-runner-image.yml`), whose Linux rollout moves them wave by
+  wave, then dispatch the deployment for everything else. If the report fails,
+  the deploy is not dispatched. Its `probe` job dispatches the same line probes
+  with `platform=linux` (a `Linux <line> (<label>)` job running
+  `linux-runtime.sh`); their pickup bound is 45 minutes because a Linux
+  candidate starts no runner while its line has queued jobs.
 - To prove a broken endpoint fails fast, dispatch with `cache_endpoint` set to a
   wrong URL; it skips the expected-host check and overrides what dispatch hands
   each job.

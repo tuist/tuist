@@ -105,9 +105,62 @@ defmodule Tuist.Runners.LineImagesTest do
     refute_received {:moved, _other}
   end
 
+  test "a Linux candidate keeps no runner warm and starts with none" do
+    line_pool =
+      pool("pool-linux-4vcpu-16gb", %{"tuist.dev/shape" => "4vcpu-16gb", "tuist.dev/os-default" => "true"}, %{
+        "os" => "linux",
+        "replicas" => 2,
+        "dispatchLabel" => "shape-linux-4vcpu-16gb"
+      })
+
+    assert %{"spec" => spec} =
+             LineImages.candidate_manifest(line_pool, "tuist-runners", "pool-linux-4vcpu-16gb-candidate", @new)
+
+    assert spec["replicas"] == 0
+    assert spec["dispatchLabel"] == "shape-linux-4vcpu-16gb-candidate"
+    assert spec["autoscaling"] == %{"minWarmPoolFloor" => 0, "holdRecentPeak" => false}
+  end
+
+  test "promoting a Linux line moves only the default Ubuntu release's pool of its shape" do
+    test_pid = self()
+    linux = &pool(&1, &2, Map.merge(%{"os" => "linux"}, &3))
+    default = %{"tuist.dev/shape" => "4vcpu-16gb", "tuist.dev/os-default" => "true"}
+
+    stub(Client, :get, fn _path, _opts -> {:error, :not_found} end)
+
+    stub(Client, :apply, fn %{"kind" => "ConfigMap", "data" => data} ->
+      send(test_pid, {:recorded, data})
+      {:ok, %{}}
+    end)
+
+    stub(Client, :list_runner_pools, fn "tuist-runners" ->
+      {:ok,
+       [
+         linux.("linux-4vcpu-16gb", default, %{}),
+         linux.("linux-4vcpu-16gb-candidate", Map.put(default, "tuist.dev/runner-image-candidate", "true"), %{}),
+         linux.("linux-4vcpu-16gb-ubuntu-22-04", %{"tuist.dev/shape" => "4vcpu-16gb"}, %{}),
+         linux.("linux-4vcpu-16gb-images", %{"tuist.dev/shape" => "4vcpu-16gb"}, %{"imagePool" => true}),
+         linux.("linux-8vcpu-32gb", %{default | "tuist.dev/shape" => "8vcpu-32gb"}, %{}),
+         pool("bundle-27", line_labels("stacked", %{"tuist.dev/shape" => "4vcpu-16gb"}))
+       ]}
+    end)
+
+    stub(Client, :patch, fn "/apis/tuist.dev/v1alpha1/namespaces/tuist-runners/runnerpools/" <> name, _ops, _opts ->
+      send(test_pid, {:moved, name})
+      {:ok, %{}}
+    end)
+
+    assert :ok = LineImages.promote("linux.4vcpu-16gb", @new)
+
+    assert_received {:recorded, %{"linux.4vcpu-16gb" => @new}}
+    assert_received {:moved, "linux-4vcpu-16gb"}
+    refute_received {:moved, _other}
+  end
+
   test "a line that names no variant is refused before anything is written" do
     reject(&Client.apply/1)
     assert {:error, {:invalid_line, "bundle-27"}} = LineImages.promote("bundle-27", @new)
     assert {:error, {:invalid_line, "bundle-27"}} = LineImages.pin(%{"bundle-27" => @new})
+    assert {:error, {:invalid_line, "linux.large"}} = LineImages.pin(%{"linux.large" => @new})
   end
 end

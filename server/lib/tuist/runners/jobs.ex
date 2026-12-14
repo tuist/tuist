@@ -996,6 +996,11 @@ defmodule Tuist.Runners.Jobs do
     WorkflowJobs.queued_count_by_fleet_and_account(fleet_name, queued_lookback_floor())
   end
 
+  @doc "The fleet's queued jobs only its own runners may take (`WorkflowJobs.queued_pinned_count/2`)."
+  def queued_pinned_count(fleet_name) when is_binary(fleet_name) do
+    WorkflowJobs.queued_pinned_count(fleet_name, queued_lookback_floor())
+  end
+
   @doc """
   Aggregates `runner_jobs` into per-workflow rollups for the
   customer-facing Workflows dashboard. One row per `(workflow_name,

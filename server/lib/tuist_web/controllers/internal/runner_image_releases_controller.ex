@@ -17,6 +17,7 @@ defmodule TuistWeb.Internal.RunnerImageReleasesController do
         |> json(%{
           id: rollout.id,
           release: rollout.release,
+          platform: rollout.platform,
           mode: rollout.mode,
           status: rollout.status,
           current_wave: rollout.current_wave,

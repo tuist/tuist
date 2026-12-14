@@ -1320,6 +1320,49 @@ defmodule Tuist.Runners.DispatchTest do
       assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
     end
 
+    test "a Linux runner image rollout routes its started waves to the shape's open candidate pool", %{account: account} do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      {:ok, _} = Profiles.create(account, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+      {:ok, _} = Profiles.create(other, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-linux-rollout"])
+        pool
+      end
+
+      line = pool_of.(account)
+      candidate = line <> "-candidate"
+
+      rollout =
+        Repo.insert!(%ImageRollout{
+          release: "0.84.0",
+          mode: :progressive,
+          platform: :linux,
+          wave_started_at: DateTime.truncate(DateTime.utc_now(), :second)
+        })
+
+      line_row =
+        Repo.insert!(%ImageRolloutLine{
+          runner_image_rollout_id: rollout.id,
+          line: "linux.2vcpu-8gb",
+          candidate_pool: candidate,
+          target_image: "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("a", 64)
+        })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      # Not opened yet: no candidate pool exists to route to.
+      assert pool_of.(account) == line
+
+      line_row
+      |> Ecto.Changeset.change(candidate_opened_at: DateTime.truncate(DateTime.utc_now(), :second))
+      |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == line
+    end
+
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do
       stub(Environment, :runner_macos_bundles, fn ->
         [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"]}]

@@ -1,19 +1,25 @@
 defmodule Tuist.Runners.ImageRollouts do
   @moduledoc """
-  Wave-based rollouts of macOS runner image releases, modelled on
+  Wave-based rollouts of runner image releases, macOS and Linux, modelled on
   `Tuist.Kura.Rollouts` and advanced every minute by
   `Tuist.Runners.Workers.ImageRolloutsWorker`.
 
   A rollout moves one `runner-image@<release>` across this environment's
-  catalog lines (`ImageRolloutLine`). Each line's hosts first stage the
-  target image on the line's candidate pool, and its probe runs there.
+  catalog lines, or one `linux-runner-image@<release>` across its Linux
+  shapes (`ImageRolloutLine`), and each platform has its own. Each line's
+  hosts first stage the target image (Linux hosts did so before the release
+  was reported), then its probe runs on the line's candidate pool. A Linux
+  candidate keeps no runner warm and starts Pods only while its line has no
+  queued job, and for routed customer jobs only while the line has no idle
+  runner either (`Tuist.Runners.scaling_signals_for_fleet/1`).
   The waves then move routing, not pool images: a wave that starts sends
   its accounts' jobs to every line's candidate pool, and only the rollout
   completing promotes the lines, moving their own pools to the target.
 
   Waves are frozen at creation, as Kura's are. Wave 0 holds the accounts
   on `runner_image_candidate_rollout` (Tuist's own); waves 1..3 split the
-  remaining macOS runner accounts 5% / 25% / rest by recent jobs ascending.
+  remaining accounts with jobs on the rollout's platform 5% / 25% / rest by
+  recent jobs ascending.
   Wave 0 starts once every line is staged and soaks 15 minutes; each later
   wave soaks 5. The soak clock runs only while the gate holds and resets
   on any blip; a wave that cannot soak within its deadline pauses the
@@ -47,6 +53,7 @@ defmodule Tuist.Runners.ImageRollouts do
   require Logger
 
   @flag :runner_image_candidate_rollout
+  @platforms [:macos, :linux]
 
   @wave_one_fraction 0.05
   @wave_two_fraction 0.25
@@ -69,10 +76,10 @@ defmodule Tuist.Runners.ImageRollouts do
 
   ## Lookups
 
-  @doc "The single non-terminal (running or paused) rollout, or nil."
-  def active_rollout do
+  @doc "The platform's single non-terminal (running or paused) rollout, or nil."
+  def active_rollout(platform \\ :macos) when platform in @platforms do
     ImageRollout
-    |> where([r], r.status in [:running, :paused])
+    |> where([r], r.platform == ^platform and r.status in [:running, :paused])
     |> Repo.one()
   end
 
@@ -101,8 +108,8 @@ defmodule Tuist.Runners.ImageRollouts do
   The wave the account was assigned in the active rollout, or nil when no
   rollout is active or the account has no assignment.
   """
-  def wave_for_account(account_id) do
-    case active_rollout() do
+  def wave_for_account(account_id, platform \\ :macos) do
+    case active_rollout(platform) do
       nil -> nil
       rollout -> assigned_wave(rollout, account_id)
     end
@@ -155,19 +162,22 @@ defmodule Tuist.Runners.ImageRollouts do
   @doc """
   Starts a rollout of `release` over `lines`, each a map with `:line`,
   `:candidate_pool`, `:target_image` and optionally `:baseline_image`.
-  Supersedes the active rollout, if any. Options: `:mode` (defaults to
-  `:progressive` in production and `:expedited` elsewhere) and `:actor`.
+  Supersedes the platform's active rollout, if any. Options: `:platform`
+  (`:macos` by default), `:mode` (defaults to `:progressive` in production
+  and `:expedited` elsewhere) and `:actor`.
   """
   def start_rollout(release, lines, opts \\ []) when is_binary(release) and is_list(lines) do
     actor = Keyword.get(opts, :actor, @system_actor)
     mode = Keyword.get_lazy(opts, :mode, &default_mode/0)
+    platform = Keyword.get(opts, :platform, :macos)
 
     Repo.transaction(fn ->
-      supersede_active(release, actor)
+      supersede_active(platform, release, actor)
 
-      with {:ok, rollout} <- %{release: release, mode: mode} |> ImageRollout.create_changeset() |> Repo.insert(),
+      with {:ok, rollout} <-
+             %{release: release, mode: mode, platform: platform} |> ImageRollout.create_changeset() |> Repo.insert(),
            :ok <- insert_lines(rollout, lines) do
-        assignments = if mode == :progressive, do: compute_wave_assignments(), else: []
+        assignments = if mode == :progressive, do: compute_wave_assignments(platform), else: []
         insert_wave_assignments(rollout, assignments)
 
         record_event(rollout, "created", actor, nil, %{
@@ -185,9 +195,9 @@ defmodule Tuist.Runners.ImageRollouts do
 
   defp default_mode, do: if(Environment.prod?(), do: :progressive, else: :expedited)
 
-  defp supersede_active(release, actor) do
+  defp supersede_active(platform, release, actor) do
     ImageRollout
-    |> where([r], r.status in [:running, :paused])
+    |> where([r], r.platform == ^platform and r.status in [:running, :paused])
     |> lock("FOR UPDATE")
     |> Repo.all()
     |> Enum.each(fn rollout ->
@@ -210,9 +220,9 @@ defmodule Tuist.Runners.ImageRollouts do
     end)
   end
 
-  defp compute_wave_assignments do
+  defp compute_wave_assignments(platform) do
     canary = MapSet.new(flagged_account_ids())
-    usage = recent_macos_jobs_by_account()
+    usage = recent_jobs_by_account(platform)
 
     rest =
       usage
@@ -251,11 +261,12 @@ defmodule Tuist.Runners.ImageRollouts do
     end
   end
 
-  defp recent_macos_jobs_by_account do
+  defp recent_jobs_by_account(platform) do
     since = DateTime.add(DateTime.utc_now(), -@usage_window_days * 24 * 60 * 60, :second)
+    platform = Atom.to_string(platform)
 
     WorkflowJob
-    |> where([j], j.platform == "macos" and j.enqueued_at >= ^since)
+    |> where([j], j.platform == ^platform and j.enqueued_at >= ^since)
     |> group_by([j], j.account_id)
     |> select([j], {j.account_id, count(j.workflow_job_id)})
     |> Repo.all()
@@ -330,11 +341,14 @@ defmodule Tuist.Runners.ImageRollouts do
 
   ## Advancing
 
-  @doc "Advances the active rollout one tick."
+  @doc "Advances each platform's active rollout one tick."
   def sync do
     close_drained_candidates()
+    Enum.each(@platforms, &sync_platform/1)
+  end
 
-    case active_rollout() do
+  defp sync_platform(platform) do
+    case active_rollout(platform) do
       %ImageRollout{status: :running} = rollout ->
         record_staging(rollout)
 
@@ -352,7 +366,7 @@ defmodule Tuist.Runners.ImageRollouts do
   # The hour of staging counts from when the release was reported.
   defp record_staging(rollout) do
     for %ImageRolloutLine{staged_at: nil, skipped_reason: nil} = line <- lines(rollout),
-        ImageStaging.staged?(line, rollout.inserted_at) do
+        ImageStaging.staged?(rollout.platform, line, rollout.inserted_at) do
       record_staged(rollout, line.line)
     end
   end

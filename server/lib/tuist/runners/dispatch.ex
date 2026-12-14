@@ -776,7 +776,12 @@ defmodule Tuist.Runners.Dispatch do
     candidate_pool_name(account, pool) || pool || Catalog.pool_name(profile)
   end
 
-  defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+  # A Linux shape's pool has a candidate only while a Linux runner image
+  # rollout has it open, and only for the default Ubuntu release's pool.
+  defp profile_pool_name(account, profile) do
+    pool = Catalog.pool_name(profile)
+    candidate_pool_name(account, pool) || pool
+  end
 
   # A profile that selects an account image runs its digest-pinned source on
   # the shape's `-images` pool (`Catalog.pool_name/1`); the job row records it

@@ -755,6 +755,61 @@ defmodule Tuist.Runners do
     }
     |> Map.merge(macos_sandbox_warm_signals(fleet_name))
     |> Map.merge(image_pool_signals(fleet_name, queued))
+    |> linux_candidate_signals()
+  end
+
+  # A Linux runner image rollout's candidate (`<pool>-candidate`) must never
+  # take a host seat a customer job is waiting for: Linux hosts have none
+  # spare at weekday peak. While its line's pool has a queued job (the peak
+  # guard) it asks for no Pod. Otherwise it asks for its pinned jobs (the
+  # line probe, which names the candidate's own label and which only it can
+  # run) and, while the line has no idle runner, for the routed customer jobs
+  # too: an idle line runner claims those anyway
+  # (`Catalog.claimable_fleet_names/1`). Nothing keeps it warm. The
+  # controller sets no Pod priority, so a Pod it already asked for can still
+  # take a seat before the guard turns.
+  defp linux_candidate_signals(%{fleet: fleet} = signals) do
+    with true <- String.ends_with?(fleet, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet) do
+      line_pool = String.replace_suffix(fleet, "-candidate", "")
+
+      demand =
+        cond do
+          signals.queued == 0 or line_queued?(line_pool) -> 0
+          line_idle?(line_pool) -> min(Jobs.queued_pinned_count(fleet), signals.queued)
+          true -> signals.queued
+        end
+
+      Map.merge(signals, %{
+        queued: demand,
+        withheld: 0,
+        p95_concurrent_last_hour: 0,
+        learned_warm_floor: 0,
+        cold_jobs: 0,
+        hours_with_jobs: 0,
+        remote_execution_floor_slots: 0
+      })
+    else
+      _ -> signals
+    end
+  end
+
+  defp line_queued?(line_pool) do
+    line_pool |> Jobs.queued_count_by_fleet_and_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  # Whether the line's pool has a runner no job holds. An unreadable pool
+  # counts as idle: the routed jobs then wait for the line's runners.
+  defp line_idle?(line_pool) do
+    case K8sClient.get_runner_pool(Tuist.Environment.runners_namespace(), line_pool) do
+      {:ok, %{"status" => %{} = status}} ->
+        occupied = Map.get(RunnerSessions.occupied_counts_per_fleet(), line_pool, 0)
+        claimed = Map.get(Claims.counts_per_fleet(), line_pool, 0)
+        (status["observedReplicas"] || 0) > max(occupied, claimed)
+
+      _ ->
+        true
+    end
   end
 
   # An image pool's runner Pods each run one job's image, so the controller
