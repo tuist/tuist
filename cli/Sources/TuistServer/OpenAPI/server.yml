@@ -15142,14 +15142,20 @@ components:
       additionalProperties: false
       properties:
         device:
-          description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+          description: "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
           maxLength: 200
           minLength: 1
           type: string
           x-struct:
           x-validate:
-      required:
-        - device
+        platform:
+          description: '`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.'
+          enum:
+            - ios
+            - android
+          type: string
+          x-struct:
+          x-validate:
       title: CreateSimulator
       type: object
       x-struct:
@@ -18914,7 +18920,7 @@ components:
       additionalProperties: false
       properties:
         device_id:
-          description: The simulator's UDID once created.
+          description: "The simulator's UDID, or the emulator's adb serial, once created."
           nullable: true
           type: string
           x-struct:
@@ -18938,13 +18944,18 @@ components:
           type: string
           x-struct:
           x-validate:
+        platform:
+          description: '`ios` or `android`; an open string.'
+          type: string
+          x-struct:
+          x-validate:
         runtime:
           nullable: true
           type: string
           x-struct:
           x-validate:
         sandbox_id:
-          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
           format: uuid
           type: string
           x-struct:
@@ -19311,7 +19322,7 @@ components:
             additionalProperties: false
             properties:
               device_id:
-                description: The simulator's UDID once created.
+                description: "The simulator's UDID, or the emulator's adb serial, once created."
                 nullable: true
                 type: string
                 x-struct:
@@ -19335,13 +19346,18 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              platform:
+                description: '`ios` or `android`; an open string.'
+                type: string
+                x-struct:
+                x-validate:
               runtime:
                 nullable: true
                 type: string
                 x-struct:
                 x-validate:
               sandbox_id:
-                description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                 format: uuid
                 type: string
                 x-struct:
@@ -27162,7 +27178,7 @@ paths:
                       additionalProperties: false
                       properties:
                         device_id:
-                          description: The simulator's UDID once created.
+                          description: "The simulator's UDID, or the emulator's adb serial, once created."
                           nullable: true
                           type: string
                           x-struct:
@@ -27186,13 +27202,18 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        platform:
+                          description: '`ios` or `android`; an open string.'
+                          type: string
+                          x-struct:
+                          x-validate:
                         runtime:
                           nullable: true
                           type: string
                           x-struct:
                           x-validate:
                         sandbox_id:
-                          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                           format: uuid
                           type: string
                           x-struct:
@@ -27281,14 +27302,20 @@ paths:
               additionalProperties: false
               properties:
                 device:
-                  description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                  description: "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
                   maxLength: 200
                   minLength: 1
                   type: string
                   x-struct:
                   x-validate:
-              required:
-                - device
+                platform:
+                  description: '`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.'
+                  enum:
+                    - ios
+                    - android
+                  type: string
+                  x-struct:
+                  x-validate:
               title: CreateSimulator
               type: object
               x-struct:
@@ -27303,7 +27330,7 @@ paths:
                 additionalProperties: false
                 properties:
                   device_id:
-                    description: The simulator's UDID once created.
+                    description: "The simulator's UDID, or the emulator's adb serial, once created."
                     nullable: true
                     type: string
                     x-struct:
@@ -27327,13 +27354,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  platform:
+                    description: '`ios` or `android`; an open string.'
+                    type: string
+                    x-struct:
+                    x-validate:
                   runtime:
                     nullable: true
                     type: string
                     x-struct:
                     x-validate:
                   sandbox_id:
-                    description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                    description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                     format: uuid
                     type: string
                     x-struct:

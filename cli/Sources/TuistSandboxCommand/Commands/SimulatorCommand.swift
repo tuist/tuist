@@ -10,11 +10,13 @@ public struct SimulatorCommand: AsyncParsableCommand {
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: "simulator",
-            abstract: "Boot iOS simulators on your account's Tuist Macs and drive them from any machine.",
+            abstract: "Boot iOS simulators and Android emulators on your account's Tuist sandboxes and drive them from any machine.",
             discussion: """
-            Each simulator runs on one of the account's Macs, which up to 6 of its simulators share, and sees only its \
-            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`) or from a \
-            local .app with `install`, or pass --preview to `create`. A simulator unused for 15 minutes is deleted.
+            Each iOS simulator runs on one of the account's Macs, which up to 6 of its simulators share, and each Android \
+            emulator (`create --platform android`) on one of its Linux sandboxes, which up to 3 share; each sees only its \
+            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`, or of an \
+            APK) or from a local .app or .apk with `install`, or pass --preview to `create`. A simulator unused for 15 \
+            minutes is deleted.
 
             Commands take the simulator's ID first; set TUIST_SIMULATOR_ID to leave it out, as in \
             `tuist simulator tap --label Login`. An ID on the command line wins.
@@ -91,8 +93,18 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "The device type's name, such as \"iPhone 18 Pro\".")
-    var device: String
+    enum Platform: String, ExpressibleByArgument, CaseIterable {
+        case ios, android
+    }
+
+    @Option(name: .long, help: "ios for an iOS simulator on a Mac, android for an Android emulator on a Linux sandbox.")
+    var platform: Platform = .ios
+
+    @Option(
+        name: .long,
+        help: "The device type's name, such as \"iPhone 18 Pro\" (the default), or for Android a hardware profile, such as pixel_7 (the default)."
+    )
+    var device: String?
 
     @Option(name: .long, help: "A Preview's ID or link to install and launch once the simulator is booted.")
     var preview: String?
@@ -100,7 +112,12 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().createSimulator(options: options.values, device: device, previewID: preview)
+        try await SandboxCommandService().createSimulator(
+            options: options.values,
+            platform: platform.rawValue,
+            device: device,
+            previewID: preview
+        )
     }
 }
 
@@ -147,14 +164,14 @@ public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
         commandName: "install",
         abstract: "Install an app on the simulator from a Preview or from this machine.",
         discussion: """
-        Pass --preview with a Preview's ID or link, whose iOS simulator build the simulator's Mac downloads, or the path of a \
-        simulator .app (or a .zip holding one) on this machine, which is uploaded first. Device builds and .ipa files \
-        do not run on a simulator.
+        Pass --preview with a Preview's ID or link, whose iOS simulator build (or, on an Android emulator, its APK) the \
+        simulator's host downloads, or the path of a simulator .app (or a .zip holding one) or an .apk on this machine, \
+        which is uploaded first. Device builds and .ipa files do not run on a simulator.
         """
     )
 
     @OptionGroup var simulator: SimulatorID
-    @Argument(help: "A simulator .app, or a .zip holding one, on this machine.", completion: .file())
+    @Argument(help: "A simulator .app, a .zip holding one, or an Android .apk, on this machine.", completion: .file())
     var app: String?
     @OptionGroup var options: SandboxOptions
 

@@ -30240,28 +30240,50 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateSimulator`.
         public struct CreateSimulator: Codable, Hashable, Sendable {
-            /// The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+            /// The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSimulator/device`.
-            public var device: Swift.String
+            public var device: Swift.String?
+            /// `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSimulator/platform`.
+            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case ios = "ios"
+                case android = "android"
+            }
+            /// `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSimulator/platform`.
+            public var platform: Components.Schemas.CreateSimulator.platformPayload?
             /// Creates a new `CreateSimulator`.
             ///
             /// - Parameters:
-            ///   - device: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
-            public init(device: Swift.String) {
+            ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
+            ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+            public init(
+                device: Swift.String? = nil,
+                platform: Components.Schemas.CreateSimulator.platformPayload? = nil
+            ) {
                 self.device = device
+                self.platform = platform
             }
             public enum CodingKeys: String, CodingKey {
                 case device
+                case platform
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.device = try container.decode(
+                self.device = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .device
                 )
+                self.platform = try container.decodeIfPresent(
+                    Components.Schemas.CreateSimulator.platformPayload.self,
+                    forKey: .platform
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "device"
+                    "device",
+                    "platform"
                 ])
             }
         }
@@ -36115,7 +36137,7 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/Simulator`.
         public struct Simulator: Codable, Hashable, Sendable {
-            /// The simulator's UDID once created.
+            /// The simulator's UDID, or the emulator's adb serial, once created.
             ///
             /// - Remark: Generated from `#/components/schemas/Simulator/device_id`.
             public var device_id: Swift.String?
@@ -36127,9 +36149,13 @@ public enum Components {
             public var inserted_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/Simulator/last_active_at`.
             public var last_active_at: Foundation.Date
+            /// `ios` or `android`; an open string.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/platform`.
+            public var platform: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Simulator/runtime`.
             public var runtime: Swift.String?
-            /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
             ///
             /// - Remark: Generated from `#/components/schemas/Simulator/sandbox_id`.
             public var sandbox_id: Swift.String
@@ -36144,13 +36170,14 @@ public enum Components {
             /// Creates a new `Simulator`.
             ///
             /// - Parameters:
-            ///   - device_id: The simulator's UDID once created.
+            ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
             ///   - device_type:
             ///   - id:
             ///   - inserted_at:
             ///   - last_active_at:
+            ///   - platform: `ios` or `android`; an open string.
             ///   - runtime:
-            ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
             ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
             ///   - state: `creating` or `ready`; an open string.
             public init(
@@ -36159,6 +36186,7 @@ public enum Components {
                 id: Swift.String,
                 inserted_at: Foundation.Date,
                 last_active_at: Foundation.Date,
+                platform: Swift.String? = nil,
                 runtime: Swift.String? = nil,
                 sandbox_id: Swift.String,
                 session: Swift.String,
@@ -36169,6 +36197,7 @@ public enum Components {
                 self.id = id
                 self.inserted_at = inserted_at
                 self.last_active_at = last_active_at
+                self.platform = platform
                 self.runtime = runtime
                 self.sandbox_id = sandbox_id
                 self.session = session
@@ -36180,6 +36209,7 @@ public enum Components {
                 case id
                 case inserted_at
                 case last_active_at
+                case platform
                 case runtime
                 case sandbox_id
                 case session
@@ -36207,6 +36237,10 @@ public enum Components {
                     Foundation.Date.self,
                     forKey: .last_active_at
                 )
+                self.platform = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .platform
+                )
                 self.runtime = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .runtime
@@ -36229,6 +36263,7 @@ public enum Components {
                     "id",
                     "inserted_at",
                     "last_active_at",
+                    "platform",
                     "runtime",
                     "sandbox_id",
                     "session",
@@ -36850,7 +36885,7 @@ public enum Components {
         public struct Simulators: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload`.
             public struct simulatorsPayloadPayload: Codable, Hashable, Sendable {
-                /// The simulator's UDID once created.
+                /// The simulator's UDID, or the emulator's adb serial, once created.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/device_id`.
                 public var device_id: Swift.String?
@@ -36862,9 +36897,13 @@ public enum Components {
                 public var inserted_at: Foundation.Date
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/last_active_at`.
                 public var last_active_at: Foundation.Date
+                /// `ios` or `android`; an open string.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/platform`.
+                public var platform: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/runtime`.
                 public var runtime: Swift.String?
-                /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                 ///
                 /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/sandbox_id`.
                 public var sandbox_id: Swift.String
@@ -36879,13 +36918,14 @@ public enum Components {
                 /// Creates a new `simulatorsPayloadPayload`.
                 ///
                 /// - Parameters:
-                ///   - device_id: The simulator's UDID once created.
+                ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                 ///   - device_type:
                 ///   - id:
                 ///   - inserted_at:
                 ///   - last_active_at:
+                ///   - platform: `ios` or `android`; an open string.
                 ///   - runtime:
-                ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                 ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                 ///   - state: `creating` or `ready`; an open string.
                 public init(
@@ -36894,6 +36934,7 @@ public enum Components {
                     id: Swift.String,
                     inserted_at: Foundation.Date,
                     last_active_at: Foundation.Date,
+                    platform: Swift.String? = nil,
                     runtime: Swift.String? = nil,
                     sandbox_id: Swift.String,
                     session: Swift.String,
@@ -36904,6 +36945,7 @@ public enum Components {
                     self.id = id
                     self.inserted_at = inserted_at
                     self.last_active_at = last_active_at
+                    self.platform = platform
                     self.runtime = runtime
                     self.sandbox_id = sandbox_id
                     self.session = session
@@ -36915,6 +36957,7 @@ public enum Components {
                     case id
                     case inserted_at
                     case last_active_at
+                    case platform
                     case runtime
                     case sandbox_id
                     case session
@@ -36942,6 +36985,10 @@ public enum Components {
                         Foundation.Date.self,
                         forKey: .last_active_at
                     )
+                    self.platform = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .platform
+                    )
                     self.runtime = try container.decodeIfPresent(
                         Swift.String.self,
                         forKey: .runtime
@@ -36964,6 +37011,7 @@ public enum Components {
                         "id",
                         "inserted_at",
                         "last_active_at",
+                        "platform",
                         "runtime",
                         "sandbox_id",
                         "session",
@@ -49175,7 +49223,7 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload`.
                         public struct simulatorsPayloadPayload: Codable, Hashable, Sendable {
-                            /// The simulator's UDID once created.
+                            /// The simulator's UDID, or the emulator's adb serial, once created.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/device_id`.
                             public var device_id: Swift.String?
@@ -49187,9 +49235,13 @@ public enum Operations {
                             public var inserted_at: Foundation.Date
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/last_active_at`.
                             public var last_active_at: Foundation.Date
+                            /// `ios` or `android`; an open string.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/platform`.
+                            public var platform: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/runtime`.
                             public var runtime: Swift.String?
-                            /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                            /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/sandbox_id`.
                             public var sandbox_id: Swift.String
@@ -49204,13 +49256,14 @@ public enum Operations {
                             /// Creates a new `simulatorsPayloadPayload`.
                             ///
                             /// - Parameters:
-                            ///   - device_id: The simulator's UDID once created.
+                            ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                             ///   - device_type:
                             ///   - id:
                             ///   - inserted_at:
                             ///   - last_active_at:
+                            ///   - platform: `ios` or `android`; an open string.
                             ///   - runtime:
-                            ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                            ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                             ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                             ///   - state: `creating` or `ready`; an open string.
                             public init(
@@ -49219,6 +49272,7 @@ public enum Operations {
                                 id: Swift.String,
                                 inserted_at: Foundation.Date,
                                 last_active_at: Foundation.Date,
+                                platform: Swift.String? = nil,
                                 runtime: Swift.String? = nil,
                                 sandbox_id: Swift.String,
                                 session: Swift.String,
@@ -49229,6 +49283,7 @@ public enum Operations {
                                 self.id = id
                                 self.inserted_at = inserted_at
                                 self.last_active_at = last_active_at
+                                self.platform = platform
                                 self.runtime = runtime
                                 self.sandbox_id = sandbox_id
                                 self.session = session
@@ -49240,6 +49295,7 @@ public enum Operations {
                                 case id
                                 case inserted_at
                                 case last_active_at
+                                case platform
                                 case runtime
                                 case sandbox_id
                                 case session
@@ -49267,6 +49323,10 @@ public enum Operations {
                                     Foundation.Date.self,
                                     forKey: .last_active_at
                                 )
+                                self.platform = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .platform
+                                )
                                 self.runtime = try container.decodeIfPresent(
                                     Swift.String.self,
                                     forKey: .runtime
@@ -49289,6 +49349,7 @@ public enum Operations {
                                     "id",
                                     "inserted_at",
                                     "last_active_at",
+                                    "platform",
                                     "runtime",
                                     "sandbox_id",
                                     "session",
@@ -49572,28 +49633,50 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                    /// The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/device`.
-                    public var device: Swift.String
+                    public var device: Swift.String?
+                    /// `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/platform`.
+                    @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case ios = "ios"
+                        case android = "android"
+                    }
+                    /// `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/platform`.
+                    public var platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - device: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
-                    public init(device: Swift.String) {
+                    ///   - device: The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
+                    ///   - platform: `ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.
+                    public init(
+                        device: Swift.String? = nil,
+                        platform: Operations.createSimulator.Input.Body.jsonPayload.platformPayload? = nil
+                    ) {
                         self.device = device
+                        self.platform = platform
                     }
                     public enum CodingKeys: String, CodingKey {
                         case device
+                        case platform
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.device = try container.decode(
+                        self.device = try container.decodeIfPresent(
                             Swift.String.self,
                             forKey: .device
                         )
+                        self.platform = try container.decodeIfPresent(
+                            Operations.createSimulator.Input.Body.jsonPayload.platformPayload.self,
+                            forKey: .platform
+                        )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "device"
+                            "device",
+                            "platform"
                         ])
                     }
                 }
@@ -49623,7 +49706,7 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// The simulator's UDID once created.
+                        /// The simulator's UDID, or the emulator's adb serial, once created.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/device_id`.
                         public var device_id: Swift.String?
@@ -49635,9 +49718,13 @@ public enum Operations {
                         public var inserted_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/last_active_at`.
                         public var last_active_at: Foundation.Date
+                        /// `ios` or `android`; an open string.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/platform`.
+                        public var platform: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/runtime`.
                         public var runtime: Swift.String?
-                        /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                        /// The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/sandbox_id`.
                         public var sandbox_id: Swift.String
@@ -49652,13 +49739,14 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
-                        ///   - device_id: The simulator's UDID once created.
+                        ///   - device_id: The simulator's UDID, or the emulator's adb serial, once created.
                         ///   - device_type:
                         ///   - id:
                         ///   - inserted_at:
                         ///   - last_active_at:
+                        ///   - platform: `ios` or `android`; an open string.
                         ///   - runtime:
-                        ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                        ///   - sandbox_id: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                         ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
                         ///   - state: `creating` or `ready`; an open string.
                         public init(
@@ -49667,6 +49755,7 @@ public enum Operations {
                             id: Swift.String,
                             inserted_at: Foundation.Date,
                             last_active_at: Foundation.Date,
+                            platform: Swift.String? = nil,
                             runtime: Swift.String? = nil,
                             sandbox_id: Swift.String,
                             session: Swift.String,
@@ -49677,6 +49766,7 @@ public enum Operations {
                             self.id = id
                             self.inserted_at = inserted_at
                             self.last_active_at = last_active_at
+                            self.platform = platform
                             self.runtime = runtime
                             self.sandbox_id = sandbox_id
                             self.session = session
@@ -49688,6 +49778,7 @@ public enum Operations {
                             case id
                             case inserted_at
                             case last_active_at
+                            case platform
                             case runtime
                             case sandbox_id
                             case session
@@ -49715,6 +49806,10 @@ public enum Operations {
                                 Foundation.Date.self,
                                 forKey: .last_active_at
                             )
+                            self.platform = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
                             self.runtime = try container.decodeIfPresent(
                                 Swift.String.self,
                                 forKey: .runtime
@@ -49737,6 +49832,7 @@ public enum Operations {
                                 "id",
                                 "inserted_at",
                                 "last_active_at",
+                                "platform",
                                 "runtime",
                                 "sandbox_id",
                                 "session",

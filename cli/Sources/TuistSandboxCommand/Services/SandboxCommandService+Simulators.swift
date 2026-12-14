@@ -8,23 +8,35 @@ import TuistEnvironment
 import TuistHTTP
 import TuistServer
 
-/// `tuist simulator`: cloud simulators on the account's Macs, driven by their ID through the simulator API, which
-/// shares its contract with the MCP simulator tools (`server/lib/tuist/sandboxes/simulators.ex`).
+/// `tuist simulator`: cloud simulators on the account's Macs and Android emulators on its Linux sandboxes, driven by
+/// their ID through the simulator API, which shares its contract with the MCP simulator tools
+/// (`server/lib/tuist/sandboxes/simulators.ex`).
 extension SandboxCommandService {
     func listSimulators(options: SandboxOptions.Values) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let simulators = try await simulatorsService.listSimulators(accountHandle: accountHandle, serverURL: serverURL)
         try output(simulators, options: options) { simulators in
-            guard !simulators.isEmpty else { return "No simulators. Create one with `tuist simulator create --device <name>`." }
+            guard !simulators.isEmpty else { return "No simulators. Create one with `tuist simulator create`." }
             return simulators.map(Self.simulatorLine).joined(separator: "\n")
         }
     }
 
-    /// Boots a simulator and, with `previewID`, installs and launches that Preview on it.
-    func createSimulator(options: SandboxOptions.Values, device: String, previewID: String? = nil) async throws {
+    /// Boots a simulator of `platform` (`ios` or `android`) and, with `previewID`, installs and launches that Preview on it.
+    func createSimulator(
+        options: SandboxOptions.Values,
+        platform: String,
+        device: String?,
+        previewID: String? = nil
+    ) async throws {
         let (accountHandle, serverURL, previewID) = try await resolve(options, preview: previewID)
-        let simulator = try await step("Booting a \(device) simulator...", done: "Simulator booted", options: options) {
-            try await simulatorsService.createSimulator(accountHandle: accountHandle, serverURL: serverURL, device: device)
+        let booting = platform == "android" ? "an Android emulator" : "a \(device ?? "simulator")"
+        let simulator = try await step("Booting \(booting)...", done: "Simulator booted", options: options) {
+            try await simulatorsService.createSimulator(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                platform: platform,
+                device: device
+            )
         }
         guard let previewID else {
             return try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
@@ -44,7 +56,7 @@ extension SandboxCommandService {
         }
     }
 
-    /// Installs a Preview, or a local .app (or a zip holding one), on the simulator.
+    /// Installs a Preview, or a local .app (or a zip holding one) or Android APK, on the simulator.
     func installSimulatorApp(
         options: SandboxOptions.Values,
         simulatorID: String,
@@ -75,7 +87,7 @@ extension SandboxCommandService {
         try output(installed, options: options) { "\($0.launched ? "Launched" : "Installed") \($0.app_id)." }
     }
 
-    /// A zip goes up as it is; an .app is packed into a gzipped tar first, as `tuist sandbox cp` packs directories.
+    /// A zip or APK goes up as it is; an .app is packed into a gzipped tar first, as `tuist sandbox cp` packs directories.
     private func uploadApp(
         _ path: AbsolutePath,
         accountHandle: String,
@@ -86,7 +98,7 @@ extension SandboxCommandService {
         guard FileManager.default.fileExists(atPath: path.pathString, isDirectory: &isDirectory) else {
             throw SandboxCommandError.stepFailed("Installing the app", "\(path.pathString) does not exist.")
         }
-        if !isDirectory.boolValue, path.extension == "zip" {
+        if !isDirectory.boolValue, ["zip", "apk"].contains(path.extension) {
             return try await simulatorsService.uploadSimulatorApp(
                 accountHandle: accountHandle,
                 serverURL: serverURL,
@@ -97,7 +109,7 @@ extension SandboxCommandService {
         guard isDirectory.boolValue, path.extension == "app" else {
             throw SandboxCommandError.stepFailed(
                 "Installing the app",
-                "Pass a simulator .app, or a .zip holding one. An .ipa is a device build and does not run on a simulator."
+                "Pass a simulator .app, a .zip holding one, or an Android .apk. An .ipa is a device build and does not run on a simulator."
             )
         }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-simulator-\(UUID().uuidString)")
