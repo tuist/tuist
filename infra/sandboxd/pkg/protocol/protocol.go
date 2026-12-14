@@ -332,6 +332,9 @@ type Result struct {
 	OK    bool   `json:"ok"`
 	Data  any    `json:"data,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ElapsedMs is how long the node spent handling the command, so the
+	// server can tell node time from the connection's in its round trip.
+	ElapsedMs int64 `json:"elapsed_ms,omitempty"`
 }
 
 type Stream struct {

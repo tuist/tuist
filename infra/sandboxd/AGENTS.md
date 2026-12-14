@@ -751,8 +751,12 @@ hosts without `/proc` omit them. A `pause` result carries the same two
 readings, taken before the snapshot, so the server bills memory past the
 request up to the pause.
 
-Every command gets exactly one `result`. `exec` emits `stream` frames before
-its result (`data.exit_code`). `start_worker` results as soon as the worker
+Every command gets exactly one `result`, carrying `elapsed_ms`, the daemon's
+time on the command. The server logs a call or round trip of 250 ms or more
+(`sandboxes: slow node call` and `sandboxes: slow node round trip`, with
+`round_trip_ms` and that `node_ms`), so a slow call splits into node time,
+connection time and the hops between server replicas. `exec` emits `stream`
+frames before its result (`data.exit_code`). `start_worker` results as soon as the worker
 process is running; `worker_exited` follows as an event. Credentials travel
 only in `start_worker` args, are handed to the guest over vsock, and are never
 written to the node's disk by the daemon.

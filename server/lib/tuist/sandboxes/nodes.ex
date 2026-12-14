@@ -21,12 +21,17 @@ defmodule Tuist.Sandboxes.Nodes do
   alias Phoenix.Tracker
   alias Tuist.Sandboxes.NodePresence
 
+  require Logger
+
   @pubsub Tuist.PubSub
   @presence_topic "sandbox_nodes"
   @default_timeout to_timeout(minute: 1)
   @long_timeout to_timeout(second: 120)
   @presence_wait_ms 10_000
   @presence_poll_ms 250
+  # A call to a node normally takes about 100 ms; production stalls were
+  # 0.4 to 1.6 s (December 2026).
+  @slow_call_ms 250
 
   def presence_topic, do: @presence_topic
 
@@ -226,12 +231,37 @@ defmodule Tuist.Sandboxes.Nodes do
 
     presence_wait = min(Keyword.get(opts, :presence_wait_ms, presence_wait_ms()), timeout)
 
+    started = System.monotonic_time(:millisecond)
+
     with {:ok, pid, _info} <- await_lookup(node_name, presence_wait) do
       ref = make_ref()
       monitor = Process.monitor(pid)
       :ok = PubSub.broadcast(@pubsub, topic(node_name), {:sandbox_command, ref, to_string(op), args, self()})
       deadline = System.monotonic_time(:millisecond) + timeout
-      await(ref, monitor, deadline, on_stream)
+      result = await(ref, monitor, deadline, on_stream)
+      log_slow_call(node_name, op, args, started)
+      result
+    end
+  end
+
+  @doc """
+  Calls and node round trips at least this long are logged: the call here,
+  the round trip by the socket that carried it
+  (`TuistWeb.SandboxNodeWebSock`), so a slow call splits into the node's
+  time, the connection's and the hops between replicas.
+  """
+  def slow_call_ms, do: @slow_call_ms
+
+  defp log_slow_call(node_name, op, args, started) do
+    duration_ms = System.monotonic_time(:millisecond) - started
+
+    if duration_ms >= @slow_call_ms do
+      Logger.info("sandboxes: slow node call",
+        node: node_name,
+        node_op: to_string(op),
+        sandbox_id: args[:sandbox_id] || args["sandbox_id"],
+        duration_ms: duration_ms
+      )
     end
   end
 

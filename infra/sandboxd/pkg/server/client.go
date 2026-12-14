@@ -387,6 +387,7 @@ func (c *Client) handle(ctx context.Context, cmd protocol.Command) {
 	result := c.cfg.Handler(ctx, cmd, stream)
 	result.Type = protocol.FrameResult
 	result.ID = cmd.ID
+	result.ElapsedMs = time.Since(started).Milliseconds()
 	log := c.cfg.Log.With("command", cmd.ID, "op", cmd.Op, "elapsed", time.Since(started))
 	if !result.OK {
 		log.Warn("command failed", "error", result.Error)

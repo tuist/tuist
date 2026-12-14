@@ -443,6 +443,10 @@ config :logger, :console,
     :restore_ms,
     :admit_ms,
     :node_call_ms,
+    # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
+    :node_op,
+    :round_trip_ms,
+    :node_ms,
     :placement_ms,
     # Each connected macOS host's warm VM and why it was or was not chosen
     :shape,
