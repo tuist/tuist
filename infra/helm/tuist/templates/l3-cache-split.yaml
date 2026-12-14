@@ -91,7 +91,11 @@ spec:
               w=/opt/kata/bin/qemu-system-x86_64-tuist
               {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.alignWrapperModes | default list) }} &&
               { [ -f $w.orig ] || cp -p $w $w.orig; } &&
+              {{- if has $mode ($.Values.runnersFleetLinux.l3CacheSplit.topoWrapperModes | default list) }}
+              printf '%s\n' '#!/bin/sh' 'p=; for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; if [ "$p" = -smp ]; then case "$a" in *maxcpus=*) m=${a##*maxcpus=}; m=${m%%,*}; a="${a%%,*},sockets=1,dies=1,cores=$m,threads=1,maxcpus=$m" ;; esac; fi; p=$a; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
+              {{- else }}
               printf '%s\n' '#!/bin/sh' 'for a; do shift; case "$a" in memory-backend-file,*align=*) ;; memory-backend-file,*) a="$a,align=2M" ;; esac; set -- "$@" "$a"; done' "exec $w.orig \"\$@\"" > $w.new &&
+              {{- end }}
               chmod 0755 $w.new && mv $w.new $w && echo "wrapper: aligned" && cat $w
               {{- else }} &&
               { [ ! -f $w.orig ] || mv $w.orig $w; } && echo "wrapper: stock"
