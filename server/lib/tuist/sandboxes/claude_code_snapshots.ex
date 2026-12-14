@@ -1086,18 +1086,26 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       {:error, reason} when reason in @retryable_errors ->
         {:snooze, @retry_seconds}
 
-      # A Mac's idle pause can beat the first command, and CI can take the
-      # slot it freed before the command resumes it. The builder has done
-      # nothing yet: drop it, and the next step places a new one on a host
-      # with an idle slot.
-      {:error, {:host_busy, _why}} ->
-        _ = Sandboxes.delete(sandbox)
-        {:snooze, @retry_seconds}
-
       {:error, reason} ->
-        fail(build, sandbox, reason)
+        if replace_builder?(reason, sandbox) do
+          _ = Sandboxes.delete(sandbox)
+          {:snooze, @retry_seconds}
+        else
+          fail(build, sandbox, reason)
+        end
     end
   end
+
+  # Builders whose first command could not start, having done nothing yet:
+  # the next step places a new one. A Mac's idle pause can beat the first
+  # command, and CI can take the slot it freed before the command resumes
+  # it. A step rescued after its pod went away resumes the paused builder,
+  # and the restored guest can fail the first exec (on 2026-12-14, "guest
+  # returned no completion proof" 80 ms after the restore); a fresh
+  # builder's failure fails the build.
+  defp replace_builder?({:host_busy, _why}, _sandbox), do: true
+  defp replace_builder?(reason, %Sandbox{state: :paused}) when is_binary(reason), do: true
+  defp replace_builder?(_reason, _sandbox), do: false
 
   defp build_script(build, agent_environment, sandbox) do
     cond do

@@ -818,6 +818,27 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert [{:create, _create}, {:exec, _start}] = node_calls()
   end
 
+  test "a paused builder whose resumed guest fails the first start is replaced once, and a fresh one's failure fails the build",
+       %{build: build, test_pid: test_pid} do
+    stub_node(test_pid)
+    stub(Commands, :start, fn sandbox, params -> call_original(Commands, :start, [sandbox, params]) end)
+    # The step that created the builder went away before starting the command.
+    expect(Commands, :start, fn _sandbox, _params -> {:error, :timeout} end)
+    assert {:snooze, 60} = advance(build)
+    _calls = node_calls()
+    Repo.update_all(from(s in Sandbox, where: s.id == ^build.id), set: [state: :paused])
+
+    expect(Commands, :start, fn _sandbox, _params -> {:error, "guest returned no completion proof"} end)
+    assert {:snooze, 60} = advance(build)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+    assert [{:delete, _delete}] = node_calls()
+
+    expect(Commands, :start, fn _sandbox, _params -> {:error, "guest returned no completion proof"} end)
+    assert :ok = advance(build)
+    assert [{:create, _create} | _delete] = node_calls()
+    assert %DiskSnapshot{state: :failed} = Repo.get!(DiskSnapshot, build.id)
+  end
+
   test "a finished build saves within its builder's disk reservation and waits while the node's filesystem is full", %{
     build: build,
     test_pid: test_pid

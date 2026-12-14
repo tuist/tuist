@@ -344,6 +344,65 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   end
 
   @doc """
+  Records that a build's job is still running a step
+  (`BuildRepositorySnapshotWorker`'s heartbeat). Only a building row is
+  touched, so a saved or failed one keeps its own `updated_at`.
+  """
+  def beat_build(id) do
+    Repo.update_all(from(s in DiskSnapshot, where: s.id == ^id and s.state == :building), set: [updated_at: now()])
+    :ok
+  rescue
+    error ->
+      Logger.warning("sandboxes: snapshot build #{id} heartbeat not recorded: #{inspect(error)}")
+      :ok
+  end
+
+  @doc """
+  Builds whose job Oban still records as executing but whose heartbeat
+  stopped, because the pod running the step went away: each job is put back
+  in the queue, or, past its last attempt, discarded with its build failed.
+  Oban's Lifeline would only rescue them after 30 minutes, and every Mac of
+  the repository boots without a snapshot meanwhile: on 2026-12-14 a
+  rollout stopped a build's create step and left it stalled from 11:37.
+  Answers how many it recovered.
+  """
+  def recover_stalled_builds(now \\ DateTime.utc_now()) do
+    cutoff = now |> DateTime.add(-stalled_after_seconds(), :second) |> DateTime.truncate(:second)
+    worker = inspect(BuildRepositorySnapshotWorker)
+
+    stalled =
+      Repo.all(
+        from(j in Oban.Job,
+          join: s in DiskSnapshot,
+          on: fragment("? ->> 'disk_snapshot_id'", j.args) == fragment("?::text", s.id),
+          where:
+            j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
+              s.state == :building and s.updated_at < ^cutoff,
+          select: {j, s}
+        )
+      )
+
+    Enum.each(stalled, fn {job, build} -> recover_stalled_build(job, build, now) end)
+    length(stalled)
+  end
+
+  # Two minutes: three missed beats, plus room for a slow write.
+  defp stalled_after_seconds, do: div(BuildRepositorySnapshotWorker.heartbeat_interval(), 1000) * 4
+
+  defp recover_stalled_build(job, build, now) do
+    executing = from(j in Oban.Job, where: j.id == ^job.id and j.state == "executing")
+
+    if job.attempt < job.max_attempts do
+      Logger.warning("sandboxes: requeuing the stalled step of snapshot build #{build.id}")
+      Repo.update_all(executing, set: [state: "available", scheduled_at: now])
+    else
+      Logger.warning("sandboxes: failing snapshot build #{build.id}: its last attempt stalled")
+      {count, _} = Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
+      if count == 1, do: fail_build(build, "its last attempt stalled")
+    end
+  end
+
+  @doc """
   Marks a build failed. The row keeps the key from building again until
   `delete_expired/0` removes it.
   """
