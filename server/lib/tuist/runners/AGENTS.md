@@ -113,10 +113,11 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   carries `"platform": "linux"`, and the gate is the macOS one. Linux hosts
   have no spare seat at peak, so a Linux candidate keeps no runner warm
   (`minWarmPoolFloor` 0, created with 0 replicas). Its scaling signals
-  (`Runners.scaling_signals_for_fleet/1`) report nothing while its line's pool
-  has a queued job (the peak guard); while the line has an idle runner they
-  report only pinned jobs (explicit labels, such as the probe's), so customer
-  jobs keep the warm baseline; otherwise every queued job. The controller sets
+  (`Runners.scaling_signals_for_fleet/1`) report only pinned jobs (explicit
+  labels, such as the probe's), and nothing while a customer job waits on the
+  line, its own or routed to the candidate (the peak guard). The routed
+  customer jobs count in the line pool's queue instead, since its runners take
+  them, so the line's scale-up, preemption and reservations serve them. The controller sets
   no Pod priority, so a Pod already asked for can still take a seat. Dispatch
   routes a Linux profile to `<pool>-candidate` only while a rollout has it
   open.

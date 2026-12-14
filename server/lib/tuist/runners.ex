@@ -760,12 +760,16 @@ defmodule Tuist.Runners do
 
   # A Linux runner image rollout's candidate (`<pool>-candidate`) must never
   # take a host seat a customer job is waiting for: Linux hosts have none
-  # spare at weekday peak. While its line's pool has a queued job (the peak
-  # guard) it asks for no Pod. Otherwise it asks for its pinned jobs (the
-  # line probe, which names the candidate's own label and which only it can
-  # run) and, while the line has no idle runner, for the routed customer jobs
-  # too: an idle line runner claims those anyway
-  # (`Catalog.claimable_fleet_names/1`). Nothing keeps it warm. The
+  # spare at weekday peak. It asks only for its pinned jobs (the line probe,
+  # which names the candidate's own label and which only it can run), and
+  # none while a customer job waits on the line, its own or routed here (the
+  # peak guard). The routed customer jobs are the line pool's demand: its
+  # runners claim them (`Catalog.claimable_fleet_names/1`), and it counts them
+  # (`dispatchable_queued_count/1`), so its scale-up, preemption and host
+  # reservations serve them. Counted here instead, as they were until
+  # 2026-12-14, they reached neither pool whenever the line had Pods still
+  # waiting for a host: two of Fitify's 8×32 jobs waited 132 and 180 s with
+  # both pools reporting nothing queued. Nothing keeps the candidate warm. The
   # controller sets no Pod priority, so a Pod it already asked for can still
   # take a seat before the guard turns.
   defp linux_candidate_signals(%{fleet: fleet} = signals) do
@@ -774,11 +778,9 @@ defmodule Tuist.Runners do
       line_pool = String.replace_suffix(fleet, "-candidate", "")
 
       demand =
-        cond do
-          signals.queued == 0 or line_queued?(line_pool) -> 0
-          line_idle?(line_pool) -> min(Jobs.queued_pinned_count(fleet), signals.queued)
-          true -> signals.queued
-        end
+        if signals.queued == 0 or line_queued?(line_pool) or routed_queued?(fleet),
+          do: 0,
+          else: min(Jobs.queued_pinned_count(fleet), signals.queued)
 
       Map.merge(signals, %{
         queued: demand,
@@ -798,17 +800,20 @@ defmodule Tuist.Runners do
     line_pool |> Jobs.queued_count_by_fleet_and_account() |> Map.values() |> Enum.any?(&(&1 > 0))
   end
 
-  # Whether the line's pool has a runner no job holds. An unreadable pool
-  # counts as idle: the routed jobs then wait for the line's runners.
-  defp line_idle?(line_pool) do
-    case K8sClient.get_runner_pool(Tuist.Environment.runners_namespace(), line_pool) do
-      {:ok, %{"status" => %{} = status}} ->
-        occupied = Map.get(RunnerSessions.occupied_counts_per_fleet(), line_pool, 0)
-        claimed = Map.get(Claims.counts_per_fleet(), line_pool, 0)
-        (status["observedReplicas"] || 0) > max(occupied, claimed)
+  defp routed_queued?(candidate_pool) do
+    candidate_pool |> Jobs.queued_routed_count_by_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
 
-      _ ->
-        true
+  # The jobs routed to a Linux line pool's open candidate, by account: the
+  # line's runners take them, so they are the line's demand
+  # (`linux_candidate_signals/1`). Empty for every other pool.
+  defp routed_to_candidate(fleet_name) do
+    with false <- String.ends_with?(fleet_name, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet_name),
+         candidate when is_binary(candidate) <- Catalog.candidate_pool_name(fleet_name) do
+      Jobs.queued_routed_count_by_account(candidate)
+    else
+      _ -> %{}
     end
   end
 
@@ -949,7 +954,13 @@ defmodule Tuist.Runners do
   # silently report zero demand and scale itself to nothing. Nothing was
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
-    queued_by_account = Jobs.queued_count_by_fleet_and_account(fleet_name)
+    queued_by_account =
+      Map.merge(
+        Jobs.queued_count_by_fleet_and_account(fleet_name),
+        routed_to_candidate(fleet_name),
+        fn _account_id, own, routed -> own + routed end
+      )
+
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
     {dispatchable, withheld} =

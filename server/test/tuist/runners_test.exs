@@ -2269,42 +2269,41 @@ defmodule Tuist.RunnersTest do
         })
     end
 
-    test "a Linux candidate runs its probe unless the line has queued jobs, and routed jobs only while the line is busy" do
+    test "a Linux line pool counts the jobs routed to its candidate, which asks only for its probe" do
       account = account_fixture()
       line = "tuist-runner-pool-linux-4vcpu-16gb"
       candidate = line <> "-candidate"
       resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
-      test_pid = self()
 
-      line_runners = fn count ->
-        stub(K8sClient, :get_runner_pool, fn _namespace, ^line -> {:ok, %{"status" => %{"observedReplicas" => count}}} end)
-      end
+      stub(Catalog, :candidate_pool_name, fn
+        ^line -> candidate
+        _pool -> nil
+      end)
 
-      # A customer job routed to the candidate through its profile.
+      # A customer job routed to the candidate through its profile is the
+      # line's demand, since the line's runners take it.
       queue_job(account, 92_001, candidate, resources, Profile.prefix() <> "linux")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
 
-      # Every runner of the line is busy (it has none) and nothing of its own waits.
-      line_runners.(0)
-
-      assert %{queued: 1, withheld: 0, p95_concurrent_last_hour: 0, learned_warm_floor: 0} =
+      assert %{queued: 0, withheld: 0, p95_concurrent_last_hour: 0, learned_warm_floor: 0} =
                Runners.scaling_signals_for_fleet(candidate)
 
-      # An idle runner of the line takes the routed job instead.
-      line_runners.(1)
+      # The line probe names the candidate's own label, so only the candidate
+      # runs it, and the line does not count it. A waiting customer job keeps
+      # the seat for itself (the peak guard).
+      queue_job(account, 92_002, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
       assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
 
-      # The line probe names the candidate's own label, so only the candidate can run it.
-      queue_job(account, 92_002, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      # Once no customer job waits, the candidate asks for the probe.
+      assert {:ok, _} = Jobs.complete(92_001, "success")
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(line)
       assert %{queued: 1} = Runners.scaling_signals_for_fleet(candidate)
 
-      # The peak guard: a customer job queued on the line keeps the seat for it, probe or not.
+      # A customer job queued on the line itself holds the probe too.
       queue_job(account, 92_003, line, resources, Profile.prefix() <> "linux")
-      stub(K8sClient, :get_runner_pool, fn _namespace, _pool -> send(test_pid, :read_pool) end)
-      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
-      refute_received :read_pool
-
-      # The line's own pool is not limited.
       assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
     end
 
     test "reports full queue depth while the account has headroom" do
