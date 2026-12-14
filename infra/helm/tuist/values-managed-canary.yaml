@@ -1076,7 +1076,7 @@ sandboxes:
 # end to end on staging (2026-12-07). Same builder digest as staging.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
