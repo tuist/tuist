@@ -339,3 +339,53 @@ func TestInputsImageMaterializesRepeatedDirectoriesFromVerifiedBlobs(t *testing.
 		}
 	}
 }
+
+func TestInputsImageRebuildsWhenHotBlobsAreListedAsDirectories(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	var mu sync.Mutex
+	treesIn := map[string]int{}
+	c.Mkfs = func(_ context.Context, image, root string) error {
+		entries, _ := os.ReadDir(filepath.Join(root, InputDirsDir))
+		mu.Lock()
+		treesIn[image] = len(entries)
+		mu.Unlock()
+		return nil
+	}
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	header, headerSize := cas.put("header")
+	b, err := proto.Marshal(&repb.Directory{Files: []*repb.FileNode{{Name: "kura.h", Digest: &repb.Digest{Hash: header, SizeBytes: headerSize}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, dirSize := cas.put(string(b))
+	line := func(hash string, size int64) string { return hash + " " + itoa(size) + "\n" }
+	// As after a restart: the directory's blob is hot, but no guest has
+	// listed it as a directory yet.
+	for range 2 {
+		socket, _ := serve(t, c, s)
+		want(t, socket, line(dir, dirSize)+line(header, headerSize))
+	}
+	first := waitImage(t, c, s, 64<<20)
+	for range 2 {
+		socket, _ := serve(t, c, s)
+		want(t, socket, "dir "+line(dir, dirSize)+line(header, headerSize))
+	}
+	ns := s.Key()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		c.images[ns].builtAt = time.Time{} // past rebuildInterval
+		c.mu.Unlock()
+		if image, ok := c.Image(s, 64<<20); ok && image != first {
+			mu.Lock()
+			n := treesIn[image]
+			mu.Unlock()
+			if n != 1 {
+				t.Fatalf("rebuilt image holds %d trees, want 1", n)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the image was not rebuilt once its blobs were listed as directories")
+}
