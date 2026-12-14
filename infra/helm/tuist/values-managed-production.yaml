@@ -2254,10 +2254,15 @@ rackFleet:
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
       # that moves to Golden Gate keeps the warm runners it had (Qonto's
       # fan-outs reached 14 at once).
+      # It keeps three, not one, because the learned spare drops to one an
+      # hour after the pool's last job (`LearnedSpare`): on 2026-12-13 it held
+      # 1 from 16:20, so a 3-job fan-out at 16:47 started one job in 2 s and
+      # booted two cold (32 and 33 s). Three covers small fan-outs on a quiet
+      # pool for two more idle 8 vCPU runners.
       "bundle-27-macos-27":
         autoscaling:
           enabled: true
-          minWarmPoolFloor: 1
+          minWarmPoolFloor: 3
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 82
         shapes:
