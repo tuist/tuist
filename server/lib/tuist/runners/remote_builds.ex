@@ -207,6 +207,27 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
+  @doc "What to tell whoever queued a build that `create/2` refused, through the API or MCP."
+  def error_message(:repository_not_connected), do: "Connect the project to its GitHub repository to build it remotely."
+
+  def error_message(:no_macos_profile),
+    do:
+      "No macOS runner profile matches the Xcode and macOS the repository's tuist.toml pins. Create one, or change the pin."
+
+  def error_message(:no_linux_profile),
+    do:
+      "The account has no Linux runner profile on Tuist's image, or none named as the repository's [remote.linux] table asks. Create one, or change the table."
+
+  def error_message(:invalid_repository_config),
+    do: "The [sandbox] or [remote] tables of the repository's tuist.toml are invalid."
+
+  def error_message(:repository_config_unavailable),
+    do: "The repository's tuist.toml could not be read from GitHub. Try again."
+
+  def error_message(:allowance_exhausted), do: "The account's runner allowance is exhausted."
+  def error_message(:unknown_profile), do: "No runner profile matches the profile field."
+  def error_message({:invalid, field}), do: "The #{field} field is invalid."
+
   @doc """
   Reserves the objects a remote build's source is uploaded to:
   `{:ok, %{source_id: id, upload_url: url, bundle_upload_url: url}}`. The

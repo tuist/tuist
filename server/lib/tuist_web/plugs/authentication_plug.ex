@@ -62,7 +62,9 @@ defmodule TuistWeb.AuthenticationPlug do
   # token instead of a Tuist credential: an Amp orb's ID token minted for this
   # instance's origin (`Bearer ${amp:id-token}`) or a Claude Code session token.
   # It resolves through the same connections as the OIDC exchange and reads the
-  # connected account's projects; the `mcp` preset holds no write scope. Runs
+  # connected account's projects; the `mcp` preset holds no write scope, and the
+  # only write it adds is starting remote builds, which the CLI in the same
+  # sandbox can already do with the exchanged token. Runs
   # after `:load_authenticated_subject`, so Tuist credentials keep precedence.
   def call(conn, :load_agent_identity) do
     with false <- TuistWeb.Authentication.authenticated?(conn),
@@ -72,7 +74,7 @@ defmodule TuistWeb.AuthenticationPlug do
         {:ok, account, connection} ->
           assign(conn, :current_subject, %AuthenticatedAccount{
             account: account,
-            scopes: [AccountToken.mcp_scope()],
+            scopes: [AccountToken.mcp_scope(), "account:remote_builds:write"],
             all_projects: true,
             connection: connection
           })

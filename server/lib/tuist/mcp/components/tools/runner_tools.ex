@@ -1144,3 +1144,153 @@ defmodule Tuist.MCP.Components.Tools.ListRunnerJobLogs do
 
   def call(_conn, _arguments), do: EMCP.Tool.error("Provide account_handle and workflow_job_id.")
 end
+
+defmodule Tuist.MCP.Components.Tools.StartRemoteBuild do
+  @moduledoc """
+  Queue a remote Xcode or Gradle build of a pushed commit on the account's runners.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "start_remote_build",
+    title: "Start Remote Build",
+    read_only_hint: false,
+    destructive_hint: false,
+    authorize: [action: :remote_build, category: :project],
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => %{"type" => "string", "description" => "The account that owns the project."},
+        "project_handle" => %{"type" => "string", "description" => "The project handle."},
+        "action" => %{
+          "type" => "string",
+          "enum" => ["build", "test", "gradle"],
+          "description" =>
+            "build or test runs tuist xcodebuild on a macOS runner; gradle runs the Gradle wrapper on a Linux runner."
+        },
+        "commit_sha" => %{
+          "type" => "string",
+          "pattern" => "^[0-9a-f]{40}$",
+          "description" =>
+            "The full SHA of a commit pushed to the project's connected GitHub repository. Uncommitted or unpushed changes are not built."
+        },
+        "ref" => %{
+          "type" => "string",
+          "description" => "The ref the commit belongs to, such as refs/heads/main. Shown on the job."
+        },
+        "scheme" => %{"type" => "string", "description" => "Xcode only, and required for it. The scheme."},
+        "configuration" => %{"type" => "string", "description" => "Xcode only. Defaults to Debug."},
+        "destination" => %{
+          "type" => "string",
+          "description" =>
+            "Xcode only. An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone."
+        },
+        "workspace" => %{
+          "type" => "string",
+          "description" => "Xcode only. The .xcworkspace, relative to the repository root."
+        },
+        "project_path" => %{
+          "type" => "string",
+          "description" => "Xcode only. The .xcodeproj, relative to the repository root."
+        },
+        "only_testing" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "description" => "Xcode test only. Test identifiers, as xcodebuild's -only-testing takes them."
+        },
+        "arguments" => %{
+          "type" => "array",
+          "items" => %{"type" => "string"},
+          "minItems" => 1,
+          "maxItems" => 100,
+          "description" =>
+            "Gradle only, and required for it. The tasks and options passed to the Gradle wrapper, such as :app:assembleDebug."
+        },
+        "directory" => %{
+          "type" => "string",
+          "description" =>
+            "Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root."
+        },
+        "preview" => %{
+          "type" => "boolean",
+          "description" => "false skips sharing the built app as a Preview. Defaults to true."
+        },
+        "idempotency_key" => %{
+          "type" => "string",
+          "description" => "Retrying with the same key returns the build queued first instead of a new one."
+        }
+      },
+      "required" => ["account_handle", "project_handle", "action", "commit_sha"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "job" => Tuist.MCP.Components.Tools.RunnerTools.job_schema(),
+        "job_url" => %{"type" => "string", "description" => "The job's dashboard page."},
+        "created" => %{
+          "type" => "boolean",
+          "description" => "false when the idempotency key returned a build queued earlier."
+        }
+      },
+      "required" => ["job", "job_url", "created"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
+  alias Tuist.Docs
+  alias Tuist.Environment
+  alias Tuist.MCP.Components.Tools.RunnerTools
+  alias Tuist.Repo
+  alias Tuist.Runners.Jobs
+  alias Tuist.Runners.RemoteBuilds
+
+  @fields ~w(action commit_sha ref scheme configuration destination workspace project_path only_testing arguments directory preview idempotency_key)
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Build or test a project at a pushed commit on the account's runners, as `tuist xcodebuild --remote` and `tuist gradle --remote` do. " <>
+        "The job checks out the commit from the project's connected GitHub repository, runs the repository's tuist.toml [remote.macos] or [remote.linux] setup, " <>
+        "and shares a built app as a private Preview. Follow it with get_runner_job and list_runner_job_logs. " <>
+        "Requires account administration or the account:remote_builds:write scope; it uses the account's runner minutes."
+
+  def execute(conn, arguments, project) do
+    attrs =
+      arguments
+      |> Map.take(@fields)
+      |> Map.new(fn {key, value} -> {String.to_existing_atom(key), value} end)
+      |> Map.merge(%{
+        # No CLI queued it, so the newest release shares a Gradle build's APK.
+        cli_version: if(arguments["action"] == "gradle", do: Docs.CLI.latest_release()),
+        created_by_user_id: user_id(conn.assigns),
+        created_by_token_id: token_id(conn.assigns)
+      })
+
+    project = Repo.preload(project, :account)
+
+    with true <- Environment.runners_available?(),
+         {:ok, job, outcome} <- RemoteBuilds.create(project, attrs),
+         {:ok, runner_job} <- Jobs.get_for_account(project.account.id, job.workflow_job_id) do
+      {:ok,
+       %{
+         job: RunnerTools.serialize_job(runner_job),
+         job_url:
+           "#{Environment.app_url()}/#{project.account.name}/runners/runs/#{runner_job.workflow_run_id}/jobs/#{runner_job.workflow_job_id}",
+         created: outcome == :created
+       }}
+    else
+      false -> {:error, "Runners are not enabled for this account."}
+      {:error, %Ecto.Changeset{} = changeset} -> {:error, inspect(changeset.errors)}
+      {:error, :not_found} -> {:error, "The queued job could not be read back."}
+      {:error, reason} -> {:error, RemoteBuilds.error_message(reason)}
+    end
+  end
+
+  defp user_id(%{current_user: %User{id: id}}), do: id
+  defp user_id(%{current_subject: %AuthenticatedAccount{issued_by: %User{id: id}}}), do: id
+  defp user_id(_assigns), do: nil
+
+  defp token_id(%{current_subject: %AuthenticatedAccount{token_id: id}}), do: id
+  defp token_id(_assigns), do: nil
+end

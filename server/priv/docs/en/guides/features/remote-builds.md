@@ -48,6 +48,14 @@ The build command follows its job until it ends, and Ctrl-C cancels it. Pass `--
 | `tuist runner job logs <job> --follow` | Prints the job's log, and keeps printing until it ends |
 | `tuist runner job cancel <job>` | Cancels the job |
 
+## Agents, the API and MCP {#agents}
+
+Agents start remote builds the way you do, with `tuist xcodebuild --remote` or `tuist gradle --remote`. Starting a build takes an account administrator or the `account:remote_builds:write` scope. That scope starts, follows and cancels the account's remote builds, without managing runner profiles, secrets or volumes. <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> and <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> of environments connected to the account get it when they sign in, so they need no token of yours.
+
+Other tools can use the same endpoints the CLI does: `createRemoteBuild` queues a build and `getRemoteBuild` returns its job and Preview. See the [API reference](https://tuist.dev/api/docs).
+
+The <.localized_link href="/guides/features/agentic-coding/mcp">MCP server</.localized_link>'s `start_remote_build` tool builds or tests a commit that is already pushed to the project's connected repository; it can't send uncommitted changes. Agents in connected Amp orbs and Claude Code sessions can call it with their own identity token. Follow the build with `get_runner_job` and `list_runner_job_logs`. A Gradle build started this way shares its APK with the newest Tuist release.
+
 ## Build secrets {#secrets}
 
 Private dependencies need credentials, such as a token for a private package repository. Store them as build secrets of the account, which every remote build receives as environment variables:

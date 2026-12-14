@@ -19,7 +19,7 @@ Remote builds need no Mac, so you can run them from:
 - <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> with at least one macOS runner profile on the account.
 - A Tuist project connected to its GitHub repository. Its full handle is read from `project` in `tuist.toml` or `fullHandle` in `Tuist.swift`.
 - A Git checkout of the repository, on Linux or macOS.
-- An account administrator, or an account token with the `account:runners:write` scope that can access the project. Every member of the account can read remote builds' jobs and logs.
+- An account administrator, or an account token with the `account:remote_builds:write` or `account:runners:write` scope that can access the project. <.localized_link href="/guides/features/remote-builds#agents">Agents</.localized_link> in connected Amp workspaces and Claude Code environments have one. Every member of the account can read remote builds' jobs and logs.
 
 ## Quick start {#quick-start}
 

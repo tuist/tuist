@@ -14,7 +14,7 @@
 - <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> with at least one Linux runner profile on the account.
 - A Tuist project connected to its GitHub repository. Its full handle is read from `project` in `tuist.toml`.
 - A Git checkout of the repository with a Gradle wrapper (`gradlew`), on Linux or macOS.
-- An account administrator, or an account token with the `account:runners:write` scope that can access the project.
+- An account administrator, or an account token with the `account:remote_builds:write` or `account:runners:write` scope that can access the project. <.localized_link href="/guides/features/remote-builds#agents">Agents</.localized_link> in connected Amp workspaces and Claude Code environments have one.
 
 ## Quick start {#quick-start}
 

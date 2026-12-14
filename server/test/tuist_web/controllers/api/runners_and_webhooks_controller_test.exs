@@ -173,6 +173,89 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       assert admin |> queue.() |> json_response(:created)
     end
 
+    test "an agent's account:remote_builds:write token queues, follows and cancels remote builds, and administers nothing else",
+         %{conn: conn, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      stub_remote_build_queue(account)
+
+      # What the OIDC exchange gives an Amp orb or a Claude Code session.
+      agent_conn =
+        assign(conn, :current_subject, %AuthenticatedAccount{
+          account: account,
+          all_projects: true,
+          scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+        })
+
+      post_json = fn conn, path, body ->
+        conn |> put_req_header("content-type", "application/json") |> post(path, body)
+      end
+
+      %{"workflow_job_id" => job_id} =
+        agent_conn
+        |> post_json.(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+        |> json_response(:created)
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
+             |> json_response(:created)
+
+      assert agent_conn
+             |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{job_id}")
+             |> json_response(:ok)
+
+      assert agent_conn |> get(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/logs") |> json_response(:ok)
+
+      {:ok, plain_job, :created} =
+        Tuist.Runners.APIJobs.create_job(account, %{
+          profile: "remote-macos",
+          repository: "acme/a",
+          repository_url: "https://github.com/acme/a.git",
+          commit_sha: String.duplicate("b", 40),
+          name: "plain",
+          script: "true"
+        })
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{plain_job.workflow_job_id}/cancel")
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/jobs", %{
+               profile: "remote-macos",
+               repository: "acme/a",
+               repository_url: "https://github.com/acme/a.git",
+               commit_sha: String.duplicate("b", 40),
+               script: "true"
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/profiles", %{
+               name: "agent",
+               platform: "linux",
+               vcpus: 4,
+               memory_gb: 16
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> put_req_header("content-type", "application/json")
+             |> put(~p"/api/accounts/#{account.name}/runners/secrets/TOKEN", %{value: "x"})
+             |> json_response(:forbidden)
+
+      assert %{"status" => _} =
+               agent_conn
+               |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/cancel")
+               |> json_response(:ok)
+    end
+
     test "a public account's remote builds are readable by its members only", %{conn: conn, user: user, account: account} do
       project =
         ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])

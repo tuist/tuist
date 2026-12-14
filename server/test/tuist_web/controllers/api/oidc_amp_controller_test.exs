@@ -41,7 +41,7 @@ defmodule TuistWeb.API.OIDCAmpControllerTest do
 
     assert {:ok, claims} = Guardian.decode_and_verify(response["access_token"])
     assert claims["sub"] == to_string(project.account.id)
-    assert claims["scopes"] == ["ci", "account:sandboxes:write"]
+    assert claims["scopes"] == ["ci", "account:sandboxes:write", "account:remote_builds:write"]
     assert claims["all_projects"] == true
 
     assert %{"sandboxes" => []} =

@@ -32,6 +32,9 @@ defmodule TuistWeb.API.OIDCController do
   tags(["OIDC Authentication"])
 
   @token_ttl_seconds 3600
+  # What agent environments an account connected (Amp workspaces, Claude Code
+  # environments) get besides CI access.
+  @agent_scopes ["ci", "account:sandboxes:write", "account:remote_builds:write"]
 
   operation(:exchange_token,
     summary: "Exchange an OIDC identity token for a Tuist access token.",
@@ -219,13 +222,13 @@ defmodule TuistWeb.API.OIDCController do
     case result do
       # An Orb of a connected workspace works like a member of the account, so
       # it can also start sandboxes and run commands in them, such as a Mac to
-      # build on. Custom Amp trust policies stay CI-only, like other workload
-      # policies.
+      # build on, and start remote builds, which reach no more than that.
+      # Custom Amp trust policies stay CI-only, like other workload policies.
       {:ok, account, connection_id} ->
         {:ok, account,
          %{
            "all_projects" => true,
-           "scopes" => ["ci", "account:sandboxes:write"],
+           "scopes" => @agent_scopes,
            "amp_workspace_connection_id" => connection_id
          }}
 
@@ -245,11 +248,10 @@ defmodule TuistWeb.API.OIDCController do
   # A session of a connected Claude Code environment runs on the account's
   # sandboxes, and gets CI access like a build would, for its cache. Like an
   # Amp Orb, it can also start sandboxes and run commands in them, such as a
-  # Mac to build on.
+  # Mac to build on, and start remote builds.
   defp authorized_account(%{claude_code_environment_id: environment_id}, _token, _account_handle) do
     with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id) do
-      {:ok, account,
-       %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"], "agent_environment_id" => id}}
+      {:ok, account, %{"all_projects" => true, "scopes" => @agent_scopes, "agent_environment_id" => id}}
     end
   end
 

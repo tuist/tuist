@@ -400,7 +400,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
 
       {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
       assert claims["sub"] == to_string(account.id)
-      assert claims["scopes"] == ["ci", "account:sandboxes:write"]
+      assert claims["scopes"] == ["ci", "account:sandboxes:write", "account:remote_builds:write"]
       assert claims["preferred_username"] == account.name
       assert claims["all_projects"] == true
       assert response["expires_in"] in 590..600

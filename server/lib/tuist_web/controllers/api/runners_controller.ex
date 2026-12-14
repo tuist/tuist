@@ -37,12 +37,15 @@ defmodule TuistWeb.API.RunnersController do
               :update_profile,
               :delete_profile,
               :create_job,
-              :create_remote_build,
-              :create_remote_build_source,
-              :cancel_job,
               :put_secret,
               :delete_secret
             ]
+
+  plug AuthorizationPlug,
+       {:account, :runners, :remote_build_write}
+       when action in [:create_remote_build, :create_remote_build_source]
+
+  plug :authorize_cancel when action in [:cancel_job]
 
   plug AuthorizationPlug,
        {:account, :runners}
@@ -847,45 +850,17 @@ defmodule TuistWeb.API.RunnersController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject can't build the project #{body.project} remotely."})
 
-      {:error, :repository_not_connected} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{message: "Connect the project to its GitHub repository to build it remotely."})
-
-      {:error, :no_macos_profile} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{
-          message:
-            "No macOS runner profile matches the Xcode and macOS the repository's tuist.toml pins. Create one, or change the pin."
-        })
-
-      {:error, :no_linux_profile} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{
-          message:
-            "The account has no Linux runner profile on Tuist's image, or none named as the repository's [remote.linux] table asks. Create one, or change the table."
-        })
-
-      {:error, :invalid_repository_config} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{message: "The [sandbox] or [remote] tables of the repository's tuist.toml are invalid."})
-
-      {:error, :repository_config_unavailable} ->
-        conn
-        |> put_status(:service_unavailable)
-        |> json(%{message: "The repository's tuist.toml could not be read from GitHub. Try again."})
-
-      {:error, :allowance_exhausted} ->
-        conn |> put_status(:payment_required) |> json(%{message: "The account's runner allowance is exhausted."})
-
-      {:error, :unknown_profile} ->
-        conn |> put_status(:unprocessable_entity) |> json(%{message: "No runner profile matches the profile field."})
-
-      {:error, {:invalid, field}} ->
-        conn |> put_status(:unprocessable_entity) |> json(%{message: "The #{field} field is invalid."})
+      {:error, reason}
+      when reason in [
+             :repository_not_connected,
+             :no_macos_profile,
+             :no_linux_profile,
+             :invalid_repository_config,
+             :repository_config_unavailable,
+             :allowance_exhausted,
+             :unknown_profile
+           ] or (is_tuple(reason) and elem(reason, 0) == :invalid) ->
+        conn |> put_status(remote_build_error_status(reason)) |> json(%{message: RemoteBuilds.error_message(reason)})
 
       {:error, %Ecto.Changeset{} = changeset} ->
         conn |> put_status(:unprocessable_entity) |> json(%{message: changeset_message(changeset)})
@@ -971,6 +946,27 @@ defmodule TuistWeb.API.RunnersController do
     else
       false -> runners_unavailable(conn)
       _ -> conn |> put_status(:not_found) |> json(%{message: "Remote build not found."})
+    end
+  end
+
+  defp remote_build_error_status(:repository_config_unavailable), do: :service_unavailable
+  defp remote_build_error_status(:allowance_exhausted), do: :payment_required
+  defp remote_build_error_status(_reason), do: :unprocessable_entity
+
+  # Cancelling any API job takes runner administration; a remote build can also
+  # be cancelled by whoever may start one, such as an agent with
+  # account:remote_builds:write.
+  defp authorize_cancel(
+         %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
+         _opts
+       ) do
+    subject = Authentication.authenticated_subject(conn)
+
+    if not is_nil(RemoteBuilds.get(account.id, workflow_job_id)) and
+         AuthorizationPlug.authorize(subject, :remote_build_write, account, :runners) do
+      conn
+    else
+      AuthorizationPlug.call(conn, {:account, :runners, :update})
     end
   end
 
