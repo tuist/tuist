@@ -302,7 +302,8 @@ defmodule Tuist.Docs.Sidebar do
             text_path: "sidebars.guides.items.develop.items.remote-builds",
             slug: "/en/guides/features/remote-builds",
             items: [
-              %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"}
+              %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"},
+              %Item{label: "Gradle", slug: "/en/guides/features/remote-builds/gradle", icon: "brand_gradle"}
             ]
           }
         ]
