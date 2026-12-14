@@ -226,6 +226,9 @@ type Sandbox struct {
 	// memoryLoading is closed once a warm restore's memory is all on the
 	// node; set only while that restore waits for its guest agent.
 	memoryLoading chan struct{}
+	// memoryServer serves that restore's memory from its archive, set
+	// alongside memoryLoading, so attach can log what configure waited on.
+	memoryServer *uffd.Server
 	// memoryServed is the instance whose guest memory this process serves
 	// through userfaultfd: a warm restore's, until its memory is all on the
 	// node and released (uffd.Options.Release). It cannot outlive the
@@ -719,10 +722,18 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	// waits on from them.
 	sb.mu.Lock()
 	lazy := sb.lazy
+	memory := sb.memoryServer
 	sb.mu.Unlock()
 	var disksBefore []diskFaults
 	if lazy != nil {
 		disksBefore = lazy.faults()
+	}
+	// And what it waits on from its memory, still arriving from the archive:
+	// with the rootfs prefetched, configure still took 1.2 s at the median
+	// outside its disk waits (production, 2026-12-14).
+	var memoryBefore uffd.Stats
+	if memory != nil {
+		memoryBefore = memory.Stats()
 	}
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
@@ -748,6 +759,13 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 		if err := saveWorkingSet(sb.root, rootfsWorkingSetFile, lazy.rootfsWorkingSet()); err != nil {
 			m.log.Warn("saving the rootfs working set failed", "sandbox", meta.ID, "error", err)
 		}
+	}
+	if memory != nil {
+		// A chunk's wait counts once it is installed, from the guest's
+		// first fault on it, which may predate configure.
+		now := memory.Stats()
+		configureDisks = append(configureDisks, "configure_memory_faults", now.Faulted-memoryBefore.Faulted,
+			"configure_memory_wait", now.FaultWait-memoryBefore.FaultWait, "configure_memory_queue", now.FaultQueue-memoryBefore.FaultQueue)
 	}
 	m.useKVMClock(ctx, agent, meta.ID)
 	kvmClock := lap()

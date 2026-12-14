@@ -987,10 +987,12 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	sb.mu.Lock()
 	sb.memoryPending = true
 	sb.memoryLoading = loading
+	sb.memoryServer = server
 	sb.mu.Unlock()
 	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, false, nil, false)
 	sb.mu.Lock()
 	sb.memoryLoading = nil
+	sb.memoryServer = nil
 	sb.mu.Unlock()
 	if err != nil {
 		stopServing()
