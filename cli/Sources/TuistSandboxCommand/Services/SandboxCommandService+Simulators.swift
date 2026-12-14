@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 import Noora
 import Path
 import TuistEnvironment
@@ -291,7 +294,16 @@ extension SandboxCommandService {
                 simulatorID: simulatorID
             )
             if let local, let url = URL(string: recorded.url) {
-                try await FileClient().download(url: url, to: local)
+                // `FileClient` is Apple-only; this transfer also runs in the Linux CLI.
+                let (file, response) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer)
+                    .download(URLRequest(url: url))
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+                guard (200 ..< 300).contains(statusCode) else {
+                    try? FileManager.default.removeItem(at: file)
+                    throw SandboxCommandError.stepFailed("Saving the recording", "The download failed with status \(statusCode).")
+                }
+                try? FileManager.default.removeItem(atPath: local.pathString)
+                try FileManager.default.moveItem(at: file, to: URL(fileURLWithPath: local.pathString))
             }
             return recorded
         }
