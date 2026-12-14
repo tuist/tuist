@@ -1,4 +1,6 @@
-# Only read for the sandbox setup below: on macOS the CLI reads Tuist.swift.
+# Only read on Linux, where the CLI can't evaluate Tuist.swift: for remote builds
+# (`tuist xcodebuild --remote`) and the sandbox setup below.
+project = "tuist/tuist"
 [sandbox.macos]
     prebuild = "sandbox/macos-prebuild"
     boot = "sandbox/macos-boot"
