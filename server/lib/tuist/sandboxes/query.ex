@@ -202,6 +202,19 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # What the app did: its log, crash reports and a screen recording.
+  def run({:simulator, action}, account, params) when action in [:logs, :crashes, :crash, :record_start, :record_stop] do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      case action do
+        :logs -> Simulators.logs(found, params)
+        :crashes -> Simulators.crashes(found)
+        :crash -> Simulators.crash(found, params["name"])
+        :record_start -> Simulators.record_start(found)
+        :record_stop -> Simulators.record_stop(found)
+      end
+    end
+  end
+
   def run({:simulator, :upload}, account, params) do
     with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.upload(found)
   end
@@ -1130,6 +1143,16 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:not_found, "element_not_found",
        "No element with that accessibility `id` or `label` appeared within 5 seconds. Read the screen with `get_sandbox_device_ui` and tap by an `id` or `label` it lists, or by `x` and `y`."}
+
+  defp describe(:not_recording),
+    do:
+      {:conflict, "not_recording",
+       "The simulator is not recording. Start a recording first; it stops by itself after 5 minutes and is kept until you stop it, or until the next recording starts."}
+
+  defp describe(:crash_not_found),
+    do:
+      {:not_found, "crash_not_found",
+       "The simulator has no crash report with that name. List its reports first; a report appears about 15 seconds after the crash."}
 
   defp describe({:invalid_input, message}), do: {:bad_request, "invalid_input", message}
 

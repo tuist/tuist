@@ -1158,6 +1158,11 @@ defmodule TuistWeb.Router do
         post "/simulators/:simulator_id/open-url", SandboxesController, :simulator_open_url
         post "/simulators/:simulator_id/install", SandboxesController, :simulator_install
         post "/simulators/:simulator_id/uploads", SandboxesController, :simulator_upload
+        get "/simulators/:simulator_id/logs", SandboxesController, :simulator_logs
+        get "/simulators/:simulator_id/crashes", SandboxesController, :simulator_crashes
+        get "/simulators/:simulator_id/crashes/:name", SandboxesController, :simulator_crash
+        post "/simulators/:simulator_id/recording", SandboxesController, :start_simulator_recording
+        delete "/simulators/:simulator_id/recording", SandboxesController, :stop_simulator_recording
         get "/settings", SandboxesController, :show_settings
         patch "/settings", SandboxesController, :update_settings
         get "/", SandboxesController, :index

@@ -1661,6 +1661,12 @@ socket, the poller and the caller share a replica:
   meanwhile. Device actions naming a simulator's `session` record activity;
   `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes and
   creates stuck 5.
+  What the app did comes back through simulator-only actions (`logs`,
+  `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
+  app's process (the whole device logs about 70 MB/s), crash reports are the
+  Mac's `.ips` files whose `coalitionName` names the device, and a recording
+  runs as a sandbox command, capped at 5 minutes, which stop uploads as a
+  sandbox upload and answers its download URL.
 
 ## Related Context
 

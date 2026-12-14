@@ -34,6 +34,8 @@ defmodule Tuist.Sandboxes.Devices do
   @element_not_found 8
   @not_created 9
   @not_simulator_app 10
+  @not_recording 11
+  @crash_not_found 12
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -41,6 +43,11 @@ defmodule Tuist.Sandboxes.Devices do
   @background_boot_wait_seconds 60
   @create_wait_seconds 60
   @axe_warm_seconds 30
+  # Below the exec's 1 MiB stdout cap, with room for the size line.
+  @max_output_bytes 900_000
+  @max_log_seconds 600
+  @max_recording_seconds 300
+  @recording_stop_wait_seconds 20
 
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
   # device set, so agent sessions sharing a Mac neither list nor drive each
@@ -188,7 +195,8 @@ defmodule Tuist.Sandboxes.Devices do
                    [ -n "$set_dir" ] || grep -qx "$TUIST_DEVICE" "$created" 2>/dev/null || exit #{@not_created}
                    sim shutdown "$TUIST_DEVICE" >/dev/null 2>&1
                    sim delete "$TUIST_DEVICE" >&2 || exit 1
-                   if [ -z "$set_dir" ]; then grep -vx "$TUIST_DEVICE" "$created" > "$created.tmp"; mv "$created.tmp" "$created"; fi
+                   if [ -z "$set_dir" ]; then grep -vx "$TUIST_DEVICE" "$created" > "$created.tmp"; mv "$created.tmp" "$created"
+                   else rm -rf "$HOME/.tuist/recordings/$TUIST_SESSION"; fi
                    """
 
   @launch_script @prelude <>
@@ -281,6 +289,95 @@ defmodule Tuist.Sandboxes.Devices do
                           sleep 1
                         done
                         exit 1
+                        """
+
+  # A simulator logs about 70 MB a second unfiltered, so the log is always the
+  # app's: its process, by the executable its installed Info.plist names.
+  # Compact lines are about 175 bytes, ndjson's about 1.3 KB. Past the cap it
+  # keeps the newest whole lines. Prints 1 when it cut, else 0, then the log.
+  # `log` warns on stderr that it found no passwd entry; that is noise.
+  @logs_script @prelude <>
+                 @require_booted <>
+                 """
+                 app="$(sim get_app_container "$TUIST_DEVICE" "$TUIST_APP_ID" app 2>/dev/null)" || exit #{@app_not_found}
+                 exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")" || exit 1
+                 case "$exe" in "" | *[\\"\\\\]*) echo "The app's executable name cannot be matched." >&2; exit 1 ;; esac
+                 out="$(mktemp /tmp/tuist-logs.XXXXXX)" || exit 1; trap 'rm -f "$out" "$out.err"' EXIT
+                 sim spawn "$TUIST_DEVICE" log show --last "${TUIST_SINCE}s" --style compact --predicate "process == \\\"$exe\\\"" >"$out" 2>"$out.err" ||
+                   { grep -v getpwuid_r "$out.err" >&2; exit 1; }
+                 if [ "$(wc -c < "$out")" -gt #{@max_output_bytes} ]; then echo 1; tail -c #{@max_output_bytes} "$out" | sed 1d
+                 else echo 0; cat "$out"; fi
+                 """
+
+  # A crash report of an app in a simulator lands among the Mac's own, about
+  # 15 seconds after the crash, and names its device in `coalitionName`
+  # (`com.apple.CoreSimulator.SimDevice.<UDID>`), so only the device's
+  # reports are listed or read. The device is a UDID in the session's set.
+  @crash_reports """
+  case "$TUIST_DEVICE" in "" | *[!0-9A-F-]*) exit #{@device_not_found} ;; esac
+  sim list devices | grep -qF "($TUIST_DEVICE)" || exit #{@device_not_found}
+  reports="$HOME/Library/Logs/DiagnosticReports"
+  of_device() { grep -qF "com.apple.CoreSimulator.SimDevice.$TUIST_DEVICE" "$1" 2>/dev/null; }
+  """
+
+  # The newest 50, one per line: the file name, a tab, and the report's
+  # first line, a JSON header with the app, its bundle ID and the time.
+  @crashes_script @prelude <>
+                    @crash_reports <>
+                    """
+                    ls -t "$reports" 2>/dev/null | grep '\\.ips$' | while IFS= read -r name; do
+                      of_device "$reports/$name" && printf '%s\\t%s\\n' "$name" "$(head -n 1 "$reports/$name")"
+                    done | head -n 50
+                    """
+
+  @crash_script @prelude <>
+                  @crash_reports <>
+                  """
+                  case "$TUIST_CRASH" in "" | .* | */*) exit #{@crash_not_found} ;; esac
+                  [ -f "$reports/$TUIST_CRASH" ] && of_device "$reports/$TUIST_CRASH" || exit #{@crash_not_found}
+                  head -c #{@max_output_bytes} "$reports/$TUIST_CRASH"
+                  """
+
+  # A recording runs as a sandbox command (`record_start/2`), which keeps the
+  # Mac from pausing under it, and stops by itself after
+  # `@max_recording_seconds`. `simctl io recordVideo` finishes the
+  # file on SIGINT. A recorder already running for the session is kept.
+  @recording """
+  rec="$HOME/.tuist/recordings/${TUIST_SESSION:-mac}"
+  pid="$(cat "$rec/pid" 2>/dev/null)"
+  recording() { [ -n "$pid" ] && ps -p "$pid" -o args= 2>/dev/null | grep -q recordVideo; }
+  """
+
+  @record_start_script @prelude <>
+                         @require_booted <>
+                         @recording <>
+                         """
+                         recording && exit 0
+                         mkdir -p "$rec" && rm -f "$rec/video.mp4" || exit 1
+                         xcrun simctl ${set_dir:+--set "$set_dir"} io "$TUIST_DEVICE" recordVideo --codec=h264 --force "$rec/video.mp4" 2>"$rec/log" &
+                         recorder=$!
+                         echo "$recorder" > "$rec/pid"
+                         for _ in $(seq #{@max_recording_seconds}); do kill -0 "$recorder" 2>/dev/null || exit 0; sleep 1; done
+                         kill -INT "$recorder" 2>/dev/null
+                         wait "$recorder"
+                         """
+
+  # Stops the recorder, or takes the file of one that reached its limit, and
+  # PUTs it to the account's storage. Prints its size in bytes.
+  @record_stop_script @prelude <>
+                        @recording <>
+                        """
+                        if recording; then
+                          kill -INT "$pid"
+                          for _ in $(seq #{@recording_stop_wait_seconds}); do recording || break; sleep 1; done
+                          recording && { echo "The recorder did not stop." >&2; exit 1; }
+                        fi
+                        rm -f "$rec/pid"
+                        [ -s "$rec/video.mp4" ] || exit #{@not_recording}
+                        curl -gfsS --retry 3 -H 'x-ms-blob-type: BlockBlob' -T "$rec/video.mp4" "$TUIST_UPLOAD_URL" >&2 ||
+                          { echo "Uploading the recording failed." >&2; exit 1; }
+                        wc -c < "$rec/video.mp4" | tr -d ' '
+                        rm -f "$rec/video.mp4"
                         """
 
   # The compilation cache proxy's launch agent ran at login, before the Mac
@@ -556,6 +653,121 @@ defmodule Tuist.Sandboxes.Devices do
     end
   end
 
+  @doc """
+  The last `since` seconds (default 60, at most #{@max_log_seconds}) of the
+  log of the app with `app_id` on `device` (default: the booted one), in
+  `log`'s compact style, cut to its newest #{@max_output_bytes} bytes
+  (`truncated: true`).
+  """
+  def logs(%Sandbox{} = sandbox, opts) do
+    since = opts[:since] || 60
+
+    cond do
+      not present?(opts[:app_id]) ->
+        {:error, {:invalid_input, "`app_id` names the app whose log to read."}}
+
+      not (is_integer(since) and since in 1..@max_log_seconds) ->
+        {:error, {:invalid_input, "`since_seconds` is between 1 and #{@max_log_seconds}."}}
+
+      true ->
+        env =
+          with_session(
+            %{
+              "TUIST_DEVICE" => opts[:device] || "booted",
+              "TUIST_APP_ID" => opts[:app_id],
+              "TUIST_SINCE" => Integer.to_string(since)
+            },
+            opts[:session]
+          )
+
+        with {:ok, stdout} <- run(sandbox, @logs_script, env, @background_boot_wait_seconds + 90, opts[:device]) do
+          {flag, logs} =
+            case String.split(stdout, "\n", parts: 2) do
+              [flag, logs] -> {flag, logs}
+              [flag] -> {flag, ""}
+            end
+
+          {:ok,
+           %{device: env["TUIST_DEVICE"], app_id: opts[:app_id], since_seconds: since, truncated: flag == "1", logs: logs}}
+        end
+    end
+  end
+
+  @doc """
+  The newest 50 crash reports of apps on `device`, a UDID: each report's
+  `name`, which `crash/4` takes, and the `app_name`, `bundle_id`,
+  `timestamp` and `bug_type` its header names. A report appears about 15
+  seconds after the crash.
+  """
+  def crashes(%Sandbox{} = sandbox, device, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device}, session)
+
+    with {:ok, stdout} <- run(sandbox, @crashes_script, env, 60, device) do
+      crashes =
+        for line <- String.split(stdout, "\n", trim: true),
+            [name, header] <- [String.split(line, "\t", parts: 2)] do
+          header =
+            case JSON.decode(header) do
+              {:ok, %{} = header} -> header
+              _ -> %{}
+            end
+
+          %{
+            name: name,
+            app_name: header["app_name"],
+            bundle_id: header["bundleID"],
+            timestamp: header["timestamp"],
+            bug_type: header["bug_type"]
+          }
+        end
+
+      {:ok, %{device: device, crashes: crashes}}
+    end
+  end
+
+  @doc "The crash report `name` that `crashes/3` listed for `device`, its first #{@max_output_bytes} bytes."
+  def crash(%Sandbox{} = sandbox, device, name, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device, "TUIST_CRASH" => name || ""}, session)
+
+    with {:ok, report} <- run(sandbox, @crash_script, env, 60, device),
+         do: {:ok, %{device: device, name: name, report: report}}
+  end
+
+  @doc """
+  Starts recording `device`'s screen (default: the booted one) as a sandbox
+  command and answers at once. The recording stops after
+  #{@max_recording_seconds} seconds unless `record_stop/3` stops it first.
+  Starting while recording keeps the running recording.
+  """
+  def record_start(%Sandbox{} = sandbox, opts) do
+    env = with_session(%{"TUIST_DEVICE" => opts[:device] || "booted"}, opts[:session])
+
+    with {:ok, _command} <-
+           Commands.start(sandbox, %{
+             command: "/bin/bash",
+             args: ["-c", @record_start_script],
+             env: env,
+             timeout_ms: to_timeout(second: @max_recording_seconds + 60),
+             await_setup: false
+           }),
+         do: {:ok, %{device: env["TUIST_DEVICE"], recording: true, max_seconds: @max_recording_seconds}}
+  end
+
+  @doc """
+  Stops the recording `record_start/2` started, or takes the one that
+  reached its limit, and PUTs the MP4 to `upload_url`. Returns its size.
+  """
+  def record_stop(%Sandbox{} = sandbox, upload_url, opts) do
+    env = with_session(%{"TUIST_UPLOAD_URL" => upload_url}, opts[:session])
+
+    with {:ok, stdout} <- run(sandbox, @record_stop_script, env, @recording_stop_wait_seconds + 300, opts[:device]) do
+      case Integer.parse(String.trim(stdout)) do
+        {size, ""} -> {:ok, %{size_bytes: size}}
+        _ -> {:error, {:simulator_failed, "The sandbox did not report the recording's size."}}
+      end
+    end
+  end
+
   defp decode_elements(json) do
     case JSON.decode(json) do
       {:ok, elements} when is_list(elements) -> {:ok, elements}
@@ -666,6 +878,8 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@element_not_found, _device, _stderr), do: :element_not_found
   defp exit_error(@not_created, device, _stderr), do: {:device_not_deletable, device}
   defp exit_error(@not_simulator_app, _device, _stderr), do: :not_simulator_app
+  defp exit_error(@not_recording, _device, _stderr), do: :not_recording
+  defp exit_error(@crash_not_found, _device, _stderr), do: :crash_not_found
   defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do

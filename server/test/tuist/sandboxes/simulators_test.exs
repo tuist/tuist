@@ -117,6 +117,83 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
            ) == [{simulator.sandbox_id, "api"}]
   end
 
+  test "logs and crash reports are read from the simulator's own device, whatever device the caller names" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id, "device" => "booted", "session" => "other", "app_id" => "dev.tuist.App"}
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:env, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          %{"TUIST_SINCE" => _} ->
+            "1\n12:00:01.000 Df App[42:1] newest line\n"
+
+          _crashes ->
+            ~s(App-2026-12-14-120000.ips\t{"app_name":"App","bundleID":"dev.tuist.App","timestamp":"2026-12-14 12:00:00.00 +0000","bug_type":"309"}\nOld-2026-12-13.ips\tnot json\n)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    assert {:ok, %{truncated: true, since_seconds: 60, logs: "12:00:01.000 Df App[42:1] newest line\n"}} =
+             Query.run({:simulator, :logs}, account, args)
+
+    assert_received {:env, %{"TUIST_DEVICE" => device, "TUIST_SESSION" => session, "TUIST_APP_ID" => "dev.tuist.App"}}
+    assert {device, session} == {simulator.device_id, simulator.id}
+
+    assert {:error, {:invalid_input, _}} = Query.run({:simulator, :logs}, account, Map.delete(args, "app_id"))
+    assert {:error, {:invalid_input, _}} = Query.run({:simulator, :logs}, account, Map.put(args, "since_seconds", 601))
+
+    assert {:ok, %{crashes: [first, second]}} = Query.run({:simulator, :crashes}, account, args)
+
+    assert first == %{
+             name: "App-2026-12-14-120000.ips",
+             app_name: "App",
+             bundle_id: "dev.tuist.App",
+             timestamp: "2026-12-14 12:00:00.00 +0000",
+             bug_type: "309"
+           }
+
+    assert %{name: "Old-2026-12-13.ips", app_name: nil} = second
+
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 12, stdout: "", stderr: ""}} end)
+    assert {:error, :crash_not_found} = Query.run({:simulator, :crash}, account, Map.put(args, "name", "../x.ips"))
+  end
+
+  test "a stopped recording goes to the account's storage, and stopping without one is not_recording" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    args = %{"simulator_id" => simulator.id}
+    test_pid = self()
+
+    expect(Tuist.Sandboxes.Commands, :start, fn _sandbox, params ->
+      send(test_pid, {:start_env, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    assert {:ok, %{recording: true, max_seconds: 300}} = Query.run({:simulator, :record_start}, account, args)
+    assert_received {:start_env, %{"TUIST_DEVICE" => device, "TUIST_SESSION" => session}}
+    assert {device, session} == {simulator.device_id, simulator.id}
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:upload_url, opts[:env]["TUIST_UPLOAD_URL"]})
+      {:ok, %{exit_code: 0, stdout: "3577509\n", stderr: ""}}
+    end)
+
+    assert {:ok, %{size_bytes: 3_577_509, mime_type: "video/mp4", url: url}} =
+             Query.run({:simulator, :record_stop}, account, args)
+
+    assert_received {:upload_url, upload_url}
+    assert is_binary(upload_url) and upload_url != url
+    assert url =~ Tuist.Sandboxes.Uploads.object_prefix(account.id)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 11, stdout: "", stderr: ""}} end)
+    assert {:error, :not_recording} = Query.run({:simulator, :record_stop}, account, args)
+  end
+
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do
     account = AccountsFixtures.account_fixture()
     {:ok, active} = Simulators.create(account, "iPhone 18 Pro")

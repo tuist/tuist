@@ -75,7 +75,9 @@ defmodule Tuist.MCP.WebMCPTest do
     # The device and command tools run commands in the guest or read what they
     # printed, and resume a paused sandbox,
     # so browser agents, which get these tools without asking, never get them.
-    guest_commands = ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands)
+    guest_commands =
+      ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands get_simulator_logs list_simulator_crashes get_simulator_crash)
+
     not_offered = account_spanning ++ admin_only ++ guest_commands
 
     assert read_only -- (not_offered ++ List.flatten(page_tools)) == []

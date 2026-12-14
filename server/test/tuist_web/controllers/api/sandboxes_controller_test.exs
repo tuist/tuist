@@ -162,6 +162,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         cond do
           env["TUIST_INPUT"] -> udid
           env["TUIST_TARGET"] -> "390 844\n" <> image
+          env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
+          env["TUIST_CRASH"] -> ~s({"app_name":"App"})
           true -> udid <> "\n" <> JSON.encode!(devices)
         end
 
@@ -197,6 +199,28 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
 
     assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_TARGET" => "device"}}
+
+    assert %{"logs" => "App[42:1] launched\n", "truncated" => false, "since_seconds" => 30} =
+             ci
+             |> get(
+               ~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/logs?app_id=dev.tuist.App&since_seconds=30"
+             )
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{
+                       "TUIST_SESSION" => ^id,
+                       "TUIST_DEVICE" => ^udid,
+                       "TUIST_APP_ID" => "dev.tuist.App",
+                       "TUIST_SINCE" => "30"
+                     }}
+
+    assert %{"name" => "App-2026-12-14-120000.ips", "report" => ~s({"app_name":"App"})} =
+             ci
+             |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/crashes/App-2026-12-14-120000.ips")
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => ^udid, "TUIST_CRASH" => "App-2026-12-14-120000.ips"}}
 
     # The body cannot point the action at another session or Mac.
     ci

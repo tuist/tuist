@@ -11,6 +11,16 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The command actions run the caller's own commands and read what they printed.
   @command_actions [:start_command, :run_command, :list_commands, :read_command, :cancel_command]
 
+  # A cloud simulator's tools that read what its app did; each runs a fixed
+  # script on the simulator's Mac (`Query.run({:simulator, action}, ...)`).
+  @simulator_tools %{
+    simulator_logs: :logs,
+    simulator_crashes: :crashes,
+    simulator_crash: :crash,
+    start_simulator_recording: :record_start,
+    stop_simulator_recording: :record_stop
+  }
+
   # Guest actions reach inside the sandbox: the command actions, and the device
   # actions, which run fixed commands.
   @guest_actions @command_actions ++
@@ -29,7 +39,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :delete_device,
                      :install_simulator_app,
                      :create_snapshot
-                   ]
+                   ] ++ Map.keys(@simulator_tools)
 
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
@@ -105,6 +115,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
+  defp run(action, account, args, _conn) when is_map_key(@simulator_tools, action) do
+    Query.run({:simulator, @simulator_tools[action]}, account, args)
+  end
+
   defp run(:update_settings, account, args, conn) do
     Query.run(:update_settings, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
@@ -167,9 +181,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     end
   end
 
-  # Installing runs a script on the simulator's Mac, judged like that Mac's own device actions.
-  # Its schema has no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
-  defp guest_access(:install_simulator_app = action, conn, account, %{"simulator_id" => id} = args) do
+  # A simulator's tools run scripts on its Mac, judged like that Mac's own device actions.
+  # Their schemas have no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
+  defp guest_access(action, conn, account, %{"simulator_id" => id} = args)
+       when action == :install_simulator_app or is_map_key(@simulator_tools, action) do
     case Simulators.get(account, id) do
       {:ok, simulator} -> guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
       _ -> :ok
@@ -873,6 +888,96 @@ defmodule Tuist.MCP.Components.Tools.DeleteSimulator do
       "Delete a cloud simulator `create_simulator` made, by its `id`. The Mac it ran on is deleted with the last simulator on it. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorLogs do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_logs",
+    title: "Get Simulator App Logs",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_logs)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_logs))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read the log of an installed app on a cloud simulator `create_simulator` made, by its `simulator_id` and the app's bundle identifier `app_id`: the last `since_seconds` (default 60, at most 600), in `log`'s compact style, keeping the newest lines past about 900 KB (`truncated`). Use it to see why the app misbehaved after driving it. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_logs, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulatorCrashes do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulator_crashes",
+    title: "List Simulator Crash Reports",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_crashes)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_crashes))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the newest 50 crash reports of apps on a cloud simulator, by its `simulator_id`, each with the `name` `get_simulator_crash` takes. A report appears about 15 seconds after the crash. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crashes, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorCrash do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_crash",
+    title: "Get Simulator Crash Report",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_crash)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_crash))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read one crash report of a cloud simulator, by its `simulator_id` and the report's `name` from `list_simulator_crashes`: the .ips text, a JSON header line and a JSON body with the exception and each thread's frames. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crash, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.StartSimulatorRecording do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "start_simulator_recording",
+    title: "Start Simulator Recording",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:start_simulator_recording)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:start_simulator_recording))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start recording a cloud simulator's screen, by its `simulator_id`, and answer at once. It stops by itself after 5 minutes; `stop_simulator_recording` returns the video. Starting while recording keeps the running recording. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:start_simulator_recording, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.StopSimulatorRecording do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "stop_simulator_recording",
+    title: "Stop Simulator Recording",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:stop_simulator_recording)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:stop_simulator_recording))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Stop the recording `start_simulator_recording` started on a cloud simulator, by its `simulator_id`, and return a `url` to download the MP4 from for an hour, to show the user what happened. Fails with `not_recording` when no recording is running or kept. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:stop_simulator_recording, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.StartSandboxCommand do

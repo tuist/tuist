@@ -36,7 +36,12 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_launch,
     :simulator_open_url,
     :simulator_install,
-    :simulator_upload
+    :simulator_upload,
+    :simulator_logs,
+    :simulator_crashes,
+    :simulator_crash,
+    :start_simulator_recording,
+    :stop_simulator_recording
   ]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
@@ -976,6 +981,92 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def simulator_open_url(conn, params), do: simulator_action(conn, :open_url, params)
+
+  operation(:simulator_logs,
+    tags: ["Sandbox simulators"],
+    summary: "Read an app's log on a simulator.",
+    description:
+      "Returns the last `since_seconds` (default 60, at most 600) of the log of the installed app with `app_id`, in `log`'s compact style, cut to its newest lines past about 900 KB (`truncated`). Only one app's log is read: the whole simulator logs tens of MB a second.",
+    operation_id: "getSimulatorLogs",
+    parameters: SandboxSchemas.parameters(:simulator_logs),
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Log", "application/json", SandboxSchemas.response(:simulator_logs)})
+  )
+
+  def simulator_logs(conn, params), do: simulator_action(conn, :logs, params)
+
+  operation(:simulator_crashes,
+    tags: ["Sandbox simulators"],
+    summary: "List a simulator's crash reports.",
+    description:
+      "Lists the newest 50 crash reports of apps on the simulator. A report appears about 15 seconds after the crash.",
+    operation_id: "listSimulatorCrashes",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Crash reports", "application/json", SandboxSchemas.response(:simulator_crashes)}
+      )
+  )
+
+  def simulator_crashes(conn, params), do: simulator_action(conn, :crashes, params)
+
+  operation(:simulator_crash,
+    tags: ["Sandbox simulators"],
+    summary: "Get a simulator's crash report.",
+    operation_id: "getSimulatorCrash",
+    parameters:
+      @simulator_parameters ++
+        [
+          name: [
+            in: :path,
+            type: :string,
+            required: true,
+            description: "The report's `name`, as `listSimulatorCrashes` gives it."
+          ]
+        ],
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Crash report", "application/json", SandboxSchemas.response(:simulator_crash)}
+      )
+  )
+
+  def simulator_crash(conn, params), do: simulator_action(conn, :crash, params)
+
+  operation(:start_simulator_recording,
+    tags: ["Sandbox simulators"],
+    summary: "Start recording a simulator's screen.",
+    description:
+      "Starts recording the simulator's screen as an H.264 video and answers at once. The recording stops by itself after 5 minutes; stop it with `stopSimulatorRecording` to get the video. Starting while recording keeps the running recording.",
+    operation_id: "startSimulatorRecording",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Recording", "application/json", SandboxSchemas.response(:start_simulator_recording)}
+      )
+  )
+
+  def start_simulator_recording(conn, params), do: simulator_action(conn, :record_start, params)
+
+  operation(:stop_simulator_recording,
+    tags: ["Sandbox simulators"],
+    summary: "Stop recording a simulator's screen.",
+    description:
+      "Stops the recording, or takes one that reached its 5-minute limit, and returns a URL to download the MP4 from until `expires_at`, an hour from now.",
+    operation_id: "stopSimulatorRecording",
+    parameters: @simulator_parameters,
+    responses:
+      @simulator_error_responses
+      |> Map.put(:ok, {"Recording", "application/json", SandboxSchemas.response(:stop_simulator_recording)})
+      |> Map.put(:conflict, {"The simulator is not recording, or not ready", "application/json", Error})
+  )
+
+  def stop_simulator_recording(conn, params), do: simulator_action(conn, :record_stop, params)
 
   defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
     body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}

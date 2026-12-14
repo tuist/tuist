@@ -377,6 +377,66 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:create_simulator), do: simulator()
   def response(:install_simulator_app), do: simulator_installed()
 
+  def response(:simulator_logs),
+    do:
+      object("SimulatorLogs", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        app_id: %Schema{type: :string},
+        since_seconds: integer(),
+        truncated: %Schema{type: :boolean, description: "Whether the log was cut to its newest lines."},
+        logs: %Schema{type: :string, description: "The app's log lines in `log`'s compact style."}
+      })
+
+  def response(:simulator_crashes),
+    do:
+      object("SimulatorCrashes", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        crashes:
+          array(
+            object("SimulatorCrashReport", %{
+              name: %Schema{type: :string, description: "Pass it to read the report."},
+              app_name: %Schema{type: :string, nullable: true},
+              bundle_id: %Schema{type: :string, nullable: true},
+              timestamp: %Schema{
+                type: :string,
+                nullable: true,
+                description: "When the app crashed, as the report states it."
+              },
+              bug_type: %Schema{type: :string, nullable: true, description: "309 for a crash, 298 for a hang."}
+            })
+          )
+      })
+
+  def response(:simulator_crash),
+    do:
+      object("SimulatorCrash", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        name: %Schema{type: :string},
+        report: %Schema{
+          type: :string,
+          description:
+            "The .ips report: a JSON header line, then the JSON body with the exception and each thread's frames."
+        }
+      })
+
+  def response(:start_simulator_recording),
+    do:
+      object("SimulatorRecording", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        recording: boolean(),
+        max_seconds: %Schema{type: :integer, description: "The recording stops by itself after this many seconds."}
+      })
+
+  def response(:stop_simulator_recording),
+    do:
+      object("SimulatorRecorded", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        mime_type: %Schema{type: :string},
+        size_bytes: integer(),
+        url: %Schema{type: :string, description: "Where to download the recording until `expires_at`."},
+        expires_at: timestamp()
+      })
+
   def response(:delete_simulator),
     do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
@@ -743,6 +803,39 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp fields(:delete_simulator), do: %{simulator_id: uuid()}
 
+  defp fields(:simulator_logs) do
+    %{
+      simulator_id: uuid(),
+      app_id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The bundle identifier of the installed app whose log to read."
+      },
+      since_seconds: %Schema{
+        type: :integer,
+        minimum: 1,
+        maximum: 600,
+        description: "How far back to read, in seconds. Defaults to 60."
+      }
+    }
+  end
+
+  defp fields(:simulator_crash) do
+    %{
+      simulator_id: uuid(),
+      name: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The report's `name`, as the simulator's crash list gives it."
+      }
+    }
+  end
+
+  defp fields(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
+    do: %{simulator_id: uuid()}
+
   defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
   defp fields(:create_device) do
@@ -1006,6 +1099,12 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(:create_simulator), do: [:account_handle, :device]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
+  defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
+  defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
+
+  defp required(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
+    do: [:account_handle, :simulator_id]
+
   defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
   defp required(:create_prebuild), do: [:account_handle, :repository]
 

@@ -124,6 +124,67 @@ defmodule Tuist.Sandboxes.Simulators do
     {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
   end
 
+  @doc """
+  The log of the app `app_id` on the simulator over the last `since_seconds`
+  (default 60), as `Devices.logs/2` reads it: always one app's, since the
+  whole device logs far more than a response holds.
+  """
+  def logs(%Simulator{} = simulator, params) do
+    on_device(
+      simulator,
+      &Devices.logs(&1,
+        device: simulator.device_id,
+        session: simulator.id,
+        app_id: params["app_id"],
+        since: params["since_seconds"]
+      )
+    )
+  end
+
+  @doc "The crash reports of apps on the simulator, newest first (`Devices.crashes/3`)."
+  def crashes(%Simulator{} = simulator), do: on_device(simulator, &Devices.crashes(&1, simulator.device_id, simulator.id))
+
+  @doc "One crash report `crashes/1` listed, by its `name`."
+  def crash(%Simulator{} = simulator, name),
+    do: on_device(simulator, &Devices.crash(&1, simulator.device_id, name, simulator.id))
+
+  @doc "Starts recording the simulator's screen (`Devices.record_start/2`)."
+  def record_start(%Simulator{} = simulator),
+    do: on_device(simulator, &Devices.record_start(&1, device: simulator.device_id, session: simulator.id))
+
+  @doc """
+  Stops the recording and puts it in the account's storage, as an upload
+  (`Uploads`), so it is deleted soon after its download `url` expires at
+  `expires_at`.
+  """
+  def record_stop(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+
+    on_device(simulator, fn host ->
+      upload = Uploads.create(account, host)
+
+      with {:ok, %{size_bytes: size}} <-
+             Devices.record_stop(host, upload.upload_url, device: simulator.device_id, session: simulator.id) do
+        {:ok,
+         %{
+           device: simulator.device_id,
+           mime_type: "video/mp4",
+           size_bytes: size,
+           url: upload.download_url,
+           expires_at: upload.expires_at
+         }}
+      end
+    end)
+  end
+
+  defp on_device(%Simulator{} = simulator, fun) do
+    with :ok <- ready(simulator) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      touch(host, simulator.id)
+      fun.(host)
+    end
+  end
+
   defp ready(%Simulator{state: :ready}), do: :ok
   defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}
 
