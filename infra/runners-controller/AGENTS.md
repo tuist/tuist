@@ -294,7 +294,13 @@ cancellable and leaves the reserve intact. See
     them only for those pools, each other pool retires its own idle runners
     left there (`retireOwnIdlePodsOnLargeShapeHosts`), the agent sandboxd
     grant is reclaimed there as under maintenance, and a floor picks them
-    first. Keep remote execution hosts unlabelled. The host's
+    first. Keep remote execution hosts unlabelled. A pool with
+    `spec.pairOnHost` (8vcpu-32gb, half a RISE-L) labels its Pods
+    `tuist.dev/pair-shape=<cpu>m-<memory>Mi` and prefers hosts holding a Pod
+    with the same value; every other Linux pool prefers hosts without one and
+    packs only with unlabelled runners, so the second Pod finds its half free.
+    The value names the shape, not the pool, so a rollout's `-candidate` pool
+    pairs with its line's. All preferred, never required. The host's
     DaemonSets tolerate the taint. Annotation and taint stay 10 minutes after
     the host was last picked, while it could still seat the floor
     (`steadySandboxFloorHosts`): a floor counts as seated once its runner

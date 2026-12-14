@@ -11,6 +11,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/kvmnri"
@@ -1749,7 +1750,8 @@ func TestLinuxRunnersPreferHostsWithRunners(t *testing.T) {
 		if affinity == nil || affinity.PodAffinity == nil {
 			t.Fatalf("cache=%v: no packing preference", cache)
 		}
-		if affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil || affinity.PodAntiAffinity != nil {
+		if affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil ||
+			(affinity.PodAntiAffinity != nil && affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil) {
 			t.Fatalf("cache=%v: packing must be preferred only", cache)
 		}
 		terms := affinity.PodAffinity.PreferredDuringSchedulingIgnoredDuringExecution
@@ -1967,6 +1969,74 @@ func TestBuild_RefusesImagePoolWithoutAgentImage(t *testing.T) {
 	pool.Spec.ImagePool = true
 	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "ghcr.io/tuist/sidecar:test", "", "", "", ""); err == nil {
 		t.Fatal("Build returned no error for an image pool without agentImage")
+	}
+}
+
+// A half-host shape (8 vCPU on a RISE-L) seats two per host only when the
+// second lands beside the first and small runners leave that half free. A
+// rollout's candidate pool is the same shape, so its Pods pair with the line's.
+func TestPairOnHostPairsTheShapeAndKeepsOthersAway(t *testing.T) {
+	pairPool := func(name string) *tuistv1.RunnerPool {
+		pool := basePool("linux")
+		pool.Name = name
+		pool.Spec.PodCPUMilli = 14000
+		pool.Spec.PodMemoryMB = 32768
+		pool.Spec.PairOnHost = true
+		return pool
+	}
+	line := build(t, pairPool("linux-8vcpu-32gb"))
+	candidate := build(t, pairPool("linux-8vcpu-32gb-candidate"))
+	small := build(t, basePool("linux"))
+
+	// matches reports whether a preferred term of `of` selects pod `on`.
+	matches := func(terms []corev1.WeightedPodAffinityTerm, on *corev1.Pod) bool {
+		for _, term := range terms {
+			if term.PodAffinityTerm.TopologyKey != "kubernetes.io/hostname" {
+				t.Fatalf("term %+v is not per host", term)
+			}
+			selector, err := metav1.LabelSelectorAsSelector(term.PodAffinityTerm.LabelSelector)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selector.Matches(labels.Set(on.Labels)) {
+				return true
+			}
+		}
+		return false
+	}
+	attracts := func(of, on *corev1.Pod) bool {
+		return of.Spec.Affinity.PodAffinity != nil && matches(of.Spec.Affinity.PodAffinity.PreferredDuringSchedulingIgnoredDuringExecution, on)
+	}
+	repels := func(of, on *corev1.Pod) bool {
+		return of.Spec.Affinity.PodAntiAffinity != nil && matches(of.Spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution, on)
+	}
+
+	for _, c := range []struct {
+		name             string
+		of, on           *corev1.Pod
+		attracts, repels bool
+	}{
+		{"pair beside its own shape", line, line, true, false},
+		{"pair beside the candidate's", line, candidate, true, false},
+		{"candidate beside the line's", candidate, line, true, false},
+		{"pair ignores small runners", line, small, false, false},
+		{"small avoids a pair Pod", small, line, false, true},
+		{"small avoids a candidate pair Pod", small, candidate, false, true},
+		{"small packs with small", small, small, true, false},
+	} {
+		if got := attracts(c.of, c.on); got != c.attracts {
+			t.Errorf("%s: attracts = %v, want %v", c.name, got, c.attracts)
+		}
+		if got := repels(c.of, c.on); got != c.repels {
+			t.Errorf("%s: repels = %v, want %v", c.name, got, c.repels)
+		}
+	}
+
+	// A different shape with pairing on pairs only with itself.
+	other := pairPool("linux-8vcpu-16gb")
+	other.Spec.PodMemoryMB = 16384
+	if attracts(build(t, other), line) {
+		t.Error("an 8vcpu-16gb pair Pod prefers an 8vcpu-32gb host")
 	}
 }
 

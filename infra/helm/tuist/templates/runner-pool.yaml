@@ -955,6 +955,9 @@ spec:
   {{- if dig "largeShapeHosts" false $shape }}
   largeShapeHosts: true
   {{- end }}
+  {{- if dig "pairOnHost" false $shape }}
+  pairOnHost: true
+  {{- end }}
   provisioning:
     maxConcurrentPerNode: {{ dig "maxConcurrentPerNode" 6 $provisioning }}
     startTimeoutSeconds: {{ dig "startTimeoutSeconds" 300 $provisioning }}

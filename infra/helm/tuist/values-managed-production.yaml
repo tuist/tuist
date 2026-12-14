@@ -3191,16 +3191,24 @@ runnersFleetLinux:
       # no seat from 14:03 to 15:18 (113 jobs that day, 12 the day before).
       # At 7 it requests 14, and two seat on one host.
       guestVCPUs: 7
+      # Two per host only happens when the second lands beside the first and
+      # small runners leave that half free; by chance they rarely did. On
+      # 2026-12-14 Fitify's bursts of 10 to 21 jobs saw 11 Pods wait for a
+      # host and a queue p90 of 154 s. With pairing the 13 hosts this shape
+      # may use seat about 23 instead of about 13.
+      pairOnHost: true
       # Two protected warm runners (protectFloorFromSandboxes), so a burst's
       # first jobs start warm instead of waiting for 14 free CPUs on a shared
       # host. After the 2026-12-10 21:20 changes the scheduler refused this
       # pool 84 times against 33 seats, and its queue p90 was 117 s while
       # 16vcpu-32gb, 4vcpu-16gb and 2vcpu-8gb met 10 s. Sandboxes cannot
       # reclaim them; together they hold 28 CPUs, about one host.
+      # Up to 6 learned spares while the pool is in use: paired, they hold
+      # 3 hosts, and cover most of Fitify's 10-job bursts warm.
       autoscaling:
         minWarmPoolFloor: 2
         protectFloorFromSandboxes: true
-        maxLearnedWarmPoolFloor: 2
+        maxLearnedWarmPoolFloor: 6
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
     # so each Pod reserves 37 GiB instead of 35.5 GiB.
     - vcpus: 16
