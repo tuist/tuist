@@ -296,6 +296,14 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Rust", slug: "/en/guides/features/build-insights/rust", icon: "brand_rust"},
               %Item{label: "Struo", slug: "/en/guides/features/build-insights/struo", icon: "brand_once"}
             ]
+          },
+          %Item{
+            label: "Remote",
+            text_path: "sidebars.guides.items.develop.items.remote-builds",
+            slug: "/en/guides/features/remote-builds",
+            items: [
+              %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"}
+            ]
           }
         ]
       },

@@ -535,6 +535,9 @@
                 }
               }
             },
+            "remote-builds": {
+              "text": "Remote"
+            },
             "insights": {
               "text": "Insights",
               "items": {
