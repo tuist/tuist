@@ -926,11 +926,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/metrics/duration/get(buildDurationMetrics)`.
     func buildDurationMetrics(_ input: Operations.buildDurationMetrics.Input) async throws -> Operations.buildDurationMetrics.Output
-    /// Build or test an Apple project on a macOS runner.
+    /// Build or test a project on a runner.
     ///
     /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    /// With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -4331,11 +4333,13 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Build or test an Apple project on a macOS runner.
+    /// Build or test a project on a runner.
     ///
     /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    /// With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -24139,7 +24143,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Coverage/partial`.
             public var partial: Swift.Bool
-            /// The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository.
+            /// The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository.
             ///
             /// - Remark: Generated from `#/components/schemas/Coverage/paths`.
             public var paths: [Swift.String]?
@@ -24164,7 +24168,7 @@ public enum Components {
             /// - Parameters:
             ///   - files:
             ///   - partial: Whether the run left tests out on purpose (filters, selective testing), so its coverage describes only the tests that ran.
-            ///   - paths: The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository.
+            ///   - paths: The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository.
             ///   - platform: The platform the tests ran on, from the destination the client resolved, such as `ios` or `macos`. Coverage-based test selection only picks a baseline whose runs tested the same platform. Absent where the build system has none.
             ///   - storage_key: The storage key `createCoverageUpload` returned for this run's id, once the client PUT the compressed coverage there; sent instead of `files` when the coverage is too large to send inline.
             ///   - tool: The tool that measured the coverage, such as `cover` for Mix or `llvm-cov` (`xccov` from older clients) for Xcode.
@@ -25652,6 +25656,7 @@ public enum Components {
             @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case build = "build"
                 case test = "test"
+                case gradle = "gradle"
             }
             /// - Remark: Generated from `#/components/schemas/RemoteBuild/action`.
             public var action: Components.Schemas.RemoteBuild.actionPayload
@@ -25800,6 +25805,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RemoteBuild/project`.
             public var project: Swift.String
+            /// The scheme, or a Gradle build's arguments.
+            ///
             /// - Remark: Generated from `#/components/schemas/RemoteBuild/scheme`.
             public var scheme: Swift.String
             /// Creates a new `RemoteBuild`.
@@ -25811,7 +25818,7 @@ public enum Components {
             ///   - preview_id:
             ///   - preview_url:
             ///   - project: The project's full handle.
-            ///   - scheme:
+            ///   - scheme: The scheme, or a Gradle build's arguments.
             public init(
                 action: Components.Schemas.RemoteBuild.actionPayload,
                 job: Components.Schemas.RemoteBuild.jobPayload,
@@ -34629,7 +34636,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
             public var platform: Components.Schemas.CreateSandbox.platformPayload?
-            /// macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            /// The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
@@ -34673,7 +34680,7 @@ public enum Components {
             ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
             ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-            ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+            ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
@@ -41609,18 +41616,27 @@ public enum Components {
         public typealias BuildIssuesIndexPageSize = Swift.Int
         /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild`.
         public struct CreateRemoteBuild: Codable, Hashable, Sendable {
+            /// An xcodebuild action, or `gradle` for a Gradle build.
+            ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/action`.
             @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case build = "build"
                 case test = "test"
+                case gradle = "gradle"
             }
+            /// An xcodebuild action, or `gradle` for a Gradle build.
+            ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/action`.
             public var action: Components.Schemas.CreateRemoteBuild.actionPayload
+            /// Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/arguments`.
+            public var arguments: [Swift.String]?
             /// The full commit SHA to build.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/commit_sha`.
             public var commit_sha: Swift.String
-            /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+            /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/config`.
             public var config: Swift.String?
@@ -41632,13 +41648,17 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/destination`.
             public var destination: Swift.String?
+            /// Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/directory`.
+            public var directory: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/idempotency_key`.
             public var idempotency_key: Swift.String?
             /// Test identifiers passed to -only-testing. Tests only.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/only_testing`.
             public var only_testing: [Swift.String]?
-            /// Builds only. False skips sharing the app as a Preview. Defaults to true.
+            /// Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/preview`.
             public var preview: Swift.Bool?
@@ -41654,8 +41674,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/ref`.
             public var ref: Swift.String?
+            /// The scheme to build or test. Required unless `action` is `gradle`.
+            ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/scheme`.
-            public var scheme: Swift.String
+            public var scheme: Swift.String?
             /// True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateRemoteBuild/source_bundle`.
@@ -41671,43 +41693,49 @@ public enum Components {
             /// Creates a new `CreateRemoteBuild`.
             ///
             /// - Parameters:
-            ///   - action:
+            ///   - action: An xcodebuild action, or `gradle` for a Gradle build.
+            ///   - arguments: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
             ///   - commit_sha: The full commit SHA to build.
-            ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+            ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent.
             ///   - configuration: Defaults to Debug.
             ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+            ///   - directory: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
             ///   - idempotency_key:
             ///   - only_testing: Test identifiers passed to -only-testing. Tests only.
-            ///   - preview: Builds only. False skips sharing the app as a Preview. Defaults to true.
+            ///   - preview: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
             ///   - project: The project's handle in the account.
             ///   - project_path: The .xcodeproj to build, relative to the repository root.
             ///   - ref: The ref the commit belongs to, such as refs/heads/main.
-            ///   - scheme:
+            ///   - scheme: The scheme to build or test. Required unless `action` is `gradle`.
             ///   - source_bundle: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
             ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
             ///   - workspace: The .xcworkspace to build, relative to the repository root.
             public init(
                 action: Components.Schemas.CreateRemoteBuild.actionPayload,
+                arguments: [Swift.String]? = nil,
                 commit_sha: Swift.String,
                 config: Swift.String? = nil,
                 configuration: Swift.String? = nil,
                 destination: Swift.String? = nil,
+                directory: Swift.String? = nil,
                 idempotency_key: Swift.String? = nil,
                 only_testing: [Swift.String]? = nil,
                 preview: Swift.Bool? = nil,
                 project: Swift.String,
                 project_path: Swift.String? = nil,
                 ref: Swift.String? = nil,
-                scheme: Swift.String,
+                scheme: Swift.String? = nil,
                 source_bundle: Swift.Bool? = nil,
                 source_id: Swift.String? = nil,
                 workspace: Swift.String? = nil
             ) {
                 self.action = action
+                self.arguments = arguments
                 self.commit_sha = commit_sha
                 self.config = config
                 self.configuration = configuration
                 self.destination = destination
+                self.directory = directory
                 self.idempotency_key = idempotency_key
                 self.only_testing = only_testing
                 self.preview = preview
@@ -41721,10 +41749,12 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case action
+                case arguments
                 case commit_sha
                 case config
                 case configuration
                 case destination
+                case directory
                 case idempotency_key
                 case only_testing
                 case preview
@@ -44836,7 +44866,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/parent_shas`.
             public var parent_shas: [Swift.String]?
-            /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+            /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/paths`.
             public var paths: [Swift.String]?
@@ -44852,7 +44882,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/scope`.
             public var scope: Swift.String?
-            /// Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
+            /// Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/tracked_files`.
             public var tracked_files: [Swift.String]?
@@ -44899,11 +44929,11 @@ public enum Components {
                     case status
                 }
             }
-            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_files`.
             public typealias uncommitted_filesPayload = [Components.Schemas.CreateTestImpactRunParams.uncommitted_filesPayloadPayload]
-            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_files`.
             public var uncommitted_files: Components.Schemas.CreateTestImpactRunParams.uncommitted_filesPayload?
@@ -44966,12 +44996,12 @@ public enum Components {
             ///   - mix: Mix only: the scope the invocation tests.
             ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
             ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
-            ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+            ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run.
             ///   - platform: The platform the tests run on. Absent where the build system has none.
             ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
             ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
-            ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
-            ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+            ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run.
+            ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
             ///   - xcode: Xcode only: the scope the invocation tests.
             public init(
                 ancestor_shas: [Swift.String]? = nil,
@@ -52618,7 +52648,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
                     public var platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload?
-                    /// macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    /// The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
@@ -52662,7 +52692,7 @@ public enum Operations {
                     ///   - name: A name to find the sandbox by: 128 characters at most, letters, digits, `.`, `_` and `-`, starting with a letter or digit. It is unique among the account's sandboxes until that sandbox is deleted: a create with a name another sandbox holds answers 409 `name_taken` with that sandbox's id. Without one, the sandbox gets a generated name such as `brisk-otter`. List with `name` to find it. A sandbox keeps its name for life.
                     ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-                    ///   - repository: macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
+                    ///   - repository: The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///   - snapshot_id: Boots the sandbox from one of the account's snapshots (`POST .../sandboxes/:sandbox_id/snapshots`) instead of the template: it runs the snapshot's platform, image and workspace with the files the snapshot holds, so leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`. Its processes start afresh. The snapshot must be `ready`, and the caller must be able to reach inside the sandbox it was taken of: its creator, when the account limits sandboxes to their creator, and otherwise anyone whose cache access covers what that sandbox's commands could hold.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
@@ -126723,11 +126753,13 @@ public enum Operations {
             }
         }
     }
-    /// Build or test an Apple project on a macOS runner.
+    /// Build or test a project on a runner.
     ///
     /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+    ///
+    /// With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
     ///
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/runners/remote-builds`.
@@ -126766,18 +126798,27 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// An xcodebuild action, or `gradle` for a Gradle build.
+                    ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/action`.
                     @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case build = "build"
                         case test = "test"
+                        case gradle = "gradle"
                     }
+                    /// An xcodebuild action, or `gradle` for a Gradle build.
+                    ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/action`.
                     public var action: Operations.createRemoteBuild.Input.Body.jsonPayload.actionPayload
+                    /// Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/arguments`.
+                    public var arguments: [Swift.String]?
                     /// The full commit SHA to build.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/commit_sha`.
                     public var commit_sha: Swift.String
-                    /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+                    /// The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/config`.
                     public var config: Swift.String?
@@ -126789,13 +126830,17 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/destination`.
                     public var destination: Swift.String?
+                    /// Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/directory`.
+                    public var directory: Swift.String?
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/idempotency_key`.
                     public var idempotency_key: Swift.String?
                     /// Test identifiers passed to -only-testing. Tests only.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/only_testing`.
                     public var only_testing: [Swift.String]?
-                    /// Builds only. False skips sharing the app as a Preview. Defaults to true.
+                    /// Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/preview`.
                     public var preview: Swift.Bool?
@@ -126811,8 +126856,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/ref`.
                     public var ref: Swift.String?
+                    /// The scheme to build or test. Required unless `action` is `gradle`.
+                    ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/scheme`.
-                    public var scheme: Swift.String
+                    public var scheme: Swift.String?
                     /// True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/POST/requestBody/json/source_bundle`.
@@ -126828,43 +126875,49 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
-                    ///   - action:
+                    ///   - action: An xcodebuild action, or `gradle` for a Gradle build.
+                    ///   - arguments: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
                     ///   - commit_sha: The full commit SHA to build.
-                    ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent.
+                    ///   - config: The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent.
                     ///   - configuration: Defaults to Debug.
                     ///   - destination: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                    ///   - directory: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
                     ///   - idempotency_key:
                     ///   - only_testing: Test identifiers passed to -only-testing. Tests only.
-                    ///   - preview: Builds only. False skips sharing the app as a Preview. Defaults to true.
+                    ///   - preview: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
                     ///   - project: The project's handle in the account.
                     ///   - project_path: The .xcodeproj to build, relative to the repository root.
                     ///   - ref: The ref the commit belongs to, such as refs/heads/main.
-                    ///   - scheme:
+                    ///   - scheme: The scheme to build or test. Required unless `action` is `gradle`.
                     ///   - source_bundle: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
                     ///   - source_id: The working-tree patch uploaded through `createRemoteBuildSource`, a binary `git diff` against `commit_sha` that the job applies.
                     ///   - workspace: The .xcworkspace to build, relative to the repository root.
                     public init(
                         action: Operations.createRemoteBuild.Input.Body.jsonPayload.actionPayload,
+                        arguments: [Swift.String]? = nil,
                         commit_sha: Swift.String,
                         config: Swift.String? = nil,
                         configuration: Swift.String? = nil,
                         destination: Swift.String? = nil,
+                        directory: Swift.String? = nil,
                         idempotency_key: Swift.String? = nil,
                         only_testing: [Swift.String]? = nil,
                         preview: Swift.Bool? = nil,
                         project: Swift.String,
                         project_path: Swift.String? = nil,
                         ref: Swift.String? = nil,
-                        scheme: Swift.String,
+                        scheme: Swift.String? = nil,
                         source_bundle: Swift.Bool? = nil,
                         source_id: Swift.String? = nil,
                         workspace: Swift.String? = nil
                     ) {
                         self.action = action
+                        self.arguments = arguments
                         self.commit_sha = commit_sha
                         self.config = config
                         self.configuration = configuration
                         self.destination = destination
+                        self.directory = directory
                         self.idempotency_key = idempotency_key
                         self.only_testing = only_testing
                         self.preview = preview
@@ -126878,10 +126931,12 @@ public enum Operations {
                     }
                     public enum CodingKeys: String, CodingKey {
                         case action
+                        case arguments
                         case commit_sha
                         case config
                         case configuration
                         case destination
+                        case directory
                         case idempotency_key
                         case only_testing
                         case preview
@@ -127511,7 +127566,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The project has no connected GitHub repository or the account no macOS profile, or a field is invalid
+            /// The project has no connected GitHub repository or the account no matching runner profile, or a field is invalid
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/remote-builds/post(createRemoteBuild)/responses/422`.
             ///
@@ -159920,6 +159975,7 @@ public enum Operations {
                         @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
                             case build = "build"
                             case test = "test"
+                            case gradle = "gradle"
                         }
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/action`.
                         public var action: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.actionPayload
@@ -160068,6 +160124,8 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/project`.
                         public var project: Swift.String
+                        /// The scheme, or a Gradle build's arguments.
+                        ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/remote-builds/{workflow_job_id}/GET/responses/200/content/json/scheme`.
                         public var scheme: Swift.String
                         /// Creates a new `jsonPayload`.
@@ -160079,7 +160137,7 @@ public enum Operations {
                         ///   - preview_id:
                         ///   - preview_url:
                         ///   - project: The project's full handle.
-                        ///   - scheme:
+                        ///   - scheme: The scheme, or a Gradle build's arguments.
                         public init(
                             action: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.actionPayload,
                             job: Operations.getRemoteBuild.Output.Ok.Body.jsonPayload.jobPayload,
@@ -169772,7 +169830,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/parent_shas`.
                     public var parent_shas: [Swift.String]?
-                    /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+                    /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/paths`.
                     public var paths: [Swift.String]?
@@ -169788,7 +169846,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/scope`.
                     public var scope: Swift.String?
-                    /// Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
+                    /// Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/tracked_files`.
                     public var tracked_files: [Swift.String]?
@@ -169835,11 +169893,11 @@ public enum Operations {
                             case status
                         }
                     }
-                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_files`.
                     public typealias uncommitted_filesPayload = [Operations.createTestImpactRun.Input.Body.jsonPayload.uncommitted_filesPayloadPayload]
-                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_files`.
                     public var uncommitted_files: Operations.createTestImpactRun.Input.Body.jsonPayload.uncommitted_filesPayload?
@@ -169902,12 +169960,12 @@ public enum Operations {
                     ///   - mix: Mix only: the scope the invocation tests.
                     ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
                     ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
-                    ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+                    ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run.
                     ///   - platform: The platform the tests run on. Absent where the build system has none.
                     ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
                     ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
-                    ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
-                    ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+                    ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run.
+                    ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.
                     ///   - xcode: Xcode only: the scope the invocation tests.
                     public init(
                         ancestor_shas: [Swift.String]? = nil,

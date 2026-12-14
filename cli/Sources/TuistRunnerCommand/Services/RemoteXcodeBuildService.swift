@@ -19,6 +19,8 @@ enum RemoteXcodeBuildError: LocalizedError, Equatable {
     case notAGitRepository
     case git(String)
     case jobFailed(conclusion: String)
+    case missingGradleArguments
+    case missingGradleWrapper
 
     var errorDescription: String? {
         switch self {
@@ -32,6 +34,9 @@ enum RemoteXcodeBuildError: LocalizedError, Equatable {
         case .notAGitRepository: "Remote builds send the repository's changes, so run them inside a Git repository."
         case let .git(message): "Git failed: \(message)"
         case let .jobFailed(conclusion): "The remote job finished as \(conclusion)."
+        case .missingGradleArguments: "Pass the tasks to run, such as `tuist gradle :app:assembleDebug --remote`."
+        case .missingGradleWrapper:
+            "Remote Gradle builds run the project's Gradle wrapper, and there is no gradlew in this directory or above it in the repository."
         }
     }
 }
@@ -110,6 +115,84 @@ struct RemoteXcodeBuildService {
     }
 
     func run(_ request: Request, options: Options) async throws {
+        try await submit(options: options, workPrefix: "/Users/runner/work/") { context in
+            .init(
+                action: request.action == "test" ? .test : .build,
+                commit_sha: context.snapshot.base,
+                config: context.repositoryConfig,
+                configuration: request.configuration,
+                destination: request.destination,
+                idempotency_key: UUID().uuidString,
+                only_testing: request.onlyTesting.isEmpty ? nil : request.onlyTesting,
+                preview: options.preview ? nil : false,
+                project: context.projectHandle,
+                project_path: try request.project.map { try context.git.relative($0, root: context.root) },
+                ref: context.snapshot.ref,
+                scheme: request.scheme,
+                source_bundle: true,
+                source_id: "",
+                workspace: try request.workspace.map { try context.git.relative($0, root: context.root) }
+            )
+        } next: { previewID in
+            "tuist simulator install <simulator> --preview \(previewID)"
+        }
+    }
+
+    /// `tuist gradle <tasks> --remote`: the Gradle wrapper nearest the directory, up to the repository's root,
+    /// runs the arguments on a Linux runner.
+    func runGradle(_ arguments: [String], options: Options) async throws {
+        guard !arguments.isEmpty else { throw RemoteXcodeBuildError.missingGradleArguments }
+        try await submit(options: options, workPrefix: "/home/runner/work/") { context in
+            .init(
+                action: .gradle,
+                arguments: arguments,
+                commit_sha: context.snapshot.base,
+                config: context.repositoryConfig,
+                directory: try Self.gradleWrapperDirectory(from: context.directory, root: context.root),
+                idempotency_key: UUID().uuidString,
+                preview: options.preview ? nil : false,
+                project: context.projectHandle,
+                ref: context.snapshot.ref,
+                source_bundle: true,
+                source_id: ""
+            )
+        } next: { _ in nil }
+    }
+
+    /// The directory, relative to the repository's root, of the nearest `gradlew` from `directory` upwards.
+    static func gradleWrapperDirectory(from directory: String, root: String) throws -> String {
+        // Resolved, as Git resolves the root: a working directory under /tmp is /private/tmp on macOS.
+        var current = URL(fileURLWithPath: directory).resolvingSymlinksInPath()
+        let root = URL(fileURLWithPath: root).resolvingSymlinksInPath()
+        while true {
+            if FileManager.default.fileExists(atPath: current.appendingPathComponent("gradlew").path) {
+                guard current.path != root.path else { return "." }
+                guard current.path.hasPrefix(root.path + "/") else { break }
+                return String(current.path.dropFirst(root.path.count + 1))
+            }
+            guard current.path.hasPrefix(root.path + "/") else { break }
+            current = current.deletingLastPathComponent()
+        }
+        throw RemoteXcodeBuildError.missingGradleWrapper
+    }
+
+    struct Context {
+        let git: RemoteGit
+        let directory: String
+        let root: String
+        let snapshot: RemoteGit.Snapshot
+        let projectHandle: String
+        let repositoryConfig: String
+    }
+
+    /// Uploads the source, queues the build `request` describes and follows it. `workPrefix` is where the runner
+    /// checks repositories out, and `next` the command that uses a Preview.
+    private func submit(
+        options: Options,
+        workPrefix: String,
+        request: (Context) throws -> ServerRemoteBuildRequest,
+        next: (String) -> String?
+    ) async throws {
         let directory = try await Environment.current.pathRelativeToWorkingDirectory(options.path)
         let config = try await configLoader.loadConfig(path: directory)
         guard let fullHandle = config.fullHandle else { throw RemoteXcodeBuildError.missingProject }
@@ -120,10 +203,22 @@ struct RemoteXcodeBuildService {
         let root = try git.root()
         let snapshot = try git.snapshot(root: root)
         defer { try? FileManager.default.removeItem(at: snapshot.directory) }
+        let configPath = URL(fileURLWithPath: root).appendingPathComponent("tuist.toml").path
+        let repositoryConfig = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
+
+        // Built before the upload, so a request the server could not run fails without sending anything.
+        var body = try request(Context(
+            git: git,
+            directory: directory.pathString,
+            root: root,
+            snapshot: snapshot,
+            projectHandle: handle.projectHandle,
+            repositoryConfig: repositoryConfig
+        ))
 
         // The commit travels as a bundle, so the runner never clones the repository, which a private one would
         // need the GitHub App's read access for.
-        let sourceID = try await remoteBuildsService.uploadSource(
+        body.source_id = try await remoteBuildsService.uploadSource(
             accountHandle: handle.accountHandle,
             serverURL: serverURL,
             bundle: snapshot.bundle,
@@ -132,29 +227,11 @@ struct RemoteXcodeBuildService {
         note(
             "✔ Sent \(snapshot.base.prefix(10)) (\(Self.bytes(snapshot.bundleBytes))) and \(snapshot.changedFiles) changed files (\(Self.bytes(snapshot.patchBytes)))"
         )
-        let configPath = URL(fileURLWithPath: root).appendingPathComponent("tuist.toml").path
-        let repositoryConfig = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
 
         let jobID = try await remoteBuildsService.createRemoteBuild(
             accountHandle: handle.accountHandle,
             serverURL: serverURL,
-            request: .init(
-                action: request.action == "test" ? .test : .build,
-                commit_sha: snapshot.base,
-                config: repositoryConfig,
-                configuration: request.configuration,
-                destination: request.destination,
-                idempotency_key: UUID().uuidString,
-                only_testing: request.onlyTesting.isEmpty ? nil : request.onlyTesting,
-                preview: options.preview ? nil : false,
-                project: handle.projectHandle,
-                project_path: try request.project.map { try git.relative($0, root: root) },
-                ref: snapshot.ref,
-                scheme: request.scheme,
-                source_bundle: true,
-                source_id: sourceID,
-                workspace: try request.workspace.map { try git.relative($0, root: root) }
-            )
+            request: body
         )
         let remoteBuild = try await remoteBuildsService.getRemoteBuild(
             accountHandle: handle.accountHandle,
@@ -177,7 +254,7 @@ struct RemoteXcodeBuildService {
             accountHandle: handle.accountHandle,
             serverURL: serverURL,
             jobID: jobID,
-            pathRewrite: (from: "/Users/runner/work/", to: root)
+            pathRewrite: (from: workPrefix, to: root)
         )
         let conclusion = try await follower.follow(cancelOnInterrupt: true)
         let finished = try await remoteBuildsService.getRemoteBuild(
@@ -190,7 +267,7 @@ struct RemoteXcodeBuildService {
         if conclusion == "success", let previewURL = finished.preview_url, let previewID = finished.preview_id {
             print("Preview    \(previewURL)")
             print("Dashboard  \(finished.job_url)")
-            print("\nNext: tuist simulator install <simulator> --preview \(previewID)")
+            if let next = next(previewID) { print("\nNext: \(next)") }
         } else {
             print("Dashboard  \(finished.job_url)")
         }

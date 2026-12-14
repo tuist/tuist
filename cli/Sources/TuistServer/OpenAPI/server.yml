@@ -1265,12 +1265,12 @@ components:
           x-validate:
       required:
         - page
-        - total_pages
-        - end_at
         - page_size
         - total_count
-        - has_next_page
+        - total_pages
         - has_previous_page
+        - has_next_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -8119,12 +8119,12 @@ components:
               x-validate:
           required:
             - page
-            - total_pages
-            - end_at
             - page_size
             - total_count
-            - has_next_page
+            - total_pages
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8920,7 +8920,6 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - execution_ms
               - status_code
               - mnemonic
               - execution_path
@@ -8928,6 +8927,7 @@ components:
               - queued_at
               - queue_ms
               - input_fetch_ms
+              - execution_ms
               - output_upload_ms
             title: BazelRemoteAction
             type: object
@@ -11256,11 +11256,13 @@ components:
           x-struct:
           x-validate:
         paths:
-          description: "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository."
+          description: "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
@@ -11481,7 +11483,6 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - execution_ms
         - status_code
         - mnemonic
         - execution_path
@@ -11489,6 +11490,7 @@ components:
         - queued_at
         - queue_ms
         - input_fetch_ms
+        - execution_ms
         - output_upload_ms
       title: BazelRemoteAction
       type: object
@@ -11498,7 +11500,7 @@ components:
       additionalProperties: false
       properties:
         os_version:
-          description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
+          description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -12319,6 +12321,7 @@ components:
           enum:
             - build
             - test
+            - gradle
           type: string
           x-struct:
           x-validate:
@@ -12456,6 +12459,7 @@ components:
           x-struct:
           x-validate:
         scheme:
+          description: The scheme, or a Gradle build's arguments.
           type: string
           x-struct:
           x-validate:
@@ -16384,12 +16388,12 @@ components:
               x-validate:
           required:
             - page
-            - total_pages
-            - end_at
             - page_size
             - total_count
-            - has_next_page
+            - total_pages
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -17883,7 +17887,7 @@ components:
           x-struct:
           x-validate:
         os_version:
-          description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
+          description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -17898,7 +17902,7 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+          description: "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
           maxLength: 500
           minLength: 3
           type: string
@@ -20835,45 +20839,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - stdout_size_bytes
-        - tool_name
-        - stdout_truncated
-        - duration_ms
-        - sandbox_id
-        - output_paths
         - platform
-        - arguments
-        - configuration_id
-        - tool_version
-        - execution_path
-        - working_directory
         - cached_result
-        - queued_at
-        - stderr_truncated
-        - input_fetch_ms
-        - status_code
-        - stderr
-        - execution_ms
-        - timeout_ms
-        - output_upload_ms
-        - stdout
-        - output_count
-        - stderr_size_bytes
-        - status_message
-        - memory_gb
-        - exit_code
-        - invocation_id
-        - id
-        - timestamps
-        - errors
-        - queue_ms
-        - target
-        - do_not_cache
-        - mnemonic
-        - environment
+        - stdout_truncated
         - worker
+        - arguments
+        - environment
+        - status_code
+        - output_paths
+        - target
+        - input_fetch_ms
         - arguments_truncated
+        - stdout_size_bytes
+        - do_not_cache
+        - queue_ms
+        - invocation_id
+        - stderr
+        - mnemonic
+        - tool_version
+        - exit_code
+        - stdout
+        - memory_gb
+        - errors
+        - execution_ms
+        - stderr_size_bytes
+        - id
+        - working_directory
+        - queued_at
+        - sandbox_id
+        - configuration_id
+        - duration_ms
+        - timestamps
+        - status_message
+        - output_upload_ms
+        - timeout_ms
+        - tool_name
+        - stderr_truncated
+        - output_count
         - action_digest
+        - execution_path
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22823,10 +22827,23 @@ components:
     CreateRemoteBuild:
       properties:
         action:
+          description: An xcodebuild action, or `gradle` for a Gradle build.
           enum:
             - build
             - test
+            - gradle
           type: string
+          x-struct:
+          x-validate:
+        arguments:
+          description: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 100
+          minItems: 1
+          type: array
           x-struct:
           x-validate:
         commit_sha:
@@ -22835,7 +22852,7 @@ components:
           x-struct:
           x-validate:
         config:
-          description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
+          description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
           maxLength: 65536
           type: string
           x-struct:
@@ -22847,6 +22864,11 @@ components:
           x-validate:
         destination:
           description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+          type: string
+          x-struct:
+          x-validate:
+        directory:
+          description: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
           type: string
           x-struct:
           x-validate:
@@ -22866,7 +22888,7 @@ components:
           x-struct:
           x-validate:
         preview:
-          description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+          description: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
           type: boolean
           x-struct:
           x-validate:
@@ -22886,6 +22908,7 @@ components:
           x-struct:
           x-validate:
         scheme:
+          description: The scheme to build or test. Required unless `action` is `gradle`.
           type: string
           x-struct:
           x-validate:
@@ -22908,7 +22931,6 @@ components:
       required:
         - project
         - action
-        - scheme
         - commit_sha
       title: CreateRemoteBuild
       type: object
@@ -24812,6 +24834,7 @@ components:
                 x-validate:
               blob:
                 description: The file's blob in the checkout. Required except for deleted files.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
@@ -24822,6 +24845,7 @@ components:
                 x-validate:
               path:
                 description: The repository-relative path.
+                maxLength: 4096
                 type: string
                 x-struct:
                 x-validate:
@@ -24836,6 +24860,7 @@ components:
             type: object
             x-struct:
             x-validate:
+          maxItems: 5000
           type: array
           x-struct:
           x-validate:
@@ -24937,11 +24962,13 @@ components:
           x-struct:
           x-validate:
         paths:
-          description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+          description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
@@ -24963,35 +24990,41 @@ components:
           x-struct:
           x-validate:
         tracked_files:
-          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
         uncommitted_files:
-          description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
+          description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.'
           items:
             properties:
               blob:
                 description: The working tree's blob, empty or absent when deleted.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
               head_blob:
                 description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
               path:
                 description: The repository-relative path.
+                maxLength: 4096
                 type: string
                 x-struct:
                 x-validate:
               status:
                 description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                maxLength: 1
                 type: string
                 x-struct:
                 x-validate:
@@ -25001,6 +25034,7 @@ components:
             type: object
             x-struct:
             x-validate:
+          maxItems: 5000
           type: array
           x-struct:
           x-validate:
@@ -28309,7 +28343,7 @@ paths:
                   x-struct:
                   x-validate:
                 os_version:
-                  description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
+                  description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -28324,7 +28358,7 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+                  description: "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
                   maxLength: 500
                   minLength: 3
                   type: string
@@ -35873,7 +35907,7 @@ paths:
               additionalProperties: false
               properties:
                 os_version:
-                  description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
+                  description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -45693,12 +45727,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - total_pages
-                      - end_at
                       - page_size
                       - total_count
-                      - has_next_page
+                      - total_pages
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -48399,45 +48433,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - stdout_size_bytes
-                  - tool_name
-                  - stdout_truncated
-                  - duration_ms
-                  - sandbox_id
-                  - output_paths
                   - platform
-                  - arguments
-                  - configuration_id
-                  - tool_version
-                  - execution_path
-                  - working_directory
                   - cached_result
-                  - queued_at
-                  - stderr_truncated
-                  - input_fetch_ms
-                  - status_code
-                  - stderr
-                  - execution_ms
-                  - timeout_ms
-                  - output_upload_ms
-                  - stdout
-                  - output_count
-                  - stderr_size_bytes
-                  - status_message
-                  - memory_gb
-                  - exit_code
-                  - invocation_id
-                  - id
-                  - timestamps
-                  - errors
-                  - queue_ms
-                  - target
-                  - do_not_cache
-                  - mnemonic
-                  - environment
+                  - stdout_truncated
                   - worker
+                  - arguments
+                  - environment
+                  - status_code
+                  - output_paths
+                  - target
+                  - input_fetch_ms
                   - arguments_truncated
+                  - stdout_size_bytes
+                  - do_not_cache
+                  - queue_ms
+                  - invocation_id
+                  - stderr
+                  - mnemonic
+                  - tool_version
+                  - exit_code
+                  - stdout
+                  - memory_gb
+                  - errors
+                  - execution_ms
+                  - stderr_size_bytes
+                  - id
+                  - working_directory
+                  - queued_at
+                  - sandbox_id
+                  - configuration_id
+                  - duration_ms
+                  - timestamps
+                  - status_message
+                  - output_upload_ms
+                  - timeout_ms
+                  - tool_name
+                  - stderr_truncated
+                  - output_count
                   - action_digest
+                  - execution_path
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -50463,7 +50497,6 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - execution_ms
                         - status_code
                         - mnemonic
                         - execution_path
@@ -50471,6 +50504,7 @@ paths:
                         - queued_at
                         - queue_ms
                         - input_fetch_ms
+                        - execution_ms
                         - output_upload_ms
                       title: BazelRemoteAction
                       type: object
@@ -53565,6 +53599,8 @@ paths:
         Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
 
         The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+
+        With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
       operationId: createRemoteBuild
       parameters:
         - description: The account handle.
@@ -53581,10 +53617,23 @@ paths:
             schema:
               properties:
                 action:
+                  description: An xcodebuild action, or `gradle` for a Gradle build.
                   enum:
                     - build
                     - test
+                    - gradle
                   type: string
+                  x-struct:
+                  x-validate:
+                arguments:
+                  description: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 100
+                  minItems: 1
+                  type: array
                   x-struct:
                   x-validate:
                 commit_sha:
@@ -53593,7 +53642,7 @@ paths:
                   x-struct:
                   x-validate:
                 config:
-                  description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
+                  description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
                   maxLength: 65536
                   type: string
                   x-struct:
@@ -53605,6 +53654,11 @@ paths:
                   x-validate:
                 destination:
                   description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                  type: string
+                  x-struct:
+                  x-validate:
+                directory:
+                  description: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
                   type: string
                   x-struct:
                   x-validate:
@@ -53624,7 +53678,7 @@ paths:
                   x-struct:
                   x-validate:
                 preview:
-                  description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+                  description: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
                   type: boolean
                   x-struct:
                   x-validate:
@@ -53644,6 +53698,7 @@ paths:
                   x-struct:
                   x-validate:
                 scheme:
+                  description: The scheme to build or test. Required unless `action` is `gradle`.
                   type: string
                   x-struct:
                   x-validate:
@@ -53666,7 +53721,6 @@ paths:
               required:
                 - project
                 - action
-                - scheme
                 - commit_sha
               title: CreateRemoteBuild
               type: object
@@ -53938,7 +53992,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: The project has no connected GitHub repository or the account no macOS profile, or a field is invalid
+          description: The project has no connected GitHub repository or the account no matching runner profile, or a field is invalid
         '429':
           content:
             application/json:
@@ -53966,7 +54020,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The repository's tuist.toml could not be read
-      summary: Build or test an Apple project on a macOS runner.
+      summary: Build or test a project on a runner.
       tags:
         - Runners
   /api/accounts/{account_handle}/ai/default-model:
@@ -56707,12 +56761,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - total_pages
-                      - end_at
                       - page_size
                       - total_count
-                      - has_next_page
+                      - total_pages
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -65118,6 +65172,7 @@ paths:
                     enum:
                       - build
                       - test
+                      - gradle
                     type: string
                     x-struct:
                     x-validate:
@@ -65255,6 +65310,7 @@ paths:
                     x-struct:
                     x-validate:
                   scheme:
+                    description: The scheme, or a Gradle build's arguments.
                     type: string
                     x-struct:
                     x-validate:
@@ -68685,6 +68741,7 @@ paths:
                         x-validate:
                       blob:
                         description: The file's blob in the checkout. Required except for deleted files.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
@@ -68695,6 +68752,7 @@ paths:
                         x-validate:
                       path:
                         description: The repository-relative path.
+                        maxLength: 4096
                         type: string
                         x-struct:
                         x-validate:
@@ -68709,6 +68767,7 @@ paths:
                     type: object
                     x-struct:
                     x-validate:
+                  maxItems: 5000
                   type: array
                   x-struct:
                   x-validate:
@@ -68810,11 +68869,13 @@ paths:
                   x-struct:
                   x-validate:
                 paths:
-                  description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+                  description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run."
                   items:
+                    maxLength: 256
                     type: string
                     x-struct:
                     x-validate:
+                  maxItems: 1000
                   type: array
                   x-struct:
                   x-validate:
@@ -68836,35 +68897,41 @@ paths:
                   x-struct:
                   x-validate:
                 tracked_files:
-                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run."
                   items:
+                    maxLength: 256
                     type: string
                     x-struct:
                     x-validate:
+                  maxItems: 1000
                   type: array
                   x-struct:
                   x-validate:
                 uncommitted_files:
-                  description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
+                  description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.'
                   items:
                     properties:
                       blob:
                         description: The working tree's blob, empty or absent when deleted.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
                       head_blob:
                         description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
                       path:
                         description: The repository-relative path.
+                        maxLength: 4096
                         type: string
                         x-struct:
                         x-validate:
                       status:
                         description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                        maxLength: 1
                         type: string
                         x-struct:
                         x-validate:
@@ -68874,6 +68941,7 @@ paths:
                     type: object
                     x-struct:
                     x-validate:
+                  maxItems: 5000
                   type: array
                   x-struct:
                   x-validate:
