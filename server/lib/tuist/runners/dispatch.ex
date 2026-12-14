@@ -192,7 +192,7 @@ defmodule Tuist.Runners.Dispatch do
   # Only an account with no paid plan is ever blocked: exceeding the
   # allowance is precisely what a paid account is billed for.
   defp check_allowance(account) do
-    if Allowance.exhausted?(account), do: {:error, :allowance_exhausted}, else: :ok
+    if Allowance.exhausted?(account), do: {:error, {:allowance_exhausted, account.id}}, else: :ok
   end
 
   # GitHub never lets the Tuist App register a runner for a repository a
@@ -254,7 +254,7 @@ defmodule Tuist.Runners.Dispatch do
 
         {:ignored, :no_account}
 
-      {:error, :allowance_exhausted} ->
+      {:error, {:allowance_exhausted, account_id}} ->
         # Logged loudly and distinctly because nothing tells the
         # customer: the job simply stays queued on GitHub until it times
         # out, which looks exactly like a capacity shortage from their
@@ -262,6 +262,7 @@ defmodule Tuist.Runners.Dispatch do
         Logger.info(
           "runners: free runner allowance of #{Allowance.free_monthly_minutes(:macos)} macOS minutes exhausted, " <>
             "not dispatching; job will stay queued on GitHub until it times out",
+          account_id: account_id,
           owner: owner,
           repo: full_name,
           workflow_job_id: Map.get(job, "id")

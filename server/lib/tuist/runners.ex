@@ -170,6 +170,9 @@ defmodule Tuist.Runners do
   @max_claim_attempts_per_dispatch 16
   @mint_hold_ttl to_timeout(minute: 1)
   @dispatch_hold_ttl to_timeout(minute: 30)
+  # GitHub cancels a job that stays queued for a day, so no refused job
+  # outlives this.
+  @allowance_refusal_ttl to_timeout(day: 1)
 
   # Dispatch-time volume affinity. `pick_queued` fetches the K
   # oldest queued jobs; the server hands the polling runner the oldest one
@@ -1101,6 +1104,10 @@ defmodule Tuist.Runners do
   # `Allowance.minutes_used/1` is cached for 30 seconds, which bounds the
   # overshoot to what the account starts in that time. An account that no
   # longer loads is left to the claim, which refuses it.
+  #
+  # A drained connection pool or an unreachable ClickHouse makes the check
+  # raise. Raising failed the whole poll with a 500 after the runner had
+  # waited on it; the poll now ends empty and the runner asks again.
   defp check_allowance(%{account_id: account_id} = candidate) do
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          true <- Allowance.exhausted?(account) do
@@ -1109,11 +1116,45 @@ defmodule Tuist.Runners do
         workflow_job_id: candidate.workflow_job_id
       )
 
-      Dispatch.report_refused(provider(candidate), :allowance_exhausted)
+      report_allowance_refusal(candidate)
       {:error, :allowance_exhausted}
     else
       _ -> :ok
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: could not check the free runner allowance; not claiming this poll",
+        account_id: account_id,
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(error.reason)
+      )
+
+      {:error, :allowance_unavailable}
+  end
+
+  # Every idle runner's poll reaches the same queued job until it times
+  # out on GitHub, so the refusal is counted once per job rather than once
+  # per poll. Redis makes that once across server instances; without it,
+  # once per instance.
+  defp report_allowance_refusal(candidate) do
+    key = [__MODULE__, :allowance_refused, candidate.workflow_job_id]
+    token = :crypto.strong_rand_bytes(8)
+
+    first? =
+      case KeyValueStore.put_new(key, token, persist_across_deployments: true, ttl: @allowance_refusal_ttl) do
+        {:ok, stored} ->
+          stored == token
+
+        {:error, _reason} ->
+          if KeyValueStore.get(key) do
+            false
+          else
+            KeyValueStore.put(key, true, ttl: @allowance_refusal_ttl)
+            true
+          end
+      end
+
+    if first?, do: Dispatch.report_refused(provider(candidate), :allowance_exhausted)
   end
 
   # A mint that failed for the account or repository (the GitHub App lacks a
@@ -1531,7 +1572,8 @@ defmodule Tuist.Runners do
   # claim loop: the failed job is requeued and this poll tries the next
   # eligible job, repository, or account, so one broken installation cannot
   # monopolize every idle runner.
-  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use], do: {:error, :no_work_yet}
+  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use, :allowance_unavailable],
+    do: {:error, :no_work_yet}
 
   defp to_caller_result(result), do: result
 

@@ -1398,13 +1398,51 @@ defmodule Tuist.RunnersTest do
 
       stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
 
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
-
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", excluded_account_ids, [], [], _k ->
-        assert excluded_account_ids == [exhausted_account_id]
-        {:error, :empty}
+      stub(Jobs, :pick_queued_top_k, fn
+        "fleet-a", [], [], [], _k -> {:ok, [candidate]}
+        "fleet-a", [^exhausted_account_id], [], [], _k -> {:error, :empty}
       end)
 
+      reject(&Claims.attempt/6)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      # Every idle runner polls the same queued job; it is one refused job.
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "allowance_exhausted"}}
+      refute_received {:refused, _, _}
+    end
+
+    test "leaves a queued job for the next poll when its allowance cannot be checked" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default", workflow_job_id: 90_122)
+
+      stub(Tuist.Accounts, :get_account_by_id, fn _id ->
+        raise DBConnection.ConnectionError, message: "connection not available", reason: :queue_timeout
+      end)
+
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
       reject(&Claims.attempt/6)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
