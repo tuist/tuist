@@ -201,6 +201,13 @@ public struct Environment: Environmenting {
     /// graph loader after the config has been loaded.
     @TaskLocal public static var additionalManifestEnvironmentKeys: [String] = []
 
+    /// Manifest loading variables that cache keys leave out: a Tuist sandbox sets them afresh for
+    /// every command, and only on the Mac building a repository's disk snapshot, so keying on them
+    /// reused no manifest or helpers module across commands.
+    public static let perInvocationVariableKeys: Set<String> = [
+        "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
+    ]
+
     public var processId: String
     public var variables: [String: String]
     public var arguments: [String]
