@@ -482,11 +482,13 @@ server:
   # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). At 7 it
   # sat at its maximum again with CPU at 104-139% of a 1 CPU request
   # (2026-12-14). md-0 in infra/k8s/clusters/workloads/production/cluster.yaml
-  # is sized for 10 plus rollout surge and one lost node.
+  # is sized for 10 plus rollout surge and one lost node, but Postgres's
+  # max_connections (400) holds 8: a rollout can keep two web pools per
+  # replica open (infra/mise/tasks/helm/server-rollout.sh checks the budget).
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 10
+    maxReplicas: 8
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
