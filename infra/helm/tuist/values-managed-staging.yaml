@@ -1158,6 +1158,10 @@ sandboxes:
   ciTemplate:
     enabled: true
     onDemand: true
+  # Cloud Android emulators: nodes install the android template on their
+  # first android sandbox. Creates still need the :android_emulators flag.
+  androidTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:
