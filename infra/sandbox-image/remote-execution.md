@@ -69,7 +69,10 @@ the same scheduler.
 
 A submission waits up to five seconds for its result, so most actions need one
 gateway request. Longer actions continue with five-second `WaitExecution`-style
-long polls that return as soon as the state changes. Completed operations stay
+long polls that return as soon as the state changes. Each poll reuses the
+client's Execute credential, so when it expires during a long action the
+gateway ends the stream with `UNAVAILABLE`, and the client resumes the
+operation with `WaitExecution` and a current credential. Completed operations stay
 readable for one minute. Queued operations fail after 15 minutes. The queue is
 bounded to sixteen times the account concurrency, at most 2048 actions, so
 several cold clients at `--jobs` of twice the concurrency fit at once; a full
