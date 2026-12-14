@@ -95,6 +95,9 @@ defmodule TuistWeb.AuthenticationAvailabilityTest do
         all_projects: true
       })
 
+    # A token created before digests is the only kind still checked with
+    # bcrypt, through the proof cache.
+    Tuist.Repo.update_all(Tuist.Accounts.AccountToken, set: [token_digest: nil])
     token
   end
 end

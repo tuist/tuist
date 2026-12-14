@@ -3347,6 +3347,8 @@ defmodule Tuist.Accounts do
     preload = Keyword.get(opts, :preload, [])
     token_hash = Base64.encode(:crypto.strong_rand_bytes(20))
 
+    # The bcrypt hash stays alongside the digest so that a rollback to a
+    # release that only knows bcrypt still verifies this token.
     encrypted_token_hash =
       Bcrypt.hash_pwd_salt(token_hash <> Environment.secret_key_password())
 
@@ -3361,6 +3363,7 @@ defmodule Tuist.Accounts do
         account_id: account.id,
         created_by_account_id: created_by_account && created_by_account.id,
         encrypted_token_hash: encrypted_token_hash,
+        token_digest: account_token_digest(token_hash),
         scopes: scopes,
         name: name,
         expires_at: expires_at,
@@ -3508,13 +3511,33 @@ defmodule Tuist.Accounts do
     DateTime.compare(expires_at, DateTime.utc_now()) != :gt
   end
 
-  # Bcrypt does CPU-intensive operations and it can easily slow-down requests when
-  # there are bursts of requests coming through the API.
-  defp verify_pass(token, token_hash) do
-    TokenVerificationCache.verify_pass(
-      token_hash <> Environment.secret_key_password(),
-      token.encrypted_token_hash
-    )
+  # The secret is 20 random bytes, so a keyed SHA-256 digest resists guessing
+  # as well as bcrypt does and takes microseconds instead of the 0.3 s or more
+  # bcrypt costs a server pod on every cache miss. A token created before
+  # digests existed is checked with bcrypt once and gets its digest then.
+  defp verify_pass(%AccountToken{token_digest: digest}, token_hash) when is_binary(digest) do
+    Plug.Crypto.secure_compare(account_token_digest(token_hash), digest)
+  end
+
+  defp verify_pass(%AccountToken{} = token, token_hash) do
+    verified =
+      TokenVerificationCache.verify_pass(
+        token_hash <> Environment.secret_key_password(),
+        token.encrypted_token_hash
+      )
+
+    if verified do
+      Repo.update_all(from(t in AccountToken, where: t.id == ^token.id and is_nil(t.token_digest)),
+        set: [token_digest: account_token_digest(token_hash)]
+      )
+    end
+
+    verified
+  end
+
+  defp account_token_digest(token_hash) do
+    key = :crypto.mac(:hmac, :sha256, Environment.secret_key_password(), "tuist account token")
+    :crypto.mac(:hmac, :sha256, key, token_hash)
   end
 
   def avatar_color(%Account{name: name}) do

@@ -4413,6 +4413,40 @@ defmodule Tuist.AccountsTest do
       assert got.id == account_token.id
     end
 
+    test "checks a token's digest, and rejects a wrong secret, without its bcrypt hash" do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+
+      {:ok, {account_token, value}} =
+        Accounts.create_account_token(%{account: account, scopes: ["project:cache:read"], name: "digest-token"})
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [encrypted_token_hash: "unusable"])
+      [audience, id, secret] = String.split(value, "_")
+
+      assert {:ok, %{id: id_got}} = Accounts.account_token(value)
+      assert id_got == account_token.id
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
+    end
+
+    test "gives a token created before digests its digest on its first bcrypt match" do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+
+      {:ok, {account_token, value}} =
+        Accounts.create_account_token(%{account: account, scopes: ["project:cache:read"], name: "legacy-token"})
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [token_digest: nil])
+      [audience, id, secret] = String.split(value, "_")
+
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
+      assert is_nil(Repo.get!(AccountToken, account_token.id).token_digest)
+
+      assert {:ok, _} = Accounts.account_token(value)
+      assert is_binary(Repo.get!(AccountToken, account_token.id).token_digest)
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^account_token.id), set: [encrypted_token_hash: "unusable"])
+      assert {:ok, _} = Accounts.account_token(value)
+      assert {:error, :invalid_token} = Accounts.account_token("#{audience}_#{id}_#{secret}x")
+    end
+
     test "returns invalid if the token is invalid" do
       # When
       got = Accounts.account_token("invalid-token")
