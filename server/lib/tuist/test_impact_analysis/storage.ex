@@ -24,6 +24,9 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.RunRecord
 
+  # Test runs' checkouts hold a handful of uncommitted files; past this many a
+  # dirty run keeps the first ones to show them and never becomes a baseline.
+  @dirty_files_limit 100
   @build_context_value_limit 1_024
   @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
 
@@ -217,14 +220,16 @@ defmodule Tuist.TestImpactAnalysis.Storage do
         Enum.map(trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict})
       end)
       |> then(fn attrs ->
-        files = Map.get(attrs, :dirty_files, [])
+        # A list cut short isn't the checkout's whole working tree, so it
+        # keeps no head blobs and the run never becomes a baseline.
+        {files, rest} = attrs |> Map.get(:dirty_files, []) |> Enum.sort_by(& &1.path) |> Enum.split(@dirty_files_limit)
 
         Map.merge(attrs, %{
           dirty_files: Enum.map(files, &{&1.path, &1.status, Map.get(&1, :blob) || ""}),
           # Only a client's complete list (`uncommitted_files`) keeps head
           # blobs: their presence is what lets the run be a baseline.
           dirty_head_blobs:
-            if(files != [] and Enum.all?(files, &Map.get(&1, :complete)),
+            if(files != [] and rest == [] and Enum.all?(files, &Map.get(&1, :complete)),
               do: Enum.map(files, &(Map.get(&1, :head_blob) || "")),
               else: []
             )

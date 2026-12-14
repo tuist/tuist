@@ -161,7 +161,7 @@ Distance isn't capped by a commit count. What bounds it is the baselines' 31-day
 
 The runs request resolves the same baseline again (`baseline_sha:` fixed) and records its runs on the impact run (`baseline_run_ids`).
 
-- **A large diff applies no coverage.** Above 5,000 changed files the run records `diff_too_large`, keeps its baseline and counts its tests, and executes every test hashing left.
+- **A large diff applies no coverage.** Above 5,000 changed files the run records `diff_too_large`, keeps its baseline and counts its tests, and executes every test hashing left. The limit counts the files a client sent, whatever `changed_files_count` says. A server diff, uncommitted files laid over it included, is decided whole. A dirty run keeps at most the first 100 of its uncommitted files in path order; one that sent more never becomes a baseline.
 - **Every run refreshes evidence.** A run writes evidence for every test it ran, full or selective, so the next run decides from the newest evidence. A skipped test writes nothing. Evidence and baselines expire after 31 days unconfirmed; a commit older than its newest live baseline's reach runs every test as `no_baseline`.
 
 ## Impact analysis rules

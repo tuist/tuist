@@ -338,6 +338,52 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
     end
 
+    test "records who created a dirty run and keeps at most 100 of its uncommitted files", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      uncommitted =
+        for index <- 1..101, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
+
+      response =
+        conn
+        |> post(~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: uncommitted
+        })
+        |> json_response(:ok)
+
+      assert {:ok, run} = Storage.get_run(project.id, response["id"])
+      assert {run.auth_subject, run.actor_account_id, run.auth_token_id} == {"user", user.account.id, ""}
+      assert %{complete: false, files: files} = Storage.checkouts(project.id, [run.id])[run.id]
+      assert length(files) == 100
+    end
+
+    test "refuses uncommitted files with a path longer than a file system allows", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      conn =
+        post(conn, ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: [%{path: String.duplicate("a", 4_097), status: "M", blob: "w", head_blob: "h"}]
+        })
+
+      assert json_response(conn, :bad_request)
+    end
+
     test "falls back with the client's reason when it can't diff the stored files itself", %{
       conn: conn,
       user: user,

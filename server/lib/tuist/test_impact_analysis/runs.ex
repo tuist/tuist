@@ -72,18 +72,25 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   server was to diff the stored files (`resolve_baseline`) and can't, either
   commit's files not being stored, it records a fallback with the reason the
   client gave for its files (`fallback_reason`) or `diff_unavailable`.
+  `actor` is who the request authenticated as (`auth_subject`,
+  `actor_account_id`, `auth_token_id`), recorded on the run.
   """
-  def create(%Project{} = project, params) do
+  def create(%Project{} = project, params, actor \\ %{}) do
     commit_sha = Map.get(params, :commit_sha) || params.head_sha
     params = server_diff(project, params, commit_sha)
     {decided, skipped} = split_modules(params)
-    create_run(project, params, commit_sha, decided, skipped)
+    create_run(project, params, commit_sha, decided, skipped, actor)
   end
 
-  defp create_run(project, params, commit_sha, decided, skipped) do
+  defp create_run(project, params, commit_sha, decided, skipped, actor) do
     id = UUIDv7.generate()
     params = Map.merge(params, %{decided_modules: decided, skipped_modules: skipped, run_id: id})
-    attrs = Map.put(run_attrs(project, params, commit_sha), :id, id)
+
+    attrs =
+      project
+      |> run_attrs(params, commit_sha)
+      |> Map.merge(Map.take(actor, [:auth_subject, :actor_account_id, :auth_token_id]))
+      |> Map.put(:id, id)
 
     case decide(project, params, commit_sha) do
       {:nothing_left, extra} ->
@@ -494,7 +501,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
             &Map.merge(%{blob: nil, affected_modules: nil}, Map.take(&1, [:path, :status, :blob, :affected_modules]))
           )
 
-        count = Map.get(params, :changed_files_count) || length(files)
+        # The client's count can only say the list was cut short.
+        count = max(Map.get(params, :changed_files_count) || 0, length(files))
 
         :ok =
           Storage.put_diff(%{
