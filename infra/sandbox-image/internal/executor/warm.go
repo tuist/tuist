@@ -27,6 +27,10 @@ const actionRoot = "/workspace/action"
 // inputs image in as the workspace (sandboxd blobcache.InputsDir).
 const inputsDir = "/workspace/.sbx-inputs"
 
+// inputDirsDir holds the image's materialized input trees (sandboxd
+// blobcache.InputDirsDir); see reapi.Worker.Dirs.
+const inputDirsDir = "/workspace/.sbx-dirs"
+
 // A guest restored from the template snapshot faults in every page on first
 // touch. Preparation executes one throwaway action through the worker, before
 // any credential or input exists, so the admitted action does not pay for

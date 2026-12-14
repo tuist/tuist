@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -43,6 +44,10 @@ type Worker struct {
 	// on the input root's filesystem (the node's inputs image); see
 	// linkInputs.
 	Inputs string
+	// Dirs, when set, is a directory of materialized input trees named
+	// <hash>-<size> after their Directory digest, on the input root's
+	// filesystem (the node's inputs image); see takeTree.
+	Dirs string
 	// Meter measures the command's usage, reported in the result's
 	// auxiliary metadata (UsageKind); nil measures nothing.
 	Meter   Meter
@@ -54,6 +59,11 @@ type Worker struct {
 	// wanted lists the small inputs, read in batches or linked from the
 	// inputs image, for the host's want request (see CAS.WantHost).
 	wanted []*re.Digest
+	// wantedDirs lists the Directory digests below the input root, walked
+	// or taken from Dirs, for the host's want request.
+	wantedDirs []*re.Digest
+	dirSeen    map[string]bool
+	taken      map[string]bool
 }
 
 type streamedInput struct {
@@ -116,11 +126,11 @@ func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResu
 	if err = w.own(root, "."); err != nil {
 		return nil, false, err
 	}
-	w.streamed, w.wanted = nil, nil
+	w.streamed, w.wanted, w.wantedDirs, w.dirSeen, w.taken = nil, nil, nil, nil, nil
 	if err = w.materialize(ctx, root, &input); err != nil {
 		return nil, false, err
 	}
-	w.CAS.WantHost(ctx, w.wanted)
+	w.CAS.WantHost(ctx, w.wanted, w.wantedDirs)
 	// Never start the command with the host's blob channel open.
 	if err = w.CAS.SealHost(ctx); err != nil {
 		return nil, false, status.Error(codes.Unavailable, "sealing host blob access")
@@ -491,6 +501,7 @@ type inputDirectory struct {
 func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Directory) error {
 	var files []inputFile
 	var links [][2]string
+	trees, started := 0, time.Now()
 	level := []inputDirectory{{path: ".", dir: input}}
 	for depth := 0; len(level) > 0; depth++ {
 		if depth > 128 {
@@ -523,6 +534,15 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 					return err
 				}
 				child := path.Join(n.path, d.Name)
+				w.wantDir(d.Digest)
+				took, err := w.takeTree(root, child, d.Digest)
+				if err != nil {
+					return err
+				}
+				if took {
+					trees++
+					continue
+				}
 				if err := w.mkdir(root, child); err != nil {
 					return err
 				}
@@ -556,6 +576,9 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 		}
 		level = children
 	}
+	if trees > 0 {
+		w.CAS.observeRead(casRead{rpc: "tree", blobs: trees, took: time.Since(started), peer: "image"})
+	}
 	if err := w.materializeFiles(ctx, root, files); err != nil {
 		return err
 	}
@@ -565,6 +588,62 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 		}
 	}
 	return nil
+}
+
+// wantDir lists a Directory digest for the host's want request, once.
+func (w *Worker) wantDir(d *re.Digest) {
+	if w.CAS.Host == nil || !ValidDigest(d) || d.SizeBytes == 0 {
+		return
+	}
+	key := d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10)
+	if w.dirSeen[key] {
+		return
+	}
+	if w.dirSeen == nil {
+		w.dirSeen = map[string]bool{}
+	}
+	w.dirSeen[key] = true
+	w.wantedDirs = append(w.wantedDirs, d)
+}
+
+// takeTree moves the inputs image's materialized tree of directory d to p,
+// when the image holds one, and reports whether it did. sandboxd builds a tree
+// only from its scope's verified Directory messages and blobs, so the subtree
+// needs no CAS read: an incremental action reads only the directories on the
+// path to what changed. Its files are root's links to the image's blobs, as
+// linkInputs makes them; its directories become the action user's, as mkdir
+// makes them. Each VM's image is its own clone and serves one action, so the
+// tree can be consumed. A digest that recurs in one input tree is taken once;
+// its other paths are built as usual.
+func (w *Worker) takeTree(root *os.Root, p string, d *re.Digest) (bool, error) {
+	if w.Dirs == "" || !ValidDigest(d) {
+		return false, nil
+	}
+	name := d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10)
+	if w.taken[name] {
+		return false, nil
+	}
+	// Directories made so far are real and no symlink exists yet
+	// (materialize makes them last), so the joined path stays in the root.
+	if os.Rename(filepath.Join(w.Dirs, name), filepath.Join(w.Root, p)) != nil {
+		return false, nil
+	}
+	if w.taken == nil {
+		w.taken = map[string]bool{}
+	}
+	w.taken[name] = true
+	return true, fs.WalkDir(root.FS(), p, func(q string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := w.count(); err != nil {
+			return err
+		}
+		if e.IsDir() {
+			return w.own(root, q)
+		}
+		return nil
+	})
 }
 
 // readDirectories reads directory messages in bounded batches, several at once.
@@ -1012,8 +1091,15 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if first.node.IsExecutable {
 			mode = 0o755
 		}
-		if info.Mode().Perm() != mode && os.Chmod(src, mode) != nil {
-			return nil
+		if info.Mode().Perm() != mode {
+			// A materialized tree shares this inode (see takeTree), and
+			// another mode would change its file; download instead.
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+				return nil
+			}
+			if os.Chmod(src, mode) != nil {
+				return nil
+			}
 		}
 		for _, i := range paths {
 			f := files[i]
