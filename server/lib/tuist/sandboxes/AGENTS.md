@@ -1646,8 +1646,14 @@ socket, the poller and the caller share a replica:
   devices needs an AXe with `--device-set` (after 2.2.0, so the runner image
   pins a staging build of AXe's main until a release has it); older answers
   `input_unavailable`. They are named
-  for devices, not simulators, so Android emulators can join as another
-  `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The
+  for devices, not simulators: a Linux sandbox of the `android` template runs
+  the Android scripts (adb, uiautomator, avdmanager) with the same exit codes
+  and output shapes, the device ID being the adb serial, and any other Linux
+  sandbox answers `devices_unsupported` before any exec. Never pause a
+  sandbox with a running emulator: the guest panicked on restore (staging,
+  2026-12-14), so the emulator runs as a sandbox command whose residency keeps
+  it awake. Android has no recording (`screenrecord` crashed the emulator
+  under SwiftShader) or crash list; crashes are in its logcat. The
   screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.
 - `Tuist.Sandboxes.Simulators` (cloud simulators, table `simulators`): an
   agent asks for a simulator (`create_simulator`, `POST .../simulators`) and
@@ -1664,6 +1670,11 @@ socket, the poller and the caller share a replica:
   meanwhile. Device actions naming a simulator's `session` record activity;
   `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes and
   creates stuck 5.
+  An Android emulator (`platform: :android`, default device `pixel_7`) is an
+  AVD named by the row's id on an 8 vCPU / 16 GiB Linux sandbox of the
+  `android` template, three to a host (one idle API 34 emulator held 3.6 GiB
+  and needs 7.2 GB of disk to start); its host never holds the account's iOS
+  simulators, and an install from a Preview takes its APK build.
   What the app did comes back through simulator-only actions (`logs`,
   `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
   app's process (the whole device logs about 70 MB/s), crash reports are the

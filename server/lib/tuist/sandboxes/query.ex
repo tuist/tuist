@@ -181,7 +181,9 @@ defmodule Tuist.Sandboxes.Query do
   def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
 
   def run(:create_simulator, account, params) do
-    with {:ok, created} <- Simulators.create(account, params["device"], capacity_wait_ms: capacity_wait_ms()),
+    with {:ok, platform} <- simulator_platform(params["platform"]),
+         {:ok, created} <-
+           Simulators.create(account, params["device"], platform: platform, capacity_wait_ms: capacity_wait_ms()),
          do: {:ok, simulator(created)}
   end
 
@@ -875,7 +877,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:preview_not_runnable),
     do:
       {:unprocessable_entity, "preview_not_runnable",
-       "The Preview has no iOS simulator build. Share an app built for the simulator, such as with `xcodebuild -sdk iphonesimulator` followed by `tuist share`."}
+       "The Preview has no build this simulator runs: an iOS simulator needs an app built with `xcodebuild -sdk iphonesimulator`, an Android emulator an x86_64 APK, shared with `tuist share`."}
 
   defp describe(:upload_not_found), do: {:not_found, "upload_not_found", "No upload with that ID."}
 
@@ -907,7 +909,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:not_simulator_app),
     do:
       {:unprocessable_entity, "not_simulator_app",
-       "The app is not built for the iOS simulator. Build it with `-sdk iphonesimulator`; device builds and .ipa files do not run on a simulator."}
+       "The app is not built for this simulator. An iOS simulator runs apps built with `-sdk iphonesimulator`, not device builds or .ipa files; an Android emulator runs APKs with x86_64 or no native code."}
 
   defp describe(:repository_not_connected),
     do:
@@ -987,10 +989,15 @@ defmodule Tuist.Sandboxes.Query do
        "You are running as many sandboxes as an account admin allows each member. Pause or delete a sandbox you no longer need, or ask an account admin to raise the per-member limit; retrying does not help until then."}
 
   defp describe({:platform_not_enabled, platform}) do
-    name = if platform == :darwin, do: "macOS", else: "Linux"
+    name =
+      case platform do
+        :darwin -> "macOS sandboxes are"
+        :android -> "Android emulators are"
+        _ -> "Linux sandboxes are"
+      end
 
     {:forbidden, "platform_not_enabled",
-     "#{name} sandboxes are not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
+     "#{name} not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
   end
 
   defp describe(:allowance_exhausted),
@@ -1106,7 +1113,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:devices_unsupported),
     do:
       {:bad_request, "devices_unsupported",
-       "This sandbox runs no devices: today only macOS sandboxes run iOS simulators, and Android emulators are not supported yet. Create a macOS sandbox with `create_sandbox` and `platform: darwin`."}
+       "This sandbox or device does not support that: macOS sandboxes run iOS simulators, and Android emulators run through `create_simulator` with `platform: android`, which has no recording or crash list (its crashes are in the app's log)."}
 
   defp describe(:ports_unsupported),
     do:
@@ -1523,9 +1530,14 @@ defmodule Tuist.Sandboxes.Query do
 
   defp audit_kind(:delete_simulator, %{id: id}), do: "simulator #{id} deleted"
 
+  defp simulator_platform(nil), do: {:ok, :ios}
+  defp simulator_platform("ios"), do: {:ok, :ios}
+  defp simulator_platform("android"), do: {:ok, :android}
+  defp simulator_platform(_), do: {:error, {:invalid_input, "`platform` is `ios` or `android`."}}
+
   defp simulator(%Simulator{} = simulator) do
     simulator
-    |> Map.take([:id, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
+    |> Map.take([:id, :platform, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
     |> Map.put(:session, simulator.id)
   end
 

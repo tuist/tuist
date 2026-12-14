@@ -7,12 +7,14 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
 
   setup do
     # Every Mac `create_sandbox/3` boots is a fixture of the caller's account.
@@ -169,7 +171,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     args = %{"simulator_id" => simulator.id}
     test_pid = self()
 
-    expect(Tuist.Sandboxes.Commands, :start, fn _sandbox, params ->
+    expect(Commands, :start, fn _sandbox, params ->
       send(test_pid, {:start_env, params.env})
       {:ok, %{id: Ecto.UUID.generate()}}
     end)
@@ -192,6 +194,122 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 11, stdout: "", stderr: ""}} end)
     assert {:error, :not_recording} = Query.run({:simulator, :record_stop}, account, args)
+  end
+
+  test "Android emulators pack three to an account's android Linux host, apart from its Macs, and install APK Previews" do
+    account = AccountsFixtures.account_fixture()
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn
+      account, %{platform: :darwin}, _opts ->
+        {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+
+      account, attrs, _opts ->
+        assert %{platform: :linux, template: "android", vcpus: 8, memory_mb: 16_384} = attrs
+        {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
+    end)
+
+    # The emulator runs as a command that holds the host awake.
+    stub(Commands, :start, fn _sandbox, params ->
+      send(test_pid, {:emulator, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+      send(test_pid, {:exec, opts[:env]})
+
+      stdout =
+        case opts[:env] do
+          %{"TUIST_APP_URL" => _} ->
+            "dev.tuist.android"
+
+          %{"TUIST_DEVICE" => "iPhone" <> _ = type} ->
+            udid = String.upcase(Ecto.UUID.generate())
+            device = %{"name" => type, "udid" => udid, "state" => "Booted", "isAvailable" => true}
+            udid <> "\n" <> JSON.encode!(%{"devices" => %{"iOS-27-2" => [device]}})
+
+          %{"TUIST_DEVICE" => "pixel" <> _ = type} ->
+            device = %{"name" => type, "udid" => "emulator-5554", "state" => "Booted", "isAvailable" => true}
+            "emulator-5554\n" <> JSON.encode!(%{"devices" => %{"Android-14" => [device]}})
+
+          _ ->
+            ""
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    {:ok, mac_simulator} = Simulators.create(account, "iPhone 18 Pro")
+
+    # Closed until the account's flag opens it, before any host boots.
+    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> false end)
+    assert {:error, {:platform_not_enabled, :android}} = Simulators.create(account, nil, platform: :android)
+    refute_received {:emulator, _}
+
+    stub(Tuist.FeatureFlags, :android_emulators_enabled?, fn ^account -> true end)
+    emulators = for _ <- 1..4, do: elem(Simulators.create(account, nil, platform: :android), 1)
+
+    assert emulators |> Enum.frequencies_by(& &1.sandbox_id) |> Map.values() |> Enum.sort() == [1, 3]
+    refute mac_simulator.sandbox_id in Enum.map(emulators, & &1.sandbox_id)
+
+    assert Enum.all?(
+             emulators,
+             &match?(%{platform: :android, device_type: "pixel_7", device_id: "emulator-5554", state: :ready}, &1)
+           )
+
+    [emulator | _] = emulators
+    assert_received {:emulator, %{"TUIST_DEVICE" => "pixel_7", "TUIST_SESSION" => session}}
+    assert session == hd(emulators).id
+
+    project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+
+    subject = %Tuist.Accounts.AuthenticatedAccount{
+      account: account,
+      scopes: ["project:previews:read"],
+      all_projects: true
+    }
+
+    apk_preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    AppBuildsFixtures.app_build_fixture(
+      preview: apk_preview,
+      supported_platforms: [:ios_simulator]
+    )
+
+    apk =
+      AppBuildsFixtures.app_build_fixture(
+        preview: apk_preview,
+        type: :apk,
+        supported_platforms: [:android]
+      )
+
+    ios_preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    AppBuildsFixtures.app_build_fixture(
+      preview: ios_preview,
+      supported_platforms: [:ios_simulator]
+    )
+
+    assert {:ok, %{app_id: "dev.tuist.android", device: "emulator-5554"}} =
+             Simulators.install(emulator, {:preview, apk_preview.id}, subject: subject)
+
+    assert_received {:exec, %{"TUIST_APP_URL" => url, "TUIST_SESSION" => session}}
+    assert session == emulator.id
+    assert url =~ "/previews/#{apk.id}.apk"
+
+    assert {:error, :preview_not_runnable} = Simulators.install(emulator, {:preview, ios_preview.id}, subject: subject)
+
+    # Android has no screen recording yet.
+    assert {:error, :devices_unsupported} =
+             Query.run({:simulator, :record_start}, account, %{"simulator_id" => emulator.id})
+  end
+
+  test "device actions on a Linux sandbox that is not an android host are unsupported" do
+    account = AccountsFixtures.account_fixture()
+    sandbox = sandbox_fixture(account: account, platform: :linux)
+    reject(Sandboxes, :exec, 3)
+
+    assert {:error, :devices_unsupported} = Query.run(:devices, account, %{"sandbox_id" => sandbox.id})
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

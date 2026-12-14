@@ -629,12 +629,15 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def simulator,
     do:
-      object("Simulator", %{
+      "Simulator"
+      |> object(%{
         id: %Schema{type: :string, format: "uuid"},
+        platform: %Schema{type: :string, description: "`ios` or `android`; an open string."},
         sandbox_id: %Schema{
           type: :string,
           format: "uuid",
-          description: "The account's Mac the simulator runs on. Pass it to the device tools with `session`."
+          description:
+            "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`."
         },
         session: %Schema{
           type: :string,
@@ -642,13 +645,20 @@ defmodule Tuist.Sandboxes.Schemas do
             "The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator."
         },
         device_type: %Schema{type: :string},
-        device_id: %Schema{type: :string, nullable: true, description: "The simulator's UDID once created."},
+        device_id: %Schema{
+          type: :string,
+          nullable: true,
+          description: "The simulator's UDID, or the emulator's adb serial, once created."
+        },
         runtime: %Schema{type: :string, nullable: true},
         state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
         last_active_at: timestamp(),
         inserted_at: timestamp()
       })
+      |> Map.update!(:required, &List.delete(&1, :platform))
 
+  # `platform` is optional, so newer clients read simulators from servers
+  # that predate Android.
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
     base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
@@ -798,7 +808,17 @@ defmodule Tuist.Sandboxes.Schemas do
   defp fields(:simulators), do: %{}
 
   defp fields(:create_simulator) do
-    %{device: device_input("The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.")}
+    %{
+      platform: %Schema{
+        type: :string,
+        enum: ["ios", "android"],
+        description: "`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator."
+      },
+      device:
+        device_input(
+          "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
+        )
+    }
   end
 
   defp fields(:delete_simulator), do: %{simulator_id: uuid()}
@@ -1096,7 +1116,7 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp required(action) when action in [:show_snapshot, :delete_snapshot], do: [:account_handle, :snapshot_id]
 
-  defp required(:create_simulator), do: [:account_handle, :device]
+  defp required(:create_simulator), do: [:account_handle]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
   defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]

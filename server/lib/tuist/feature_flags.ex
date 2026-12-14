@@ -197,6 +197,14 @@ defmodule Tuist.FeatureFlags do
       FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
   end
 
+  @doc """
+  Whether the account may create Android emulators
+  (`Tuist.Sandboxes.Simulators`). Off for every account in every environment
+  until the `android` sandbox template is installed on its region's nodes;
+  enable it per account with the `:android_emulators` flag.
+  """
+  def android_emulators_enabled?(account), do: FunWithFlags.enabled?(:android_emulators, for: account)
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 

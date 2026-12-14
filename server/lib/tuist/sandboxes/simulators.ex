@@ -1,20 +1,21 @@
 defmodule Tuist.Sandboxes.Simulators do
   @moduledoc """
   Cloud simulators: an agent asks for a simulator and gets one device on a
-  Mac of its own account, without holding the Mac itself.
+  host of its own account, without holding the host itself.
 
-  A simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into the
-  device set named by the simulator's own `id`, which the agent passes as
-  `session` to the device tools. Up to `max_per_host/0` simulators of one
-  account share a Mac (a measured 8 vCPU / 24 GiB VM ran six warm iPhones);
-  a create past that boots another Mac for the account. Macs never hold two
-  accounts' simulators: simulators are processes of the VM's macOS, and the
-  VM is the only boundary between accounts.
+  An iOS simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into
+  the device set named by the simulator's own `id`, which the agent passes as
+  `session` to the device tools. Up to six of one account's iOS simulators
+  share a Mac (a measured 8 vCPU / 24 GiB VM ran six warm iPhones). An Android
+  emulator is an AVD named by that `id` on a Linux sandbox of the `android`
+  template, three to a host. A create past that boots another host for the
+  account. Hosts never hold two accounts' simulators: simulators are
+  processes of the VM, and the VM is the only boundary between accounts.
 
-  The Macs are ordinary sandboxes of the account (`purpose: :agent`), so they
-  count against its macOS limit and are billed like any Mac. A simulator idle
-  for `idle_seconds/0` is deleted (`reap/0`), and a Mac left with no
-  simulator is deleted with its last one.
+  The hosts are ordinary sandboxes of the account (`purpose: :agent`), so
+  they count against its limits and are billed like any sandbox of their
+  platform. A simulator idle for `idle_seconds/0` is deleted (`reap/0`), and
+  a host left with no simulator is deleted with its last one.
   """
   import Ecto.Query
 
@@ -22,6 +23,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.Authorization
+  alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Devices
@@ -33,7 +35,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
   require Logger
 
-  @max_per_host 6
+  @max_per_host %{ios: 6, android: 3}
   @idle_seconds 900
   # A simulator still `creating` after this lost its caller.
   @stuck_seconds 300
@@ -45,21 +47,36 @@ defmodule Tuist.Sandboxes.Simulators do
   # Without an Xcode the Mac takes the sandbox default, which can move; an
   # `os_version` alone keeps the default Xcode, so both are pinned.
   @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"}
+  # Android emulators run on a Linux sandbox of the `android` template, whose
+  # KVM guest kernel exposes /dev/kvm (infra/sandbox-kvm-kernel). On staging
+  # (2026-12-14) one idle API 34 emulator held 3.6 GiB and two took 4.4 GiB
+  # of a 4 vCPU / 8 GiB sandbox, so three share 8 vCPU / 16 GiB. Each
+  # emulator's AVD keeps a 6 GB data partition and needs 7.2 GB free to
+  # start, so the workspace holds three.
+  @android_host_shape %{platform: :linux, vcpus: 8, memory_mb: 16_384, workspace_gb: 40}
+  @default_device %{ios: "iPhone 18 Pro", android: "pixel_7"}
   @host_states [:creating, :running, :resuming, :paused]
   # Every create looks for a host under this lock, so two creates do not
   # both take the last slot of a Mac. Booting a new Mac happens outside it.
   @lock_namespace 7304
   @capacity_wait_ms 25_000
 
-  def max_per_host, do: @max_per_host
+  def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
+  def default_device(platform), do: Map.fetch!(@default_device, platform)
   def idle_seconds, do: @idle_seconds
 
   @doc """
-  Creates a simulator of `device_type` (such as `iPhone 18 Pro`) on one of the
-  account's simulator Macs with a free slot, or on a new one, and boots it.
+  Creates a simulator of `device_type` on one of the account's hosts of its
+  `platform:` (`:ios`, the default, or `:android`) with a free slot, or on a
+  new one, and boots it. An iOS `device_type` is a simulator device type
+  (`iPhone 18 Pro`), an Android one a hardware profile (`pixel_7`).
   """
   def create(%Account{} = account, device_type, opts \\ []) do
-    with {:ok, simulator} <- reserve(account, device_type, opts) do
+    platform = Keyword.get(opts, :platform, :ios)
+    device_type = device_type || default_device(platform)
+
+    with :ok <- platform_enabled(account, platform),
+         {:ok, simulator} <- reserve(account, platform, device_type, opts) do
       host = Repo.get!(Sandbox, simulator.sandbox_id)
 
       case Devices.create(host, device_type, simulator.id) do
@@ -94,7 +111,7 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  @doc "Deletes the simulator's device, its row, and its Mac when no simulator is left on it."
+  @doc "Deletes the simulator's device, its row, and its host when no simulator is left on it."
   def delete(%Simulator{} = simulator) do
     remove(simulator)
     {:ok, simulator}
@@ -103,16 +120,17 @@ defmodule Tuist.Sandboxes.Simulators do
   @doc """
   Installs an app on the simulator, and launches it with `launch: true`.
   `source` is `{:preview, id}`, a Preview of one of the account's projects
-  that `subject` may read, whose simulator build it takes, or
-  `{:upload, id}`, a zipped .app the caller PUT to an `upload/1` URL. Either
-  way the Mac downloads from a URL the server signs for it.
+  that `subject` may read, whose simulator build (an APK for an Android
+  emulator) it takes, or `{:upload, id}`, a zipped .app or an APK the caller
+  PUT to an `upload/1` URL. Either way the host downloads from a URL the
+  server signs for it.
   """
   def install(%Simulator{} = simulator, source, opts \\ []) do
     account = Repo.get!(Account, simulator.account_id)
     host = Repo.get!(Sandbox, simulator.sandbox_id)
 
     with :ok <- ready(simulator),
-         {:ok, url} <- source_url(account, host, source, opts[:subject]) do
+         {:ok, url} <- source_url(account, host, source, opts[:subject], simulator.platform) do
       touch(host, simulator.id)
       Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
     end
@@ -185,18 +203,24 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
+  defp platform_enabled(account, :android) do
+    if FeatureFlags.android_emulators_enabled?(account), do: :ok, else: {:error, {:platform_not_enabled, :android}}
+  end
+
+  defp platform_enabled(_account, :ios), do: :ok
+
   defp ready(%Simulator{state: :ready}), do: :ok
   defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}
 
-  defp source_url(account, host, {:upload, id}, _subject), do: Uploads.download_url(account, host, id)
+  defp source_url(account, host, {:upload, id}, _subject, _platform), do: Uploads.download_url(account, host, id)
 
   # A Preview of another account, or one the subject may not read, is not
   # found, so its existence does not leak.
-  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject) do
+  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject, platform) do
     with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
          true <- preview.project.account_id == account_id,
          :ok <- Authorization.authorize(:preview_read, subject, preview.project),
-         {:ok, build} <- simulator_build(preview) do
+         {:ok, build} <- simulator_build(preview, platform) do
       key =
         AppBuilds.storage_key(%{
           account_handle: preview.project.account.name,
@@ -211,7 +235,14 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  defp simulator_build(preview) do
+  defp simulator_build(preview, :android) do
+    case Enum.find(preview.app_builds, &(&1.type == :apk and :android in &1.supported_platforms)) do
+      %AppBuild{} = build -> {:ok, build}
+      nil -> {:error, :preview_not_runnable}
+    end
+  end
+
+  defp simulator_build(preview, :ios) do
     case Enum.find(preview.app_builds, &(&1.type == :app_bundle and :ios_simulator in &1.supported_platforms)) do
       %AppBuild{} = build -> {:ok, build}
       nil -> {:error, :preview_not_runnable}
@@ -257,7 +288,7 @@ defmodule Tuist.Sandboxes.Simulators do
 
   @doc """
   Deletes simulators idle for `idle_seconds/0` and ones whose create never
-  finished, and the Macs they leave empty. Runs every minute
+  finished, and the hosts they leave empty. Runs every minute
   (`Tuist.Sandboxes.Workers.ReapSimulatorsWorker`).
   """
   def reap do
@@ -271,48 +302,55 @@ defmodule Tuist.Sandboxes.Simulators do
     |> Enum.each(&remove/1)
   end
 
-  # Takes a slot on a Mac of the account that has one, else boots a new Mac
-  # and takes a slot there.
-  defp reserve(account, device_type, opts) do
-    case take_slot(account, device_type, nil) do
+  # Takes a slot on a host of the account and platform that has one, else
+  # boots a new host and takes a slot there.
+  defp reserve(account, platform, device_type, opts) do
+    case take_slot(account, platform, device_type, nil) do
       {:ok, simulator} ->
         {:ok, simulator}
 
       {:error, :no_slot} ->
-        attrs = Map.put(@host_shape, :lifetime_seconds, Sandbox.max_lifetime_seconds())
+        attrs = Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
         with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait) do
-          take_slot(account, device_type, host)
+          take_slot(account, platform, device_type, host)
         end
     end
   end
 
-  defp take_slot(%Account{id: account_id}, device_type, new_host) do
+  defp host_shape(:ios), do: @host_shape
+  defp host_shape(:android), do: Map.put(@android_host_shape, :template, Devices.android_template())
+
+  defp take_slot(%Account{id: account_id}, platform, device_type, new_host) do
     Repo.transaction(fn ->
       Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
 
-      host_id = (new_host && new_host.id) || host_with_slot(account_id)
+      host_id = (new_host && new_host.id) || host_with_slot(account_id, platform)
       if is_nil(host_id), do: Repo.rollback(:no_slot)
 
       Repo.insert!(%Simulator{
         account_id: account_id,
         sandbox_id: host_id,
+        platform: platform,
         device_type: device_type,
         last_active_at: now()
       })
     end)
   end
 
-  # A Mac booted for one simulator takes the others of its account until full.
-  defp host_with_slot(account_id) do
+  # A host booted for one simulator takes the others of its account and
+  # platform until full.
+  defp host_with_slot(account_id, platform) do
     Repo.one(
       from(s in Simulator,
         join: h in Sandbox,
         on: h.id == s.sandbox_id,
-        where: s.account_id == ^account_id and h.state in ^@host_states and is_nil(h.delete_requested_at),
+        where:
+          s.account_id == ^account_id and s.platform == ^platform and h.state in ^@host_states and
+            is_nil(h.delete_requested_at),
         group_by: s.sandbox_id,
-        having: count(s.id) < ^@max_per_host,
+        having: count(s.id) < ^max_per_host(platform),
         order_by: [desc: count(s.id)],
         limit: 1,
         select: s.sandbox_id
@@ -340,15 +378,15 @@ defmodule Tuist.Sandboxes.Simulators do
     if host, do: delete_empty_host(host)
   end
 
-  # The Mac's last simulator takes the Mac with it. Checked and marked under
+  # The host's last simulator takes the host with it. Checked and marked under
   # the create lock, so a create taking a slot on it either comes first and
-  # keeps the Mac, or comes after and boots a new one.
+  # keeps the host, or comes after and boots a new one.
   defp delete_empty_host(%Sandbox{} = host) do
     {:ok, empty?} =
       Repo.transaction(fn ->
         Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
         empty? = not Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^host.id))
-        # `host_with_slot/1` passes over a Mac whose delete was asked for.
+        # `host_with_slot/2` passes over a host whose delete was asked for.
         if empty?, do: Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
         empty?
       end)
@@ -359,7 +397,7 @@ defmodule Tuist.Sandboxes.Simulators do
           :ok
 
         {:error, reason} ->
-          Logger.warning("sandboxes: simulator Mac not deleted", sandbox_id: host.id, reason: inspect(reason))
+          Logger.warning("sandboxes: simulator host not deleted", sandbox_id: host.id, reason: inspect(reason))
       end
     end
   end
