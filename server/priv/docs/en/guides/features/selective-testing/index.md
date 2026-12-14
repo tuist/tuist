@@ -16,6 +16,11 @@ Tuist decides what a change can affect in one of two ways:
 
 <.home_cards>
   <.home_card
+    title="Xcode projects"
+    details="Select tests by coverage in Xcode projects Tuist doesn't generate, with tuist xcodebuild test."
+    link="/guides/features/selective-testing/xcode"
+/>
+  <.home_card
     title="Generated projects"
     details="Skip test targets whose hash already passed, or select tests by coverage, in Tuist generated projects with tuist test."
     link="/guides/features/selective-testing/generated-xcode-project"

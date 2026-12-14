@@ -317,6 +317,11 @@ defmodule Tuist.Docs.Sidebar do
             slug: "/en/guides/features/selective-testing",
             items: [
               %Item{
+                label: "Xcode",
+                slug: "/en/guides/features/selective-testing/xcode",
+                icon: "brand_apple"
+              },
+              %Item{
                 label: "Generated Xcode project",
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
                 icon: "brand_apple"
