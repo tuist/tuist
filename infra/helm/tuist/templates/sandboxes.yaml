@@ -204,6 +204,12 @@ with new configuration (a Pod's environment cannot change).
   "GUESTS_REACH_SERVER" (.Values.sandboxes.networkPolicy.guestServerAccess | default false | toString)
   "JAILER_ENABLED" (.Values.sandboxes.jailer | toString)
   "LOG_LEVEL" (.Values.sandboxes.logLevel | toString) }}
+{{- if $encrypted }}
+{{- /* The encrypted volume is its own filesystem, sparse on /data, so the
+daemon also reports /data, which the kubelet evicts on and which the server's
+placement line reads (Tuist.Sandboxes.Capacity). */}}
+{{- $_ := set $config "HOST_DATA_DIR" "/host/data" }}
+{{- end }}
 {{- if $checkoutAgent }}
 {{- $_ := set $config "CHECKOUT_AGENT_URL" (printf "http://%s.%s.svc.cluster.local:8090" $checkoutAgentName $checkoutAgentNamespace) }}
 {{- if .Values.sandboxes.checkoutWorkspacesGiB }}
@@ -541,6 +547,10 @@ spec:
               value: {{ $config.CPU_CEILING_MILLI | quote }}
             - name: DISK_BUDGET_GIB
               value: {{ $config.DISK_BUDGET_GIB | quote }}
+            {{- if $config.HOST_DATA_DIR }}
+            - name: HOST_DATA_DIR
+              value: {{ $config.HOST_DATA_DIR | quote }}
+            {{- end }}
             # The guests reach the Tuist API through its public URL; the
             # in-cluster server (SERVER_URL's Service and its Pods' port) and
             # the archive store are the daemon's alone.
@@ -660,6 +670,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data/sandboxes
+            {{- if $encrypted }}
+            # Only statfs'd, for HOST_DATA_DIR.
+            - name: host-data
+              mountPath: /host/data
+              readOnly: true
+            {{- end }}
             - name: kvm
               mountPath: /dev/kvm
             - name: tun

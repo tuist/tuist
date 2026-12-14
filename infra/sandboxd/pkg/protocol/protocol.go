@@ -164,6 +164,13 @@ type DiskReport struct {
 	TemplatesBytes uint64 `json:"templates_bytes"`
 	SnapshotsBytes uint64 `json:"snapshots_bytes"`
 	BudgetBytes    uint64 `json:"budget_bytes"`
+	// HostTotalBytes and HostAvailableBytes measure the host filesystem the
+	// data directory's volume sits on (HOST_DATA_DIR), when that is another
+	// filesystem: an encrypted sandbox volume is a sparse file on /data, which
+	// it shares with the runner cache and Kata, and the kubelet evicts on
+	// /data, not on the volume. Absent without HOST_DATA_DIR.
+	HostTotalBytes     uint64 `json:"host_total_bytes,omitempty"`
+	HostAvailableBytes uint64 `json:"host_available_bytes,omitempty"`
 	// Jails is SandboxesBytes per sandbox ID; it travels as each
 	// sandbox's SandboxInfo.DiskBytes.
 	Jails map[string]uint64 `json:"-"`
