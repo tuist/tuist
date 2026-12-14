@@ -424,7 +424,7 @@ defmodule Atlas.MCP.ServerTest do
 
   @tuist_database_tool_names ~w(query_tuist_postgres list_tuist_postgres_tables describe_tuist_postgres_table
                                 query_tuist_clickhouse list_tuist_clickhouse_tables describe_tuist_clickhouse_table
-                                get_tuist_kura_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
+                                get_tuist_kura_rollout get_tuist_runner_image_rollout get_tuist_acquisition_funnel get_tuist_activation_timeline
                                 get_web_traffic get_web_journeys)
 
   test "Tuist production database tools require tuist_data:read, including over a personal MCP connection" do
