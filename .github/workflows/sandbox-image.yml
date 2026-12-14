@@ -165,6 +165,7 @@ jobs:
       image_tag: ${{ steps.version.outputs.image_tag }}
       template_digest: ${{ steps.publish.outputs.digest }}
       ci_digest: ${{ steps.publish-ci.outputs.digest }}
+      android_digest: ${{ steps.publish-android.outputs.digest }}
       imagebuild_digest: ${{ steps.publish-imagebuild.outputs.digest }}
       gateway_digest: ${{ steps.publish-gateway.outputs.digest }}
       provider_digest: ${{ steps.publish-provider.outputs.digest }}
@@ -269,6 +270,45 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-ci
           build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
           build-args: TEMPLATE_SOURCE=imagebuild-template
+      # The android template: the Dockerfile's `android` guest stage (the
+      # default guest plus the Android SDK) booting the KVM kernel that
+      # sandbox-kvm-kernel.yml publishes, named in android-kernel, so its
+      # sandboxes run Android emulators (Tuist.Sandboxes.Simulators).
+      - name: Reuse published android template
+        id: existing-android
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-android")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          # android-kernel: the kernel's URL, then its SHA-256.
+          echo "kernel_url=$(sed -n 1p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+          echo "kernel_sha256=$(sed -n 2p infra/sandbox-image/android-kernel | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+      - name: Build android template rootfs
+        if: steps.existing-android.outputs.exists != 'true'
+        env:
+          KERNEL_URL: ${{ steps.existing-android.outputs.kernel_url }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/template-default" "$RUNNER_TEMP/template-ci"
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh android android "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-android"
+      - name: Publish android template
+        id: publish-android
+        if: steps.existing-android.outputs.exists != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-android
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-android
+          build-args: |
+            TEMPLATE_SOURCE=imagebuild-template
+            KERNEL_URL=${{ steps.existing-android.outputs.kernel_url }}
+            KERNEL_SHA256=${{ steps.existing-android.outputs.kernel_sha256 }}
       - name: Reuse published account image builder
         id: existing-imagebuild
         env:
@@ -354,6 +394,7 @@ jobs:
     needs: build
     if: >-
       needs.build.outputs.template_digest != '' || needs.build.outputs.ci_digest != '' ||
+      needs.build.outputs.android_digest != '' ||
       needs.build.outputs.imagebuild_digest != '' || needs.build.outputs.gateway_digest != '' ||
       needs.build.outputs.provider_digest != '' || needs.build.outputs.claude_code_digest != ''
     # A signing failure must not skip the deploy that waits on this
@@ -376,6 +417,11 @@ jobs:
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ needs.build.outputs.ci_digest }}
+      - if: needs.build.outputs.android_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ needs.build.outputs.android_digest }}
       - if: needs.build.outputs.imagebuild_digest != ''
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:

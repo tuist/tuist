@@ -231,11 +231,18 @@ running daemons alone. */}}
 {{- $_ := set $config "TOOLS_PMEM" "true" }}
 {{- end }}
 {{- end }}
-{{- /* The ci template installed by sandboxd on the nodes that run it,
-instead of by the installer DaemonSet on every node. */}}
+{{- /* The ci and android templates installed by sandboxd on the nodes that
+run them, instead of by the installer DaemonSet on every node. */}}
+{{- $installable := list }}
 {{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand }}
+{{- $installable = append $installable (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- end }}
+{{- if .Values.sandboxes.androidTemplate.enabled }}
+{{- $installable = append $installable (printf "android:%s:%v" .Values.sandboxes.androidTemplate.tagSuffix .Values.sandboxes.androidTemplate.rootfsGiB) }}
+{{- end }}
+{{- if $installable }}
 {{- $_ := set $config "TEMPLATE_IMAGE_REPOSITORY" (.Values.sandboxes.templateImage.repository | toString) }}
-{{- $_ := set $config "INSTALLABLE_TEMPLATES" (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- $_ := set $config "INSTALLABLE_TEMPLATES" (join "," $installable) }}
 {{- end }}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}

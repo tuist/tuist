@@ -3325,6 +3325,18 @@ sandboxes:
     # once the default template moves to a tag no `ci` sandbox there uses.
     # Needs a sandboxd that reports `installable_templates`.
     onDemand: false
+  # The android template (`android`): the default guest plus the Android SDK
+  # (about 3 GB), booting the KVM guest kernel (infra/sandbox-kvm-kernel), so
+  # its sandboxes run the cloud Android emulators (Tuist.Sandboxes.Simulators).
+  # Published by sandbox-image.yml as the template image's `<tag>-android`
+  # and always installed on demand by sandboxd, on a node's first android
+  # sandbox. Emulator disks live on the workspace, so the rootfs is the
+  # default's plus the SDK. Off by default; the server's
+  # `:android_emulators` account flag gates who may create emulators.
+  androidTemplate:
+    enabled: false
+    tagSuffix: "-android"
+    rootfsGiB: 24
   # Pull secrets for the two images, e.g. while a freshly created ghcr package
   # is still private. Names of docker-registry Secrets in the sandboxes
   # namespace.

@@ -169,6 +169,23 @@ any size change, a new one reaches nodes with the next template tag. `validate-c
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
 
+The `android` template is the Dockerfile's `android` stage (the default guest
+plus an Android SDK under `/opt/android`: pinned cmdline-tools, platform-tools,
+emulator and one AOSP x86_64 system image, each checked by SHA-256, about
+2.7 GB) booting the KVM guest kernel that `android-kernel` names (its URL, then
+its SHA-256, which the build checks), a
+`sandbox-kvm-kernel@<kernel>-<revision>` release
+(`infra/sandbox-kvm-kernel`). `sandbox-image.yml` publishes it with every
+template tag as `<tag>-android` (`imagebuild.sh android android` with
+`KERNEL_URL`), so the kernel release must exist before a template build that
+names it. `sandboxes.androidTemplate.enabled` lists it in sandboxd's
+`INSTALLABLE_TEMPLATES` (always on demand, `rootfsGiB` 24), and the deploy
+then verifies the `-android` image's provenance too. The server's cloud
+Android emulators (`Tuist.Sandboxes.Simulators`) create sandboxes of it.
+The stage writes the emulator's `package.xml`, which its zip lacks and
+avdmanager needs, and creates and removes a Pixel AVD to prove the SDK
+works; emulators themselves need KVM, which no image build has.
+
 ## Tools drive
 
 The `tools` stage writes `tools.ext4`, a read-only ext4 drive labelled
