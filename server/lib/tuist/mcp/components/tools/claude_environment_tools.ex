@@ -27,6 +27,10 @@ defmodule Tuist.MCP.Components.Tools.ClaudeEnvironmentTools do
         "platform" => %{"type" => "string", "enum" => ["linux", "darwin"]},
         "vcpus" => %{"type" => "integer"},
         "memory_mb" => %{"type" => "integer"},
+        "account_image_id" => %{
+          "type" => ["string", "null"],
+          "description" => "The account image the environment's sessions boot instead of the default template, or null."
+        },
         "enabled" => %{"type" => "boolean"},
         "authentication" => %{
           "type" => "string",
@@ -42,6 +46,7 @@ defmodule Tuist.MCP.Components.Tools.ClaudeEnvironmentTools do
         "platform",
         "vcpus",
         "memory_mb",
+        "account_image_id",
         "enabled",
         "authentication",
         "inserted_at"
@@ -58,6 +63,7 @@ defmodule Tuist.MCP.Components.Tools.ClaudeEnvironmentTools do
       platform: agent_environment.platform,
       vcpus: agent_environment.vcpus,
       memory_mb: agent_environment.memory_mb,
+      account_image_id: agent_environment.account_image_id,
       enabled: agent_environment.enabled,
       authentication: authentication(agent_environment),
       inserted_at: Formatter.iso8601(agent_environment.inserted_at)
@@ -189,6 +195,11 @@ defmodule Tuist.MCP.Components.Tools.ConnectClaudeEnvironment do
           "type" => "integer",
           "description" =>
             "Sandbox memory, set with vcpus. Linux: 2x4096, 4x8192 or 8x16384 (default 2x4096); macOS: 8x8192, 8x16384 or 8x24576 (default 8x8192)."
+        },
+        "account_image_id" => %{
+          "type" => "string",
+          "description" =>
+            "Linux only: the ID of one of the account's converted images (`list_account_images`) for sessions to boot instead of the default template."
         }
       },
       "required" => ["account_handle", "environment_id", "environment_key"],
@@ -228,7 +239,8 @@ defmodule Tuist.MCP.Components.Tools.ConnectClaudeEnvironment do
              environment_key: String.trim(arguments["environment_key"]),
              platform: arguments["platform"],
              vcpus: arguments["vcpus"],
-             memory_mb: arguments["memory_mb"]
+             memory_mb: arguments["memory_mb"],
+             account_image_id: arguments["account_image_id"]
            }),
          {:ok, agent_environment} <- Sandboxes.connect_managed_agents_environment(account, credential, attrs) do
       {:ok, ClaudeEnvironmentTools.serialize(agent_environment)}

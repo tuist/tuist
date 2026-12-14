@@ -46,6 +46,9 @@ defmodule Tuist.MCP.WebMCP do
       Tools.GetBazelInvocation,
       Tools.ListBazelBuildSteps,
       Tools.GetBazelBuildStep,
+      Tools.ListBazelRemoteActions,
+      Tools.GetBazelRemoteAction,
+      Tools.GetBazelRemoteActionLog,
       Tools.ListBazelInvocationLogs,
       Tools.GetBazelInvocationLog,
       Tools.ListBazelCacheEvents,
@@ -89,6 +92,7 @@ defmodule Tuist.MCP.WebMCP do
     Tools.GetCacheRun,
     Tools.ListGenerations,
     Tools.GetGeneration,
+    Tools.GetRun,
     Tools.ListXcodeModuleCacheTargets
   ]
 
@@ -161,7 +165,7 @@ defmodule Tuist.MCP.WebMCP do
 
   defp account_page([]), do: "projects"
   defp account_page(["projects"]), do: "projects"
-  defp account_page(["pulse", signal | _]) when signal in ~w(metrics logs traces errors), do: "pulse"
+  defp account_page(["pulse" | _]), do: "pulse"
   defp account_page(["runners" | _]), do: "runners"
   defp account_page(["webhooks" | _]), do: "webhooks"
   defp account_page(["sandboxes" | _]), do: "sandboxes"
@@ -223,7 +227,21 @@ defmodule Tuist.MCP.WebMCP do
   defp page_tools("runners", _build_system), do: @runner_tools
   defp page_tools("webhooks", _build_system), do: @webhook_tools
 
-  defp page_tools("sandboxes", _build_system), do: [Tools.ListSandboxes, Tools.GetSandbox, Tools.GetSandboxAnalytics]
+  defp page_tools("sandboxes", _build_system),
+    do: [
+      Tools.ListSandboxes,
+      Tools.GetSandbox,
+      Tools.ListSandboxPorts,
+      Tools.GetSandboxAnalytics,
+      Tools.GetSandboxUsage,
+      Tools.ListSimulators,
+      Tools.GetSandboxSettings,
+      Tools.ListPrebuilds,
+      Tools.GetPrebuild,
+      Tools.ListSandboxSnapshots,
+      Tools.GetSandboxSnapshot
+    ]
+
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]
   defp page_tools("organization", _build_system), do: [Tools.GetOrganization]
   defp page_tools(_page, _build_system), do: []

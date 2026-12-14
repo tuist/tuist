@@ -680,180 +680,164 @@ impl PublishBuildEvent for BuildEventService {
         let service = self.clone();
         let (sender, receiver) = mpsc::channel(64);
 
-        let serving_permit = crate::serving_authority::current_permit();
-        tokio::spawn(crate::serving_authority::scope(
-            serving_permit.clone(),
-            async move {
-                let _network_permit = network_permit;
-                let _network_project_permit = network_project_permit;
-                let _cleanup = network_trusted.then(|| UnsignedInvocationCleanup {
-                    invocations: service.invocations.clone(),
-                    key: invocation_key(&account_handle, &project_handle, &server_invocation_id),
-                });
-                let mut invocation_id = None;
-                let mut bytes_received = 0usize;
-                let mut events_received = 0usize;
-                let mut transport_bytes = 0usize;
-                let deadline = unsigned_stream_deadline();
-                let mut heartbeat = tokio::time::interval_at(
-                    tokio::time::Instant::now() + RUNNING_HEARTBEAT_INTERVAL,
-                    RUNNING_HEARTBEAT_INTERVAL,
-                );
-                heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                let sender = StreamResponder {
-                    sender,
-                    deadline: network_trusted.then_some(deadline),
-                };
-                loop {
-                    if serving_permit.as_ref().is_some_and(|p| p.check().is_err()) {
-                        let _ = sender
-                            .send(Err(Status::unavailable("serving grant expired")))
-                            .await;
-                        break;
+        tokio::spawn(async move {
+            let _network_permit = network_permit;
+            let _network_project_permit = network_project_permit;
+            let _cleanup = network_trusted.then(|| UnsignedInvocationCleanup {
+                invocations: service.invocations.clone(),
+                key: invocation_key(&account_handle, &project_handle, &server_invocation_id),
+            });
+            let mut invocation_id = None;
+            let mut bytes_received = 0usize;
+            let mut events_received = 0usize;
+            let mut transport_bytes = 0usize;
+            let deadline = unsigned_stream_deadline();
+            let mut heartbeat = tokio::time::interval_at(
+                tokio::time::Instant::now() + RUNNING_HEARTBEAT_INTERVAL,
+                RUNNING_HEARTBEAT_INTERVAL,
+            );
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let sender = StreamResponder {
+                sender,
+                deadline: network_trusted.then_some(deadline),
+            };
+            loop {
+                let message = if network_trusted {
+                    match tokio::time::timeout_at(
+                        unsigned_io_deadline(deadline),
+                        requests.message(),
+                    )
+                    .await
+                    {
+                        Ok(message) => message,
+                        Err(_) => Err(Status::deadline_exceeded(
+                            "network reporting stream expired",
+                        )),
                     }
-                    let message = if network_trusted {
-                        match tokio::time::timeout_at(
-                            unsigned_io_deadline(deadline),
-                            requests.message(),
-                        )
-                        .await
-                        {
-                            Ok(message) => message,
-                            Err(_) => Err(Status::deadline_exceeded(
-                                "network reporting stream expired",
-                            )),
-                        }
-                    } else {
-                        // Re-report a running invocation while its stream stays
-                        // open, so the server stops listing it once the client
-                        // or this replica goes away without finishing it.
-                        loop {
-                            tokio::select! {
-                                message = requests.message() => break message,
-                                _ = heartbeat.tick() => {
-                                    service
-                                        .report_still_running(
-                                            &account_handle,
-                                            &project_handle,
-                                            invocation_id.as_deref(),
-                                        )
-                                        .await;
-                                }
+                } else {
+                    // Re-report a running invocation while its stream stays
+                    // open, so the server stops listing it once the client
+                    // or this replica goes away without finishing it.
+                    loop {
+                        tokio::select! {
+                            message = requests.message() => break message,
+                            _ = heartbeat.tick() => {
+                                service
+                                    .report_still_running(
+                                        &account_handle,
+                                        &project_handle,
+                                        invocation_id.as_deref(),
+                                    )
+                                    .await;
                             }
                         }
-                    };
-                    let request = match message {
-                        Ok(Some(request)) => request,
-                        Ok(None) => break,
-                        Err(error) => {
-                            let _ = sender.send(Err(error)).await;
-                            break;
-                        }
-                    };
-
-                    if network_trusted {
-                        let bytes = request.encoded_len();
-                        transport_bytes = transport_bytes.saturating_add(bytes);
-                        if retained_network_event(request.ordered_build_event.as_ref()) {
-                            bytes_received = bytes_received.saturating_add(bytes);
-                            events_received += 1;
-                        }
                     }
-                    if network_trusted
-                        && (bytes_received > 8_000_000
-                            || events_received > 20_000
-                            || transport_bytes > 256 * 1024 * 1024)
-                    {
-                        let _ = sender
+                };
+                let request = match message {
+                    Ok(Some(request)) => request,
+                    Ok(None) => break,
+                    Err(error) => {
+                        let _ = sender.send(Err(error)).await;
+                        break;
+                    }
+                };
+
+                if network_trusted {
+                    let bytes = request.encoded_len();
+                    transport_bytes = transport_bytes.saturating_add(bytes);
+                    if retained_network_event(request.ordered_build_event.as_ref()) {
+                        bytes_received = bytes_received.saturating_add(bytes);
+                        events_received += 1;
+                    }
+                }
+                if network_trusted
+                    && (bytes_received > 8_000_000
+                        || events_received > 20_000
+                        || transport_bytes > 256 * 1024 * 1024)
+                {
+                    let _ = sender
                             .send(Err(Status::resource_exhausted(
                                 "network report exceeds retained data/event or 256 MiB transport limits",
                             )))
                             .await;
-                        break;
-                    }
-                    let Some(mut event) = request.ordered_build_event else {
+                    break;
+                }
+                let Some(mut event) = request.ordered_build_event else {
+                    let _ = sender
+                        .send(Err(Status::invalid_argument(
+                            "ordered_build_event is required",
+                        )))
+                        .await;
+                    break;
+                };
+
+                let response = PublishBuildToolEventStreamResponse {
+                    stream_id: event.stream_id.clone(),
+                    sequence_number: event.sequence_number,
+                };
+                if let Some(event_invocation_id) = event
+                    .stream_id
+                    .as_ref()
+                    .map(|stream_id| stream_id.invocation_id.as_str())
+                    .filter(|invocation_id| !invocation_id.is_empty())
+                {
+                    let event_invocation_id =
+                        truncate_wire_string(event_invocation_id, MAX_INVOCATION_ID_BYTES);
+                    if invocation_id
+                        .as_ref()
+                        .is_some_and(|invocation_id| invocation_id != &event_invocation_id)
+                    {
                         let _ = sender
                             .send(Err(Status::invalid_argument(
-                                "ordered_build_event is required",
+                                "stream_id.invocation_id must remain constant within a stream",
                             )))
                             .await;
                         break;
-                    };
-
-                    let response = PublishBuildToolEventStreamResponse {
-                        stream_id: event.stream_id.clone(),
-                        sequence_number: event.sequence_number,
-                    };
-                    if let Some(event_invocation_id) = event
-                        .stream_id
-                        .as_ref()
-                        .map(|stream_id| stream_id.invocation_id.as_str())
-                        .filter(|invocation_id| !invocation_id.is_empty())
-                    {
-                        let event_invocation_id =
-                            truncate_wire_string(event_invocation_id, MAX_INVOCATION_ID_BYTES);
-                        if invocation_id
-                            .as_ref()
-                            .is_some_and(|invocation_id| invocation_id != &event_invocation_id)
-                        {
-                            let _ = sender
-                                .send(Err(Status::invalid_argument(
-                                    "stream_id.invocation_id must remain constant within a stream",
-                                )))
-                                .await;
-                            break;
-                        }
-                        invocation_id = Some(event_invocation_id);
                     }
-                    if network_trusted {
-                        let Some(stream_id) = event.stream_id.as_mut() else {
-                            let _ = sender
-                                .send(Err(Status::invalid_argument("stream_id is required")))
-                                .await;
-                            break;
-                        };
-                        stream_id.invocation_id = server_invocation_id.clone();
-                    }
-                    service
-                        .process_event_with_policy(
-                            &account_handle,
-                            &project_handle,
-                            event,
-                            network_trusted,
-                        )
-                        .await;
-
-                    if serving_permit.as_ref().is_some_and(|p| p.check().is_err()) {
+                    invocation_id = Some(event_invocation_id);
+                }
+                if network_trusted {
+                    let Some(stream_id) = event.stream_id.as_mut() else {
                         let _ = sender
-                            .send(Err(Status::unavailable("serving grant expired")))
+                            .send(Err(Status::invalid_argument("stream_id is required")))
                             .await;
                         break;
-                    }
-                    if sender.send(Ok(response)).await.is_err() {
-                        break;
-                    }
+                    };
+                    stream_id.invocation_id = server_invocation_id.clone();
                 }
-
                 service
-                    .finalize_finished_invocation(
+                    .process_event_with_policy(
                         &account_handle,
                         &project_handle,
-                        if network_trusted {
-                            Some(server_invocation_id.as_str())
-                        } else {
-                            invocation_id.as_deref()
-                        },
+                        event,
+                        network_trusted,
                     )
                     .await;
-                if network_trusted {
-                    service.invocations.lock().await.remove(&invocation_key(
-                        &account_handle,
-                        &project_handle,
-                        &server_invocation_id,
-                    ));
+
+                if sender.send(Ok(response)).await.is_err() {
+                    break;
                 }
-            },
-        ));
+            }
+
+            service
+                .finalize_finished_invocation(
+                    &account_handle,
+                    &project_handle,
+                    if network_trusted {
+                        Some(server_invocation_id.as_str())
+                    } else {
+                        invocation_id.as_deref()
+                    },
+                )
+                .await;
+            if network_trusted {
+                service.invocations.lock().await.remove(&invocation_key(
+                    &account_handle,
+                    &project_handle,
+                    &server_invocation_id,
+                ));
+            }
+        });
 
         Ok(Response::new(Box::pin(ReceiverStream::new(receiver))))
     }

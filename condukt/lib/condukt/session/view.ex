@@ -53,6 +53,7 @@ defmodule Condukt.Session.View do
     * `{:messages, :append | :replace, messages}` - the history changed outside
       a turn ending, such as by compaction or `Condukt.clear/1`
     * `{:queue, items}` - queued input changed
+    * `{:tools, names}` - the agent's available tool names changed
     * `{:background, name, entry}` - a background sub-agent started or changed
       status, or, with `nil`, is gone
     * `{:background_event, name, event}` - a background sub-agent's turn
@@ -163,6 +164,7 @@ defmodule Condukt.Session.View do
 
   defp fold(view, {:messages, :append, messages}), do: %{view | messages: view.messages ++ messages}
   defp fold(view, {:messages, :replace, messages}), do: %{view | messages: messages}
+  defp fold(view, {:tools, names}), do: %{view | agent: Map.put(view.agent, :tools, names)}
   defp fold(view, {:queue, items}), do: %{view | queue: items}
   defp fold(view, {:background, name, nil}), do: %{view | background: Map.delete(view.background, name)}
 

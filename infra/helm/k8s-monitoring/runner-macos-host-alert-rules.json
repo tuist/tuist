@@ -784,5 +784,267 @@
     "ruleGroup": "Runner host health",
     "title": "Runner macOS host health collection failing",
     "uid": "runner-macos-host-health-can"
+  },
+  {
+    "annotations": {
+      "summary": "{{ $labels.instance }} has over 40% of its memory wired by the kernel",
+      "description": "Kernel wired memory has stayed above 40% of physical memory for an hour. Healthy macOS hosts stay under 15%. In December 2026 the image builders (17 GB Mac minis) leaked about 1 GB of wired memory a day. At about 90% Virtualization.framework guests swapped, never reached SSH and stopped with \"virtual machine stopped unexpectedly\", which blocked runner image releases. Only a reboot freed it: drain the host, reboot it, and check that node_memory_wired_bytes returns near its baseline. At that rate this fires several days before builds fail.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/README.md"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "(node_memory_wired_bytes{job=\"tuist-macos-node-exporter\"} / node_memory_total_bytes{job=\"tuist-macos-node-exporter\"}) > bool 0.4",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "1h",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Runner host health",
+    "title": "Runner macOS host kernel wired memory high",
+    "uid": "runner-macos-wired-memory-prod"
+  },
+  {
+    "annotations": {
+      "summary": "{{ $labels.instance }} has over 40% of its memory wired by the kernel",
+      "description": "Kernel wired memory has stayed above 40% of physical memory for an hour. Healthy macOS hosts stay under 15%. In December 2026 the image builders (17 GB Mac minis) leaked about 1 GB of wired memory a day. At about 90% Virtualization.framework guests swapped, never reached SSH and stopped with \"virtual machine stopped unexpectedly\", which blocked runner image releases. Only a reboot freed it: drain the host, reboot it, and check that node_memory_wired_bytes returns near its baseline. At that rate this fires several days before builds fail.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/README.md"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "(node_memory_wired_bytes{job=\"tuist-macos-node-exporter\"} / node_memory_total_bytes{job=\"tuist-macos-node-exporter\"}) > bool 0.4",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "1h",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "env": "staging",
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Runner host health",
+    "title": "Runner macOS host kernel wired memory high",
+    "uid": "runner-macos-wired-memory-stg"
+  },
+  {
+    "annotations": {
+      "summary": "{{ $labels.instance }} has over 40% of its memory wired by the kernel",
+      "description": "Kernel wired memory has stayed above 40% of physical memory for an hour. Healthy macOS hosts stay under 15%. In December 2026 the image builders (17 GB Mac minis) leaked about 1 GB of wired memory a day. At about 90% Virtualization.framework guests swapped, never reached SSH and stopped with \"virtual machine stopped unexpectedly\", which blocked runner image releases. Only a reboot freed it: drain the host, reboot it, and check that node_memory_wired_bytes returns near its baseline. At that rate this fires several days before builds fail.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/README.md"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "(node_memory_wired_bytes{job=\"tuist-macos-node-exporter\"} / node_memory_total_bytes{job=\"tuist-macos-node-exporter\"}) > bool 0.4",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "1h",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Runner host health",
+    "title": "Runner macOS host kernel wired memory high",
+    "uid": "runner-macos-wired-memory-can"
   }
 ]

@@ -5,6 +5,7 @@ defmodule TuistWeb.WellKnownController do
   alias Tuist.Environment
   alias Tuist.MCP.Server
   alias Tuist.OAuth.Clients
+  alias Tuist.OAuth2.SSOClientAssertion
   alias TuistWeb.AgentDiscovery
   alias TuistWeb.AgentSkillsDiscovery
   alias TuistWeb.RequestOrigin
@@ -217,6 +218,8 @@ defmodule TuistWeb.WellKnownController do
         "urn:ietf:params:oauth:grant-type:jwt-bearer",
         "urn:workos:agent-auth:grant-type:claim"
       ],
+      # draft-carleton-workload-authz-grant section 8
+      authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:wag"],
       response_types_supported: ["code"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["mcp"],
@@ -247,6 +250,44 @@ defmodule TuistWeb.WellKnownController do
     |> put_resp_content_type("application/json")
     |> put_resp_header("cache-control", "public, max-age=3600")
     |> json(Accounts.agent_auth_service_jwks())
+  end
+
+  @doc """
+  Publishes the keys Tuist signs `private_key_jwt` client assertions with, for
+  organizations whose identity provider fetches the client's JWKS. During a
+  rotation both the signing key and the next key are listed.
+  """
+  def sso_client_jwks(conn, _params) do
+    conn
+    |> put_resp_header("cache-control", "public, max-age=3600")
+    |> json(SSOClientAssertion.jwks())
+  end
+
+  @doc """
+  Serves the self-signed certificate of one published signing key as PEM, for
+  identity providers such as Microsoft Entra ID that take an uploaded
+  certificate instead of a JWKS.
+  """
+  def sso_client_certificate(conn, %{"kid" => kid}) do
+    kid = String.trim_trailing(kid, ".pem")
+
+    case SSOClientAssertion.certificate_pem(kid) do
+      {:ok, pem} ->
+        # The key ID prefix matches the one the settings page shows, so admins can
+        # tell the certificates of a rotation apart.
+        filename = "tuist-sso-client-#{String.slice(kid, 0, 8)}.pem"
+
+        conn
+        |> put_resp_content_type("application/x-pem-file")
+        |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
+        |> put_resp_header("cache-control", "public, max-age=3600")
+        |> send_resp(:ok, pem)
+
+      {:error, :not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{message: "No published SSO client certificate has this key ID."})
+    end
   end
 
   @doc """

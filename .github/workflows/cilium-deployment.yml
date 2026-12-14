@@ -30,7 +30,7 @@ on:
   push:
     branches: [main]
     paths:
-      - infra/k8s/mgmt/bootstrap/cilium-values.yaml
+      - infra/k8s/mgmt/bootstrap/cilium-values*.yaml
       # The chart version is parsed out of this script, so a version-only
       # bump has to reach existing clusters too. It is a broad trigger for
       # a narrow signal, but a run that finds nothing to change is a helm
@@ -40,6 +40,7 @@ on:
       - infra/mise/tasks/k8s/bootstrap-workload.sh
       - .github/workflows/cilium-deployment.yml
       - .github/workflows/cilium-apply.yml
+      - .github/scripts/cilium-*.sh
   workflow_dispatch:
     inputs:
       environment:

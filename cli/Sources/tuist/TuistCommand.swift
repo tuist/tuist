@@ -12,6 +12,7 @@ import TuistBundleCommand
 import TuistCacheCommand
 import TuistCargoCommand
 import TuistConfigLoader
+import TuistCoverageCommand
 import TuistEnvironment
 import TuistGenerateCommand
 import TuistInitCommand
@@ -30,6 +31,10 @@ import TuistSupport
 import TuistTestCommand
 import TuistVersionCommand
 
+#if !os(macOS)
+    import TuistDumpCommand
+#endif
+
 #if os(macOS)
     import TuistCore
     import TuistHAR
@@ -39,7 +44,7 @@ import TuistVersionCommand
     import TuistServer
 #endif
 
-public struct TuistCommand: AsyncParsableCommand {
+public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this type_body_length
     public init() {}
 
     public static var configuration: CommandConfiguration {
@@ -78,6 +83,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         RunCommand.self,
                         RunnerCommand.self,
                         SandboxCommand.self,
+                        SimulatorCommand.self,
                         ScaffoldCommand.self,
                         SetupCommand.self,
                         SnapshotsCommand.self,
@@ -86,6 +92,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         InspectCommand.self,
                         CoverageCommand.self,
                         XcodeBuildCommand.self,
+                        RemoteGradleCommand.self,
                     ]
                 ),
                 CommandGroup(
@@ -112,13 +119,18 @@ public struct TuistCommand: AsyncParsableCommand {
                     CargoCommand.self,
                     BuildCommand.self,
                     CacheCommand.self,
+                    DumpCommand.self,
                     GenerateCommand.self,
                     RunCommand.self,
                     RunnerCommand.self,
                     SandboxCommand.self,
+                    SimulatorCommand.self,
                     SnapshotsCommand.self,
                     TestCommand.self,
                     InspectCommand.self,
+                    CoverageCommand.self,
+                    RemoteXcodeBuildCommand.self,
+                    RemoteGradleCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
@@ -161,7 +173,13 @@ public struct TuistCommand: AsyncParsableCommand {
         _ arguments: [String]? = nil,
         parseAsRoot: ((_ arguments: [String]?) throws -> ParsableCommand) = Self.parseAsRoot
     ) async throws {
-        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments ?? Array(Environment.current.arguments)) {
+        var arguments = arguments ?? Array(Environment.current.arguments)
+        if let coverageComplete = CargoCommand.coverageCompleteArguments(
+            in: arguments, environment: Environment.current.variables
+        ) {
+            arguments = coverageComplete
+        }
+        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments) {
             // Cargo owns its flags and exit status. Compiler hooks must never enter CLI analytics/authentication.
             do {
                 let command = try CargoCommand.parse(cargoArguments)
@@ -172,6 +190,16 @@ public struct TuistCommand: AsyncParsableCommand {
         let processedArguments = Array(processArguments(arguments)?.dropFirst() ?? [])
 
         #if os(macOS)
+            // `xcodebuild --remote` builds on Tuist's runners, so none of the local xcodebuild setup applies. On Linux
+            // `xcodebuild` is always the remote command.
+            if let remoteArguments = RemoteXcodeBuildCommand.delegatedArguments(in: processedArguments) {
+                do {
+                    let command = try RemoteXcodeBuildCommand.parse(remoteArguments)
+                    try await command.run()
+                } catch { RemoteXcodeBuildCommand.exit(withError: error) }
+                return
+            }
+
             try await CacheDirectoriesProvider.bootstrap()
 
             let executeCommand: () async throws -> Void
@@ -182,7 +210,16 @@ public struct TuistCommand: AsyncParsableCommand {
                 if processedArguments.first == ScaffoldCommand.configuration.commandName {
                     try await ScaffoldCommand.preprocess(processedArguments)
                 }
-                let command = try parseAsRoot(processedArguments)
+                let command: ParsableCommand
+                do {
+                    command = try parseAsRoot(processedArguments)
+                } catch {
+                    parsingError = error
+                    throw error
+                }
+                if let versionCommand = command as? VersionCommand {
+                    return try versionCommand.run()
+                }
                 let path = try await CommandArguments.path(in: processedArguments, command: command)
                 let config = try await ConfigLoader().loadConfig(path: path)
                 let serverURL = try ServerEnvironmentService().url(configServerURL: config.url)
@@ -235,13 +272,18 @@ public struct TuistCommand: AsyncParsableCommand {
                     }
                 }
             } catch {
-                parsingError = error
-                executeCommand = {
-                    try await withHARRecorder(
-                        networkFilePath: networkFilePath,
-                        shouldRecordHAR: true
-                    ) {
-                        try await executeTask(with: processedArguments)
+                if parsingError != nil {
+                    executeCommand = {
+                        try await withHARRecorder(
+                            networkFilePath: networkFilePath,
+                            shouldRecordHAR: true
+                        ) {
+                            try await executeTask(with: processedArguments)
+                        }
+                    }
+                } else {
+                    executeCommand = {
+                        throw error
                     }
                 }
             }
@@ -259,10 +301,22 @@ public struct TuistCommand: AsyncParsableCommand {
                     }
                 }
             } catch {
+                let effectiveError: Error
+                let isParsingError: Bool
+                if let parsingError, error is TuistServiceError {
+                    effectiveError = parsingError
+                    isParsingError = true
+                } else {
+                    effectiveError = error
+                    isParsingError = false
+                }
                 try await withLoggerForNoora(logFilePath: logFilePath) {
                     await Noora.$current.withValue(initNoora()) {
                         await onError(
-                            parsingError ?? error, isParsingError: parsingError != nil, logFilePath: logFilePath
+                            effectiveError,
+                            isParsingError: isParsingError,
+                            processedArguments: processedArguments,
+                            logFilePath: logFilePath
                         )
                     }
                 }
@@ -272,7 +326,12 @@ public struct TuistCommand: AsyncParsableCommand {
         #endif
     }
 
-    private static func onError(_ error: Error, isParsingError: Bool, logFilePath: AbsolutePath) async {
+    private static func onError(
+        _ error: Error,
+        isParsingError: Bool,
+        processedArguments: [String],
+        logFilePath: AbsolutePath
+    ) async {
         var errorAlertMessage: TerminalText?
         var errorAlertNextSteps: [TerminalText] = [
             "If the error is actionable, address it",
@@ -281,7 +340,23 @@ public struct TuistCommand: AsyncParsableCommand {
         ]
         let exitCode = exitCode(for: error).rawValue
 
-        if error.localizedDescription.contains("ArgumentParser") {
+        if isParsingError,
+           exitCode != 0,
+           let unknownSubcommand = SubcommandMatcher.match(
+               arguments: processedArguments,
+               root: subcommandTree(for: Self.self)
+           )
+        {
+            FileHandle.standardError.write(Data("\(unknownSubcommand.formattedMessage)\n".utf8))
+            let validationExitCode = ExitCode.validationFailure.rawValue
+            await prepareForExit(exitCode: validationExitCode, error: error)
+            _exit(validationExitCode)
+        }
+
+        let isArgumentParserError = error.localizedDescription.contains("ArgumentParser")
+            || (isParsingError
+                && (error is CleanExit || error is ValidationError || exitCode == ExitCode.validationFailure.rawValue))
+        if isArgumentParserError {
             await prepareForExit(exitCode: exitCode, error: error)
             exit(withError: error)
         }
@@ -411,6 +486,32 @@ public struct TuistCommand: AsyncParsableCommand {
         }
     #endif
 
+    private static func subcommandTree(for command: ParsableCommand.Type) -> SubcommandNode {
+        let config = command.configuration
+        let directSubcommands = config.groupedSubcommands.flatMap(\.subcommands) + config.subcommands
+        var seen = Set<String>()
+        var children: [SubcommandNode] = []
+        for subcommand in directSubcommands {
+            let name = subcommand._commandName
+            if seen.insert(name).inserted {
+                children.append(subcommandTree(for: subcommand))
+            }
+        }
+        let acceptsPositionalArguments: Bool
+        #if os(macOS)
+            acceptsPositionalArguments = command == ScaffoldCommand.self
+        #else
+            acceptsPositionalArguments = false
+        #endif
+        return SubcommandNode(
+            name: command._commandName,
+            isDisplayed: config.shouldDisplay,
+            hasDefaultSubcommand: config.defaultSubcommand != nil,
+            acceptsPositionalArguments: acceptsPositionalArguments,
+            subcommands: children
+        )
+    }
+
     public static func processArguments(_ arguments: [String]? = nil) -> [String]? {
         let arguments = arguments ?? Array(Environment.current.arguments)
         return CommandLineArguments.removingGlobalFlags(arguments)
@@ -420,8 +521,15 @@ public struct TuistCommand: AsyncParsableCommand {
 #if !os(macOS)
     extension TuistCommand {
         fileprivate static func executeOnLinux(_ processedArguments: [String], logFilePath: AbsolutePath) async throws {
+            var isParsingError = false
             do {
-                let command = try parseAsRoot(processedArguments)
+                let command: ParsableCommand
+                do {
+                    command = try parseAsRoot(processedArguments)
+                } catch {
+                    isParsingError = true
+                    throw error
+                }
                 let nooraReadyCommand = command as? NooraReadyCommand
                 let jsonThroughNoora = nooraReadyCommand?.jsonThroughNoora ?? false
                 let runCommand = {
@@ -453,7 +561,12 @@ public struct TuistCommand: AsyncParsableCommand {
             } catch {
                 try await withLoggerForNoora(logFilePath: logFilePath) {
                     await Noora.$current.withValue(initNoora()) {
-                        await onError(error, isParsingError: false, logFilePath: logFilePath)
+                        await onError(
+                            error,
+                            isParsingError: isParsingError,
+                            processedArguments: processedArguments,
+                            logFilePath: logFilePath
+                        )
                     }
                 }
             }

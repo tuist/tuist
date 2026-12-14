@@ -149,15 +149,6 @@ defmodule TuistWeb.OnceCacheLive do
         >
           <:actions>
             <.button
-              label={dgettext("dashboard_projects", "Cancel")}
-              variant="secondary"
-              phx-click={
-                JS.dispatch("phx:date-picker-cancel",
-                  detail: %{id: "once-cache-date-range-picker"}
-                )
-              }
-            />
-            <.button
               label={dgettext("dashboard_projects", "Apply")}
               phx-click={
                 JS.dispatch("phx:date-picker-apply", detail: %{id: "once-cache-date-range-picker"})
@@ -880,7 +871,7 @@ defmodule TuistWeb.OnceCacheLive do
 
   defp split_dropdown_item(assigns) do
     ~H"""
-    <.dropdown_item
+    <.menu_item
       value={@value}
       phx-click={@event_name}
       phx-value-type={@value}
@@ -892,7 +883,7 @@ defmodule TuistWeb.OnceCacheLive do
         <span data-part="separator">-</span>
         <span data-part="value">{@metric || dgettext("dashboard", "N/A")}</span>
       </div>
-    </.dropdown_item>
+    </.menu_item>
     """
   end
 

@@ -123,8 +123,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     end)
 
     stub(Nodes, :call, fn
-      "mac-a", "create", _args, _opts -> {:ok, %{}}
-      "mac-a", "start_worker", args, _opts -> send(test_pid, {:start_worker, args}) && {:ok, %{}}
+      "mac-a", "create", _args, _opts ->
+        {:ok, %{}}
+
+      "mac-a", "start_worker", args, _opts ->
+        send(test_pid, {:start_worker, args})
+        {:ok, %{}}
     end)
 
     order = Map.put(@order, :repository_url, "https://github.com/acme/app.git")
@@ -149,8 +153,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     stub(CacheVolumes, :allocate_sandbox_checkout, fn _sandbox, _repository, _work_id -> {:error, :unavailable} end)
 
     stub(Nodes, :call, fn
-      "mac-a", "create", _args, _opts -> {:ok, %{}}
-      "mac-a", "start_worker", args, _opts -> send(test_pid, {:start_worker, args}) && {:ok, %{}}
+      "mac-a", "create", _args, _opts ->
+        {:ok, %{}}
+
+      "mac-a", "start_worker", args, _opts ->
+        send(test_pid, {:start_worker, args})
+        {:ok, %{}}
     end)
 
     order = Map.put(@order, :repository_url, "https://github.com/acme/private")
@@ -176,6 +184,51 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     reject(&Nodes.call/4)
 
     assert {:ok, :running} = ClaudeCodeRunners.spawn(agent_environment, @order)
+  end
+
+  test "a Linux session whose residency lost its runner is started again", %{account: account} do
+    agent_environment =
+      agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01lnx")
+
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        agent_environment_id: agent_environment.id,
+        anthropic_session_id: "session_01abc",
+        node_name: "linux-a",
+        residency_work_id: "claude-code:order-0"
+      )
+
+    sandbox_id = sandbox.id
+
+    expect(Nodes, :call, fn "linux-a", "status", %{sandbox_id: ^sandbox_id}, _opts ->
+      {:ok, %{"state" => "running", "worker_running" => false}}
+    end)
+
+    stub(Capacity, :admissible?, fn _environment, "session_01abc", _opts -> false end)
+
+    assert {:error, :no_capacity} = ClaudeCodeRunners.spawn(agent_environment, @order)
+    assert %Sandbox{residency_work_id: nil} = Repo.reload(sandbox)
+  end
+
+  test "a Linux session whose runner is running answers that it is on the way", %{account: account} do
+    agent_environment =
+      agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01lnx")
+
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        agent_environment_id: agent_environment.id,
+        anthropic_session_id: "session_01abc",
+        node_name: "linux-a",
+        residency_work_id: "claude-code:order-0"
+      )
+
+    expect(Nodes, :call, fn "linux-a", "status", _args, _opts -> {:ok, %{"worker_running" => true}} end)
+    reject(&Capacity.admissible?/3)
+
+    assert {:ok, :running} = ClaudeCodeRunners.spawn(agent_environment, @order)
+    assert %Sandbox{residency_work_id: "claude-code:order-0"} = Repo.reload(sandbox)
   end
 
   test "a session that does not fit is refused for the orchestrator to retry", %{agent_environment: agent_environment} do
@@ -272,8 +325,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     } do
       assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
       # Nothing runs in the session's sandbox before its runner.
-      assert [{:create, create}, {:start_worker, _start}] = node_calls(2)
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
       refute Map.has_key?(create, :from_disk_snapshot)
+      # The session runs the script itself while the snapshot builds.
+      assert start.env["SBX_CLAUDE_CODE_SETUP_SCRIPT"] == @setup_script
 
       assert [%DiskSnapshot{repository: "acme/app"} = build] = await_build(agent_environment)
       assert build.setup_sha256 == ClaudeCodeSnapshots.setup_sha256(@setup_script)
@@ -302,8 +357,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
       stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
 
       assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
-      assert [{:create, create}, {:start_worker, _start}] = node_calls(2)
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
       assert create.from_disk_snapshot == snapshot.id
+      # The snapshot already ran it.
+      refute Map.has_key?(start.env, "SBX_CLAUDE_CODE_SETUP_SCRIPT")
       Process.sleep(200)
       assert builds(agent_environment) == []
     end

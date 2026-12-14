@@ -35,6 +35,8 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     // The JaCoCo agent the coverage fixtures run their tests with, without a repository.
     testImplementation("org.jacoco:org.jacoco.agent:0.8.16")
+    // The test-retry plugin the quarantine fixtures apply, without a repository.
+    testImplementation("org.gradle:test-retry-gradle-plugin:1.6.2")
 }
 
 // The JUnit Platform listener that records test-scoped coverage evidence inside test JVMs. It
@@ -106,6 +108,9 @@ tasks.test {
     useJUnitPlatform()
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+    // Gradle's own daemon arguments, set here rather than in a fixture's gradle.properties, so that
+    // with Tuist coverage on the TestKit builds of the tests get its agent appended to them.
+    systemProperty("org.gradle.jvmargs", "-Xmx512m -Xms256m -XX:MaxMetaspaceSize=384m -XX:+HeapDumpOnOutOfMemoryError")
 }
 
 gradlePlugin {

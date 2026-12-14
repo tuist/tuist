@@ -6,7 +6,8 @@
 //!
 //! Environment:
 //! - TUIST_CAS_PROXY_SOCKET: unix socket path to listen on
-//!   (default ~/.local/state/tuist/cas-proxy.sock; see `default_proxy_socket`)
+//!   (default ~/.local/state/tuist/cas-proxy.sock; see `default_proxy_socket`).
+//!   With no home directory and no override the proxy refuses to start.
 //! - TUIST_CAS_REMOTE_GRPC_URL: REAPI endpoint. Empty or unset while the
 //!   account has none serving yet: the proxy then serves from the local cache
 //!   and adopts the endpoint once resolution finds one.
@@ -18,6 +19,8 @@
 //!   (default: alongside the socket)
 //! - TUIST_CAS_UPSTREAM_PLUGIN: path to libToolchainCASPlugin.dylib
 //! - TUIST_CAS_LOG: append stats/diagnostics
+//! - TUIST_CAS_CLASSICAL_KEY_EXCHANGE: `1` offers Kura only classical TLS
+//!   key exchange (see `certificate_trust::CLASSICAL_KEY_EXCHANGE_ENV`)
 
 use std::os::unix::net::UnixListener;
 
@@ -48,6 +51,12 @@ usage: tuist-cas-proxy
 
 Without arguments, serves the machine's compilation cache on
 TUIST_CAS_PROXY_SOCKET. `tuist setup cache` runs it for you.
+
+<cas-path> is one store, such as <COMPILATION_CACHE_CAS_PATH>/plugin; each
+lane (plugin, builtin) is its own store, drained and pruned separately.
+--drain exits 0 drained, 3 publications remain. --prune exits 0 pruned,
+4 held open by another process (close Xcode and retry). Both exit 64 for a
+path that is not a store.
 ";
 
 /// `--drain <cas-path> [--timeout-ms <n>]`: ask the RUNNING proxy whether every
@@ -79,15 +88,17 @@ fn drain(arguments: &[String]) -> i32 {
         eprintln!("--drain requires a CAS path");
         return 1;
     };
+    if let Err(reason) = tuist_cas_plugin::proxy::check_store_path(&cas_path) {
+        eprintln!("{reason}");
+        return NOT_A_STORE;
+    }
     let timeout = value_of("--timeout-ms")
         .and_then(|millis| millis.parse::<u64>().ok())
         .map_or(DEFAULT_DRAIN_TIMEOUT, std::time::Duration::from_millis);
-    let socket_path = value_of("--socket").unwrap_or_else(|| {
-        std::env::var("TUIST_CAS_PROXY_SOCKET")
-            .ok()
-            .filter(|socket| !socket.is_empty())
-            .unwrap_or_else(tuist_cas_plugin::default_proxy_socket)
-    });
+    let Some(socket_path) = value_of("--socket").or_else(tuist_cas_plugin::proxy_socket) else {
+        eprintln!("cas drain could not run ({NO_SOCKET})");
+        return 1;
+    };
     // No instance: the proxy resolves the path's own from its registry, which
     // the build that wrote the spool primed.
     match (ProxyClient { socket_path }).drain(&cas_path, "", timeout) {
@@ -108,6 +119,14 @@ fn drain(arguments: &[String]) -> i32 {
 
 const DEFAULT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+const NO_SOCKET: &str =
+    "no home directory to find the proxy socket in; set HOME or TUIST_CAS_PROXY_SOCKET";
+
+/// The path holds no store (EX_USAGE, like any other argument we cannot use).
+const NOT_A_STORE: i32 = 64;
+/// A prune that could not rotate a store something else holds open.
+const HELD_OPEN: i32 = 4;
+
 /// `--prune <cas-path> [--limit-bytes <n>]`: bound that store on disk -- rotate
 /// its generation chain against the limit and delete the generations that fall
 /// off it. The caller is a runner VM's teardown, run after the build's handles
@@ -120,9 +139,11 @@ const DEFAULT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// it holds no handle on the path. That order is load-bearing rather than an
 /// optimisation: only the proxy can rotate a store it holds open.
 ///
-/// Exit 0 pruned (or found nothing to collect), 1 could not. There is no third
-/// answer to keep apart the way `--drain` has one: a prune that did not run
-/// costs the volume space, and the caller's own fill gauge is what acts on that.
+/// Exit 0 pruned (or found nothing to collect), 1 could not, 4 pruned only what
+/// was already off the chain because something other than the proxy holds the
+/// store open (close Xcode and run it again). Both `--drain` and `--prune` exit
+/// `NOT_A_STORE` for a path holding no store, naming any stores beneath it:
+/// the COMPILATION_CACHE_CAS_PATH directory holds one per lane.
 fn prune(arguments: &[String]) -> i32 {
     let value_of = |name: &str| {
         arguments
@@ -135,18 +156,21 @@ fn prune(arguments: &[String]) -> i32 {
         eprintln!("--prune requires a CAS path");
         return 1;
     };
+    if let Err(reason) = tuist_cas_plugin::proxy::check_store_path(&cas_path) {
+        eprintln!("{reason}");
+        return NOT_A_STORE;
+    }
     // 0 = impose no budget: prune against whatever limit the store carries.
     let limit_bytes = value_of("--limit-bytes")
         .and_then(|bytes| bytes.parse::<u64>().ok())
         .unwrap_or(0);
-    let socket_path = value_of("--socket").unwrap_or_else(|| {
-        std::env::var("TUIST_CAS_PROXY_SOCKET")
-            .ok()
-            .filter(|socket| !socket.is_empty())
-            .unwrap_or_else(tuist_cas_plugin::default_proxy_socket)
-    });
+    let socket_path = value_of("--socket").or_else(tuist_cas_plugin::proxy_socket);
 
-    let why_local = match (ProxyClient { socket_path }).prune(&cas_path, limit_bytes) {
+    let asked = match socket_path {
+        Some(socket_path) => (ProxyClient { socket_path }).prune(&cas_path, limit_bytes),
+        None => Err(NO_SOCKET.to_string()),
+    };
+    let why_local = match asked {
         Ok(Some(reclaimed)) => {
             eprintln!("proxy pruned {cas_path}, reclaiming {reclaimed} bytes");
             return 0;
@@ -166,7 +190,7 @@ fn prune(arguments: &[String]) -> i32 {
                 "pruned {cas_path} directly ({why_local}{held}), reclaiming {} bytes",
                 pruned.reclaimed
             );
-            0
+            if pruned.held_open { HELD_OPEN } else { 0 }
         }
         Err(reason) => {
             eprintln!("cas prune failed for {cas_path} ({why_local}): {reason}");
@@ -202,10 +226,10 @@ fn main() {
         }
     }
 
-    let socket_path = std::env::var("TUIST_CAS_PROXY_SOCKET")
-        .ok()
-        .filter(|socket| !socket.is_empty())
-        .unwrap_or_else(tuist_cas_plugin::default_proxy_socket);
+    let Some(socket_path) = tuist_cas_plugin::proxy_socket() else {
+        eprintln!("tuist-cas-proxy cannot start: {NO_SOCKET}");
+        std::process::exit(2);
+    };
     let grpc_url = std::env::var("TUIST_CAS_REMOTE_GRPC_URL").unwrap_or_default();
     let tokens = TokenProvider::from_env();
     // Resolve the upstream via the shared `upstream_path()` so the proxy gets the
@@ -330,8 +354,13 @@ fn main() {
     });
 
     let policy = format!(
-        "proxy certificate_policy={} pid={}",
+        "proxy certificate_policy={} key_exchange={} pid={}",
         tuist_cas_plugin::certificate_trust::POLICY_ID,
+        if tuist_cas_plugin::certificate_trust::classical_key_exchange() {
+            "classical"
+        } else {
+            "hybrid"
+        },
         std::process::id()
     );
     eprintln!("{policy}");

@@ -89,6 +89,45 @@ defmodule Tuist.Runners.TrialsTest do
     end
   end
 
+  describe "end_due/1" do
+    test "ends a trial whose scheduled end has passed as of that end, and leaves the others running", %{
+      account: account
+    } do
+      now = DateTime.utc_now(:second)
+      ends_at = DateTime.add(now, -90, :minute)
+      later = AccountsFixtures.user_fixture(preload: [:account]).account
+      open_ended = AccountsFixtures.user_fixture(preload: [:account]).account
+
+      {:ok, account} = Trials.start(account, DateTime.add(now, 1, :day))
+      {:ok, account} = Trials.schedule_end(account, ends_at)
+      {:ok, _} = Trials.start(later, DateTime.add(now, 1, :minute))
+      {:ok, _} = Trials.start(open_ended)
+
+      assert Trials.end_due(now) == 1
+
+      account = Repo.reload!(account)
+      refute Trials.on_trial?(account)
+      # The billing split falls on the scheduled end, not on when the job ran.
+      assert account.runner_trial_ended_at == ends_at
+      assert Trials.on_trial?(Repo.reload!(later))
+      assert Trials.on_trial?(Repo.reload!(open_ended))
+      assert Trials.end_due(now) == 0
+    end
+
+    test "keeps a trial running when Stripe refuses, so the next run retries it", %{account: account} do
+      now = DateTime.utc_now(:second)
+      {:ok, account} = Trials.start(account, DateTime.add(now, -1, :minute))
+      expect(Billing, :sync_runner_subscription_items, fn _ -> {:error, :stripe_down} end)
+
+      assert Trials.end_due(now) == 0
+      assert Trials.on_trial?(Repo.reload!(account))
+    end
+
+    test "schedule_end refuses an account that is not on a trial", %{account: account} do
+      assert {:error, :not_on_trial} = Trials.schedule_end(account, DateTime.utc_now(:second))
+    end
+  end
+
   describe "list_accounts_on_trial/0" do
     test "lists only accounts whose trial is still running", %{account: account} do
       other = AccountsFixtures.user_fixture(preload: [:account]).account
@@ -148,35 +187,6 @@ defmodule Tuist.Runners.TrialsTest do
 
       assert Trials.on_trial?(account)
       refute Trials.on_trial?(never_used_runners)
-    end
-
-    test "puts accounts that can use runners onto a trial before they run anything", %{account: account} do
-      # Access is the `:runners` flag, not past usage. An account holding
-      # the flag that has not run a job yet would otherwise be billed for
-      # its first one the moment a Price is wired up.
-      has_access = AccountsFixtures.user_fixture(preload: [:account]).account
-      no_access = AccountsFixtures.user_fixture(preload: [:account]).account
-
-      stub(FunWithFlags, :get_flag, fn :runners ->
-        %FunWithFlags.Flag{
-          name: :runners,
-          gates: [
-            %FunWithFlags.Gate{type: :actor, for: "account:#{has_access.id}", enabled: true},
-            %FunWithFlags.Gate{type: :actor, for: "account:#{no_access.id}", enabled: false}
-          ]
-        }
-      end)
-
-      Trials.backfill_runner_trials()
-
-      {:ok, has_access} = Accounts.get_account_by_id(has_access.id)
-      {:ok, no_access} = Accounts.get_account_by_id(no_access.id)
-      {:ok, account} = Accounts.get_account_by_id(account.id)
-
-      assert Trials.on_trial?(has_access)
-      # A gate that is explicitly off is not access.
-      refute Trials.on_trial?(no_access)
-      refute Trials.on_trial?(account)
     end
 
     test "never restarts a trial someone deliberately cancelled", %{account: account} do

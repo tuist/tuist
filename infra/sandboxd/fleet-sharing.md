@@ -58,7 +58,7 @@ The priority order is:
 3. CI warm floors and recent-demand headroom. Idle, unclaimed warm runners can
    be retired for a deferred sandbox growth even while CI is queued. There is
    no extra sandbox warm pool, p95 buffer or post-turn grace on shared nodes,
-   except 20 seconds after a sandbox's last command (see below), and on macOS
+   except 20 seconds after a sandbox's last command or exec (see below), and on macOS
    the commands session lease.
 
 Admission is opportunistic, not a global FIFO queue or a guaranteed resource
@@ -93,7 +93,11 @@ The lexicographically first enabled pool in each fleet publishes per-node grants
 through `POST /api/internal/sandboxes/allocation`, authenticated as the exact
 runners-controller ServiceAccount. A grant is an admission ceiling, not a request
 to grow a daemon. It carries the daemon Pod name, observation timestamp, maximum
-memory, currently free memory and a reclaim flag. Grants expire after 15 seconds.
+memory, currently free memory and a reclaim flag. On a host that also runs a
+remote execution worker, each daemon's grant also carries the memory it counted
+the other carve-out at; the server takes what that carve-out was asked to grow
+by since then off the grant, and both daemons share the host's advisory lock.
+Grants expire after 15 seconds.
 The database stores them on `sandbox_nodes`, under the node advisory lock, and
 rejects older/equal observations. Controller and server clocks must be synchronized;
 observations more than one second in the future are refused. Pod replacement
@@ -116,7 +120,7 @@ must conflict if a newer resize or Pod replacement already landed.
 Every accepted observation transactionally queues an idempotent Oban reclaim job.
 Busy sandbox locks are skipped rather than waited on; the next observation retries
 them. Shared-node pauses have zero extra grace and enqueue a shrink immediately,
-except the pause after a sandbox's last command ends, which waits 20 seconds so
+except the pause after a sandbox's last command or exec ends, which waits 20 seconds so
 the next command of a run (a sync, then a build) finds it running. The sandbox
 holds no residency meanwhile, so pressure from an observation pauses it at once.
 There is no three-minute warm hold on Linux. On macOS the commands
@@ -167,7 +171,13 @@ Inside the daemon's Pod, each VM runs in its own cgroup (`vm-<id>`, beside the
 daemon's own `sandboxd` leaf) with `cpu.weight` a tenth of its guarantee in
 millicores, so under contention the guests split the Pod's share in proportion
 to their guarantees and one busy sandbox cannot take a neighbour's. Memory stays
-accounted and limited at the container's cgroup. A creator can pick a larger
+limited at the container's cgroup, but each VM's cgroup also accounts its own
+(`memory.current`, reported as `memory_current_bytes`) and protects its guest
+memory with `memory.low`, so the reclaim the container's limit drives takes the
+daemon's page cache before a guest's pages. `memory.low` rather than
+`memory.min`: the carve-out is reserved memory plus 512 MiB, so the kernel must
+still be able to drop a running guest's clean memory-file pages before it
+OOM-kills the container, which `memory.min` forbade. A creator can pick a larger
 guarantee for a Linux sandbox (1, 2, 4 or 8 vCPUs: API and MCP
 `guaranteed_vcpus`, CLI `--guaranteed-vcpus`). A sandbox is only placed on a
 node whose hello offers `cpu_guarantees` if its guarantee fits under the

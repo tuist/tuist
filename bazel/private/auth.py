@@ -377,10 +377,26 @@ def login(url, email=None, password=None):
         ):
             raise AuthenticationError("Unexpected device authorization response")
         else:
-            code, browser = device["device_code"], device["verification_uri"]
+            # Servers that return `verification_uri_complete` open with the code
+            # filled in, for the person to check against this one. Both addresses
+            # come from the server, so only a web page on its own origin opens.
+            complete = same_origin(device.get("verification_uri_complete"), url)
+            code = device["device_code"]
+            browser = (
+                complete
+                or same_origin(device["verification_uri"], url)
+                or url + "/auth/device"
+            )
+            user_code = device["user_code"]
+            if sys.stdout.isatty():
+                user_code = "\033[1m" + user_code + "\033[0m"
             print(
-                f"Your sign-in code is {device['user_code']}. "
-                "Enter it in the browser to approve this device.",
+                f"Your Tuist sign-in code:\n\n    {user_code}\n\n"
+                + (
+                    "Check that the page shows the same code before you sign in."
+                    if complete
+                    else "Enter it in your browser to approve this device."
+                ),
                 flush=True,
             )
             interval = positive_integer(device.get("interval"), 1)
@@ -404,6 +420,31 @@ def login(url, email=None, password=None):
     with locked(url):
         # Explicit login replaces corrupt/rejected credentials, unlike refresh.
         save(url, credentials)
+
+
+def same_origin(address, server):
+    # Browsers read "\\" as "/" and ignore some whitespace, so an address with
+    # either, or with user info, could open a host other than the one parsed.
+    if not isinstance(address, str) or any(
+        character == "\\" or ord(character) <= 0x20 or ord(character) == 0x7F
+        for character in address
+    ):
+        return None
+    default = {"https": 443, "http": 80}
+    try:
+        parsed, expected = urllib.parse.urlsplit(address), urllib.parse.urlsplit(server)
+        same = parsed.username is None and (
+            parsed.scheme,
+            parsed.hostname,
+            parsed.port or default.get(parsed.scheme),
+        ) == (
+            expected.scheme,
+            expected.hostname,
+            expected.port or default.get(expected.scheme),
+        )
+    except ValueError:
+        return None
+    return address if parsed.scheme in ("https", "http") and same else None
 
 
 def main():

@@ -11,3 +11,4 @@
 - Lost broadcasts and fills racing deletion are bounded by display TTL, not strong consistency. Persistent invalidation reports failed Redis deletion after evicting/broadcasting fallback copies.
 - `cache_errors: false` excludes `{:error, reason}` results on locked, unlocked and persistent paths. Preserve arbitrary values, including literal `{:ignore, value}` tuples.
 - License validation has a separate ten-second retry entry; successful licenses retain normal TTL. These are regenerable views, not authoritative authorization state.
+- `put_new/3` is for values every replica must agree on (such as the daily pageview salt): Redis `SET NX` plus a read-back in one transaction, and `{:error, reason}` without Redis. Never give it a Cachex fallback, which would let replicas diverge.

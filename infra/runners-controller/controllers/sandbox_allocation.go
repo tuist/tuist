@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -26,14 +28,8 @@ var sandboxAllocationMu sync.Mutex
 // Sandboxes and queued CI compete for uncommitted capacity. Host reservations
 // still protect a waiting CI shape; a queue elsewhere does not revoke all grants.
 func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, pool *tuistv1.RunnerPool, fleet *fleetAllocation) error {
-	if (pool.Spec.OS != "linux" && pool.Spec.OS != "darwin") || r.SandboxesNamespace == "" || fleet == nil {
+	if !r.reportsSandboxAllocations(pool, fleet) {
 		return nil
-	}
-	// One reporter per fleet; all members still compute the same CI decision.
-	for name := range fleet.members {
-		if name < pool.Name {
-			return nil
-		}
 	}
 	sandboxAllocationMu.Lock()
 	defer sandboxAllocationMu.Unlock()
@@ -42,8 +38,13 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	if r.APIReader != nil {
 		reader = r.APIReader
 	}
+	// The reporter speaks for the whole fleet, so its own site pin must not
+	// narrow the hosts: the alphabetically first rack pool is pinned to one
+	// site, and every other site's Macs were left without a grant.
+	selector := fleetNodeSelector(pool)
+	delete(selector, podtemplate.RackSiteNodeLabel)
 	var nodes corev1.NodeList
-	if err := reader.List(ctx, &nodes, fleetNodeSelector(pool)); err != nil {
+	if err := reader.List(ctx, &nodes, selector); err != nil {
 		return err
 	}
 	// Include every Pod, not just runners: pending resizes and RuntimeClass
@@ -59,6 +60,14 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	if err != nil {
 		return err
 	}
+	// A failed taint write must not hold up the grants, which expire.
+	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
+	queued := map[string]int32{}
+	for name, member := range fleet.members {
+		queued[name] = member.queued
+	}
+	avoided, yielded := r.steadySandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet), queued, r.now())
+	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided, yielded))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
@@ -66,18 +75,47 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 				continue
 			}
 			allocation := planSandboxAllocation(node, daemon, pods.Items, fleet)
+			allocation.Avoid = !allocation.Reclaim && avoided[node.Name] != ""
 			allocation.ObservedAt = observed
+			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
 			if err := r.SignalsClient.PublishSandboxAllocation(ctx, allocation); err != nil {
-				return fmt.Errorf("publish sandbox allocation for %s: %w", node.Name, err)
+				return errors.Join(fmt.Errorf("publish sandbox allocation for %s: %w", node.Name, err), taintErr)
 			}
 			metrics.RecordSandboxAllocation(daemon.grantNode(), daemon.memory, allocation.MemoryBytes, allocation.FreeBytes, float64(observed.Unix()))
 		}
 	}
-	return nil
+	return taintErr
+}
+
+// reportsSandboxAllocations is whether this pool publishes its fleet's
+// sandbox grants: one reporter per fleet, the alphabetically first member,
+// while all members still compute the same CI decision.
+func (r *AutoscalerReconciler) reportsSandboxAllocations(pool *tuistv1.RunnerPool, fleet *fleetAllocation) bool {
+	if (pool.Spec.OS != "linux" && pool.Spec.OS != "darwin") || r.SandboxesNamespace == "" || fleet == nil {
+		return false
+	}
+	for name := range fleet.members {
+		if name < pool.Name {
+			return false
+		}
+	}
+	return true
 }
 
 func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev1.Pod, fleet *fleetAllocation) scaling.SandboxAllocation {
-	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || daemon.terminating}
+	guarded := hasDiskGuardTaint(node)
+	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, DiskGuard: guarded, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || guarded || daemon.terminating}
+	// The encryption rollout's maintenance takes agent sandboxes off the
+	// node; the remote execution worker beside them keeps its grant.
+	if !daemon.execution && hasSandboxMaintenance(node) {
+		allocation.Reclaim = true
+	}
+	// A large-shape host is kept for whole-host runners, so agent
+	// sandboxes are reclaimed from it as under maintenance. Remote
+	// execution is pinned to its own hosts, which are never labelled.
+	if !daemon.execution && isLargeShapeHost(node) {
+		allocation.Reclaim = true
+	}
 	ready := false
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
@@ -94,6 +132,7 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 		return allocation
 	}
 	capacity := node.Status.Allocatable.Memory().Value()
+	protected := sandboxProtectedRunners(pods, fleetPools(fleet))
 	var used, reclaimable, cpuUsed, cpuReclaimable int64
 	for i := range pods {
 		pod := &pods[i]
@@ -116,7 +155,7 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 		used += memory
 		cpuUsed += cpu
 		member, ok := fleet.members[pod.Labels["tuist.dev/runner-pool"]]
-		if ok && pod.DeletionTimestamp.IsZero() && isIdle(pod) && isWarmCapacity(pod, member.pool) && !isStaleRunner(pod, member.pool) {
+		if ok && pod.DeletionTimestamp.IsZero() && isIdle(pod) && isWarmCapacity(pod, member.pool) && !isStaleRunner(pod, member.pool) && !protected[pod.UID] {
 			reclaimable += memory
 			cpuReclaimable += cpu
 		}
@@ -132,10 +171,67 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 	allocation.MemoryBytes = max(capacity-used+daemon.memory+reclaimable, 0)
 	if slots, ok := fleet.executionWarm[daemon.grantNode()]; ok && daemon.execution && slots > 0 {
 		allocation.WarmBytes = int64(slots)*fleet.slotBytes + executionDaemonReserveBytes
+		allocation.WarmCPUMilli = int64(slots) * executionSlotCPUMilli
 	}
 	allocation.CPUFreeMilli = max(node.Status.Allocatable.Cpu().MilliValue()-cpuUsed, 0)
 	allocation.CPUReclaimableMilli = cpuReclaimable
 	return allocation
+}
+
+// fleetPools is the fleet's members by pool name.
+func fleetPools(fleet *fleetAllocation) map[string]*tuistv1.RunnerPool {
+	pools := make(map[string]*tuistv1.RunnerPool, len(fleet.members))
+	for name, member := range fleet.members {
+		pools[name] = member.pool
+	}
+	return pools
+}
+
+// sandboxProtectedRunners is the idle warm runners sandbox carve-outs may
+// not reclaim: for each pool with autoscaling.protectFloorFromSandboxes,
+// its minWarmPoolFloor longest-standing bound idle runners. Both the grant
+// (which reports them as neither free nor reclaimable) and the growth
+// retirement read this, so a host the floor holds is never offered to a
+// sandbox and never cleared for one.
+func sandboxProtectedRunners(pods []corev1.Pod, pools map[string]*tuistv1.RunnerPool) map[types.UID]bool {
+	byPool := map[string][]*corev1.Pod{}
+	for i := range pods {
+		pod := &pods[i]
+		pool := pools[pod.Labels["tuist.dev/runner-pool"]]
+		if pool == nil || pool.Spec.OS != "linux" || pool.Spec.Autoscaling == nil || !pool.Spec.Autoscaling.ProtectFloorFromSandboxes {
+			continue
+		}
+		if pod.Spec.NodeName == "" || !isAlive(pod) || !isIdle(pod) || !isWarmCapacity(pod, pool) || isStaleRunner(pod, pool) {
+			continue
+		}
+		byPool[pool.Name] = append(byPool[pool.Name], pod)
+	}
+	protected := map[types.UID]bool{}
+	for name, idle := range byPool {
+		sort.Slice(idle, func(a, b int) bool {
+			if !idle[a].CreationTimestamp.Equal(&idle[b].CreationTimestamp) {
+				return idle[a].CreationTimestamp.Before(&idle[b].CreationTimestamp)
+			}
+			return idle[a].Name < idle[b].Name
+		})
+		floor := int(pools[name].Spec.Autoscaling.MinWarmPoolFloorOrDefault())
+		for _, pod := range idle[:min(floor, len(idle))] {
+			protected[pod.UID] = true
+		}
+	}
+	return protected
+}
+
+// siblingMemory is what the grant counted the host's other carve-out at:
+// the agent daemon for a remote execution worker and the other way round;
+// nil when the host runs only one.
+func siblingMemory(daemon sandboxDaemon, daemons []sandboxDaemon) *int64 {
+	for _, other := range daemons {
+		if other.node == daemon.node && other.name != daemon.name && other.execution != daemon.execution && !other.native {
+			return &other.memory
+		}
+	}
+	return nil
 }
 
 // A shrink is not free memory until both allocated and applied resources
@@ -261,7 +357,10 @@ func (r *AutoscalerReconciler) publishMacosGrant(ctx context.Context, node *core
 }
 
 func macosGrant(node *corev1.Node, control *corev1.Pod, pods []corev1.Pod, fleet *fleetAllocation, observed time.Time) string {
-	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && control.DeletionTimestamp.IsZero()
+	// A host in sandbox maintenance (the encryption rollout) takes no new
+	// sandboxes, and the server moves its paused ones off, as for a CI
+	// reservation. CI keeps the host.
+	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && !hasSandboxMaintenance(node) && control.DeletionTimestamp.IsZero()
 	for _, condition := range node.Status.Conditions {
 		if (condition.Type == corev1.NodeMemoryPressure || condition.Type == corev1.NodeDiskPressure || condition.Type == corev1.NodePIDPressure) && condition.Status != corev1.ConditionFalse {
 			allow = false

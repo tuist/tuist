@@ -32,12 +32,12 @@
           size="large"
           label={category_label(@selected_category)}
         >
-          <.dropdown_item
+          <.menu_item
             value="all"
             label={dgettext("marketing", "All")}
             patch={blog_href(nil, @search_query, 1, @view_mode)}
           />
-          <.dropdown_item
+          <.menu_item
             :for={category <- Enum.reject(@categories, &is_nil/1)}
             value={to_string(category)}
             label={category_label(category)}

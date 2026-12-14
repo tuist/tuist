@@ -84,7 +84,7 @@ func (m *CacheSpace) Start(ctx context.Context) error {
 			return
 		}
 		m.sweepLeftovers(ctx)
-		if free, err := m.volumeFreeBytes(); err == nil {
+		if free, err := m.availableBytes(); err == nil {
 			RecordVolumeRootFree(free)
 		}
 	}

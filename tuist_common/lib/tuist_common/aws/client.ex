@@ -34,6 +34,7 @@ defmodule TuistCommon.AWS.Client do
       ]
       |> Keyword.merge(req_opts)
       |> Keyword.merge(http_opts_list)
+      |> no_redirect_when_asked()
       |> Keyword.delete(:follow_redirect)
 
     opts =
@@ -41,6 +42,7 @@ defmodule TuistCommon.AWS.Client do
         opts
         |> Keyword.delete(:connect_options)
         |> Keyword.delete(:inet6)
+        |> named_finch_options()
       else
         opts
       end
@@ -63,5 +65,45 @@ defmodule TuistCommon.AWS.Client do
       else
         reraise error, __STACKTRACE__
       end
+  end
+
+  # Req 0.7 deprecates a bare pool name in `:finch` and a top-level
+  # `:pool_timeout`, and warns with a stack trace on every request; it takes
+  # `finch: [name: ..., pool_timeout: ...]` instead. Req 0.6, which the server
+  # still uses, only accepts the bare name. A named pool ignores
+  # `:pool_max_idle_time` under both versions (its Finch config owns that),
+  # and Req 0.7 rejects it next to `:name`, so it is dropped.
+  defp named_finch_options(opts) do
+    if req_supports_finch_options?() do
+      {pool_timeout, opts} = Keyword.pop(opts, :pool_timeout)
+      finch = Keyword.fetch!(opts, :finch)
+
+      finch_options =
+        if is_nil(pool_timeout),
+          do: [name: finch],
+          else: [name: finch, pool_timeout: pool_timeout]
+
+      opts
+      |> Keyword.delete(:pool_max_idle_time)
+      |> Keyword.put(:finch, finch_options)
+    else
+      opts
+    end
+  end
+
+  defp req_supports_finch_options? do
+    case Application.spec(:req, :vsn) do
+      nil -> false
+      vsn -> vsn |> to_string() |> Version.match?(">= 0.7.0")
+    end
+  end
+
+  # ExAws passes `follow_redirect: false` (hackney's name) where a redirect
+  # must not be followed, such as the IMDSv2 token request (GHSA-mww9-g5mj-j664).
+  # Req follows redirects unless told otherwise.
+  defp no_redirect_when_asked(opts) do
+    if Keyword.get(opts, :follow_redirect) == false,
+      do: Keyword.put(opts, :redirect, false),
+      else: opts
   end
 end

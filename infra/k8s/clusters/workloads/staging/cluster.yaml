@@ -28,7 +28,7 @@ spec:
   topology:
     classRef:
       name: tuist-hcloud
-    version: v1.36.6
+    version: v1.36.8
     controlPlane:
       replicas: 3
     variables:
@@ -65,6 +65,12 @@ spec:
       # check in `mgmt-cluster-apply.yml` fail permanently.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: secretbox-first
       # Insert InternalIP ahead of Hostname so the apiserver can reach the
       # cross-cloud kura kubelets (Dedibox/Elastic Metal): they report no
       # ExternalIP and an unresolvable Hostname, so the default order lands on
@@ -72,17 +78,29 @@ spec:
       # ExternalIP first, so their behaviour is unchanged.
       - name: kubeletPreferredAddressTypes
         value: ExternalIP,InternalIP,Hostname,InternalDNS,ExternalDNS
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md).
+      # Rolls the control plane when set or changed.
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-staging
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-staging, eso-token-staging]
+      # Staging accepts deploys from branches, as it does today; canary and
+      # production accept only runs on main.
+      - name: githubActionsOIDCRequireMain
+        value: false
     workers:
       machineDeployments:
         # General-purpose pool: Phoenix server, system DaemonSets.
         # Stays on Hetzner Cloud (cpx32) since these workloads don't
         # benefit from bare metal and the elastic scaling matters
-        # more than per-host cost. Four nodes, because Pulse's cluster
+        # more than per-host cost. Five nodes, because Pulse's cluster
         # topology places one etcd, Kafka, metasrv and datanode replica per
-        # node and must keep all three of each scheduled after losing a node.
+        # node and must keep all three of each scheduled after losing a node,
+        # with room left for a server rolling-update surge (the Pulse deploy's
+        # capacity check failed on four).
         - class: hcloud-worker
           name: md-0
-          replicas: 4
+          replicas: 5
           failureDomain: fsn1
           rollout:
             strategy:

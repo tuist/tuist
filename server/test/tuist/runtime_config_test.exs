@@ -35,4 +35,28 @@ defmodule Tuist.RuntimeConfigTest do
       refute Environment.network_trusted_report_publishing_enabled?(true, configured)
     end
   end
+
+  test "credential-free report limits accept only positive integers" do
+    read = fn bytes, multiplier ->
+      stub(System, :get_env, fn
+        "TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES" -> bytes
+        "TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER" -> multiplier
+        name -> Mimic.call_original(System, :get_env, [name])
+      end)
+
+      Config.Reader.read!(Path.expand("../../config/runtime.exs", __DIR__), env: :test, target: :host)[:tuist]
+    end
+
+    config = read.(nil, "")
+    refute Keyword.has_key?(config, :network_trusted_insights_max_body_bytes)
+    refute Keyword.has_key?(config, :network_trusted_insights_limit_multiplier)
+
+    config = read.("20000000", "3")
+    assert config[:network_trusted_insights_max_body_bytes] == 20_000_000
+    assert config[:network_trusted_insights_limit_multiplier] == 3
+
+    for {bytes, multiplier} <- [{"0", nil}, {"20MB", nil}, {nil, "-1"}, {nil, "1.5"}] do
+      assert_raise RuntimeError, ~r/must be a positive integer/, fn -> read.(bytes, multiplier) end
+    end
+  end
 end

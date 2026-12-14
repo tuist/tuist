@@ -75,7 +75,7 @@ const (
 
 var rackLinuxHostPowerReachableGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 	Name: "capt_racklinuxhost_power_reachable",
-	Help: "1 when the RackLinuxHost's AMT answered the last read through an edge, 0 when it did not or cannot be asked. A sustained 0 means that if the host loses power, nothing but its firmware's Restore On AC Power Loss or a person powers it on again. Labels: host, site.",
+	Help: "1 when the RackLinuxHost's AMT, or for a host without AMT its BMC, answered the last read through an edge, 0 when it did not or cannot be asked. A sustained 0 means that if the host loses power, nothing but its firmware's Restore On AC Power Loss or a person powers it on again. Labels: host, site.",
 }, []string{"host", "site"})
 
 func init() {
@@ -300,18 +300,23 @@ func (r *RackLinuxHostReconciler) powerChangeWait(host *infrav1.RackLinuxHost, n
 }
 
 // reportPowerReachable records whether the operator can power the host on
-// through AMT, in PowerReachable and capt_racklinuxhost_power_reachable.
+// through AMT, or, for a host with no activated AMT that names its BMC,
+// whether the BMC answered, in PowerReachable and
+// capt_racklinuxhost_power_reachable.
 func (r *RackLinuxHostReconciler) reportPowerReachable(host *infrav1.RackLinuxHost) {
-	if r.AMT == nil {
+	amt := host.Status.AMT
+	activated := amt != nil && (amt.ControlMode == amtAdminControl || amt.ControlMode == amtClientControl)
+	if r.AMT == nil && (activated || host.Spec.BMC == nil) {
 		conditions.Delete(host, PowerReachableCondition)
 		return
 	}
-	amt := host.Status.AMT
 	reachable := false
 	switch {
-	case amt == nil || (amt.ControlMode != amtAdminControl && amt.ControlMode != amtClientControl):
+	case !activated && host.Spec.BMC != nil:
+		reachable = reportBMCReachable(host)
+	case !activated:
 		conditions.MarkFalse(host, PowerReachableCondition, "AMTNotActivated", clusterv1.ConditionSeverityWarning,
-			"AMT is not activated, so only the firmware's Restore On AC Power Loss or a person powers %s on", host.Spec.Hostname)
+			"AMT is not activated and spec.bmc names no BMC, so only the firmware's Restore On AC Power Loss or a person powers %s on", host.Spec.Hostname)
 	case amt.Link == "down":
 		conditions.MarkFalse(host, PowerReachableCondition, "AMTLinkDown", clusterv1.ConditionSeverityWarning,
 			"AMT sees no link on the management port, so it cannot be reached to power %s on; check the port's cable to the management switch", host.Spec.Hostname)
@@ -336,16 +341,20 @@ func (r *RackLinuxHostReconciler) reportPowerReachable(host *infrav1.RackLinuxHo
 
 // shutDown powers a host on the tailnet off from its own OS.
 func (r *RackLinuxHostReconciler) shutDown(ctx context.Context, host *infrav1.RackLinuxHost) error {
-	fleet := ""
-	switch {
-	case r.Install != nil:
-		fleet = r.Install.FleetName
-	case r.AMT != nil:
-		fleet = r.AMT.FleetName
-	}
-	_, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, fleet, r.egress(), r.RunScript, host,
+	_, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.sshFleet(), r.egress(), r.RunScript, host,
 		"systemd-run --quiet --on-active=5 systemctl poweroff\n", time.Minute)
 	return err
+}
+
+// sshFleet is the fleet whose SSH key logs in to the hosts.
+func (r *RackLinuxHostReconciler) sshFleet() string {
+	switch {
+	case r.Install != nil:
+		return r.Install.FleetName
+	case r.AMT != nil:
+		return r.AMT.FleetName
+	}
+	return ""
 }
 
 // recordPowerChange records a power change the operator made without AMT.
@@ -439,7 +448,7 @@ func (r *RackLinuxHostReconciler) powerAMT(ctx context.Context, host *infrav1.Ra
 	if creds.Username == "" {
 		creds.Username = "admin"
 	}
-	vias, err := r.amtTunnelHosts(ctx, host)
+	vias, err := r.managementTunnelHosts(ctx, host)
 	if err != nil {
 		return amtResponse{}, err
 	}
@@ -475,9 +484,10 @@ func (r *RackLinuxHostReconciler) powerAMT(ctx context.Context, host *infrav1.Ra
 // segment.
 var errAMTNotOnLink = errors.New("not on AMT's link")
 
-// amtTunnelHosts are the connected edges of host's site to reach AMT through,
-// in the order to try them: other edges first, then the host itself.
-func (r *RackLinuxHostReconciler) amtTunnelHosts(ctx context.Context, host *infrav1.RackLinuxHost) ([]*infrav1.RackLinuxHost, error) {
+// managementTunnelHosts are the connected edges of host's site to reach its
+// management segment, and so its AMT or BMC, through, in the order to try
+// them: other edges first, then the host itself.
+func (r *RackLinuxHostReconciler) managementTunnelHosts(ctx context.Context, host *infrav1.RackLinuxHost) ([]*infrav1.RackLinuxHost, error) {
 	list := &infrav1.RackLinuxHostList{}
 	if err := r.List(ctx, list, ctrlclient.InNamespace(host.Namespace)); err != nil {
 		return nil, fmt.Errorf("list the site's edges: %w", err)
@@ -501,7 +511,7 @@ func (r *RackLinuxHostReconciler) amtTunnelHosts(ctx context.Context, host *infr
 		return edges[i].Name < edges[j].Name
 	})
 	if len(edges) == 0 {
-		return nil, fmt.Errorf("no edge of site %q is on the tailnet to reach AMT through", host.Spec.Location.Site)
+		return nil, fmt.Errorf("no edge of site %q is on the tailnet to reach the management segment through", host.Spec.Location.Site)
 	}
 	return edges, nil
 }
@@ -511,12 +521,27 @@ func (r *RackLinuxHostReconciler) amtTunnelHosts(ctx context.Context, host *infr
 // before sending anything, when via is unreachable or routes the address
 // through a gateway.
 func (r *RackLinuxHostReconciler) powerAMTOverSSH(ctx context.Context, via *infrav1.RackLinuxHost, address string, creds amtCredentials, change amtPowerChange) (amtResponse, error) {
-	if net.ParseIP(address) == nil {
-		return amtResponse{}, fmt.Errorf("AMT's address %q is not an IP address", address)
-	}
 	var response amtResponse
+	err := r.onManagementLink(ctx, r.AMT.FleetName, via, address, func(dial netDialFunc) error {
+		var err error
+		response, err = requestAMTPower(ctx, dial, address, creds, change)
+		return err
+	})
+	return response, err
+}
+
+type netDialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// onManagementLink runs fn with a dialer through via's SSH session once via
+// shows address is on one of its links. It returns errAMTNotOnLink, before
+// running fn, when via is unreachable or routes the address through a
+// gateway.
+func (r *RackLinuxHostReconciler) onManagementLink(ctx context.Context, fleet string, via *infrav1.RackLinuxHost, address string, fn func(netDialFunc) error) error {
+	if net.ParseIP(address) == nil {
+		return fmt.Errorf("address %q is not an IP address", address)
+	}
 	connected := false
-	err := withRackHostSSH(ctx, r.Client, r.CredentialsManager, r.AMT.FleetName, r.egress(), via, amtPowerTimeout, func(c *ssh.Client) error {
+	err := withRackHostSSH(ctx, r.Client, r.CredentialsManager, fleet, r.egress(), via, amtPowerTimeout, func(c *ssh.Client) error {
 		connected = true
 		session, err := c.NewSession()
 		if err != nil {
@@ -527,13 +552,34 @@ func (r *RackLinuxHostReconciler) powerAMTOverSSH(ctx context.Context, via *infr
 		if err != nil || strings.Contains(string(route), " via ") {
 			return fmt.Errorf("%w: %s does not reach %s on a link of its own (%s)", errAMTNotOnLink, via.Name, address, strings.TrimSpace(string(route)))
 		}
-		response, err = requestAMTPower(ctx, c.DialContext, address, creds, change)
-		return err
+		return fn(c.DialContext)
 	})
 	if err != nil && !connected {
-		return amtResponse{}, fmt.Errorf("%w: %v", errAMTNotOnLink, err)
+		return fmt.Errorf("%w: %v", errAMTNotOnLink, err)
 	}
-	return response, err
+	return err
+}
+
+// pinnedTLS accepts the self-signed certificate a management controller
+// presents only when its SHA-256 is pin, or any when pin is empty, and
+// records the one presented in presented. The pin is what holds the
+// controller to its certificate.
+func pinnedTLS(name, pin string, presented *string) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: true,
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if len(rawCerts) == 0 {
+				return fmt.Errorf("%s presented no certificate", name)
+			}
+			sum := sha256.Sum256(rawCerts[0])
+			*presented = hex.EncodeToString(sum[:])
+			if pin != "" && !strings.EqualFold(*presented, pin) {
+				return fmt.Errorf("%s presented certificate %s, not the pinned %s", name, *presented, pin)
+			}
+			return nil
+		},
+	}
 }
 
 // requestAMTPower asks AMT at address for a power change, or for its power
@@ -548,23 +594,7 @@ func requestAMTPower(ctx context.Context, dial func(ctx context.Context, network
 	transport := &http.Transport{
 		DialContext:       dial,
 		DisableKeepAlives: true,
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			// AMT's certificate is self-signed; the pin below is what holds
-			// AMT to it.
-			InsecureSkipVerify: true,
-			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-				if len(rawCerts) == 0 {
-					return fmt.Errorf("AMT presented no certificate")
-				}
-				sum := sha256.Sum256(rawCerts[0])
-				presented = hex.EncodeToString(sum[:])
-				if creds.TLSSHA256 != "" && !strings.EqualFold(presented, creds.TLSSHA256) {
-					return fmt.Errorf("AMT presented certificate %s, not the pinned %s", presented, creds.TLSSHA256)
-				}
-				return nil
-			},
-		},
+		TLSClientConfig:   pinnedTLS("AMT", creds.TLSSHA256, &presented),
 	}
 	defer transport.CloseIdleConnections()
 	messages := wsman.NewMessages(client.Parameters{

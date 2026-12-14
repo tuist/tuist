@@ -19,12 +19,14 @@ defmodule Tuist.Kura.Mesh do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountCacheEndpoint
+  alias Tuist.Environment
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura
   alias Tuist.Kura.Identity
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
   alias Tuist.Repo
+  alias Tuist.URL
   alias X509.Certificate.Extension
 
   @kura_namespace "kura"
@@ -186,6 +188,67 @@ defmodule Tuist.Kura.Mesh do
       )
     )
   end
+
+  @doc """
+  Keeps the self-hosted peer URLs that the account's managed pods may dial.
+
+  A node chooses its own `node_url` at enrollment, and the managed pods run
+  inside Tuist's network, so on Tuist-hosted deployments a URL naming a
+  loopback, link-local, private, or cluster-internal host would make them send
+  requests into that network (TUIST-X8-06). Such a URL stays a peer of the
+  account's other self-hosted nodes, which share the customer's network, but is
+  not handed to the managed pods. On a self-hosted Tuist deployment the whole
+  mesh runs on the operator's network, so every URL is kept.
+
+  Only `https` URLs are kept: a managed pod then sends no request bytes until
+  the peer completes mTLS with a leaf from the account's CA, which no service
+  outside the account's mesh holds, and its peer client never follows redirects.
+  That is what bounds a public name that resolves to a private address, since
+  this check reads the URL without DNS. The rest rejects every URL that the
+  pods' URL parser (WHATWG rules: percent-decoding, IDNA, `\\` as a separator,
+  IPv4 shorthands) or their resolver (`ndots:2` cluster search domains) could
+  read differently from Elixir's.
+  """
+  def dialable_from_managed(peer_urls) when is_list(peer_urls) do
+    if Environment.tuist_hosted?() do
+      Enum.filter(peer_urls, &dialable_from_managed?/1)
+    else
+      peer_urls
+    end
+  end
+
+  # Names that resolve only inside a cluster or a local network: Kubernetes
+  # service and pod names (`.svc`, `.pod`, `.cluster`, `.cluster.local`, also
+  # reached through the search domains) and the special-use domains.
+  @internal_host_suffixes ~w(.localhost .local .internal .svc .pod .cluster .arpa)
+
+  defp dialable_from_managed?(url) do
+    with true <- Regex.match?(~r/\A[\x21-\x7e]+\z/, url) and not String.contains?(url, ["\\", "%"]),
+         %URI{scheme: "https", userinfo: nil, host: host} when is_binary(host) and host != "" <- URI.parse(url) do
+      host = host |> String.downcase() |> String.trim_trailing(".")
+
+      case :inet.parse_strict_address(String.to_charlist(host)) do
+        {:ok, ip} -> URL.public_ip?(ip)
+        {:error, _} -> public_host_name?(host)
+      end
+    else
+      _ -> false
+    end
+  end
+
+  defp public_host_name?(host) do
+    labels = String.split(host, ".")
+
+    # The pods resolve with `ndots:2`, so a name with fewer than two dots
+    # (`redis`, `kubernetes.default`) is looked up in the cluster's search
+    # domains first. A name ending in a number is read as an IPv4 address
+    # (`127.1`, `0x7f.0.0.1`) by the URL parser the pods use.
+    Regex.match?(~r/\A[a-z0-9.-]+\z/, host) and length(labels) >= 3 and
+      Enum.all?(labels, &(&1 != "")) and not numeric_label?(List.last(labels)) and
+      not String.ends_with?(host, @internal_host_suffixes)
+  end
+
+  defp numeric_label?(label), do: Regex.match?(~r/^(\d+|0x[0-9a-f]*)$/, label)
 
   defp managed_peer_urls(%Account{} = account) do
     account.id

@@ -7,6 +7,7 @@ defmodule TuistWeb.API.PreviewsController do
   alias Tuist.Accounts.User
   alias Tuist.AppBuilds
   alias Tuist.Projects.Project
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Storage
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas
@@ -185,33 +186,27 @@ defmodule TuistWeb.API.PreviewsController do
     supported_platforms = Map.get(body_params, :supported_platforms, [])
     type = body_params |> Map.get(:type) |> String.to_atom()
 
-    {:ok, preview, preview_status} =
-      AppBuilds.find_or_create_preview(%{
-        project_id: selected_project.id,
-        bundle_identifier: Map.get(body_params, :bundle_identifier),
-        version: Map.get(body_params, :version),
-        git_commit_sha: Map.get(body_params, :git_commit_sha),
-        created_by_account_id: account.id,
-        display_name: Map.get(body_params, :display_name),
-        git_branch: Map.get(body_params, :git_branch),
-        git_ref: Map.get(body_params, :git_ref),
-        supported_platforms: [],
-        track: Map.get(body_params, :track),
-        release_notes: Map.get(body_params, :release_notes)
-      })
+    preview_attrs = %{
+      project_id: selected_project.id,
+      bundle_identifier: Map.get(body_params, :bundle_identifier),
+      version: Map.get(body_params, :version),
+      git_commit_sha: Map.get(body_params, :git_commit_sha),
+      created_by_account_id: account.id,
+      display_name: Map.get(body_params, :display_name),
+      git_branch: Map.get(body_params, :git_branch),
+      git_ref: Map.get(body_params, :git_ref),
+      supported_platforms: [],
+      track: Map.get(body_params, :track),
+      release_notes: Map.get(body_params, :release_notes)
+    }
 
-    # `preview.created` fires here — at the moment the preview row is
-    # actually inserted — instead of on `multipart_complete`, so uploads
-    # tied to a reused preview don't redeliver the event for an
-    # already-known resource.
-    if preview_status == :created do
-      Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
-    end
+    remote_build = RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))
+    {preview, preview_status} = upload_preview(remote_build, preview_attrs)
 
     binary_id = Map.get(body_params, :binary_id)
     build_version = Map.get(body_params, :build_version)
 
-    case AppBuilds.create_app_build(%{
+    case AppBuilds.start_app_build(%{
            preview_id: preview.id,
            project_id: selected_project.id,
            type: type,
@@ -231,18 +226,39 @@ defmodule TuistWeb.API.PreviewsController do
 
       {:error, %Ecto.Changeset{errors: errors}} ->
         if Keyword.has_key?(errors, :binary_id) do
-          conn
-          |> put_status(:conflict)
-          |> json(%{
-            status: "error",
-            code: "duplicate_app_build",
-            message:
-              "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
-          })
+          if preview_status == :remote_build,
+            do: RemoteBuilds.adopt_existing_preview(remote_build, preview, binary_id, build_version)
+
+          duplicate_app_build(conn, binary_id, build_version)
         else
           raise "Unexpected error creating app build: #{inspect(errors)}"
         end
     end
+  end
+
+  # `preview.created` fires here — at the moment the preview row is actually
+  # inserted — instead of on `multipart_complete`, so uploads tied to a reused
+  # preview don't redeliver the event for an already-known resource. A remote
+  # build's Preview fires none.
+  defp upload_preview(nil, attrs) do
+    {:ok, preview, status} = AppBuilds.find_or_create_preview(attrs)
+    if status == :created, do: Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
+    {preview, status}
+  end
+
+  defp upload_preview(remote_build, attrs) do
+    {:ok, preview, status} = remote_build_preview(remote_build, attrs)
+    {preview, status}
+  end
+
+  defp duplicate_app_build(conn, binary_id, build_version) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      status: "error",
+      code: "duplicate_app_build",
+      message: "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
+    })
   end
 
   operation(:multipart_generate_url,
@@ -442,6 +458,21 @@ defmodule TuistWeb.API.PreviewsController do
     end
   end
 
+  # A remote build shares one Preview, private whatever the project's default
+  # visibility, since it is built from uncommitted work. Each platform's
+  # upload of the same build joins it.
+  defp remote_build_preview(remote_build, attrs) do
+    case remote_build.preview_id && AppBuilds.preview_by_id(remote_build.preview_id) do
+      {:ok, preview} ->
+        {:ok, preview, :reused}
+
+      _ ->
+        {:ok, preview} = AppBuilds.create_preview(Map.merge(attrs, %{track: attrs.track || "", visibility: :private}))
+        {:ok, _remote_build} = RemoteBuilds.put_preview(remote_build, preview.id)
+        {:ok, preview, :remote_build}
+    end
+  end
+
   defp start_app_build_upload(conn, app_build, account_handle, project_handle, selected_project) do
     object_key =
       AppBuilds.storage_key(%{
@@ -464,8 +495,14 @@ defmodule TuistWeb.API.PreviewsController do
   end
 
   defp complete_app_build_upload(conn, app_build, account_handle, project_handle, selected_project) do
+    {:ok, _app_build} = AppBuilds.mark_upload_completed(app_build)
     AppBuilds.update_preview_with_app_build(app_build.preview.id, app_build)
-    Tuist.Push.notify_new_preview(app_build.preview)
+
+    # A remote build's Preview is the output of someone's edit loop, often an
+    # agent's, so it notifies no one.
+    if is_nil(RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))) do
+      Tuist.Push.notify_new_preview(app_build.preview)
+    end
 
     Tuist.Analytics.preview_upload(Authentication.authenticated_subject(conn))
 
@@ -1062,7 +1099,7 @@ defmodule TuistWeb.API.PreviewsController do
       url: url(~p"/#{account_handle}/#{project_handle}/previews/#{preview.id}"),
       device_url: device_url,
       qr_code_url: url(~p"/#{account_handle}/#{project_handle}/previews/#{preview.id}/qr-code.png"),
-      icon_url: url(~p"/#{account_handle}/#{project_handle}/previews/#{preview.id}/icon.png"),
+      icon_url: PreviewInstallURLs.icon_url(account_handle, project_handle, preview),
       version: preview.version,
       bundle_identifier: preview.bundle_identifier,
       display_name: preview.display_name,

@@ -47,6 +47,27 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
     end
 
+    # The session archive holds the CLI's logs and HTTP traffic for the run, and archives
+    # uploaded by CLIs before body redaction contain credentials. Unlike `:read`, it is
+    # never granted by a project being public, nor by an operator grant.
+    action :read_session do
+      desc("Allows users of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :user])
+
+      desc("Allows the admin of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows read-only viewers of a project to download a run's session archive.")
+      allow([:authenticated_as_user, user_role: :viewer])
+
+      desc("Allows the authenticated project to download the session archives of its own runs.")
+      allow([:authenticated_as_project, :projects_match])
+
+      desc("Allows an account token with project:runs:read or project:runs:write scope to download session archives.")
+      allow([:authenticated_as_account, scopes_permit: "project:runs:read"])
+      allow([:authenticated_as_account, scopes_permit: "project:runs:write"])
+    end
+
     action :update do
       desc("Allows users of a project to update a run.")
       allow([:authenticated_as_user, user_role: :user])
@@ -419,6 +440,29 @@ defmodule Tuist.Authorization do
       ])
     end
 
+    # Queuing a remote build hands the job a clone token for the project's
+    # repository and a token that writes its Previews, builds and tests, and
+    # runs an uploaded patch, so a token restricted to other projects may not.
+    action :remote_build do
+      desc("Allows the admin of a project's account to build it on the account's runners.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows users with ops write access to build any project on its account's runners.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:remote_builds:write"])
+    end
+
     action :delete do
       desc("Allows the admin of an account to delete a project.")
       allow([:authenticated_as_user, user_role: :admin])
@@ -547,6 +591,55 @@ defmodule Tuist.Authorization do
       desc("Allows an account token with account:runners:read or account:runners:write scope to read runner state.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to read runner state, so it can follow the builds it starts."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # A remote build runs a working tree's uncommitted changes, so its job and
+    # logs stay with the account's members even when the account is public,
+    # as its Preview does.
+    action :remote_build_read do
+      desc("Allows users of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :user])
+
+      desc("Allows the admin of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows read-only viewers of an account to read its remote builds' jobs and logs.")
+      allow([:authenticated_as_user, user_role: :viewer])
+
+      desc("Allows users with ops access to read any remote build's job and logs.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc("Allows an account token with account:runners:read or account:runners:write scope to read remote builds.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc("Allows an account token with account:remote_builds:write scope to read remote builds.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # Starting and cancelling remote builds, without the rest of :update
+    # (runner profiles, other API jobs, volumes, secrets). Agents get this
+    # through account:remote_builds:write; the project's :remote_build check
+    # still applies to every build.
+    action :remote_build_write do
+      desc("Allows the admin of an account to start and cancel its remote builds.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows users with ops write access to start and cancel any account's remote builds.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write or account:remote_builds:write scope to start and cancel the account's remote builds."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
     end
 
     action :update do
@@ -606,7 +699,9 @@ defmodule Tuist.Authorization do
     end
 
     action :write do
-      desc("Allows users of an account to create, use and manage its sandboxes through the API and run commands in them.")
+      desc(
+        "Allows users of an account to create, use and manage its sandboxes through the API and run commands in them, except in sandboxes that serve an integration, which only admins reach inside."
+      )
 
       allow([:authenticated_as_user, user_role: :user])
 
@@ -617,7 +712,7 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_user, user_role: :admin])
 
       desc(
-        "Allows an account token with account:sandboxes:write scope to do what a user of the account can: create, use and manage its sandboxes through the API and run commands in them."
+        "Allows an account token with account:sandboxes:write scope to do what a user of the account can: create, use and manage its sandboxes through the API and run commands in them, except in sandboxes that serve an integration."
       )
 
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:sandboxes:write"])

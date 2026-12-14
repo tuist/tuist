@@ -2,8 +2,11 @@ defmodule TuistWeb.API.OIDCControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts
   alias Tuist.OAuth.Introspection
+  alias Tuist.OAuth2.SSRFGuard
   alias Tuist.OIDC
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -255,6 +258,125 @@ defmodule TuistWeb.API.OIDCControllerTest do
     end
   end
 
+  describe "POST /api/auth/oidc/token with a signed Bitrise token" do
+    setup do
+      stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
+      stub(Tuist.OIDC.JWKSCache, :get_or_update, fn _url, func -> func.() end)
+      stub(SSRFGuard, :pin, fn url -> {:ok, url, URI.parse(url).host} end)
+      stub(SSRFGuard, :connect_options, fn _hostname -> [] end)
+      :ok
+    end
+
+    # Bitrise takes the repository claims from the app's settings, which any
+    # app admin can point at any repository.
+    test "does not authorize projects linked to the repository a Bitrise app names", %{conn: conn} do
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-01 00:00:00Z] end)
+      victim = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      ProjectsFixtures.project_fixture(
+        account_id: victim.id,
+        vcs_connection: [repository_full_handle: "victim-corp/ios-app"]
+      )
+
+      claims = %{
+        "workspace_slug" => "attacker-workspace",
+        "app_slug" => "attacker-app",
+        "repository_owner" => "victim-corp",
+        "repository_slug" => "ios-app",
+        "repository_url" => "https://github.com/victim-corp/ios-app.git"
+      }
+
+      response = conn |> exchange_bitrise(claims) |> json_response(:bad_request)
+      refute Map.has_key?(response, "access_token")
+      assert response["message"] =~ "authentication#bitrise"
+
+      refute build_conn()
+             |> exchange_bitrise(claims, victim.name)
+             |> json_response(:unauthorized)
+             |> Map.has_key?("access_token")
+    end
+
+    # Until the cutoff the repository mapping stays only for the accounts
+    # that relied on it, so a Bitrise app naming anyone else's repository
+    # gets nothing.
+    test "does not authorize a repository outside the legacy allowlist before the cutoff", %{conn: conn} do
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-13 12:00:00Z] end)
+      victim = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      ProjectsFixtures.project_fixture(
+        account_id: victim.id,
+        vcs_connection: [repository_full_handle: "victim-corp/ios-app"]
+      )
+
+      claims = %{
+        "workspace_slug" => "attacker-workspace",
+        "app_slug" => "attacker-app",
+        "repository_owner" => "victim-corp",
+        "repository_slug" => "ios-app",
+        "repository_url" => "https://github.com/victim-corp/ios-app.git"
+      }
+
+      {response, log} = with_log(fn -> conn |> exchange_bitrise(claims) |> json_response(:bad_request) end)
+
+      refute Map.has_key?(response, "access_token")
+      assert response["message"] =~ "authentication#bitrise"
+      assert log =~ ~s(app_slug="attacker-app")
+      assert log =~ ~s(repository="victim-corp/ios-app")
+      assert log =~ "account_id=#{victim.id}"
+      assert log =~ "outcome=denied"
+    end
+
+    test "keeps authorizing the repository's projects for allowlisted Bitrise accounts until the cutoff", %{conn: conn} do
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-31 23:59:59Z] end)
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      stub(OIDC, :legacy_bitrise_account_ids, fn -> [account.id] end)
+
+      project =
+        ProjectsFixtures.project_fixture(
+          account_id: account.id,
+          vcs_connection: [repository_full_handle: "customer-corp/ios-app"]
+        )
+
+      claims = %{
+        "repository_owner" => "customer-corp",
+        "repository_slug" => "ios-app",
+        "repository_url" => "https://github.com/customer-corp/ios-app.git"
+      }
+
+      claims = Map.put(claims, "app_slug", "customer-app")
+      {response, log} = with_log(fn -> conn |> exchange_bitrise(claims) |> json_response(:ok) end)
+      assert log =~ ~s(app_slug="customer-app")
+      assert log =~ "outcome=granted"
+
+      {:ok, token_claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+      assert token_claims["project_ids"] == [project.id]
+    end
+
+    test "grants the account whose trust policy names the token's Bitrise workspace", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      {:ok, _policy} =
+        Accounts.create_oidc_trust_policy(account, %{
+          name: "Bitrise",
+          issuer: "https://token.builds.bitrise.io",
+          jwks_url: "https://token.builds.bitrise.io/.well-known/jwks",
+          audience: "tuist",
+          claims: %{"workspace_slug" => "customer-workspace"}
+        })
+
+      response = conn |> exchange_bitrise(%{"workspace_slug" => "customer-workspace"}, account.name) |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
+      assert claims["all_projects"] == true
+
+      assert build_conn()
+             |> exchange_bitrise(%{"workspace_slug" => "other-workspace"}, account.name)
+             |> json_response(:unauthorized)
+    end
+  end
+
   describe "POST /api/auth/oidc/token with a Claude Code session token" do
     setup do
       stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
@@ -278,7 +400,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
 
       {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
       assert claims["sub"] == to_string(account.id)
-      assert claims["scopes"] == ["ci", "account:sandboxes:write"]
+      assert claims["scopes"] == ["ci", "account:sandboxes:write", "account:remote_builds:write"]
       assert claims["preferred_username"] == account.name
       assert claims["all_projects"] == true
       assert response["expires_in"] in 590..600
@@ -361,6 +483,39 @@ defmodule TuistWeb.API.OIDCControllerTest do
     conn
     |> put_req_header("content-type", "application/json")
     |> post(~p"/api/auth/oidc/token", %{token: prefix <> token})
+  end
+
+  defp exchange_bitrise(conn, claims, account_handle \\ nil) do
+    jwk = JOSE.JWK.generate_key({:rsa, 2048})
+    {_, public_jwk} = jwk |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+    jwks = %{"keys" => [Map.merge(public_jwk, %{"use" => "sig", "alg" => "RS256", "kid" => "bitrise-key"})]}
+
+    claims =
+      Map.merge(
+        %{
+          "iss" => "https://token.builds.bitrise.io",
+          "aud" => "tuist",
+          "exp" => DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_unix()
+        },
+        claims
+      )
+
+    {_, token} =
+      jwk |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => "bitrise-key"}, JOSE.JWT.from_map(claims)) |> JOSE.JWS.compact()
+
+    stub(Req, :get, fn "https://token.builds.bitrise.io/.well-known/jwks", _opts ->
+      {:ok, %{status: 200, body: jwks}}
+    end)
+
+    stub(Tuist.OIDC.JWKSClient, :get, fn "https://token.builds.bitrise.io/.well-known/jwks", _opts ->
+      {:ok, %{status: 200, body: JSON.encode!(jwks)}}
+    end)
+
+    body = if account_handle, do: %{token: token, account_handle: account_handle}, else: %{token: token}
+
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> post(~p"/api/auth/oidc/token", body)
   end
 
   defp exchange(conn, repository) do

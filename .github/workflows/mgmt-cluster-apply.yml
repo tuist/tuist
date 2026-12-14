@@ -31,8 +31,10 @@ name: Mgmt Cluster Apply
 #
 # Required secrets (on the mgmt-cluster-apply GitHub Environment):
 #   OP_SERVICE_ACCOUNT_TOKEN - 1Password SA scoped read-only to the
-#     tuist-k8s-mgmt vault, where the mgmt cluster's kubeconfig is
-#     stored as `kubeconfig: tuist-mgmt`.
+#     tuist-k8s-mgmt-admin vault, where the mgmt cluster's kubeconfig is
+#     stored as `kubeconfig: tuist-mgmt`. The mgmt cluster's External
+#     Secrets token reads tuist-k8s-mgmt only, so it cannot reach the
+#     admin kubeconfig (infra/k8s/ci-deployers.md).
 #
 # Required secrets (on the mgmt-hetzner GitHub Environment, used by the
 # `hetzner` job only):
@@ -104,7 +106,9 @@ jobs:
         with:
           install_args: "--locked hcloud jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Planned changes
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -142,13 +146,15 @@ jobs:
         with:
           install_args: "--locked kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Planned changes
         run: infra/mise/tasks/mgmt/reconcile-talos.sh
@@ -185,13 +191,15 @@ jobs:
         # one's entries and roll every control plane without it. Runs before
         # any credential is loaded or anything is applied.
         run: bash infra/mise/tasks/k8s/lint-clusterclass-patches.sh
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Guard management Tailscale DaemonSet replacement
         id: tailscale

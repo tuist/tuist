@@ -40,7 +40,6 @@ where
 {
     let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
     let mut config = Config {
-        serving_authority: None,
         port: 0,
         internal_port: 7443,
         tenant_id: "test-tenant".into(),
@@ -52,6 +51,7 @@ where
         node_url: "http://127.0.0.1:7443".into(),
         peer_gateway_url: None,
         peer_topology: None,
+        peer_dial_policy: None,
         peers: vec!["http://127.0.0.1:7443".into()],
         discovery_dns_name: None,
         global_discovery_dns_name: None,
@@ -61,11 +61,12 @@ where
         gateway_grpc_port: None,
         accelerated_file_serving: AcceleratedFileServingConfig {
             enabled: true,
-            mode: AcceleratedFileServingMode::Splice,
+            mode: AcceleratedFileServingMode::Sendfile,
             max_concurrent: 32,
             chunk_bytes: 1024 * 1024,
         },
         action_cache_eviction_cascade_enabled: true,
+        action_cache_on_demand_backfill_enabled: true,
         file_descriptor_pool_size: 32,
         file_descriptor_acquire_timeout_ms: 5_000,
         drain_completion_timeout_ms: 240_000,
@@ -110,6 +111,7 @@ where
         otel_deployment_environment: "test".into(),
         sentry_dsn: None,
         sentry_pulse_dsn: None,
+        sentry_pulse_ca_pem: None,
         request_log_sample_rate: 0.0,
         slow_request_threshold_ms: 30_000,
         warning_log_interval_ms: 60_000,
@@ -165,7 +167,8 @@ where
     .expect("failed to build Bazel test artifact delivery");
     let usage = Usage::from_config(config.usage.as_ref(), &config.node_url, metrics.clone())
         .expect("failed to build test usage");
-    let peer_client_factory = PeerClientFactory::plain();
+    let peer_client_factory = PeerClientFactory::plain()
+        .with_dial_policy(config.peer_dial_policy.clone(), metrics.clone());
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .build()

@@ -32,7 +32,7 @@ struct LuftActivityAttributes: ActivityAttributes {
                 let values = try decoder.container(keyedBy: CodingKeys.self)
                 headline = try values.decodeIfPresent(String.self, forKey: .headline) ?? ""
                 phase = try values.decodeIfPresent(String.self, forKey: .phase) ?? ""
-                symbol = try values.decodeIfPresent(String.self, forKey: .symbol) ?? "sparkles"
+                symbol = try values.decodeIfPresent(String.self, forKey: .symbol) ?? "ellipsis"
                 tint = try values.decodeIfPresent(String.self, forKey: .tint) ?? "gray"
             }
         }
@@ -80,7 +80,7 @@ struct LuftActivityAttributes: ActivityAttributes {
                 headline = try values.decodeIfPresent(String.self, forKey: .headline) ?? ""
                 detail = try values.decodeIfPresent(String.self, forKey: .detail) ?? ""
                 phase = try values.decodeIfPresent(String.self, forKey: .phase) ?? ""
-                symbol = try values.decodeIfPresent(String.self, forKey: .symbol) ?? "sparkles"
+                symbol = try values.decodeIfPresent(String.self, forKey: .symbol) ?? "ellipsis"
                 tint = try values.decodeIfPresent(String.self, forKey: .tint) ?? "gray"
                 progress = try? values.decodeIfPresent(Progress.self, forKey: .progress)
                 trail = (try? values.decodeIfPresent([String].self, forKey: .trail)) ?? []
@@ -114,7 +114,7 @@ struct LuftActivityAttributes: ActivityAttributes {
         /// What the app shows from starting the activity until the server's first push.
         static let starting = ContentState(
             v: supportedVersion,
-            summary: Summary(headline: "Threads working", phase: "Starting", symbol: "sparkles", tint: "gray"),
+            summary: Summary(headline: "Threads working", phase: "Starting", symbol: "ellipsis", tint: "gray"),
             threads: [],
             fallback: "Threads working."
         )

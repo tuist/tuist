@@ -44,17 +44,19 @@
       </p>
       <nav data-part="actions">
         <.button
-          href={TuistWeb.Marketing.MarketingHTML.localized_href("/globe")}
-          label={dgettext("marketing", "Watch the cache")}
-        />
-        <.button
           href={
             TuistWeb.Marketing.MarketingHTML.localized_href(
               "https://tuist.dev/en/docs/guides/features/cache"
             )
           }
+          label={dgettext("marketing", "Get started")}
+        />
+        <.button
+          href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+          target="_blank"
+          rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Read docs")}
+          label={dgettext("marketing", "Talk to us")}
         />
       </nav>
     </header>
@@ -134,7 +136,7 @@
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "A cache lookup and download take time. Compare that overhead with the work avoided on a representative cold and repeat build. The chart is illustrative, not a benchmark."
+                "A cache lookup and download take time. Compare that overhead with the work avoided on representative cold and repeat builds. Include compute minutes and cache traffic when comparing total build cost; runner compute is billed separately. The chart is illustrative, not a benchmark."
               )}
             </p>
           </div>
@@ -224,9 +226,23 @@
             <p data-part="description">
               {dgettext(
                 "marketing",
-                "Artifacts are served from the region closest to your developers, CI, and agent environments for fast access wherever builds run."
+                "Reuse outputs from nearby cache regions, replicated across locations over time. On Tuist Runners, your cache is on the same private network for low-overhead lookups and restores."
               )}
             </p>
+            <p data-part="description">
+              {dgettext(
+                "marketing",
+                "Enterprise teams can also place cache nodes near their own compute."
+              )}
+            </p>
+            <.link_button
+              href="https://tuist.dev/en/docs/guides/features/cache/self-hosting"
+              label={dgettext("marketing", "Explore Enterprise cache nodes")}
+              variant="secondary"
+              size="medium"
+            >
+              <:icon_right><.chevron_right /></:icon_right>
+            </.link_button>
           </div>
         </div>
         <div data-part="cell">
@@ -382,16 +398,19 @@
     </div>
 
     <section data-part="cta" aria-labelledby="cta-title">
-      <span data-part="eyebrow">{dgettext("marketing", "What are you waiting for?")}</span>
-      <h2 id="cta-title">{dgettext("marketing", "Supercharge your development")}</h2>
+      <span data-part="eyebrow">{dgettext("marketing", "Already caching?")}</span>
+      <h2 id="cta-title">{dgettext("marketing", "Move your next CI job to Tuist")}</h2>
       <div data-part="actions" role="group" aria-labelledby="cta-title">
-        <.button href={~p"/users/register"} label={dgettext("marketing", "Get started")} />
+        <.button
+          href={TuistWeb.Marketing.MarketingHTML.localized_href("/runners")}
+          label={dgettext("marketing", "Explore runners")}
+        />
         <.button
           href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
           target="_blank"
           rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Talk to us")}
+          label={dgettext("marketing", "Book a call")}
         />
       </div>
     </section>

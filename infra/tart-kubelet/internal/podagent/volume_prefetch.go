@@ -64,6 +64,8 @@ type PrefetchMaster struct {
 	DefaultBranch      string `json:"default_branch"`
 	UID                int    `json:"uid"`
 	VolumeKey          string `json:"volume_key"`
+	// Format is "asif" for a checkout lineage macOS 27 guests get as a USB disk.
+	Format string `json:"format"`
 }
 
 // PrefetchSource lists the masters the server wants this host to hold, most
@@ -224,6 +226,9 @@ type PrefetchPoller struct {
 	Source PrefetchSource
 	Custom interface {
 		PrefetchMaster(cachevolumes.Identity, string) bool
+		// ListMasters records every scope of the listing, custom and checkout,
+		// before any of its downloads is queued.
+		ListMasters(map[string]bool)
 	}
 	Checkouts interface {
 		PrefetchCheckout(cachevolumes.CheckoutTask) bool
@@ -302,6 +307,11 @@ func (p *PrefetchPoller) refresh(ctx context.Context) {
 		log.Log.WithName("custom-cache-volumes").Error(err, "list the custom cache masters to prefetch")
 		return
 	}
+	scopes := make(map[string]bool, len(masters))
+	for _, master := range masters {
+		scopes[master.Scope] = true
+	}
+	p.Custom.ListMasters(scopes)
 	for _, master := range masters {
 		switch master.Kind {
 		case "custom":
@@ -314,7 +324,7 @@ func (p *PrefetchPoller) refresh(ctx context.Context) {
 				p.Checkouts.PrefetchCheckout(cachevolumes.CheckoutTask{
 					Scope: master.Scope, Generation: master.CheckoutGeneration, CloneURL: master.CloneURL, DefaultBranch: master.DefaultBranch,
 					Use: master.ID, BaseGeneration: int64(master.Generation), ImageDigest: master.ImageDigest, ContentDigest: master.ContentDigest,
-					UID: master.UID, VolumeKey: master.VolumeKey, Spare: true,
+					UID: master.UID, VolumeKey: master.VolumeKey, Format: master.Format, Spare: true,
 				})
 			}
 		}

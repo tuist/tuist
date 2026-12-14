@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tuist_credentials::{Credentials, CredentialsStore, Directories, RefreshLock};
+use tuist_credentials::{
+    Credentials, CredentialsStore, Directories, RefreshLock, StoreError, atomic_write_private,
+};
 use tuist_jwt::Claims;
 use tuist_oauth::{
     LUFT_CLIENT_ID, LoopbackCallback, OAuthClient, Pkce, Provider, RefreshGrant, Tokens,
@@ -58,15 +61,12 @@ pub struct Session<S = OAuthClient> {
 }
 
 impl Session<OAuthClient> {
-    /// The server from `TUIST_URL`, or Tuist-hosted, with the shared credential locations.
+    /// The server from `LUFT_URL`, or Luft-hosted, with Luft's credential locations.
     pub fn from_env() -> Result<Self, Error> {
-        let server = std::env::var("TUIST_URL").unwrap_or_else(|_| "https://tuist.dev".into());
+        let server = std::env::var("LUFT_URL").unwrap_or_else(|_| "https://luft.work".into());
         let server = Url::parse(&server).map_err(|_| Error::InvalidServerUrl(server))?;
-        Ok(Self::new(
-            server,
-            &Directories::from_env(),
-            OAuthClient::new(),
-        ))
+        let directories = Directories::from_env().ok_or(Error::NoHomeDirectory)?;
+        Ok(Self::new(server, &directories, OAuthClient::new()))
     }
 }
 
@@ -101,6 +101,52 @@ impl<S: AuthorizationServer> Session<S> {
 
     pub fn server(&self) -> &Url {
         &self.server
+    }
+
+    /// The desktop workspace last visited by this person on this exact server.
+    /// Membership must be checked before using the saved organization.
+    pub fn selected_organization(&self) -> Result<Option<String>, Error> {
+        let Status::SignedIn(account) = self.status()? else {
+            return Err(Error::SignedOut);
+        };
+        let path = self.state_directory.join("workspace-organizations.json");
+        let _lock = RefreshLock::acquire(&path.with_extension("lock"))?;
+        let selections = self.organization_selections()?;
+        Ok(selections
+            .get(self.server.as_str())
+            .and_then(|people| people.get(&account.id))
+            .cloned())
+    }
+
+    /// Saves Personal as absence, without changing another account's preference.
+    pub fn select_organization(&self, organization: Option<&str>) -> Result<(), Error> {
+        let Status::SignedIn(account) = self.status()? else {
+            return Err(Error::SignedOut);
+        };
+        let path = self.state_directory.join("workspace-organizations.json");
+        let _lock = RefreshLock::acquire(&path.with_extension("lock"))?;
+        let mut selections = self.organization_selections()?;
+        let people = selections.entry(self.server.to_string()).or_default();
+        if let Some(organization) = organization {
+            people.insert(account.id, organization.to_owned());
+        } else {
+            people.remove(&account.id);
+        }
+        let bytes = serde_json::to_vec(&selections).expect("string maps serialize");
+        atomic_write_private(&path, &bytes).map_err(StoreError::Io)?;
+        Ok(())
+    }
+
+    fn organization_selections(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>, Error> {
+        let path = self.state_directory.join("workspace-organizations.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeMap::new());
+            }
+            Err(error) => return Err(StoreError::Io(error).into()),
+        };
+        serde_json::from_slice(&bytes).map_err(|_| StoreError::Corrupt(path).into())
     }
 
     /// Reads who is signed in without refreshing or contacting the server.
@@ -192,6 +238,68 @@ impl<S: AuthorizationServer> Session<S> {
         Ok(credentials)
     }
 
+    /// Prepares connecting a GitHub account to this session's person, listening
+    /// on a loopback port. Unlike a sign-in it never changes the session: Tuist
+    /// keeps the connection apart from sign-in identities, so the GitHub account
+    /// may be one another Tuist account signs in with. Open
+    /// [`PendingSignIn::url`], then call [`Session::complete_github_connection`].
+    pub fn begin_github_connection(&self) -> Result<PendingSignIn, Error> {
+        let access = self.access_token()?;
+        let callback = LoopbackCallback::bind()?;
+        let redirect_uri = callback.redirect_uri();
+        let pkce = Pkce::generate();
+        let url = self.authorization.start_github_connection(
+            &self.server,
+            &access,
+            &pkce.challenge,
+            &redirect_uri,
+            &pkce.state,
+        )?;
+        Ok(PendingSignIn {
+            callback,
+            redirect_uri,
+            client_id: String::new(),
+            pkce,
+            url,
+        })
+    }
+
+    /// Waits for the browser, then saves the connection. Returns the GitHub login.
+    pub fn complete_github_connection(
+        &self,
+        pending: PendingSignIn,
+        cancelled: &AtomicBool,
+    ) -> Result<String, Error> {
+        let code = pending
+            .callback
+            .wait(&pending.pkce.state, cancelled, SIGN_IN_TIMEOUT)?;
+        check_cancelled(cancelled)?;
+        let access = self.access_token()?;
+        Ok(self.authorization.finish_github_connection(
+            &self.server,
+            &access,
+            &code,
+            &pending.pkce.verifier,
+        )?)
+    }
+
+    /// The GitHub login connected to this session's person, if any.
+    pub fn github_connection(&self) -> Result<Option<String>, Error> {
+        let access = self.access_token()?;
+        Ok(self
+            .authorization
+            .github_connection(&self.server, &access, false)?)
+    }
+
+    /// Disconnects the person's GitHub account. Other Tuist accounts connected
+    /// to the same GitHub account, and this session, stay as they were.
+    pub fn disconnect_github(&self) -> Result<(), Error> {
+        let access = self.access_token()?;
+        self.authorization
+            .github_connection(&self.server, &access, true)?;
+        Ok(())
+    }
+
     /// Removes the credentials for this server, including legacy aliases.
     pub fn sign_out(&self) -> Result<(), Error> {
         let _locks = self.credential_locks()?;
@@ -244,7 +352,7 @@ impl<S: AuthorizationServer> Session<S> {
             return Ok(credentials.access_token);
         }
         let Some(grant) = grant(&credentials)? else {
-            // Account tokens without an account refresh token cannot be renewed;
+            // Account tokens without a recognized refresh grant cannot be renewed;
             // the server decides whether the current one is still accepted.
             return Ok(credentials.access_token);
         };
@@ -346,10 +454,18 @@ impl Grant {
     }
 }
 
-/// `fetchTokenFromStore` and `refreshTokens`: the refresh token's type picks
-/// the endpoint, and OAuth refreshes present the client that issued the pair.
+/// Persisted issuer metadata selects OAuth even for opaque refresh tokens.
+/// Without it, retain the legacy token-type endpoint selection.
 fn grant(credentials: &Credentials) -> Result<Option<Grant>, Error> {
     let access = Claims::parse(&credentials.access_token).map_err(|_| Error::InvalidCredentials)?;
+    if let (Some(refresh_token), Some(client_id)) =
+        (&credentials.refresh_token, &credentials.oauth_client_id)
+    {
+        return Ok(Some(Grant::OAuth {
+            refresh_token: refresh_token.clone(),
+            client_id: client_id.clone(),
+        }));
+    }
     let refresh = credentials
         .refresh_token
         .as_deref()
@@ -495,6 +611,162 @@ mod tests {
         (credentials, refresh)
     }
 
+    fn luft_credentials(expires_in: i64) -> Credentials {
+        let payload = serde_json::json!({
+            "exp": now() + expires_in,
+            "iss": "luft",
+            "sub": "account-ana",
+            "type": "account",
+            "preferred_username": "ana",
+        });
+        Credentials {
+            access_token: format!("e30.{}.", URL_SAFE_NO_PAD.encode(payload.to_string())),
+            refresh_token: Some("luft_refresh_original".into()),
+            oauth_client_id: Some(LUFT_CLIENT_ID.into()),
+            rejected: None,
+        }
+    }
+
+    #[test]
+    fn workspace_selection_survives_restart_and_is_scoped_to_person_and_server() {
+        let original = luft_credentials(3600);
+        let f = fixture("workspace-selection", original.clone());
+        assert_eq!(f.session.selected_organization().unwrap(), None);
+        f.session.select_organization(Some("tuist")).unwrap();
+        let root = f.session.state_directory.parent().unwrap();
+        let directories = Directories {
+            config: root.join("config"),
+            state: root.join("state"),
+            data: root.join("data"),
+        };
+        let restarted = Session::new(f.server.clone(), &directories, FakeServer::default());
+        assert_eq!(
+            restarted.selected_organization().unwrap().as_deref(),
+            Some("tuist")
+        );
+        let other = Url::parse("https://another.test/").unwrap();
+        f.store.store(&other, &original).unwrap();
+        let elsewhere = Session::new(other, &directories, FakeServer::default());
+        assert_eq!(elsewhere.selected_organization().unwrap(), None);
+        elsewhere.select_organization(Some("another-org")).unwrap();
+        let payload = serde_json::json!({"exp":now()+3600, "iss":"luft", "sub":"another-person", "type":"account"});
+        let person = Credentials {
+            access_token: format!("e30.{}.", URL_SAFE_NO_PAD.encode(payload.to_string())),
+            ..original.clone()
+        };
+        f.store.store(&f.server, &person).unwrap();
+        assert_eq!(restarted.selected_organization().unwrap(), None);
+        restarted.select_organization(Some("private-org")).unwrap();
+        f.store.store(&f.server, &original).unwrap();
+        assert_eq!(
+            restarted.selected_organization().unwrap().as_deref(),
+            Some("tuist")
+        );
+        restarted.select_organization(None).unwrap();
+        assert_eq!(f.session.selected_organization().unwrap(), None);
+        assert_eq!(
+            elsewhere.selected_organization().unwrap().as_deref(),
+            Some("another-org")
+        );
+    }
+
+    #[test]
+    fn expired_luft_account_refreshes_opaque_credentials_and_persists_rotation() {
+        let credentials = luft_credentials(-60);
+        let fixture = fixture("luft-opaque-rotation", credentials);
+        let rotated = Credentials {
+            refresh_token: Some("luft_refresh_rotated".into()),
+            ..luft_credentials(3600)
+        };
+        *fixture.session.authorization.response.lock().unwrap() = Some(Ok(Tokens {
+            access_token: rotated.access_token.clone(),
+            refresh_token: rotated.refresh_token.clone().unwrap(),
+        }));
+
+        assert_eq!(
+            fixture.session.access_token().unwrap(),
+            rotated.access_token
+        );
+        assert_eq!(
+            *fixture.session.authorization.grants.lock().unwrap(),
+            vec![format!("oauth luft_refresh_original {LUFT_CLIENT_ID}")]
+        );
+        assert_eq!(
+            fixture.store.read(&fixture.server).unwrap(),
+            Some(rotated.clone())
+        );
+        // A second read uses the durable rotated pair, without spending it again.
+        assert_eq!(
+            fixture.session.access_token().unwrap(),
+            rotated.access_token
+        );
+        assert_eq!(
+            fixture.session.authorization.grants.lock().unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_valid_luft_account_does_not_spend_its_opaque_refresh_token() {
+        let credentials = luft_credentials(3600);
+        let fixture = fixture("luft-opaque-valid", credentials.clone());
+        assert_eq!(
+            fixture.session.access_token().unwrap(),
+            credentials.access_token
+        );
+        assert!(
+            fixture
+                .session
+                .authorization
+                .grants
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            fixture.store.read(&fixture.server).unwrap(),
+            Some(credentials)
+        );
+    }
+
+    #[test]
+    fn account_credentials_without_refresh_or_issuer_keep_the_no_refresh_behavior() {
+        let expired = luft_credentials(-60);
+        for (name, refresh_token, oauth_client_id) in [
+            ("opaque-without-issuer", expired.refresh_token.clone(), None),
+            ("missing-refresh", None, expired.oauth_client_id.clone()),
+            (
+                "legacy-account-refresh",
+                Some(jwt("refresh", 3600, "r1")),
+                None,
+            ),
+        ] {
+            let credentials = Credentials {
+                refresh_token,
+                oauth_client_id,
+                ..expired.clone()
+            };
+            let fixture = fixture(name, credentials.clone());
+            assert_eq!(
+                fixture.session.access_token().unwrap(),
+                credentials.access_token
+            );
+            assert!(
+                fixture
+                    .session
+                    .authorization
+                    .grants
+                    .lock()
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                fixture.store.read(&fixture.server).unwrap(),
+                Some(credentials)
+            );
+        }
+    }
+
     #[test]
     fn another_profile_with_the_same_identity_is_never_read_refreshed_or_deleted() {
         let root =
@@ -573,6 +845,33 @@ mod tests {
         let stored = fixture.store.read(&fixture.server).unwrap().unwrap();
         assert_eq!(stored.refresh_token, Some(new.refresh_token));
         assert_eq!(stored.oauth_client_id.as_deref(), Some("desktop-client"));
+    }
+
+    #[test]
+    fn account_refresh_jwts_without_issuer_metadata_keep_the_default_oauth_client() {
+        let (mut credentials, refresh) = expired_oauth_credentials();
+        credentials.oauth_client_id = None;
+        let fixture = fixture("oauth-default-client", credentials);
+        let tokens = Tokens {
+            access_token: jwt("account", 3600, "a2"),
+            refresh_token: jwt("account", 7200, "r2"),
+        };
+        *fixture.session.authorization.response.lock().unwrap() = Some(Ok(tokens.clone()));
+
+        assert_eq!(fixture.session.access_token().unwrap(), tokens.access_token);
+        assert_eq!(
+            *fixture.session.authorization.grants.lock().unwrap(),
+            vec![format!("oauth {refresh} {}", default_client_id())]
+        );
+        assert_eq!(
+            fixture
+                .store
+                .read(&fixture.server)
+                .unwrap()
+                .unwrap()
+                .oauth_client_id,
+            None
+        );
     }
 
     #[test]

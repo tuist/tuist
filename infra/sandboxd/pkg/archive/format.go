@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,6 +49,16 @@ const (
 
 var ErrInvalid = errors.New("invalid sandbox archive")
 
+// DecoderConcurrency is how many goroutines decompress an archive being
+// extracted; 0 is one per CPU. A daemon with memory to spare raises it
+// before its first extraction: on a rack Mac one decoded 409 MB/s of
+// compressed input and one per CPU 643 MB/s (measured 2026-12-01).
+var DecoderConcurrency = 1
+
+// writeAhead is how many decoded blocks wait for a file's writer, so the
+// disk writes overlap the decoding instead of following each block.
+const writeAhead = 16
+
 // Header describes the sandbox the disks belong to.
 type Header struct {
 	Template      string    `json:"template"`
@@ -62,6 +73,11 @@ type Header struct {
 	// CachePlaceholder: the VM state has the template's empty cache drive,
 	// which the archive does not hold; a warm restore recreates it.
 	CachePlaceholder bool `json:"cache_placeholder,omitempty"`
+	// RootfsWorkingSet lists the rootfs chunks the guest faulted on while
+	// its last restore from an archive attached, in the order it asked for
+	// them, which a lazy-disk restore fetches first. It is a hint: older
+	// writers leave it out and readers skip what lies outside the image.
+	RootfsWorkingSet []int `json:"rootfs_working_set,omitempty"`
 }
 
 // MemoryHeader describes an archived memory image. Its VM state restores
@@ -69,6 +85,11 @@ type Header struct {
 type MemoryHeader struct {
 	Size   int64  `json:"size"`
 	Compat string `json:"compat"`
+	// WorkingSet lists memory chunks in the order the guest first touched
+	// them on its last served resume, which a warm restore fetches ahead of
+	// the rest. It is a hint: older writers leave it out and readers skip
+	// what it names outside the image.
+	WorkingSet []int `json:"working_set,omitempty"`
 }
 
 // Source is one file to archive under Name.
@@ -171,8 +192,24 @@ func writeFile(out *bufio.Writer, src Source, buf []byte) (int64, error) {
 // yet. limits names the files the archive must contain and the largest size
 // each may declare; anything else is refused.
 func Extract(r io.Reader, dir string, limits map[string]int64) (Header, error) {
+	return ExtractOptional(r, dir, limits, nil)
+}
+
+// ExtractOptional is Extract that also accepts the files optional names, up
+// to their sizes, without requiring them.
+func ExtractOptional(r io.Reader, dir string, limits, optional map[string]int64) (Header, error) {
+	required := limits
+	if len(optional) > 0 {
+		limits = make(map[string]int64, len(required)+len(optional))
+		for name, size := range optional {
+			limits[name] = size
+		}
+		for name, size := range required {
+			limits[name] = size
+		}
+	}
 	var header Header
-	dec, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
+	dec, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(DecoderConcurrency))
 	if err != nil {
 		return header, err
 	}
@@ -201,7 +238,7 @@ func Extract(r io.Reader, dir string, limits map[string]int64) (Header, error) {
 		}
 		switch kind {
 		case recordFinal:
-			for name := range limits {
+			for name := range required {
 				if !seen[name] {
 					return header, fmt.Errorf("%w: missing %s", ErrInvalid, name)
 				}
@@ -251,14 +288,55 @@ func extractFile(in *bufio.Reader, dir string, limits map[string]int64, seen map
 	if err := file.Truncate(size); err != nil {
 		return name, err
 	}
-	buf := make([]byte, blockSize)
+	// The blocks are written by their own goroutine, which hands each buffer
+	// back once written: the decoder reads ahead while the disk writes.
+	type block struct {
+		data   []byte
+		offset int64
+	}
+	writes := make(chan block, writeAhead)
+	free := make(chan []byte, writeAhead+1)
+	for range writeAhead + 1 {
+		free <- make([]byte, blockSize)
+	}
+	var writeErr atomic.Pointer[error]
+	written := make(chan struct{})
+	go func(writes <-chan block) {
+		defer close(written)
+		for b := range writes {
+			if writeErr.Load() == nil {
+				if _, err := file.WriteAt(b.data, b.offset); err != nil {
+					writeErr.Store(&err)
+				}
+			}
+			free <- b.data[:cap(b.data)]
+		}
+	}(writes)
+	finish := func() error {
+		if writes != nil {
+			close(writes)
+			writes = nil
+			<-written
+		}
+		if err := writeErr.Load(); err != nil {
+			return *err
+		}
+		return nil
+	}
+	defer finish()
 	next := int64(0)
 	for {
+		if err := writeErr.Load(); err != nil {
+			return name, *err
+		}
 		kind, err := in.ReadByte()
 		if err != nil {
 			return name, fmt.Errorf("%w: truncated: %v", ErrInvalid, err)
 		}
 		if kind == recordEnd {
+			if err := finish(); err != nil {
+				return name, err
+			}
 			return name, file.Sync()
 		}
 		if kind != recordData {
@@ -275,12 +353,12 @@ func extractFile(in *bufio.Reader, dir string, limits map[string]int64, seen map
 		if int64(offset) < next || int64(offset) > size || int64(length) > size-int64(offset) {
 			return name, fmt.Errorf("%w: block outside the file", ErrInvalid)
 		}
+		buf := <-free
 		if _, err := io.ReadFull(in, buf[:length]); err != nil {
+			free <- buf
 			return name, fmt.Errorf("%w: block: %v", ErrInvalid, err)
 		}
-		if _, err := file.WriteAt(buf[:length], int64(offset)); err != nil {
-			return name, err
-		}
+		writes <- block{data: buf[:length], offset: int64(offset)}
 		next = int64(offset + length)
 	}
 }

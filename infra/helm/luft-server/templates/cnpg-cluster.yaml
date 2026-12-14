@@ -1,5 +1,6 @@
 {{- /*
-One table (sessions). Two instances so node drains can switch over the primary;
+All of Luft's product data: sessions, conversations, agent journals, jobs and
+OAuth grants. Two instances so node drains can switch over the primary;
 see infra/helm/tuist-ops/values.yaml for why one instance deadlocks drains.
 CNPG emits the `<cluster>-app` Secret the Deployment reads DATABASE_URL from.
 */}}

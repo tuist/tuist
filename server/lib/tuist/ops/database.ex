@@ -149,19 +149,24 @@ defmodule Tuist.Ops.Database do
   Paginated preview of a table's rows. Same read-only enforcement as
   the ad-hoc SQL runner: `BEGIN READ ONLY` + `statement_timeout`.
 
+  Values of secret columns (`secret_column?/2`) come back as
+  `"[REDACTED]"`, and those columns can be neither sorted nor filtered
+  on, so the preview cannot confirm a guessed value.
+
   ## Options
 
     * `:page` — 1-based page number (default `1`)
     * `:page_size` — rows per page (default `20`)
     * `:sort_column` — column to ORDER BY; defaults to the table's
-      first column for stable pagination
+      first non-secret column for stable pagination, or the physical
+      row order when every column is secret
     * `:sort_dir` — `:asc` or `:desc` (default `:asc`)
     * `:filters` — list of `%Noora.Filter.Filter{}` structs from
       `Noora.Filter.Operations.decode_filters_from_query/2`. Each is
       translated to a WHERE clause; multiple filters are joined with
       AND. The column name (via `filter.id`) is whitelisted against
-      the table's actual columns before splicing; the value is always
-      parameterized.
+      the table's non-secret columns before splicing; filters on other
+      columns are dropped. The value is always parameterized.
   """
   def preview_table_rows(schema, name, opts \\ []) do
     page = Keyword.get(opts, :page, 1)
@@ -173,14 +178,94 @@ defmodule Tuist.Ops.Database do
       [] ->
         {:error, :no_columns}
 
-      [%{"name" => first} | _] = columns ->
-        column_names = Enum.map(columns, & &1["name"])
-        sort_column = pick_column(Keyword.get(opts, :sort_column), column_names, first)
+      columns ->
+        {secret, visible} = Enum.split_with(columns, &secret_column?(name, &1))
+        secret_names = MapSet.new(secret, & &1["name"])
+        column_names = Enum.map(visible, & &1["name"])
+        sort_column = pick_column(Keyword.get(opts, :sort_column), column_names, List.first(column_names))
         {where_sql, params} = build_where(filters, column_names)
 
-        run_preview(schema, name, sort_column, sort_dir, where_sql, params, page, page_size)
+        case run_preview(schema, name, sort_column, sort_dir, where_sql, params, page, page_size) do
+          {:ok, result} -> {:ok, %{result | rows: Enum.map(result.rows, &redact(&1, secret_names))}}
+          error -> error
+        end
     end
   end
+
+  @redacted "[REDACTED]"
+
+  # Credentials whose names don't say so: OAuth access tokens and codes,
+  # device codes, which are bearer secrets while pending, and stored client
+  # secrets.
+  @secret_columns MapSet.new([
+                    {"oauth_tokens", "value"},
+                    {"oauth_tokens", "previous_code"},
+                    {"device_codes", "code"},
+                    # Boruta keeps a pushed authorization request's client
+                    # secret here (`%{type: "basic", value: secret}`).
+                    {"authorization_requests", "client_authentication"}
+                  ])
+
+  # Named like a credential but public by design: the value an organization
+  # publishes in a DNS TXT record.
+  @public_columns MapSet.new([{"organizations", "sso_login_domain_verification_token"}])
+
+  # Credentials and their digests: refresh JWTs, password, token, one-time and
+  # recovery code hashes, client secrets and private keys.
+  @secret_name ~r/(^|_)(tokens?|secrets?|passwords?|passwd|private_keys?|api_keys?|encrypted|jwts?|credentials?|otp|recovery_codes?)(_|$)/
+
+  # Columns about a credential rather than the credential itself: identifiers,
+  # kinds, algorithms, endpoints, previews and public keys.
+  @descriptive_name ~r/(_last_four|_type|_alg|_url|_endpoint|_fingerprint|_id|_jti|_kid|_methods|public_key)$/
+
+  # Types that cannot hold a credential: timestamps, counts, flags and
+  # UUIDs (foreign keys such as `account_token_id`).
+  @non_secret_types [
+    "bigint",
+    "integer",
+    "smallint",
+    "numeric",
+    "real",
+    "double precision",
+    "boolean",
+    "uuid",
+    "date",
+    "interval",
+    "timestamp with time zone",
+    "timestamp without time zone",
+    "time with time zone",
+    "time without time zone"
+  ]
+
+  @doc """
+  Whether the table preview treats a column, as returned by
+  `list_table_columns/2`, as a credential: its values are redacted and it
+  cannot be sorted or filtered on. Matched by name and type, so a new
+  credential column is covered without listing it here. The ad-hoc SQL runner
+  (`execute/2`) does not redact: it runs the query the operator wrote. For
+  Atlas it logs in as a role `Tuist.Release` grants no SELECT on these
+  columns.
+  """
+  def secret_column?(table, %{"name" => name, "type" => type}) do
+    cond do
+      MapSet.member?(@secret_columns, {table, name}) -> true
+      MapSet.member?(@public_columns, {table, name}) -> false
+      type in @non_secret_types -> false
+      Regex.match?(@descriptive_name, name) -> false
+      true -> Regex.match?(@secret_name, name)
+    end
+  end
+
+  defp redact(row, secret_names) do
+    Map.new(row, fn {column, value} ->
+      if is_nil(value) or not MapSet.member?(secret_names, column), do: {column, value}, else: {column, @redacted}
+    end)
+  end
+
+  # Physical row order when every column is secret, so the order reveals
+  # nothing about their values.
+  defp order_target(nil), do: "ctid"
+  defp order_target(column), do: quote_ident(column)
 
   defp run_preview(schema, name, sort_column, sort_dir, where_sql, params, page, page_size) do
     offset = (max(page, 1) - 1) * page_size
@@ -190,7 +275,7 @@ defmodule Tuist.Ops.Database do
     sql =
       "SELECT * FROM #{quote_ident(schema)}.#{quote_ident(name)} " <>
         where_sql <>
-        " ORDER BY #{quote_ident(sort_column)} #{sql_dir(sort_dir)} " <>
+        " ORDER BY #{order_target(sort_column)} #{sql_dir(sort_dir)} " <>
         " LIMIT $#{limit_index} OFFSET $#{offset_index}"
 
     bindings = params ++ [page_size, offset]
@@ -511,6 +596,23 @@ defmodule Tuist.Ops.Database do
   end
 
   @doc """
+  The `execute/2` options that run operator-supplied SQL as the read-only
+  role `Tuist.Release` grants every column but credentials
+  (`TUIST_ATLAS_DB_READONLY_ROLE`), which both the Atlas endpoint and `/ops/db`
+  use. `{:ok, []}` where no role is configured (dev, test, self-hosted), so the
+  statement runs on the application pool. A role without its password is
+  `{:error, :login_not_configured}`: falling back to the application pool
+  would read every credential.
+  """
+  def readonly_login_opts do
+    case {Environment.atlas_db_readonly_role(), Environment.atlas_db_readonly_password()} do
+      {nil, _} -> {:ok, []}
+      {_role, nil} -> {:error, :login_not_configured}
+      {role, password} -> {:ok, [login: {role, password}]}
+    end
+  end
+
+  @doc """
   Run an operator-supplied SQL statement and return the result rows.
 
   Two layers of read-only enforcement:
@@ -520,21 +622,29 @@ defmodule Tuist.Ops.Database do
        else fails fast without hitting the driver.
     2. **Transaction gate.** The statement runs inside a `BEGIN READ
        ONLY` transaction with `statement_timeout` clamped to
-       `#{@statement_timeout_ms}ms`. Even if the grammar check missed a
-       write-shaped SELECT (e.g. `SELECT pg_terminate_backend(...)`),
-       Postgres itself blocks side effects at this level.
+       `#{@statement_timeout_ms}ms`, and it is always rolled back so
+       settings the statement changes with `set_config` do not stay on
+       the pooled connection. The transaction blocks writes, not every
+       side effect: functions such as `pg_terminate_backend(...)` still run.
+
+  With `login: {username, password}` the statement runs on a connection of
+  its own, opened as that role and closed afterwards, instead of on the
+  application pool. Postgres privileges then bound what it reads: a statement
+  can always switch back to the role it logged in as (`set_config('role',
+  'none', true)`), so switching the pool's role down for it would bound
+  nothing. Settings the statement changes also end with that connection.
 
   Returns `{:ok, %{columns: [...], rows: [[...]], num_rows: n,
   truncated?: bool}}` or `{:error, reason}`.
   """
   def execute(sql, opts \\ []) do
     limit = opts |> Keyword.get(:limit, @max_rows) |> clamp_limit()
-    role = Keyword.get(opts, :role)
+    login = Keyword.get(opts, :login)
 
     with :ok <- validate_grammar(sql) do
       started = System.monotonic_time(:microsecond)
 
-      case run_read_only(sql, limit, role) do
+      case with_login(login, fn -> run_read_only(sql, limit) end) do
         {:ok, result} ->
           {:ok, Map.put(result, :duration_us, System.monotonic_time(:microsecond) - started)}
 
@@ -569,7 +679,33 @@ defmodule Tuist.Ops.Database do
 
   defp validate_grammar(_), do: {:error, "Query must be a string"}
 
-  defp run_read_only(sql, limit, role) do
+  defp with_login(nil, fun), do: fun.()
+
+  defp with_login({username, password}, fun) do
+    {:ok, repo} =
+      Repo.start_link(
+        name: nil,
+        username: username,
+        password: password,
+        pool: DBConnection.ConnectionPool,
+        pool_size: 1
+      )
+
+    previous = Repo.put_dynamic_repo(repo)
+
+    try do
+      fun.()
+    rescue
+      # The login itself failed (wrong password after a rotation, missing
+      # role): not something the statement did.
+      error in DBConnection.ConnectionError -> {:error, {:login_failed, Exception.message(error)}}
+    after
+      Repo.put_dynamic_repo(previous)
+      Supervisor.stop(repo)
+    end
+  end
+
+  defp run_read_only(sql, limit) do
     # Pin one connection for the whole operation so the advisory-lock cleanup
     # below runs on the same backend that executed the statement — whether the
     # transaction committed or rolled back.
@@ -578,18 +714,20 @@ defmodule Tuist.Ops.Database do
         Repo.transaction(fn ->
           {:ok, _} = Repo.query("SET TRANSACTION READ ONLY")
           {:ok, _} = Repo.query("SET LOCAL statement_timeout = #{@statement_timeout_ms}")
-          # When a `role` is given (the internal Atlas runner passes `tuist_ops_ro`),
-          # drop to it for the duration of the transaction so the statement
-          # executes with a least-privilege role that has no write grants at all —
-          # writes are then blocked by privileges, not only by `SET TRANSACTION
-          # READ ONLY`. Resets automatically at transaction end.
-          maybe_set_local_role(role)
 
-          if cursorable?(sql) do
-            fetch_via_cursor(sql, limit)
-          else
-            build_result(Repo.query(sql), limit)
-          end
+          result =
+            if cursorable?(sql) do
+              fetch_via_cursor(sql, limit)
+            else
+              build_result(Repo.query(sql), limit)
+            end
+
+          # Never commit: a read-only statement has nothing to keep, while
+          # `set_config(name, value, false)` would otherwise leave session
+          # settings (e.g. `statement_timeout = 1`, `default_transaction_read_only
+          # = on`) on the pooled connection for the server's next caller. Rolling
+          # back reverts every setting the statement changed.
+          Repo.rollback({:completed, result})
         end)
 
       # `SET TRANSACTION READ ONLY` blocks writes but still permits side-effecting
@@ -600,19 +738,12 @@ defmodule Tuist.Ops.Database do
       # so it runs on every path — including the rollback from a lock-taking
       # query that then fails.
       Repo.query("SELECT pg_advisory_unlock_all()")
-      result
+
+      case result do
+        {:error, {:completed, completed}} -> {:ok, completed}
+        other -> other
+      end
     end)
-  end
-
-  defp maybe_set_local_role(nil), do: :ok
-
-  defp maybe_set_local_role(role) when is_binary(role) do
-    if !Regex.match?(~r/\A[a-zA-Z_][a-zA-Z0-9_]*\z/, role) do
-      raise ArgumentError, "invalid database role: #{inspect(role)}"
-    end
-
-    {:ok, _} = Repo.query(~s(SET LOCAL ROLE "#{role}"))
-    :ok
   end
 
   # SELECT / WITH go through a server-side cursor so we pull only `limit + 1`

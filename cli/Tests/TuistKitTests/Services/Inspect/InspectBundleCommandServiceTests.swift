@@ -16,8 +16,10 @@ import TuistSupport
 import TuistTesting
 import TuistXcodeBuildProducts
 
+import TestCoverageAttribution
 @testable import TuistInspectCommand
 
+@Suite(.coverageAttribution)
 struct InspectBundleCommandServiceTests {
     private let fileSystem = FileSystem()
     private let rosalind = MockRosalind()

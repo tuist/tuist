@@ -11,6 +11,14 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
   - `created_by_account_id` - The ID of the account that created this token
   - `issued_by` - The user who authorized the token (set for OAuth tokens to enable cross-org access)
   - `agent_registration_id` - The auth.md registration that issued the token
+  - `resource` - The only resource URL the token is valid at, such as the MCP
+    endpoint for a token exchanged from a Workload Authorization Grant
+  - `connection` - The record a token was issued through, when one can revoke
+    it: `{:amp_workspace_connection, id}`, `{:agent_environment, id}`,
+    `{:oidc_trust_policy, id}`, `{:agent_registration, id}` or, once resolved
+    from the bearer (`Tuist.Sandboxes.Ports.viewer/2`),
+    `{:oauth_grant, client_id, grant_id}`. Anything derived from the token
+    can end with it.
   """
   @enforce_keys [:account, :scopes]
   defstruct [
@@ -21,6 +29,8 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     :token_id,
     :created_by_account_id,
     :issued_by,
-    :agent_registration_id
+    :agent_registration_id,
+    :resource,
+    :connection
   ]
 end

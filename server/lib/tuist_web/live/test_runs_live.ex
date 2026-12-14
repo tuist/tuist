@@ -16,6 +16,7 @@ defmodule TuistWeb.TestRunsLive do
   alias Tuist.Tests.Analytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @analytics_widgets ~w(test_run_count failed_test_run_count test_run_duration)
@@ -43,6 +44,7 @@ defmodule TuistWeb.TestRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -57,6 +59,7 @@ defmodule TuistWeb.TestRunsLive do
         id: "claimed_actor_id",
         field: :claimed_actor_id,
         display_name: dgettext("dashboard_tests", "Reported name"),
+        placeholder: dgettext("dashboard_tests", "Enter reported name"),
         type: :text,
         operator: :==,
         value: ""
@@ -65,6 +68,7 @@ defmodule TuistWeb.TestRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_tests", "Branch"),
+        placeholder: dgettext("dashboard_tests", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -365,7 +369,11 @@ defmodule TuistWeb.TestRunsLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_tests", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_tests", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last period")
 
   defp analytics_environment_label("local"), do: dgettext("dashboard_tests", "Local")
   defp analytics_environment_label("ci"), do: dgettext("dashboard_tests", "CI")

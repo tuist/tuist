@@ -1,0 +1,88 @@
+[
+  {
+    "uid": "runner-16vcpu-queue-over-5m",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Runners",
+    "title": "Runner 16 vCPU job waiting over 5 minutes",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, env, fleet) (tuist_runners_queue_oldest_dispatchable_age_seconds{env=\"production\", fleet=~\"tuist-tuist-runner-pool-linux-16vcpu-.*\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  300
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "2m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $labels.fleet }}: a dispatchable 16 vCPU job has waited {{ $values.A.Value | humanizeDuration }} for a runner",
+      "description": "A 16 vCPU runner takes 30 of a RISE-L's 31 CPUs (15 dedicated cores), so it seats only on a host whose sandboxes request under one CPU. The pool's protected warm floor (protectFloorFromSandboxes) holds that many hosts whole; a job past it waits for a host reservation, which cannot clear a host whose sandboxes hold its CPU.\n\nCheck: the pool's Pending runner Pods and their scheduler reason (Insufficient cpu); tuist_runners_autoscaler_allocated_replicas and _queued_jobs for the pool; which hosts carry the tuist.dev/reserved-for or tuist.dev/disk-guard taint; sandbox CPU per host (agent sandboxd and remote execution worker Pods in tuist-sandboxes).",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#runner-16-vcpu-job-waiting-over-5-minutes"
+    }
+  }
+]

@@ -19,7 +19,8 @@ defmodule Tuist.Runners.VolumePrefetch do
   advertises, and dispatch leaves a repository's young jobs to its holders while
   one has an idle runner (`VolumeAffinities`). Peers are the Nodes of a macOS
   host class, or every Node of a Linux fleet, whose job shapes share its Nodes.
-  Hosts download these only into free space.
+  Hosts download these into free space, making room only by evicting copies
+  of lineages the list leaves out, and take those copies first under pressure.
   """
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client, as: K8sClient

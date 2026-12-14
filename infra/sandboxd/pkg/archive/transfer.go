@@ -54,7 +54,17 @@ type Uploader struct {
 	hash   hash.Hash
 	bytes  int64
 	closed bool
+	// pace caps the bytes per second the parts go out at; zero is no cap.
+	pace int64
+	// busy, when set, holds each part back while it reports true, for at
+	// most yieldBudget over the whole upload; yielded is what it held.
+	busy        func() bool
+	yieldBudget time.Duration
+	yielded     time.Duration
 }
+
+// yieldPoll is how often a yielding upload asks again whether to go on.
+const yieldPoll = 250 * time.Millisecond
 
 type pendingPart struct {
 	number int
@@ -79,10 +89,38 @@ func NewUploader(ctx context.Context, client *http.Client, urls []string, partSi
 	return u, nil
 }
 
+// Pace caps the upload at bytesPerSecond, one part at a time, so a
+// background archive leaves the node's bandwidth to the transfers someone
+// waits for. Call it before the first Write.
+func (u *Uploader) Pace(bytesPerSecond int64) { u.pace = bytesPerSecond }
+
+// YieldTo holds each part back while busy reports true, for at most budget
+// over the whole upload, so a background archive gives the node's
+// bandwidth to the transfers someone waits for and still finishes when
+// they never stop. Call it before the first Write.
+func (u *Uploader) YieldTo(busy func() bool, budget time.Duration) {
+	u.busy, u.yieldBudget = busy, budget
+}
+
+// Yielded is how long the parts were held back for YieldTo. Read it after
+// Close.
+func (u *Uploader) Yielded() time.Duration { return u.yielded }
+
 func (u *Uploader) run() {
 	defer close(u.done)
+	var next time.Time
 	for part := range u.queue {
 		if u.err == nil {
+			err := u.awaitIdle()
+			if err == nil {
+				err = u.awaitPace(&next, len(part.data))
+			}
+			if err != nil {
+				u.err = err
+				close(u.failed)
+				u.free <- part.data[:0]
+				continue
+			}
 			etag, err := put(u.ctx, u.client, u.urls[part.number-1], part.data, part.number)
 			if err != nil {
 				u.err = err
@@ -93,6 +131,42 @@ func (u *Uploader) run() {
 		}
 		u.free <- part.data[:0]
 	}
+}
+
+// awaitIdle waits while busy reports true and the yield budget lasts.
+func (u *Uploader) awaitIdle() error {
+	for u.busy != nil && u.yielded < u.yieldBudget && u.busy() {
+		timer := time.NewTimer(yieldPoll)
+		select {
+		case <-timer.C:
+			u.yielded += yieldPoll
+		case <-u.ctx.Done():
+			timer.Stop()
+			return u.ctx.Err()
+		}
+	}
+	return nil
+}
+
+// awaitPace waits until a part of n bytes may start, and books its share of
+// the pace: the parts start no faster than pace bytes per second allows.
+func (u *Uploader) awaitPace(next *time.Time, n int) error {
+	if u.pace <= 0 {
+		return nil
+	}
+	now := time.Now()
+	if wait := next.Sub(now); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-u.ctx.Done():
+			return u.ctx.Err()
+		}
+		now = *next
+	}
+	*next = now.Add(time.Duration(float64(n) / float64(u.pace) * float64(time.Second)))
+	return nil
 }
 
 func (u *Uploader) Write(p []byte) (int, error) {
@@ -210,7 +284,7 @@ func Download(ctx context.Context, client *http.Client, target string, size int6
 // DownloadRange is Download of the size bytes from offset on, such as the
 // disk stream of an archive that holds a memory image ahead of it.
 //
-// A range longer than one segment is fetched as downloadStreams ranged GETs
+// A range longer than one segment is fetched as DownloadStreams ranged GETs
 // at a time and handed to consume in order, so a restore is not held to one
 // connection's throughput while the hash and the extraction still read one
 // sequential stream. A segment that fails is fetched again on its own.
@@ -245,11 +319,15 @@ func DownloadRange(ctx context.Context, client *http.Client, target string, offs
 	return nil
 }
 
-// Segmented downloads hold at most downloadStreams segments in memory: the
+// Segmented downloads hold at most DownloadStreams segments in memory: the
 // ones in flight and the ones waiting for consume.
 var (
 	downloadSegment int64 = 8 << 20
-	downloadStreams       = 8
+	// DownloadStreams is how many segments a download fetches at once. A
+	// daemon with memory to spare raises it before its first download: from
+	// Tigris to a rack Mac, 8 streams carried 248 MB/s and 32 streams 415 MB/s
+	// (measured 2026-12-01).
+	DownloadStreams = 8
 	// getRetryBackoff is a variable so tests do not wait it out.
 	getRetryBackoff = time.Second
 )
@@ -287,7 +365,7 @@ type statusError struct{ code int }
 
 func (e *statusError) Error() string { return fmt.Sprintf("object storage answered %d", e.code) }
 
-// segmentedBody reads a range as consecutive segments that downloadStreams
+// segmentedBody reads a range as consecutive segments that DownloadStreams
 // workers fetch ahead of the reader. A worker takes a buffer from free, and
 // the reader returns it once it has read past that segment, so the buffers
 // bound both the requests in flight and the memory held.
@@ -309,11 +387,11 @@ type segment struct {
 func newSegmentedBody(ctx context.Context, client *http.Client, target string, offset, size int64) *segmentedBody {
 	ctx, cancel := context.WithCancel(ctx)
 	count := int((size + downloadSegment - 1) / downloadSegment)
-	b := &segmentedBody{ctx: ctx, cancel: cancel, results: make([]chan segment, count), free: make(chan []byte, downloadStreams)}
+	b := &segmentedBody{ctx: ctx, cancel: cancel, results: make([]chan segment, count), free: make(chan []byte, DownloadStreams)}
 	for i := range b.results {
 		b.results[i] = make(chan segment, 1)
 	}
-	for range downloadStreams {
+	for range DownloadStreams {
 		b.free <- nil
 	}
 	go func() {

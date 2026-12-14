@@ -52,78 +52,6 @@ spec:
                 - region
                 - image
               properties:
-                plannedHandover:
-                  type: object
-                  required: [id, podName, podUID, incarnation]
-                  properties:
-                    id:
-                      type: string
-                      minLength: 1
-                    podName:
-                      type: string
-                      minLength: 1
-                    podUID:
-                      type: string
-                      minLength: 1
-                    incarnation:
-                      type: string
-                      minLength: 1
-                servingMode:
-                  type: string
-                  enum: [ColocatedLegacy, PositiveFenceV1]
-                replicaRecovery:
-                  type: object
-                  required: [id, podName, podUID, pvcUID, pvUID, hostName, fenceEvidence]
-                  properties:
-                    id:
-                      type: string
-                      minLength: 1
-                    podName:
-                      type: string
-                      minLength: 1
-                    podUID:
-                      type: string
-                      minLength: 1
-                    pvcUID:
-                      type: string
-                      minLength: 1
-                    pvUID:
-                      type: string
-                      minLength: 1
-                    hostName:
-                      type: string
-                      minLength: 1
-                    fenceEvidence:
-                      type: string
-                      minLength: 1
-                primaryPromotion:
-                  type: object
-                  required: [previousEpoch, previousPodUID, previousIncarnation, previousHost, fenceEvidence, podName, podUID, incarnation]
-                  properties:
-                    previousEpoch:
-                      type: integer
-                      minimum: 1
-                    previousPodUID:
-                      type: string
-                      minLength: 1
-                    previousIncarnation:
-                      type: string
-                      minLength: 1
-                    previousHost:
-                      type: string
-                      minLength: 1
-                    fenceEvidence:
-                      type: string
-                      minLength: 1
-                    podName:
-                      type: string
-                      minLength: 1
-                    podUID:
-                      type: string
-                      minLength: 1
-                    incarnation:
-                      type: string
-                      minLength: 1
                 accountHandle:
                   type: string
                   minLength: 1
@@ -198,6 +126,39 @@ spec:
                   type: array
                   items:
                     type: string
+                # Other rack sites' gateways publishing this private instance
+                # (kura-controller's gateway_entrances.go).
+                gatewayEntrances:
+                  type: array
+                  items:
+                    type: object
+                    required: [site, host, ingressClassName, clientCIDRs, nodeSelector]
+                    properties:
+                      site:
+                        type: string
+                        pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+                        maxLength: 40
+                      host:
+                        type: string
+                        maxLength: 253
+                      ingressClassName:
+                        type: string
+                      clientCIDRs:
+                        type: array
+                        items:
+                          type: string
+                      nodeSelector:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      rateLimitKBps:
+                        type: integer
+                        format: int32
+                        minimum: 0
+                      connectionLimit:
+                        type: integer
+                        format: int32
+                        minimum: 0
                 podAnnotations:
                   type: object
                   additionalProperties:
@@ -228,6 +189,12 @@ spec:
                 memoryCeilingMib:
                   type: integer
                   format: int32
+                # Upper bound (MiB) for a floor the controller raises from the
+                # instance's admission pool demand. Zero keeps memoryFloorMib.
+                memoryFloorMaxMib:
+                  type: integer
+                  format: int32
+                  minimum: 0
                 # limits.cpu. requests.cpu has no field here: the controller
                 # observes it per instance. Zero sets no CPU limit.
                 cpuCeilingMilli:
@@ -312,6 +279,8 @@ spec:
                   type: object
                   additionalProperties:
                     type: string
+                replicaSpreadTopologyKey:
+                  type: string
                 tolerations:
                   type: array
                   items:
@@ -325,62 +294,6 @@ spec:
             status:
               type: object
               properties:
-                replicaRecovery:
-                  type: object
-                  properties:
-                    request:
-                      type: object
-                      properties:
-                        id:
-                          type: string
-                          minLength: 1
-                        podName:
-                          type: string
-                          minLength: 1
-                        podUID:
-                          type: string
-                          minLength: 1
-                        pvcUID:
-                          type: string
-                          minLength: 1
-                        pvUID:
-                          type: string
-                          minLength: 1
-                        hostName:
-                          type: string
-                          minLength: 1
-                        fenceEvidence:
-                          type: string
-                          minLength: 1
-                    phase:
-                      type: string
-                      minLength: 1
-                    sourcePod:
-                      type: string
-                      minLength: 1
-                    sourceUID:
-                      type: string
-                      minLength: 1
-                    targetPodUID:
-                      type: string
-                    sourceIncarnation:
-                      type: string
-                      minLength: 1
-                    pvcName:
-                      type: string
-                      minLength: 1
-                    pvName:
-                      type: string
-                      minLength: 1
-                    startedAt:
-                      type: string
-                      minLength: 1
-                    verifiedAt:
-                      type: string
-                      minLength: 1
-                    message:
-                      type: string
-                      minLength: 1
                 stableEndpoint:
                   type: object
                   required: [host, setIdentifier, awsRegion, ready, observedGeneration]
@@ -420,6 +333,26 @@ spec:
                 endpointObservedGeneration:
                   type: integer
                   format: int64
+                gatewayEntrances:
+                  type: array
+                  items:
+                    type: object
+                    required: [site]
+                    properties:
+                      site:
+                        type: string
+                      url:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastCheckedAt:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
                 publicURL:
                   type: string
                 grpcPublicURL:
@@ -441,6 +374,44 @@ spec:
                 lastReconciledAt:
                   type: string
                   format: date-time
+                memoryAutosize:
+                  type: object
+                  properties:
+                    floorMib:
+                      type: integer
+                      format: int32
+                    bucketStartedAt:
+                      type: string
+                      format: date-time
+                    bucketFloorsMib:
+                      type: array
+                      maxItems: 28
+                      items:
+                        type: integer
+                        format: int32
+                    bucketWantedMib:
+                      type: integer
+                      format: int32
+                    bucketTimeouts:
+                      type: integer
+                      format: int64
+                    podTimeouts:
+                      type: array
+                      items:
+                        type: object
+                        required: [pod, timeouts]
+                        properties:
+                          pod:
+                            type: string
+                          timeouts:
+                            type: integer
+                            format: int64
+                    scheduleCapMib:
+                      type: integer
+                      format: int32
+                    scheduleCapSetAt:
+                      type: string
+                      format: date-time
                 cpuAutosize:
                   type: object
                   properties:

@@ -23,20 +23,25 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   @free_disk_reserve_bytes 20 * 1024 * @mib
 
   @doc """
-  Reserves the first macOS host that takes the sandbox. `claims_warm: false`
-  is for a create that cannot claim a warm VM (a restore): the warm VM keeps
-  one of the host's slots, so hosts without one are tried first.
+  Reserves the first macOS host that takes the sandbox, trying the hosts
+  with the most idle slots first, in random order among equals, so creates
+  spread across every site's hosts instead of filling them in name order.
+  Hosts whose grant its sandboxes already fill are skipped. `claims_warm:
+  false` is for a create that cannot claim a warm VM (a restore): hosts
+  without one of its shape are tried first, so the warm VM stays to be
+  claimed. `disk_snapshot:` names the disk snapshot a create clones,
+  whose warm VMs it claims instead of the template's.
   """
   def place(sandbox, node_filter \\ fn _node -> true end, opts \\ []) do
     darwin = Enum.filter(Nodes.connected_nodes(), &(&1[:platform] == "darwin"))
     claims_warm = Keyword.get(opts, :claims_warm, true)
+    claimed = unreported_claims(darwin, sandbox)
+    warm? = &(warm_count(&1, sandbox, opts[:disk_snapshot]) > Map.get(claimed, &1.name, 0))
 
-    # A host with a booted warm VM of this shape claims it instead of
-    # cold-booting, so it is tried first.
-    nodes =
+    {nodes, full} =
       darwin
       |> Enum.filter(&(ready?(&1, sandbox.template) and node_filter.(&1)))
-      |> Enum.sort_by(&(warm?(&1, sandbox) != claims_warm))
+      |> rank(sandbox, claims_warm, warm?)
 
     {result, refused} =
       Enum.reduce_while(nodes, {{:error, :no_capacity}, %{}}, fn node, {_result, refused} ->
@@ -46,23 +51,75 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         end
       end)
 
-    log_placement(sandbox, darwin, node_filter, result, refused)
+    log_placement(sandbox, darwin, node_filter, result, refused, warm?, full)
     result
+  end
+
+  # A host with a booted warm VM of this shape claims it instead of
+  # cold-booting, so it is tried first; then the host with the most idle
+  # slots. The grant counts warm VMs as room, since the controller retires
+  # one when a sandbox needs its slot, but the host then waits up to 45 s
+  # (tart-kubelet's `ciWait`) for the VM to go, and CI may take the slot
+  # first. On 2026-12-09 a create waited 45 s on larch a03 and 5 s on larch
+  # b05, each holding a warm VM of another template, before a warm claim on
+  # b02 took 2 s. So a warm VM the create does not claim counts as a used
+  # slot here, and such hosts come after idle ones. Hosts the sandboxes
+  # already fill are left out (`full`): the reservation would refuse them.
+  # The shuffle breaks ties at random, so equally free hosts share the
+  # creates and concurrent ones don't all queue on one host's lock.
+  defp rank(nodes, sandbox, claims_warm, warm?) do
+    names = Enum.map(nodes, & &1.name)
+
+    held =
+      from(s in Sandbox,
+        where: s.node_name in ^names and (s.state in ^@charged or s.resident) and s.id != ^sandbox.id,
+        group_by: s.node_name,
+        select: {s.node_name, count(s.id)}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    {open, full} =
+      nodes
+      |> Enum.map(fn node ->
+        slots = get_in(node, [:admission, "slots"])
+        {node, if(is_integer(slots), do: min(2, slots) - Map.get(held, node.name, 0), else: 0)}
+      end)
+      |> Enum.split_with(fn {_node, free} -> free > 0 end)
+
+    ranked =
+      open
+      |> Enum.shuffle()
+      |> Enum.sort_by(fn {node, free} ->
+        warm = warm?.(node)
+        idle = free - warm_vms(node) + if(warm and claims_warm, do: 1, else: 0)
+        {warm != claims_warm, -idle}
+      end)
+      |> Enum.map(fn {node, _free} -> node end)
+
+    {ranked, MapSet.new(full, fn {node, _free} -> node.name end)}
+  end
+
+  # Ready warm VMs of every template, disk snapshot and shape on the host.
+  defp warm_vms(node) do
+    templates = node |> Map.get(:templates, []) |> Enum.map(&length(Map.get(&1, :warm, [])))
+    snapshots = node |> Map.get(:warm_snapshots, %{}) |> Map.values() |> Enum.map(&length/1)
+    Enum.sum(templates) + Enum.sum(snapshots)
   end
 
   # One line per macOS placement naming every connected host, whether it
   # held a warm VM of the shape, and why it was or was not chosen, so a
   # create that boots cold beside a warm VM says why.
-  defp log_placement(sandbox, darwin, node_filter, result, refused) do
+  defp log_placement(sandbox, darwin, node_filter, result, refused, warm?, full) do
     chosen = with {:ok, name} <- result, do: name
 
     hosts =
       darwin
       |> Enum.sort_by(& &1.name)
       |> Enum.map_join(" ", fn node ->
-        warm = if warm?(node, sandbox), do: "warm:", else: ""
+        warm = if warm?.(node), do: "warm:", else: ""
 
-        "#{node.name |> String.split("-") |> List.last()}=#{warm}#{host_reason(node, sandbox, node_filter, chosen, refused)}"
+        "#{host_label(node.name)}=#{warm}#{host_reason(node, sandbox, node_filter, chosen, refused, full)}"
       end)
 
     Logger.info("sandboxes: macOS placement",
@@ -73,14 +130,25 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     )
   end
 
-  defp host_reason(%{name: chosen}, _sandbox, _node_filter, chosen, _refused), do: "chosen"
+  # Rack hosts are named `…-<site>-runner-<host>`, and host names repeat
+  # across sites (ber1 and larch both have b01–b05), so the label keeps the
+  # site: `ber1/b03`.
+  defp host_label(name) do
+    case name |> String.split("-") |> Enum.reverse() do
+      [host, "runner", site | _rest] -> "#{site}/#{host}"
+      [host | _rest] -> host
+    end
+  end
 
-  defp host_reason(node, sandbox, node_filter, _chosen, refused) do
+  defp host_reason(%{name: chosen}, _sandbox, _node_filter, chosen, _refused, _full), do: "chosen"
+
+  defp host_reason(node, sandbox, node_filter, _chosen, refused, full) do
     cond do
       Map.has_key?(refused, node.name) -> "refused_#{refused[node.name]}_#{room_status(node, sandbox)}"
       not node_filter.(node) -> "excluded"
       (status = template_status(node, sandbox.template)) != :ok -> status
       (status = grant_status(node)) != :ok -> status
+      MapSet.member?(full, node.name) -> "no_slot"
       true -> "not_tried"
     end
   end
@@ -94,9 +162,19 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         node = Map.put(info, :name, sandbox.node_name)
 
         case grant_status(node) do
-          :ok -> sandbox |> reserve(node, :resuming) |> host_full()
-          :grant_denied -> {:error, {:host_busy, :ci}}
-          _stale_or_missing -> {:error, {:host_busy, :no_grant}}
+          # The refusal rolled back the reservation's transaction, so it is
+          # recorded here.
+          :ok ->
+            sandbox
+            |> reserve(node, :resuming)
+            |> Concurrency.recorded(sandbox.account_id, sandbox)
+            |> host_full()
+
+          :grant_denied ->
+            {:error, {:host_busy, :ci}}
+
+          _stale_or_missing ->
+            {:error, {:host_busy, :no_grant}}
         end
 
       {:ok, _pid, _info} ->
@@ -136,10 +214,12 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       %Sandbox{state: :archived} = sandbox ->
         with :ok <- quota(sandbox), do: placement(environment)
 
-      %Sandbox{} = sandbox ->
+      %Sandbox{state: state, node_name: node_name} = sandbox when state != :error or is_binary(node_name) ->
         with :ok <- quota(sandbox), do: host_admission(sandbox)
 
-      nil ->
+      # Nothing, or an errored one without a node, which is replaced
+      # (`Router.find_or_create_sandbox/3`).
+      _new ->
         with :ok <- Capacity.quota(environment.account_id, environment), do: placement(environment)
     end
   end
@@ -191,13 +271,55 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     end
   end
 
+  @doc "Whether a connected macOS host has `template` ready, whatever its grant or room."
+  def template_ready?(template) do
+    Enum.any?(Nodes.connected_nodes(), &(&1[:platform] == "darwin" and template_status(&1, template) == :ok))
+  end
+
   defp ready?(node, template) do
     node[:platform] == "darwin" and allowed?(node) and template_status(node, template) == :ok
   end
 
-  defp warm?(node, sandbox) do
+  # The warm VMs of the sandbox's shape the host reported, of its template or,
+  # for a create from a disk snapshot, cloned from that snapshot.
+  defp warm_count(node, sandbox, nil) do
     shape = "#{sandbox.vcpus}x#{sandbox.memory_mb}"
-    Enum.any?(Map.get(node, :templates, []), &(&1.name == sandbox.template and shape in Map.get(&1, :warm, [])))
+
+    node
+    |> Map.get(:templates, [])
+    |> Enum.filter(&(&1.name == sandbox.template))
+    |> Enum.map(fn template -> Enum.count(Map.get(template, :warm, []), &(&1 == shape)) end)
+    |> Enum.sum()
+  end
+
+  defp warm_count(node, sandbox, disk_snapshot_id) do
+    shape = "#{sandbox.vcpus}x#{sandbox.memory_mb}"
+    node |> Map.get(:warm_snapshots, %{}) |> Map.get(disk_snapshot_id, []) |> Enum.count(&(&1 == shape))
+  end
+
+  # Sandboxes of this template and shape placed on each host that its last
+  # report of warm VMs may not reflect yet: still creating, or created after
+  # it. Each may have claimed a warm VM the report lists, so a host counts as
+  # warm only while it reports more. Without this, a second create right after
+  # a first one went to the same host for the warm VM the first had taken,
+  # waited there for a CI slot and booted cold (16-17 s, 2026-12-11).
+  defp unreported_claims(nodes, sandbox) do
+    reported_at = Map.new(nodes, &{&1.name, Map.get(&1, :warm_reported_at)})
+
+    from(s in Sandbox,
+      where:
+        s.node_name in ^Map.keys(reported_at) and s.id != ^sandbox.id and s.template == ^sandbox.template and
+          s.vcpus == ^sandbox.vcpus and s.memory_mb == ^sandbox.memory_mb and
+          s.inserted_at > ago(10, "minute"),
+      select: {s.node_name, s.state, s.inserted_at}
+    )
+    |> Repo.all()
+    |> Enum.filter(fn {node_name, state, inserted_at} ->
+      at = reported_at[node_name]
+      # Rows keep whole seconds, so one inserted in the report's second counts.
+      state == :creating or is_nil(at) or not DateTime.before?(inserted_at, DateTime.truncate(at, :second))
+    end)
+    |> Enum.frequencies_by(fn {node_name, _state, _inserted_at} -> node_name end)
   end
 
   def allowed?(node), do: grant_status(node) == :ok
@@ -246,7 +368,9 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         true -> :ok
       end
     else
-      %{"node_uid" => _} -> :grant_mismatch
+      # tart-kubelet forwards an empty grant when its Node has no grant
+      # annotation, so an empty `node_uid` means no grant, not another Node's.
+      %{"node_uid" => uid} when uid not in [nil, ""] -> :grant_mismatch
       _ -> :no_grant
     end
   end

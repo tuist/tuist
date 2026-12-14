@@ -250,7 +250,9 @@ public class CachedManifestLoader: ManifestLoading {
     }
 
     private func calculateEnvironmentHash() -> String? {
-        let tuistEnvVariables = Environment.current.manifestLoadingVariables.map { "\($0.key)=\($0.value)" }.sorted()
+        let tuistEnvVariables = Environment.current.manifestLoadingVariables
+            .filter { !TuistEnvironment.Environment.perInvocationVariableKeys.contains($0.key) }
+            .map { "\($0.key)=\($0.value)" }.sorted()
         guard !tuistEnvVariables.isEmpty else {
             return nil
         }

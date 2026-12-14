@@ -11,7 +11,7 @@
       }
       secondary_text={dgettext("dashboard", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={
           {environment, label} <- [
             {"any", dgettext("dashboard", "Any")},
@@ -44,13 +44,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel", detail: %{id: "#{@cache_id}-date-range"})
-          }
-        />
         <.button
           label={dgettext("dashboard", "Apply")}
           phx-click={
@@ -115,7 +108,7 @@
         legend_color={transport_color(metric.color, metric.type)}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             :for={type <- metric.options}
             value={type}
             phx-click={metric.event}
@@ -130,7 +123,7 @@
                 do:
                   transport_value(metric.id, transport_metric(@analytics.result, metric.id, type))}</span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
     </div>

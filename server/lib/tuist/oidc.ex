@@ -5,13 +5,19 @@ defmodule Tuist.OIDC do
   Supported providers:
   - GitHub Actions
   - CircleCI
-  - Bitrise
   - Amp orbs, through account-connected Amp workspaces
   - Claude Code cloud sessions, through account-connected Claude Code
     environments (session tokens, `sk-ant-cc-<JWT>`)
   - Commands in member sandboxes, through the identity token Tuist minted
     for each (`Tuist.Sandboxes.CommandCredentials`)
-  - Configured workload identity providers
+  - Configured workload identity providers, including Bitrise: its
+    repository claims come from the app's settings, which any app admin can
+    point at any repository, so an account trusts its own Bitrise workspace
+    or app through a trust policy instead. Until 2027-01-01, a Bitrise token
+    exchanged without an account handle still maps to the GitHub repository
+    it names when that repository's projects belong to an account in
+    `legacy_bitrise_account_ids/0`, so those customers' builds keep working
+    while they move over
   """
 
   alias Tuist.Accounts.OIDCTrustPolicy
@@ -27,9 +33,11 @@ defmodule Tuist.OIDC do
   @github_actions_issuer "https://token.actions.githubusercontent.com"
   @github_actions_enterprise_issuer_prefix "https://token.actions.githubusercontent.com/"
   @github_actions_jwks_uri "https://token.actions.githubusercontent.com/.well-known/jwks"
-  @bitrise_issuer "https://token.builds.bitrise.io"
   @circleci_issuer_prefix "https://oidc.circleci.com/org/"
   @amp_issuer "https://ampcode.com/api/workload-identity"
+  # Not a built-in provider: see the module documentation.
+  @bitrise_issuer "https://token.builds.bitrise.io"
+  @bitrise_repository_cutoff ~U[2027-01-01 00:00:00Z]
   @audience "tuist"
   # Amp recommends an audience that names the relying service.
   @amp_audience "https://tuist.dev"
@@ -61,7 +69,11 @@ defmodule Tuist.OIDC do
           builtin_claims(token, issuer, provider)
 
         error ->
-          if OIDCTrustPolicy.reserved_issuer?(issuer), do: error, else: Workload.claims(token, issuer, account_handle)
+          cond do
+            OIDCTrustPolicy.reserved_issuer?(issuer) -> error
+            issuer == @bitrise_issuer and account_handle in [nil, ""] -> legacy_bitrise_claims(token, issuer)
+            true -> Workload.claims(token, issuer, account_handle)
+          end
       end
     end
   end
@@ -132,16 +144,24 @@ defmodule Tuist.OIDC do
   """
   def amp_policy_claims(token, account_handle), do: Workload.claims(token, @amp_issuer, account_handle)
 
-  @doc "The signed creator of an Amp thread, for attribution only, never authorization."
+  @doc """
+  The signed creator of an Amp thread, for attribution only, never authorization.
+
+  Amp signs `user_id` and `thread_id` as the thread's creator and orb, so they
+  are read directly instead of rebuilding `sub`, whose layers depend on who
+  owns the thread's workspace and project and differ for personal projects.
+
+  `:invalid_token` means the token can never prove a creator. A signature
+  that fails to verify may instead come from a key Amp rotated in after the
+  key set was cached, so it is returned as `:invalid_signature`.
+  """
   def amp_creator(token, audience) when is_binary(token) and byte_size(token) <= 16_384 and is_binary(audience) do
     with {:ok, @amp_issuer} <- peek_issuer(token),
          {:ok, claims} <- verify(token, amp_jwks_uri()),
          :ok <- audience_includes(claims, audience),
-         %{"token_use" => "exchanged", "user_id" => user_id, "thread_id" => thread_id, "sub" => subject} <- claims,
-         true <- is_binary(subject),
+         %{"token_use" => "exchanged", "user_id" => user_id, "thread_id" => thread_id} <- claims,
          true <- is_binary(user_id) and Regex.match?(~r/\Auser_[A-Za-z0-9_-]{1,120}\z/, user_id),
-         {:ok, thread_uuid} <- amp_thread_uuid(thread_id),
-         ^subject <- amp_creator_subject(claims, user_id, thread_id) do
+         {:ok, thread_uuid} <- amp_thread_uuid(thread_id) do
       name =
         Enum.find(
           [claims["preferred_username"], claims["name"], claims["email"], user_id],
@@ -157,6 +177,8 @@ defmodule Tuist.OIDC do
          username: if(ReportActor.valid_identifier?(claims["preferred_username"]), do: claims["preferred_username"])
        }}
     else
+      {:error, :jwks_fetch_failed, _jwks_uri} -> {:error, :jwks_unavailable}
+      {:error, :invalid_signature} -> {:error, :invalid_signature}
       _ -> {:error, :invalid_token}
     end
   rescue
@@ -175,28 +197,6 @@ defmodule Tuist.OIDC do
   defp amp_thread_uuid("T-" <> uuid), do: Ecto.UUID.cast(uuid)
   defp amp_thread_uuid(_), do: :error
 
-  defp amp_creator_subject(claims, user_id, thread_id) do
-    workspace = claims["workspace_id"]
-    project = claims["project_id"]
-
-    case {workspace, project, amp_uuid(workspace), amp_uuid(project)} do
-      {nil, nil, _, _} ->
-        "user:#{user_id}:thread:#{thread_id}"
-
-      {_, nil, workspace_uuid, _} when is_binary(workspace_uuid) ->
-        "workspace:#{workspace}:user:#{user_id}:thread:#{thread_id}"
-
-      {nil, _, _, project_uuid} when is_binary(project_uuid) ->
-        "user:#{user_id}:project:#{project}:thread:#{thread_id}"
-
-      {_, _, workspace_uuid, project_uuid} when is_binary(workspace_uuid) and is_binary(project_uuid) ->
-        "workspace:#{workspace}:project:#{project}:user:#{user_id}:thread:#{thread_id}"
-
-      _ ->
-        nil
-    end
-  end
-
   defp audience_includes(%{"aud" => audience}, audience), do: :ok
 
   defp audience_includes(%{"aud" => audiences}, audience) when is_list(audiences) do
@@ -212,6 +212,21 @@ defmodule Tuist.OIDC do
       identity_from_claims(claims, provider)
     end
   end
+
+  # Existing Bitrise builds keep the repository mapping until customers have
+  # moved to a trust policy; after the cutoff they must use one.
+  defp legacy_bitrise_claims(token, issuer) do
+    if DateTime.before?(Tuist.Time.utc_now(), @bitrise_repository_cutoff),
+      do: builtin_claims(token, issuer, :bitrise),
+      else: {:error, :bitrise_policy_required}
+  end
+
+  @doc """
+  The accounts that may still receive the legacy Bitrise repository mapping
+  before the cutoff: those whose Bitrise builds relied on it when it was
+  retired. Configured per deployment, so nobody else gets it.
+  """
+  def legacy_bitrise_account_ids, do: Tuist.Environment.legacy_bitrise_account_ids()
 
   defp peek_issuer(token) do
     case JOSE.JWT.peek_payload(token) do
@@ -235,7 +250,6 @@ defmodule Tuist.OIDC do
     end
   end
 
-  defp provider(@bitrise_issuer), do: {:ok, :bitrise}
   defp provider(@amp_issuer), do: {:ok, :amp}
 
   defp provider(@circleci_issuer_prefix <> org_id = issuer) do
@@ -263,6 +277,16 @@ defmodule Tuist.OIDC do
   # a workspace, can still match the account's custom trust policies.
   defp identity_from_claims(%{"token_use" => "exchanged"} = claims, :amp), do: {:ok, amp_identity(claims)}
   defp identity_from_claims(_claims, :amp), do: {:ok, %{amp_workspace_id: nil, amp_project_id: nil}}
+
+  defp identity_from_claims(claims, :bitrise) do
+    with {:ok, repository} <- repository_from_claims(claims, :bitrise) do
+      {:ok,
+       %{
+         repository: repository,
+         legacy_bitrise: %{app_slug: claims["app_slug"], workspace_slug: claims["workspace_slug"]}
+       }}
+    end
+  end
 
   defp identity_from_claims(claims, provider) do
     with {:ok, repository} <- repository_from_claims(claims, provider) do
@@ -403,9 +427,7 @@ defmodule Tuist.OIDC do
 
   defp validate_audience(claims, :amp), do: audience_includes(claims, @amp_audience)
 
-  defp validate_audience(%{"aud" => @audience}, provider) when provider in [:github_actions, :bitrise] do
-    :ok
-  end
+  defp validate_audience(%{"aud" => @audience}, provider) when provider in [:github_actions, :bitrise], do: :ok
 
   defp validate_audience(%{"aud" => audiences}, provider)
        when is_list(audiences) and provider in [:github_actions, :bitrise] do
@@ -416,9 +438,7 @@ defmodule Tuist.OIDC do
     end
   end
 
-  defp validate_audience(_claims, provider) when provider in [:github_actions, :bitrise] do
-    {:error, :invalid_audience}
-  end
+  defp validate_audience(_claims, provider) when provider in [:github_actions, :bitrise], do: {:error, :invalid_audience}
 
   defp validate_audience(_claims, _provider), do: :ok
 end

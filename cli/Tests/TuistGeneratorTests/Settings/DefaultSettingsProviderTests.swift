@@ -1,6 +1,7 @@
 import FileSystem
 import FileSystemTesting
 import Mockable
+import TestCoverageAttribution
 import Testing
 import struct TSCUtility.Version
 import TuistCore
@@ -9,6 +10,7 @@ import XcodeGraph
 @testable import TuistGenerator
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct DefaultSettingsProvider_iOSTests {
     private var subject: DefaultSettingsProvider!
 
@@ -1125,7 +1127,7 @@ struct DefaultSettingsProvider_iOSTests {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct DefaultSettingsProvider_MacosTests {
     private var subject: DefaultSettingsProvider!
 
@@ -1206,6 +1208,39 @@ struct DefaultSettingsProvider_MacosTests {
 
         // Then
         #expect(got == macroTargetEssentialReleaseSettings)
+    }
+
+    @Test(.withMockedXcodeController) func targetSettings_whenEssential_LoginItem() async throws {
+        // Given
+        let buildConfiguration: BuildConfiguration = .release
+        let settings = Settings(
+            base: [:],
+            configurations: [buildConfiguration: nil],
+            defaultSettings: .essential
+        )
+        let project = Project.test()
+        let target = Target.test(
+            destinations: [.mac],
+            product: .loginItem,
+            settings: settings
+        )
+        let graph = Graph.test(path: project.path)
+
+        // When
+        let got = try await subject.targetSettings(
+            target: target,
+            project: project,
+            buildConfiguration: buildConfiguration,
+            graphTraverser: GraphTraverser(graph: graph)
+        )
+
+        // Then
+        #expect(got["LD_RUNPATH_SEARCH_PATHS"] == .array([
+            "$(inherited)",
+            "@executable_path/../Frameworks",
+            "@executable_path/../../../../../Frameworks",
+        ]))
+        #expect(got["SKIP_INSTALL"] == "YES")
     }
 }
 

@@ -632,8 +632,8 @@ func TestReconcileTailscaleEgressService_Create(t *testing.T) {
 	if got.Labels["tuist.dev/fleet"] != "tuist-macos-fleet" {
 		t.Errorf("fleet label = %q, want tuist-macos-fleet", got.Labels["tuist.dev/fleet"])
 	}
-	if len(got.Spec.Ports) != 5 {
-		t.Fatalf("Spec.Ports len = %d, want 5", len(got.Spec.Ports))
+	if len(got.Spec.Ports) != 6 {
+		t.Fatalf("Spec.Ports len = %d, want 6", len(got.Spec.Ports))
 	}
 	// Ports must include the metrics scrape endpoints, pod-metrics:9091 for
 	// the Tart guests' own telemetry, vnc-relay:5900 for dashboard
@@ -660,6 +660,10 @@ func TestReconcileTailscaleEgressService_Create(t *testing.T) {
 	}
 	if portByName["ssh"] != 22 {
 		t.Errorf("ssh port = %d, want 22 (tart-kubelet drift update over the tailnet)", portByName["ssh"])
+	}
+	// The server dials macOS sandbox port forwards here (Sandboxes.open_port/2).
+	if portByName["sandbox-ports"] != SandboxPortRelayPort {
+		t.Errorf("sandbox-ports port = %d, want %d", portByName["sandbox-ports"], SandboxPortRelayPort)
 	}
 }
 

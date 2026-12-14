@@ -335,6 +335,39 @@ defmodule TuistWeb.PreviewControllerTest do
       refute plist_response =~ "/app.ipa</string>"
     end
 
+    test "escapes uploader-controlled fields so they cannot inject markup or script", %{conn: conn, user: user} do
+      # Given
+      payload =
+        ~s(x</string><script xmlns="http://www.w3.org/1999/xhtml" src="https://cdn.jsdelivr.net/gh/a/b/p.js"></script><string>y)
+
+      preview =
+        [
+          project: ProjectsFixtures.project_fixture(account_id: user.account.id),
+          type: :ipa,
+          display_name: "App",
+          version: "1.0 & <b>2</b>",
+          bundle_identifier: payload
+        ]
+        |> AppBuildsFixtures.preview_fixture()
+        |> Tuist.Repo.preload(project: :account)
+
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :ipa)
+      stub(Storage, :object_exists?, fn _object_key, _actor -> true end)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://storage.tuist.dev/build.ipa" end)
+
+      # When
+      conn =
+        get(conn, ~p"/#{preview.project.account.name}/#{preview.project.name}/previews/#{preview.id}/manifest.plist")
+
+      # Then
+      plist_response = response(conn, 200)
+
+      refute plist_response =~ "<script"
+      assert plist_response =~ "<string>x&lt;/string&gt;&lt;script xmlns=&quot;"
+      assert plist_response =~ "<string>1.0 &amp; &lt;b&gt;2&lt;/b&gt;</string>"
+      assert get_resp_header(conn, "content-security-policy") == ["default-src 'none'; sandbox"]
+    end
+
     test "raises not found error when the preview does not exist", %{conn: conn, user: user} do
       # Given
       # Create a project so we have a valid account/project path
@@ -430,10 +463,10 @@ defmodule TuistWeb.PreviewControllerTest do
       assert get_resp_header(conn, "content-type") == ["image/png"]
     end
 
-    test "returns 404 when the icon does not exist", %{conn: conn} do
+    test "returns 404 when the icon does not exist", %{conn: conn, user: user} do
       # Given
       preview =
-        [type: :ipa]
+        [type: :ipa, project: ProjectsFixtures.project_fixture(account_id: user.account.id)]
         |> AppBuildsFixtures.preview_fixture()
         |> Tuist.Repo.preload(project: :account)
 
@@ -551,6 +584,59 @@ defmodule TuistWeb.PreviewControllerTest do
       conn = get(build_conn(), "#{base_path}/#{preview.id}/manifest.plist")
 
       assert response(conn, 200) =~ "https://storage.tuist.dev/previews/build.zip?X-Amz-Signature=abc"
+    end
+
+    test "icon.png redirects signed-out visitors without an install token to log in", %{
+      preview: preview,
+      base_path: base_path
+    } do
+      reject(&Storage.stream_object/2)
+
+      conn = get(build_conn(), "#{base_path}/#{preview.id}/icon.png")
+
+      assert redirected_to(conn) == ~p"/users/log_in?#{%{return_to: "#{base_path}/#{preview.id}/icon.png"}}"
+    end
+
+    test "icon.png raises not found for signed-in users who cannot read the project", %{
+      conn: conn,
+      preview: preview,
+      base_path: base_path
+    } do
+      assert_raise NotFoundError, fn ->
+        get(conn, "#{base_path}/#{preview.id}/icon.png")
+      end
+    end
+
+    test "icon.png is served to signed-out visitors with a valid icon token", %{
+      preview: preview,
+      base_path: base_path
+    } do
+      stub(Storage, :stream_object, fn _object_key, _actor -> ["icon-content"] end)
+      token = AppBuilds.preview_icon_token(preview)
+
+      conn = get(build_conn(), "#{base_path}/#{preview.id}/icon.png?token=#{token}")
+
+      assert response(conn, 200) == "icon-content"
+    end
+
+    test "icon tokens and install tokens only open their own endpoints", %{preview: preview, base_path: base_path} do
+      icon_token = AppBuilds.preview_icon_token(preview)
+      install_token = AppBuilds.preview_install_token(preview)
+
+      assert redirected_to(get(build_conn(), "#{base_path}/#{preview.id}/icon.png?token=#{install_token}")) =~
+               "/users/log_in"
+
+      assert redirected_to(get(build_conn(), "#{base_path}/#{preview.id}/app.ipa?token=#{icon_token}")) =~
+               "/users/log_in"
+    end
+
+    test "icon.png is served without a token for public previews", %{project: project, base_path: base_path} do
+      stub(Storage, :stream_object, fn _object_key, _actor -> ["icon-content"] end)
+      preview = AppBuildsFixtures.preview_fixture(project: project, visibility: :public)
+
+      conn = get(build_conn(), "#{base_path}/#{preview.id}/icon.png")
+
+      assert response(conn, 200) == "icon-content"
     end
 
     test "app.ipa redirects signed-out visitors without an install token to log in", %{

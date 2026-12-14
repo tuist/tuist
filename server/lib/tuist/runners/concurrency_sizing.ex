@@ -3,19 +3,26 @@ defmodule Tuist.Runners.ConcurrencySizing do
   Growth-only runner concurrency sizing for enabled Pro and Enterprise accounts.
 
   Recurring sizing uses the second-highest daily peak in fourteen completed UTC
-  days, with 25% or one observed machine of headroom. The queue path only asks
-  for room for one recent, valid job blocked by current claims. Neither path
-  consumes the asynchronous ClickHouse replica or bypasses normal admission.
+  days, with 25% or one observed machine of headroom. The queue path asks for
+  room for every recent, valid queued job once one of them is blocked by
+  current claims. Neither path consumes the asynchronous ClickHouse replica or
+  bypasses normal admission.
 
-  An account/platform grows at most once per 24h, by at most 50%, and no more
-  than doubles in a rolling week, counted from its latest plan or operator
-  grant. Existing grants, including contractual
-  minima, are never reduced, even when above the automatic safety ceilings.
+  Below the platform's fast-growth threshold an account grows straight to its
+  demand, up to that threshold, at most once an hour: a jump there is small
+  in absolute terms. There the queue path sizes to the larger of what waits
+  now and the hour's peak demand, with the same headroom, so a new account's
+  growing bursts do not each wait out a cooldown. Above it, an
+  account/platform grows at most once per 24h and by at most 50%, up to the
+  automatic safety ceiling. Operator edits always hold growth for 24h.
+  Existing grants, including contractual minima, are never reduced, even when
+  above the automatic safety ceilings.
   """
   import Ecto.Query
 
   alias Tuist.Accounts.Account
   alias Tuist.Billing
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Concurrency
@@ -24,8 +31,12 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
-  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 128, memory_gb: 384}}
+  # macOS: 32 standard guests, about a third of the 44-host fleet's slots.
+  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 256, memory_gb: 768}}
   @quanta %{linux: %{vcpus: 4, memory_gb: 8}, macos: %{vcpus: 8, memory_gb: 24}}
+  # Up to these limits growth ignores the 50% step bound and its cooldown is
+  # an hour: twelve baseline macOS guests, and half the Linux ceiling.
+  @fast_growth %{linux: %{vcpus: 128, memory_gb: 512}, macos: %{vcpus: 96, memory_gb: 288}}
   @hourly_budget 5
 
   @doc """
@@ -98,14 +109,14 @@ defmodule Tuist.Runners.ConcurrencySizing do
   defp grow_limit(limit, mode, demand, now) do
     # The sweep's clock predates this lock. Include changes committed
     # since it started, especially a manual edit we just waited behind.
-    history = ConcurrencyHistory.between(limit.account_id, DateTime.add(now, -7, :day), DateTime.utc_now())
+    history = ConcurrencyHistory.between(limit.account_id, DateTime.add(now, -1, :day), DateTime.utc_now())
     platform_history = Enum.filter(history, &(&1.platform == limit.platform))
     target = if mode == :daily, do: demand, else: queued_demand(limit.account_id, limit.platform, limit, now)
 
     with %{} <- target,
-         true <- may_grow?(platform_history, now),
+         true <- may_grow?(limit, platform_history, now),
          true <- budget_available?(now),
-         resources = bounded_target(limit.platform, limit, target, since_latest_grant(platform_history)),
+         resources = bounded_target(limit.platform, limit, target),
          true <- resources.vcpus > limit.vcpus or resources.memory_gb > limit.memory_gb do
       apply_growth(limit, resources, mode, now)
       resources
@@ -116,7 +127,7 @@ defmodule Tuist.Runners.ConcurrencySizing do
 
   defp eligible?(account) do
     Billing.effective_plan(account) in [:pro, :enterprise] and
-      Tuist.FeatureFlags.runners_enabled?(account) and
+      Environment.runners_available?() and
       Tuist.FeatureFlags.runner_concurrency_growth_enabled?(account)
   end
 
@@ -140,29 +151,114 @@ defmodule Tuist.Runners.ConcurrencySizing do
     used = Map.fetch!(Concurrency.usage_by_platform(account_id), platform)
     platform_name = Atom.to_string(platform)
 
+    jobs =
+      WorkflowJob
+      |> where([j], j.account_id == ^account_id and j.platform == ^platform_name and j.status == "queued")
+      |> where(
+        [j],
+        j.enqueued_at >= ^DateTime.add(now, -3600, :second) and j.enqueued_at <= ^DateTime.add(now, -60, :second)
+      )
+      |> Repo.all()
+      |> Enum.map(&%{vcpus: &1.vcpus, memory_gb: &1.memory_gb})
+      |> Enum.filter(&Catalog.find_shape(platform, &1.vcpus, &1.memory_gb))
+
+    # Pressure is one job the limit blocks; the target then makes room for
+    # every queued job at once, so a burst is not admitted one step at a time.
+    # The bounds in `bounded_target/3` still cap how far that goes.
+    if Enum.any?(jobs, &(not Concurrency.fits?(used, Concurrency.limit_resources(limit), &1))) do
+      waiting = Enum.reduce(jobs, used, &%{vcpus: &2.vcpus + &1.vcpus, memory_gb: &2.memory_gb + &1.memory_gb})
+
+      # A new account's bursts arrive faster than the hourly cooldown: sized
+      # to the moment, each step fit that burst and the next, larger one hit
+      # the new limit again. Below the fast-growth threshold, size to the
+      # hour's peak demand with headroom instead. Its absolute cap is
+      # unchanged; above it, growth keeps sizing to what is waiting now.
+      if fast_growth?(limit) do
+        peak = recent_peak_demand(account_id, platform, now)
+
+        largest =
+          Enum.reduce(
+            jobs,
+            %{vcpus: 0, memory_gb: 0},
+            &%{vcpus: max(&2.vcpus, &1.vcpus), memory_gb: max(&2.memory_gb, &1.memory_gb)}
+          )
+
+        Map.new([:vcpus, :memory_gb], fn resource ->
+          demand = max(Map.fetch!(waiting, resource), Map.fetch!(peak, resource))
+          {resource, max(ceil(demand * 1.25), demand + Map.fetch!(largest, resource))}
+        end)
+      else
+        waiting
+      end
+    end
+  end
+
+  # The most the account would have run at once in the last hour had nothing
+  # been held: each job from its enqueue for as long as it ran (capped at six
+  # hours, like sessions in recurring sizing), and live jobs through now.
+  # Jobs that never started, such as skipped or cancelled ones, aren't demand.
+  defp recent_peak_demand(account_id, platform, now) do
+    since = DateTime.add(now, -3600, :second)
+    platform_name = Atom.to_string(platform)
+
     WorkflowJob
-    |> where([j], j.account_id == ^account_id and j.platform == ^platform_name and j.status == "queued")
+    |> where([j], j.account_id == ^account_id and j.platform == ^platform_name)
+    |> where([j], j.enqueued_at >= ^DateTime.add(since, -6, :hour) and j.enqueued_at <= ^now)
     |> where(
       [j],
-      j.enqueued_at >= ^DateTime.add(now, -3600, :second) and j.enqueued_at <= ^DateTime.add(now, -60, :second)
+      j.status in ["queued", "claimed", "running"] or (not is_nil(j.started_at) and j.completed_at > ^since)
     )
-    |> order_by([j], asc: j.enqueued_at, asc: j.workflow_job_id)
+    |> select([j], %{
+      status: j.status,
+      enqueued_at: j.enqueued_at,
+      started_at: j.started_at,
+      completed_at: j.completed_at,
+      vcpus: j.vcpus,
+      memory_gb: j.memory_gb
+    })
     |> Repo.all()
-    |> Enum.find_value(fn job ->
-      resources = %{vcpus: job.vcpus, memory_gb: job.memory_gb}
+    |> Enum.filter(&Catalog.find_shape(platform, &1.vcpus, &1.memory_gb))
+    |> Enum.flat_map(fn job ->
+      starts = DateTime.to_unix(job.enqueued_at)
 
-      if Catalog.find_shape(platform, job.vcpus, job.memory_gb) &&
-           not Concurrency.fits?(used, Concurrency.limit_resources(limit), resources) do
-        %{vcpus: used.vcpus + job.vcpus, memory_gb: used.memory_gb + job.memory_gb}
+      ends =
+        if job.status in ["queued", "claimed", "running"] do
+          DateTime.to_unix(now)
+        else
+          starts + min(DateTime.diff(job.completed_at, job.started_at), 6 * 3600)
+        end
+
+      if ends > DateTime.to_unix(since) do
+        [{max(starts, DateTime.to_unix(since)), job.vcpus, job.memory_gb}, {ends, -job.vcpus, -job.memory_gb}]
+      else
+        []
       end
+    end)
+    # At the same instant, releases come before arrivals.
+    |> Enum.sort_by(fn {at, vcpus, _} -> {at, vcpus > 0} end)
+    |> Enum.reduce({%{vcpus: 0, memory_gb: 0}, %{vcpus: 0, memory_gb: 0}}, fn {_, vcpus, memory_gb}, {running, peak} ->
+      running = %{vcpus: running.vcpus + vcpus, memory_gb: running.memory_gb + memory_gb}
+      {running, %{vcpus: max(peak.vcpus, running.vcpus), memory_gb: max(peak.memory_gb, running.memory_gb)}}
+    end)
+    |> elem(1)
+  end
+
+  defp may_grow?(limit, history, now) do
+    # Manual changes always get a full day, so an operator's reduction cannot
+    # be immediately undone. The pause flag provides a durable operator hold.
+    # Automatic growth below the fast-growth threshold waits an hour instead.
+    manual_since = DateTime.add(now, -1, :day)
+    automatic_since = if fast_growth?(limit), do: DateTime.add(now, -3600, :second), else: manual_since
+
+    not Enum.any?(history, fn change ->
+      (change.source == "manual" and DateTime.after?(change.recorded_at, manual_since)) or
+        (change.source == "automatic" and DateTime.after?(change.recorded_at, automatic_since))
     end)
   end
 
-  defp may_grow?(history, now) do
-    since = DateTime.add(now, -1, :day)
-    # Manual changes get the same cooldown, so an operator's reduction cannot
-    # be immediately undone. The pause flag provides a durable operator hold.
-    not Enum.any?(history, &(&1.source in ["automatic", "manual"] and DateTime.after?(&1.recorded_at, since)))
+  defp fast_growth?(limit) do
+    threshold = Map.fetch!(@fast_growth, limit.platform)
+    limit.vcpus < threshold.vcpus or limit.memory_gb < threshold.memory_gb
   end
 
   defp budget_available?(now) do
@@ -174,28 +270,17 @@ defmodule Tuist.Runners.ConcurrencySizing do
     |> Kernel.<(@hourly_budget)
   end
 
-  # Plan defaults and operator edits are grants, not growth: the weekly
-  # doubling bound counts from the latest one, so automatic growth can always
-  # double what was last granted. An upgrade records no `plan` row when an
-  # operator had already raised the account above the plan's defaults, so
-  # counting only plan rows would hold it at twice its pre-upgrade limit for a
-  # week. History is oldest first.
-  defp since_latest_grant(history) do
-    case history |> Enum.reverse() |> Enum.find_index(&(&1.source in ["plan", "manual"])) do
-      nil -> history
-      index -> Enum.take(history, -(index + 1))
-    end
-  end
-
-  defp bounded_target(platform, current, target, history) do
+  defp bounded_target(platform, current, target) do
     Map.new([:vcpus, :memory_gb], fn resource ->
       existing = Map.fetch!(current, resource)
       quantum = get_in(@quanta, [platform, resource])
-      week_floor = Enum.reduce(history, existing, &min(Map.fetch!(&1, resource), &2))
 
+      # Up to the fast-growth threshold, growth goes straight to demand; past
+      # it, one step adds at most 50%, so a large limit never doubles in a day.
       ceiling =
-        [get_in(@ceilings, [platform, resource]), div(existing * 3, 2), week_floor * 2]
-        |> Enum.min()
+        @ceilings
+        |> get_in([platform, resource])
+        |> min(max(div(existing * 3, 2), get_in(@fast_growth, [platform, resource])))
         |> then(&(div(&1, quantum) * quantum))
 
       desired = Map.fetch!(target, resource)

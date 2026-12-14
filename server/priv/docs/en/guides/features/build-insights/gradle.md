@@ -29,7 +29,7 @@ The `uploadInBackground` option is available in the `tuist` extension block in `
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `uploadInBackground` | `Boolean?` | `null` (background locally, foreground on CI) | Whether to upload build insights in the background for local builds. |
+| `uploadInBackground` | `Boolean?` | `null` (background locally, foreground on CI) | Whether to upload build insights in the background for local builds. Builds run with `--no-daemon` always upload in the foreground, because Gradle exits as soon as they finish. |
 
 This setting does not affect remote cache settings in the `buildCache` block.
 

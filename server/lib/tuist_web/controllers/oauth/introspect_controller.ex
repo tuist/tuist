@@ -5,16 +5,30 @@ defmodule TuistWeb.Oauth.IntrospectController do
   alias Boruta.Oauth.Error
   alias Boruta.Oauth.Request
   alias Tuist.Environment
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.SelfHostedClients
   alias Tuist.OAuth.Introspection
 
-  def introspect(%Plug.Conn{} = conn, _params) do
+  # Self-hosted credentials are `cache_…` IDs, which Boruta's introspection
+  # schema rejects for not being UUIDs, so they are verified before Boruta
+  # parses the request.
+  def introspect(%Plug.Conn{} = conn, %{"client_id" => client_id} = params) when is_binary(client_id) do
+    cond do
+      ManagedCredentials.managed_client_id?(client_id) -> introspect_scoped(conn, params, &ManagedCredentials.verify/2)
+      dedicated_kura_client?(client_id) -> introspect_with_boruta(conn)
+      true -> introspect_scoped(conn, params, &SelfHostedClients.verify/2)
+    end
+  end
+
+  def introspect(%Plug.Conn{} = conn, _params), do: introspect_with_boruta(conn)
+
+  defp introspect_with_boruta(conn) do
     case Request.introspect_request(conn) do
       {:ok, request} ->
         if dedicated_kura_client?(request.client_id) do
           introspect_control_plane(conn, request)
         else
-          introspect_self_hosted(conn, request)
+          invalid_client(conn)
         end
 
       {:error, %Error{} = error} ->
@@ -37,17 +51,24 @@ defmodule TuistWeb.Oauth.IntrospectController do
     end
   end
 
-  # Customer self-hosted node: verify the tenant-scoped credential and constrain
-  # the response to the credential's account, so a node can only introspect its
-  # own tenant's tokens.
-  defp introspect_self_hosted(conn, request) do
-    case SelfHostedClients.verify(request.client_id, conn.params["client_secret"]) do
+  # Customer self-hosted node or a managed pod's tenant-bound credential: verify
+  # it and constrain the response to the credential's account, so a node can
+  # only introspect its own tenant's tokens.
+  defp introspect_scoped(conn, %{"client_id" => client_id, "client_secret" => client_secret, "token" => token}, verify)
+       when is_binary(client_secret) and is_binary(token) do
+    case verify.(client_id, client_secret) do
       {:ok, account} ->
-        respond_introspection(conn, Introspection.token_response(request.token, account))
+        respond_introspection(conn, Introspection.token_response(token, account))
 
       :error ->
         invalid_client(conn)
     end
+  end
+
+  defp introspect_scoped(conn, _params, _verify) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "invalid_request", error_description: "client_id, client_secret and token are required."})
   end
 
   defp respond_introspection(conn, response) do
@@ -67,7 +88,8 @@ defmodule TuistWeb.Oauth.IntrospectController do
   end
 
   defp dedicated_kura_client?(client_id) do
-    Environment.kura_control_plane_configured?() and
+    Environment.kura_fleet_credential_accepted?() and
+      Environment.kura_control_plane_configured?() and
       client_id == Environment.kura_control_plane_client_id()
   end
 

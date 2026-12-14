@@ -11,7 +11,8 @@
 {{- /*
 zot fetches an image of the repositories on its first manifest request and
 answers only once all of it is local, with the upstream's digest; concurrent
-requests for it share that one fetch. tart-kubelet waits for that answer
+requests for it by the same reference share that one fetch (a tag and its
+digest are two). tart-kubelet waits for that answer
 itself (Tart's own client gives up after 60 idle seconds) and pulls by the
 digest it was given. zot's periodic sync cannot run against ghcr.io, which
 refuses the repository listing it starts from, so the prewarm container
@@ -21,21 +22,42 @@ below asks for each prewarm tag instead, through the same on-demand path.
 {{- range $repositories }}
 {{- $onDemand = append $onDemand (dict "prefix" .) }}
 {{- end }}
-{{- $registries := list (dict "urls" (list (printf "https://%s" $cache.upstream)) "onDemand" true "tlsVerify" true "maxRetries" 3 "retryDelay" "1m" "content" $onDemand) }}
-{{- $keepTags := list (dict "pulledWithin" $cache.keepPulledWithin) }}
-{{- if $prewarmTags }}
-{{- $quoted := list }}
+{{- /*
+HTTP/1.1, one connection per request, 2 at a time: over HTTP/2 every fetch
+shared one connection to ghcr.io, and on 2026-11-27 its streams were reset
+(PROTOCOL_ERROR) whenever new syncs started on it, every ~10 minutes, failing
+each ~65 GB image fetch in progress before any finished. At 8 requests at a
+time, from 19:04 to 23:00 that day, layer downloads were cut instead
+(unexpected EOF, short reads past their backoffs) while the release's 20
+images were fetched at once, and each cut discarded its whole image.
+*/}}
+{{- $registries := list (dict "urls" (list (printf "https://%s" $cache.upstream)) "onDemand" true "tlsVerify" true "maxRetries" 3 "retryDelay" "1m" "disableHTTP2" true "reqConcurrent" 2 "content" $onDemand) }}
+{{- /*
+Retention matches each prewarm Xcode's tags by a pattern that spans releases,
+not by this release's tags, so the config, and with it the pod, stays the same
+from one runner release to the next: a release that restarted zot cut every
+pull in flight to ghcr.io (2026-11-28, 16:24 and 17:22). Of an Xcode's tags zot
+keeps the one it synced last, which the prewarm keeps at this release's, and
+any pulled within keepPulledWithin. A pinned imageTag is kept as is.
+*/}}
+{{- $keepTags := list }}
 {{- range $prewarmTags }}
-{{- $quoted = append $quoted (regexQuoteMeta .) }}
+{{- if .releases }}
+{{- $keepTags = append $keepTags (dict "patterns" (list .pattern) "mostRecentlyPushedCount" 1 "pulledWithin" $cache.keepPulledWithin) }}
+{{- else }}
+{{- $keepTags = append $keepTags (dict "patterns" (list .pattern)) }}
 {{- end }}
-{{- $keepTags = prepend $keepTags (dict "patterns" (list (printf "^(%s)$" (join "|" $quoted)))) }}
 {{- end }}
+{{- $keepTags = append $keepTags (dict "pulledWithin" $cache.keepPulledWithin) }}
 {{- $prewarmURLs := list }}
 {{- range $repository := $repositories }}
-{{- range $tag := $prewarmTags }}
-{{- $prewarmURLs = append $prewarmURLs (printf "http://%s:%d/v2/%s/manifests/%s" $address (int $cache.port) $repository $tag) }}
+{{- range $prewarmTags }}
+{{- with .tag }}
+{{- $prewarmURLs = append $prewarmURLs (printf "http://%s:%d/v2/%s/manifests/%s" $address (int $cache.port) $repository .) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- $prewarmName := printf "%s-prewarm" ($name | trunc 55 | trimSuffix "-") }}
 {{- $config := dict
   "distSpecVersion" "1.1.1"
   "storage" (dict
@@ -62,6 +84,25 @@ metadata:
 data:
   config.json: |
     {{- $config | toPrettyJson | nindent 4 }}
+{{- if $prewarmTags }}
+---
+# The manifests the prewarm container asks for, one per line. They name this
+# release's tags, so they live in a file the container reads each pass rather
+# than in the pod, which a release would otherwise restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $prewarmName }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rackNodes.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: rack-image-cache
+data:
+  urls: |
+    {{- range $prewarmURLs }}
+    {{ . }}
+    {{- end }}
+{{- end }}
 ---
 # The cache's blobs, on the node's XFS /data under a project quota, so a
 # cache that fills cannot take the node's Kura region with it. Bound to the
@@ -163,13 +204,14 @@ spec:
               mountPath: /var/lib/zot
             - name: tmp
               mountPath: /tmp
-        {{- if $prewarmURLs }}
+        {{- if $prewarmTags }}
         # Asks the cache for each prewarm image every syncInterval, one at a
-        # time, so a release's images are fetched once, as soon as the deploy
-        # names them, before a mini asks. A manifest the cache already holds
-        # answers at once (after zot checks the tag against the upstream); one
-        # it does not is answered when all of it is local, which the read
-        # timeout outlasts.
+        # time, so a release's images are fetched once, within a pass of the
+        # deploy naming them, before a mini asks. A manifest the cache already
+        # holds answers at once (after zot checks the tag against the
+        # upstream); one it does not is answered when all of it is local, which
+        # the read timeout outlasts. It rereads the list each pass: the kubelet
+        # updates the mounted ConfigMap within a minute or two of a deploy.
         - name: prewarm
           image: {{ printf "%s:%s" $cache.prewarmImage.repository $cache.prewarmImage.tag | quote }}
           imagePullPolicy: {{ $cache.prewarmImage.pullPolicy }}
@@ -177,7 +219,7 @@ spec:
           args:
             - |
               while :; do
-                for url in {{ join " " $prewarmURLs }}; do
+                for url in $(cat /etc/prewarm/urls); do
                   if wget -q -O /dev/null -T 10800 --header "Accept: application/vnd.oci.image.manifest.v1+json" "$url"; then
                     echo "prewarmed $url"
                   else
@@ -199,6 +241,10 @@ spec:
               memory: 16Mi
             limits:
               memory: 32Mi
+          volumeMounts:
+            - name: prewarm
+              mountPath: /etc/prewarm
+              readOnly: true
         {{- end }}
       volumes:
         - name: config
@@ -210,5 +256,10 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi
+        {{- if $prewarmTags }}
+        - name: prewarm
+          configMap:
+            name: {{ $prewarmName }}
+        {{- end }}
 {{- end }}
 {{- end }}

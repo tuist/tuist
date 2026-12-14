@@ -8,83 +8,54 @@
 # Physical security policy
 
 - **Policy owner:** Pedro Piñera Buendía
-- **Policy owner:** Effective Date: Oct 16, 2024
+- **Effective date:** Oct 16, 2024
 
 ## Purpose
 
-To prevent unauthorized physical access or damage to the organization's information and information processing facilities.
+To prevent unauthorized physical access to, or damage to, Tuist GmbH's information and information processing facilities.
 
 ## Scope
 
-All Tuist GmbH offices and locations. This Policy applies to all employees of Tuist GmbH, and to all external parties with
-physical access to Tuist GmbH owned or leased facilities.
+Tuist is a remote company without an office. This policy covers the places where Tuist GmbH information is processed:
 
-## Physical security perimeter
+- Provider data centres that host rented infrastructure (Hetzner, Scaleway, OVHcloud) and managed services (Tigris, Cloudflare, Grafana Cloud, Google Workspace, GitHub, 1Password).
+- Servers Tuist GmbH owns, in its racks at the NTT Berlin data centres.
+- The places where employees and contractors work, and the laptops they use.
 
-Physical offices and processing facilities shall meet all local building codes for construction materials for walls, windows,
-doors, and access control mechanisms. Some interior zones may be identified as secure areas where physical access is
-further restricted to a subset of Tuist GmbH personnel; such as private offices, wiring closets, print and server rooms, and
-server racks.
+It applies to all employees, contractors, and third parties with physical access to any of these.
 
-## Physical entry controls
+## Provider data centres
 
-Secure areas shall be protected by appropriate entry controls to ensure that only authorized personnel are allowed access.
-Where possible, Tuist GmbH access control systems shall be tied to a centralized system that provides granular access
-control for individual personnel. Access events shall be appropriately logged and reviewed as needed according to risk.
-Cameras and intrusion detection systems shall be used at facilities that store or process production or sensitive internal
-company data.
+Physical security of rented and managed infrastructure is the provider's responsibility, as described in the [Shared responsibility model](/security/shared-responsibility-model). Tuist GmbH assesses each provider's physical and environmental controls, through its SOC 2 or ISO 27001 reports or equivalent, as part of the [Third-party risk management policy](/security/access-and-risk-management/third-party-risk-management-policy).
 
-## Securing offices, rooms & facilities
+## Owned servers in colocation
 
-Physical security for offices, rooms and facilities shall be designed and applied to protect from theft, misuse, environmental
-threats, unauthorized access, and other threats to the confidentiality, integrity, and availability of classified data and
-systems.
+Tuist GmbH owns the servers, switches, and power equipment in its racks at NTT Berlin. NTT operates the buildings and is responsible for the perimeter, entry controls, visitor management, video surveillance, fire suppression, climate control, and backup power. Tuist GmbH is responsible for:
 
-## Protecting against external & environmental threats
+- **Who may enter.** Only personnel registered with NTT may access the racks. The CTO maintains that list, removes people when they no longer need access, and reviews it at least annually.
+- **Visits.** Visits are for installing, replacing, or repairing equipment. Anyone a Tuist GmbH person brings along stays with them, and the Tuist GmbH person is accountable for what they do.
+- **Remote management.** Machines are managed remotely over the tailnet. Management interfaces (AMT, BMCs, switch management) are not reachable from the internet.
+- **Disks.** Drives that leave the rack are wiped or destroyed according to the [Asset management policy](/security/physical-and-asset-security/asset-management-policy).
 
-Physical protection against natural disasters, malicious attack or accidents shall be designed and applied. Secure areas
-shall be monitored through the use of appropriate controls, such as intrusion detection systems, alarms, and/or video
-surveillance systems, where feasible. Visitor and third-party access to secure areas shall be restricted to reduce the risk of
-information loss and theft.
+## Working locations and laptops
 
-Production processing facilities shall be equipped with appropriate environmental and business continuity controls including
-fire-suppression systems, climate control and monitoring systems, and emergency backup power systems. Physical
-information system hardware and supporting infrastructure shall be regularly serviced and maintained in accordance with
-the manufacturer's recommendations.
+People choose where they work. Wherever that is, they shall:
 
-## Working in secure areas / visitor management
+- Lock their screen when leaving the laptop, and never leave it unattended in public.
+- Avoid working on Confidential information where others can read the screen.
+- Keep printed Confidential information to a minimum and shred it when no longer needed.
+- Report a lost or stolen device immediately to [incidents@tuist.dev](mailto:incidents@tuist.dev).
 
-Visitors, delivery personnel, outside support technicians, and other external agents shall not be permitted access to secure
-areas without escort and/or appropriate oversight. Third-parties in secure areas shall sign in and out on a visitor log and
-shall be escorted or monitored by Tuist GmbH personnel. Tuist GmbH personnel observing unescorted visitors should
-approach the visitor, confirm their status, and ensure they return to approved areas, or report the observation to the
-responsible authority as needed. External party access to secure areas shall be confirmed with appropriate Tuist GmbH
-personnel prior to being granted access. Tuist GmbH personnel providing access to external parties into secure areas are
-responsible for ensuring that the third-party personnel adhere to all security requirements, and are accountable for all
-actions taken by outsiders they provide with access. Visitors may be allowed to work unescorted provided that the Tuist
-GmbH sponsoring party can ensure that they will not have unauthorized access to Tuist GmbH information systems,
-networks, or data.
-
-## Delivery & loading areas
-
-Access points such as delivery and loading areas and other points where unauthorized persons could enter secure areas
-shall be controlled and, if possible, isolated from information processing facilities to avoid unauthorized access.
-
-## Supplier, vendor, and third-party security
-
-Suppliers, vendors, and third-parties shall comply with Tuist GmbH physical security and environmental controls
-requirements. Tuist GmbH shall assess the adequacy of third-party physical security controls as part of the vendor
-management process, in accordance with the *Third-Party Management Policy.*
+The rules for devices are in the [Information security policy](/security/information-security-framework/information-security-policy).
 
 ## Exceptions
 
-Requests for an exception to this policy must be submitted to the IT Manager for approval.
+Requests for an exception to this policy must be submitted to the CTO for approval.
 
 ## Violations & enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations of this policy can result in immediate
-withdrawal or suspension of system and network privileges an
+Any known violations of this policy should be reported to the CTO. Violations of this policy can result in immediate withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company procedures up to and including termination of employment.
 
 ## Version history
 
-The version history of this document can be found in Tuist's [handbook](https://github.com/tuist/handbook) repository.
+The version history of this document can be found in Tuist's [repository](https://github.com/tuist/tuist/commits/main/handbook).

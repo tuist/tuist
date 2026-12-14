@@ -40,6 +40,7 @@ defmodule TuistTestSupport.Fixtures.BillingFixtures do
       # As the subscription webhook does in `Tuist.Billing`.
       if subscription.status in Tuist.Billing.live_subscription_statuses() do
         Tuist.Runners.Concurrency.raise_to_plan_defaults(%Account{id: account_id}, plan)
+        Tuist.Sandboxes.Concurrency.raise_to_plan_defaults(%Account{id: account_id}, plan)
       end
     end)
   end

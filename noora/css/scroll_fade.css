@@ -39,8 +39,7 @@
 /* Without scroll-driven animations, the keyframes would apply at their end
    values and fade a list that may not scroll; such browsers get no fade. */
 @supports (animation-timeline: scroll()) {
-  .noora-menu-panel > [data-part="items"],
-  .noora-dropdown-content [data-part="items"] {
+  .noora-menu-panel > [data-part="items"] {
     /* The second layer keeps a strip at the end edge unmasked, so the
        scrollbar drawn there doesn't fade with the list. */
     mask-image:

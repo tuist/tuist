@@ -77,10 +77,10 @@ defmodule Tuist.Kura.Admission do
   defp admit_with_capacity(%Regions{} = region, candidate) do
     with headroom when is_integer(headroom) <- measured_headroom_gib(region),
          candidate_reservation when is_integer(candidate_reservation) <- Capacity.resident_gib(region, candidate) do
-      cond do
-        candidate_reservation > headroom -> {:error, :capacity_exhausted}
-        unplaceable?(region, [candidate]) -> {:error, :capacity_unplaceable}
-        true -> :ok
+      if candidate_reservation > headroom do
+        {:error, :capacity_exhausted}
+      else
+        placement_verdict(Capacity.placeable?(region, candidate), candidate)
       end
     else
       _ -> {:error, :capacity_unknown}
@@ -116,12 +116,24 @@ defmodule Tuist.Kura.Admission do
   # an exhausted region needs another machine, an unplaceable instance needs
   # the room it has to be on the right box.
   #
-  # Only a reading that says no refuses. One that is merely missing admits,
-  # because a false refusal here stops every claim growth in the region and
-  # shows up nowhere the account would notice.
+  # For claim growth, only a reading that says no refuses. One that is merely
+  # missing admits, because a false refusal here stops every claim growth in
+  # the region and shows up nowhere the account would notice.
   defp unplaceable?(region, candidates) do
     Enum.any?(candidates, &(Capacity.placeable?(region, &1) == false))
   end
+
+  # A candidate holding no replicas yet (a new instance or a cold return) is
+  # the exception to admitting on a missing reading. Nothing of it is on a node
+  # for the reading to be missing about, so a `nil` there means the reading
+  # failed, and admitting on it is permanent: the instance stays Pending and
+  # its reservation blocks every claim growth in the region. Refusing costs a
+  # minute, since the lifecycle retries on its next tick and counts the
+  # refusal. A move target keeps admitting: its source's replica on a cordoned
+  # box is the reading's own reason to say nothing.
+  defp placement_verdict(false, _candidate), do: {:error, :capacity_unplaceable}
+  defp placement_verdict(nil, %Server{move_phase: :none}), do: {:error, :capacity_unknown}
+  defp placement_verdict(_placeable, _candidate), do: :ok
 
   defp replace_reservations(region, desired, replacements) do
     Enum.reduce_while(replacements, desired, fn

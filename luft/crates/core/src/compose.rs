@@ -1,8 +1,8 @@
 //! Looping people into a conversation from its composer. Typing `@` offers
 //! the organization's people; what mentioning them does depends on where:
 //! a thread lets them read and prompt it once the message is sent (the server
-//! loops in whoever the message mentions), a hall suggests inviting people who
-//! aren't in it yet, a new hall invites them, and a direct conversation keeps
+//! loops in whoever the message mentions), a lounge suggests inviting people who
+//! aren't in it yet, a new lounge invites them, and a direct conversation keeps
 //! a plain mention.
 //!
 //! `compose` is pure and keeps no state, so edges call it on every edit
@@ -14,6 +14,23 @@ const SUGGESTIONS: usize = 6;
 
 /// See `compose` in the crate README for the contract.
 pub fn compose(input: &Value) -> Value {
+    // Prepare a send without the client's network lock. Edges show this message
+    // immediately and keep these exact arguments for delivery and retries.
+    if let Some(submission) = input.get("submission").filter(|args| args.is_object()) {
+        let mut args = submission.clone();
+        if args["request_id"].is_null() {
+            args["request_id"] = json!(crate::request::new_request_id());
+        }
+        return json!({
+            "args": args,
+            "message": {
+                "id": args["request_id"], "request_id": args["request_id"],
+                "role": "user", "content": args["content"], "body": args["content"],
+                "mine": true, "position": 0, "send_state": "sending",
+                "attachments": args["attachments"],
+            },
+        });
+    }
     let context = input["context"].as_str().unwrap_or("direct");
     let mut content = input["content"].as_str().unwrap_or_default().to_string();
     let people: Vec<&Value> = input["people"]
@@ -65,8 +82,8 @@ pub fn compose(input: &Value) -> Value {
         .collect();
     let (loop_in, invite) = match context {
         "new_thread" | "thread" => (absent, vec![]),
-        "new_hall" => (mentioned.clone(), vec![]),
-        "hall" => (vec![], absent),
+        "new_lounge" => (mentioned.clone(), vec![]),
+        "lounge" => (vec![], absent),
         _ => (vec![], vec![]),
     };
 
@@ -204,6 +221,25 @@ fn byte_at(text: &str, offset: usize) -> usize {
 mod tests {
     use super::*;
 
+    #[test]
+    fn submission_keeps_the_payload_and_retry_identity_separate_from_the_next_draft() {
+        let args = json!({"id":"conversation", "content":"Fix café 🦀", "attachments":[
+            {"name":"trace.txt", "mime_type":"text/plain", "data_base64":"dHJhY2U="}
+        ]});
+        let pending = compose(&json!({"submission":args}));
+        assert!(crate::request::is_uuid(
+            pending["args"]["request_id"].as_str().unwrap()
+        ));
+        assert_eq!(pending["args"]["id"], "conversation");
+        assert_eq!(pending["message"]["content"], "Fix café 🦀");
+        assert_eq!(pending["message"]["body"], "Fix café 🦀");
+        assert_eq!(pending["message"]["attachments"], args["attachments"]);
+        assert_eq!(pending["message"]["send_state"], "sending");
+        assert_eq!(compose(&json!({"submission":pending["args"]})), pending);
+        let next = compose(&json!({"submission":args}));
+        assert_ne!(next["args"]["request_id"], pending["args"]["request_id"]);
+    }
+
     fn people() -> Value {
         json!([
             {"id": 2, "handle": "ben", "online": true},
@@ -280,11 +316,11 @@ mod tests {
             handles(&run("new_thread", content, json!({}))["loop_in"]),
             ["ben"]
         );
-        let hall = run("hall", content, json!({}));
-        assert_eq!(handles(&hall["invite"]), ["ben"]);
-        assert_eq!(hall["loop_in"], json!([]));
+        let lounge = run("lounge", content, json!({}));
+        assert_eq!(handles(&lounge["invite"]), ["ben"]);
+        assert_eq!(lounge["loop_in"], json!([]));
         assert_eq!(
-            handles(&run("new_hall", content, json!({}))["loop_in"]),
+            handles(&run("new_lounge", content, json!({}))["loop_in"]),
             ["ben", "rob"]
         );
         let direct = run("direct", content, json!({}));

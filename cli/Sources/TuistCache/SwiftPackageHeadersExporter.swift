@@ -97,11 +97,25 @@ public struct SwiftPackageHeadersExporter {
         for directory in Set(destinations.map(\.1.parentDirectory)).sorted() {
             try await fileSystem.makeDirectory(at: directory)
         }
+        let identities = Dictionary(grouping: destinations) { $0.0.url.resolvingSymlinksInPath() }
+        let canonicalDestinations = Dictionary(uniqueKeysWithValues: identities.values.flatMap { aliases in
+            // Namespace headers must remain public to avoid private-header diagnostics. Otherwise prefer
+            // the original header so its relative includes keep resolving from their original directory.
+            let canonical = aliases.first { exposesNamespace && $0.1.isDescendant(of: publicLink) }
+                ?? aliases.first { (try? FileManager.default.destinationOfSymbolicLink(atPath: $0.0.pathString)) == nil }
+                ?? aliases[0]
+            return aliases.map { ($0.0, canonical.1) }
+        })
         _ = try await destinations.concurrentMap(maxConcurrentTasks: 8) { source, destination in
-            // Reading bytes follows package symlinks. Copying the link itself could leave an artifact
-            // pointing at the original checkout; FileSystem has no binary write API.
-            let contents = try await fileSystem.readFile(at: source)
-            try contents.write(to: destination.url)
+            if let canonical = canonicalDestinations[source], canonical != destination {
+                try await fileSystem.createSymbolicLink(
+                    from: destination, to: canonical.relative(to: destination.parentDirectory)
+                )
+            } else {
+                // Materialize headers whose symlink targets are not exported too, without linking to the checkout.
+                let contents = try await fileSystem.readFile(at: source)
+                try contents.write(to: destination.url)
+            }
         }
 
         if layout.usesDirectoryModuleMap {

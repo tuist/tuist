@@ -74,15 +74,23 @@ jobs:
       contents: read
       id-token: write
     env:
-      MISE_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
-      TUIST_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
       TUIST_EE: "1"
       MISE_LOCKED: 1
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.commit.outputs.sha }}
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Use this workflow's tools
@@ -99,6 +107,8 @@ jobs:
           # shellcheck disable=SC2086
           git update-index --skip-worktree $files
       - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: actions/cache/restore@v4
         with:
@@ -130,6 +140,10 @@ jobs:
           cache: "false"
       - name: Install loopback TLS test dependency
         run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+      # The unlocked Rust install above rewrites mise.lock; ignore it so the
+      # run isn't reported from a dirty checkout (as tuist-project-tests.yml does).
+      - name: Ignore lockfile changes for coverage
+        run: git update-index --assume-unchanged mise.lock
       # Every test runs: selective testing would skip tests. The scheme leaves
       # its test action's coverage unset and follows Tuist.swift's `coverage`
       # option; the CLI makes the coverage counters atomic itself
@@ -148,7 +162,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      MISE_GITHUB_TOKEN: ${{ secrets.TUIST_APP_GITHUB_TOKEN || github.token }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
       MISE_LOCKED: 1
     steps:
       - uses: actions/checkout@v4
@@ -204,7 +218,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      MISE_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:

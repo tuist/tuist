@@ -7,10 +7,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"testing"
 	"time"
 )
@@ -111,6 +115,61 @@ func TestMacosGrantConflictRecomputesFromTheFreshNodeAndKeepsPublishing(t *testi
 	}
 }
 
+// The fleet's grants are renewed only when its reporter reconciles. On
+// 2026-11-24 and 11-25 the autoscaler kept 25 to 41 pools queued for an hour
+// at a time, the reporter waited its turn behind them, and every macOS host's
+// grant went stale together. Its requeue must come out of the queue first,
+// and a pool that stops reporting must not keep that place.
+func TestTheGrantReporterLeavesTheQueueAheadOfItsQueuedSiblings(t *testing.T) {
+	r, _ := sandboxFixture(t, macosFleetPool("macos-a", "rack", 1, 1, 9), macosFleetPool("macos-b", "rack", 1, 1, 9), macosNode("mac-1", "rack"))
+	reporter := reconcileOnce(t, r, "macos-a")
+	sibling := reconcileOnce(t, r, "macos-b")
+
+	queue := priorityqueue.New[string]("autoscaler")
+	defer queue.ShutDown()
+	// controller-runtime keeps the request's last priority when a result
+	// sets none; assume the sibling reported before the reporter existed.
+	for _, name := range []string{"macos-b", "macos-c", "macos-d", "macos-e"} {
+		queue.AddWithOpts(priorityqueue.AddOpts{Priority: new(ptr.Deref(sibling.Priority, sandboxReporterPriority))}, name)
+	}
+	queue.AddWithOpts(priorityqueue.AddOpts{Priority: reporter.Priority}, "macos-a")
+	if first, _, _ := queue.GetWithPriority(); first != "macos-a" {
+		t.Fatalf("first out of the queue = %s, want the reporter macos-a (priorities: reporter %v, sibling %v)", first, ptr.Deref(reporter.Priority, -1), ptr.Deref(sibling.Priority, -1))
+	}
+}
+
+// One pool reports grants for its whole fleet. On 2026-11-23 that was the
+// site-pinned `runner-pool-ber1`, so the larch site's hosts got no grant and
+// the server skipped all ten of them as `grant_mismatch`.
+func TestMacosGrantsReachEverySiteWhenTheReporterIsPinnedToOne(t *testing.T) {
+	var objs []client.Object
+	for name, site := range map[string]string{"ber1-b04": "ber1", "larch-a01": "larch"} {
+		node := linuxNodeWithResources(name, "", 16, 48*1024)
+		node.Labels = map[string]string{macosFleetLabel: "rack", corev1.LabelOSStable: macosNodeOSDarwin, podtemplate.RackSiteNodeLabel: site}
+		node.UID = types.UID(name + "-uid")
+		objs = append(objs, node, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name + "-control", Namespace: "tuist-sandboxes", UID: types.UID(name + "-control"), Labels: map[string]string{macosSandboxRole: "control"}}, Spec: corev1.PodSpec{NodeName: name}})
+	}
+	r, c := sandboxFixture(t, objs...)
+	pinned := &tuistv1.RunnerPool{ObjectMeta: metav1.ObjectMeta{Name: "a-ber1"}, Spec: tuistv1.RunnerPoolSpec{OS: "darwin", FleetSelector: "rack", Site: "ber1"}}
+	fleet := &fleetAllocation{members: map[string]fleetMember{"a-ber1": {pool: pinned}, "b-larch": {}, "macos-27-1": {}}}
+	if err := r.publishSandboxAllocations(context.Background(), pinned, fleet); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ber1-b04", "larch-a01"} {
+		var node corev1.Node
+		if err := c.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+			t.Fatal(err)
+		}
+		var grant struct {
+			NodeUID string `json:"node_uid"`
+			Allow   bool   `json:"allow"`
+		}
+		if err := json.Unmarshal([]byte(node.Annotations[macosSandboxGrant]), &grant); err != nil || grant.NodeUID != name+"-uid" || !grant.Allow {
+			t.Fatalf("%s grant = %q (%v)", name, node.Annotations[macosSandboxGrant], err)
+		}
+	}
+}
+
 func TestNativePreemptionAccountsForCPUsAndSlotsNotOnlyMemory(t *testing.T) {
 	for _, tc := range []struct {
 		cpus int64
@@ -195,5 +254,19 @@ func TestReservationReconcilesOnlyTheDarwinPoolsWithRunnersOnItsHost(t *testing.
 	requests := r.darwinPools(context.Background(), reservation)
 	if len(requests) != 1 || requests[0].Name != "on-host" || requests[0].Namespace != "tuist-runners" {
 		t.Fatalf("want only the darwin pool with a runner on mac-1, got %v", requests)
+	}
+
+	// From 2026-11-26 about 54 pools stood ready in the queue, and the pool
+	// whose idle runner a sandbox waited for, itself waiting for its next
+	// poll, came out behind all of them: 17 to 48 s.
+	queue := priorityqueue.New[reconcile.Request]("autoscaler")
+	defer queue.ShutDown()
+	for _, name := range []string{"elsewhere", "empty", "linux"} {
+		queue.AddWithOpts(priorityqueue.AddOpts{Priority: new(0)}, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "tuist-runners", Name: name}})
+	}
+	queue.AddWithOpts(priorityqueue.AddOpts{Priority: new(0), After: 5 * time.Second}, requests[0])
+	r.reservationHandler().Create(context.Background(), event.CreateEvent{Object: reservation}, queue)
+	if first, _, _ := queue.GetWithPriority(); first != requests[0] {
+		t.Fatalf("first out of the queue = %v, want the pool with a runner on the reservation's host", first)
 	}
 }

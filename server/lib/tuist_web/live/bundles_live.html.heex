@@ -22,14 +22,12 @@
         secondary_text={dgettext("dashboard_cache", "App:")}
       >
         <%= for app <- @bundle_size_apps do %>
-          <.dropdown_item
+          <.menu_item
             value={app}
             label={app}
             patch={"?#{Query.put(@uri.query, "bundle-size-app", app)}"}
-            data-selected={@bundle_size_selected_app == app}
-          >
-            <:right_icon :if={@bundle_size_selected_app == app}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@bundle_size_selected_app == app}
+          />
         <% end %>
       </.dropdown>
       <.dropdown
@@ -42,45 +40,37 @@
         }
         secondary_text={dgettext("dashboard_cache", "Branch:")}
       >
-        <.dropdown_item
+        <.menu_item
           value="default-branch"
           label={@selected_project.default_branch}
           patch={"?#{Query.put(@uri.query, "bundle-size-branch", @selected_project.default_branch)}"}
-          data-selected={@bundle_size_branch == "default-branch"}
-        >
-          <:right_icon :if={@bundle_size_branch == "default-branch"}><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@bundle_size_branch == "default-branch"}
+        />
+        <.menu_item
           value="any"
           label={dgettext("dashboard_cache", "Any")}
           patch={"?#{Query.put(@uri.query, "bundle-size-branch", "any")}"}
-          data-selected={@bundle_size_branch == "any"}
-        >
-          <:right_icon :if={@bundle_size_branch == "any"}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@bundle_size_branch == "any"}
+        />
       </.dropdown>
       <.dropdown
         id="bundle-size-type-dropdown"
         label={bundles_type_label(@bundles_type)}
         secondary_text={dgettext("dashboard_cache", "Type:")}
       >
-        <.dropdown_item
+        <.menu_item
           value="any"
           label={dgettext("dashboard_cache", "Any")}
           patch={"?#{Query.put(@uri.query, "bundles-type", "any")}"}
-          data-selected={@bundles_type == "any"}
-        >
-          <:right_icon :if={@bundles_type == "any"}><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@bundles_type == "any"}
+        />
+        <.menu_item
           :for={item <- @bundle_type_items}
           value={item.value}
           label={item.label}
           patch={"?#{Query.put(@uri.query, "bundles-type", item.value)}"}
-          data-selected={@bundles_type == item.value}
-        >
-          <:right_icon :if={@bundles_type == item.value}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@bundles_type == item.value}
+        />
       </.dropdown>
       <.date_picker
         id="bundles-date-range-picker"
@@ -109,13 +99,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_cache", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel", detail: %{id: "bundles-date-range-picker"})
-            }
-          />
           <.button
             label={dgettext("dashboard_cache", "Apply")}
             phx-click={
@@ -316,40 +299,39 @@
             }
             secondary_text={dgettext("dashboard_cache", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="created-at"
               label={dgettext("dashboard_cache", "Created at")}
               patch={bundles_dropdown_item_patch_sort("created-at", @uri)}
-              data-selected={@bundles_sort_by == "created-at"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@bundles_sort_by == "created-at"}
+            />
+            <.menu_item
               value="install-size"
               label={dgettext("dashboard_cache", "Install size (MB)")}
               patch={bundles_dropdown_item_patch_sort("install-size", @uri)}
-              data-selected={@bundles_sort_by == "install-size"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@bundles_sort_by == "install-size"}
+            />
+            <.menu_item
               value="download-size"
               label={dgettext("dashboard_cache", "Download size (MB)")}
               patch={bundles_dropdown_item_patch_sort("download-size", @uri)}
-              data-selected={@bundles_sort_by == "download-size"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@bundles_sort_by == "download-size"}
+            />
           </.dropdown>
           <.filter_dropdown
             id="filter-dropdown"
             label={dgettext("dashboard_cache", "Filter")}
+            all_used_label={dgettext("dashboard_cache", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_cache", "Clear filters")}
+          />
         </div>
         <div :if={not Enum.empty?(@bundles)}>
           <.table

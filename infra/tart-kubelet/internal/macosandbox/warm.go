@@ -53,9 +53,11 @@ func WarmHostLabelFor(memoryMB int) string {
 // for hours on "sandbox disk reserve", and no host kept a warm VM meanwhile.
 func (s *Service) WarmHostLabels(ctx context.Context) (map[string]string, error) {
 	s.mu.Lock()
-	m, ready := s.manager, s.ready
+	m, ready, converting := s.manager, s.ready, s.converting
 	s.mu.Unlock()
-	if m == nil || !ready {
+	// A host waiting to convert its store takes no new warm VMs: the
+	// conversion waits for the ones it has to go.
+	if m == nil || !ready || converting {
 		return map[string]string{}, nil
 	}
 	runtime, ok := m.Runtime.(*TartRuntime)
@@ -77,6 +79,36 @@ func (s *Service) WarmHostLabels(ctx context.Context) (map[string]string, error)
 			labels[WarmHostLabelFor(smaller)] = "v1"
 		}
 		break
+	}
+	return labels, nil
+}
+
+const (
+	// WarmSnapshotAnnotation names the disk snapshot a warm Pod boots from:
+	// a repository's warm pool, which the server keeps per ready snapshot.
+	WarmSnapshotAnnotation = "tuist.dev/macos-sandbox-snapshot"
+	// SnapshotHostLabelPrefix + <snapshot id> is advertised for each disk
+	// snapshot the host holds, so such a warm Pod lands only where it can
+	// boot. The runners-controller renders the same (podtemplate).
+	SnapshotHostLabelPrefix = "tuist.dev/macos-sandbox-snapshot-"
+)
+
+// SnapshotHostLabels advertises SnapshotHostLabelPrefix for each disk
+// snapshot this host holds while its sandbox service is ready.
+func (s *Service) SnapshotHostLabels(context.Context) (map[string]string, error) {
+	s.mu.Lock()
+	m, ready := s.manager, s.ready
+	s.mu.Unlock()
+	labels := map[string]string{}
+	if m == nil || !ready {
+		return labels, nil
+	}
+	snapshots, err := m.Runtime.DiskSnapshots()
+	if err != nil {
+		return nil, err
+	}
+	for _, snapshot := range snapshots {
+		labels[SnapshotHostLabelPrefix+snapshot.ID] = "v1"
 	}
 	return labels, nil
 }
@@ -217,8 +249,20 @@ func (m *Manager) warmRecord(pod *corev1.Pod) (*Record, string) {
 	if cpu%1000 != 0 || vcpus != 8 || (memoryMB != 8192 && memoryMB != 16384 && memoryMB != 24576) || memory%(1024*1024) != 0 {
 		return nil, "unsupported warm VM shape"
 	}
-	return &Record{VM: warmVMPrefix + string(pod.UID), RuntimePath: m.RuntimePath, ToolsPath: m.ToolsPath, NodeUID: m.NodeUID,
-		CreateArgs: protocol.CreateArgs{Template: template, TemplateTag: c.Image, VCPUs: vcpus, MemoryMB: memoryMB, WorkspaceGB: warmWorkspaceGB}}, ""
+	a := protocol.CreateArgs{Template: template, TemplateTag: c.Image, VCPUs: vcpus, MemoryMB: memoryMB, WorkspaceGB: warmWorkspaceGB}
+	// A repository's warm VM boots from its disk snapshot, with the
+	// snapshot's template name and workspace, as a create from it would.
+	if id := pod.Annotations[WarmSnapshotAnnotation]; id != "" {
+		snapshot, err := m.diskSnapshot(id)
+		if err != nil {
+			return nil, fmt.Sprintf("disk snapshot %q: %v", id, err)
+		}
+		if snapshot.TemplateTag != c.Image {
+			return nil, fmt.Sprintf("disk snapshot %q was saved from another image", id)
+		}
+		a.FromDiskSnapshot, a.Template, a.WorkspaceGB = id, snapshot.Template, snapshot.WorkspaceGB
+	}
+	return &Record{VM: warmVMPrefix + string(pod.UID), RuntimePath: m.runtimePath(), ToolsPath: m.ToolsPath, NodeUID: m.NodeUID, CreateArgs: a}, ""
 }
 
 // warmWorkspaceGB is the workspace a warm VM gets before it is claimed: the
@@ -271,11 +315,11 @@ func (s *Service) bootWarm(ctx context.Context, m *Manager, w *warmVM, pod *core
 
 // claimWarm hands a ready warm VM of the requested image and shape to a
 // sandbox, whichever of the image's template names it asks for (`macos` and
-// the default Xcode's `macos-xcode-<version>` boot the same image). The
-// caller holds the launch gate.
+// the default Xcode's `macos-xcode-<version>` boot the same image), and from
+// the same disk snapshot, if any. The caller holds the launch gate.
 func (m *Manager) claimWarm(a protocol.CreateArgs) *warmVM {
 	for uid, w := range m.warm {
-		if w.ready && w.rec.TemplateTag == a.TemplateTag && w.rec.VCPUs == a.VCPUs && w.rec.MemoryMB == a.MemoryMB {
+		if w.ready && w.rec.TemplateTag == a.TemplateTag && w.rec.FromDiskSnapshot == a.FromDiskSnapshot && w.rec.VCPUs == a.VCPUs && w.rec.MemoryMB == a.MemoryMB {
 			delete(m.warm, uid)
 			return w
 		}
@@ -399,17 +443,43 @@ func (m *Manager) onWarmVM(id string) bool {
 }
 
 // warmShapes lists the ready warm VMs a create of template would claim, for
-// the server's placement.
+// the server's placement. Every hello and report calls it, so it never waits
+// for the launch gate: a create holds the gate while it waits for CI and
+// boots, and a report loop blocked behind it sent nothing until the server's
+// 120 s idle timeout closed the connection and failed that create as
+// "node disconnected during the operation" (4 of 9 macOS create failures
+// from 2026-11-26 to 11-30, each 116-119 s after placement). While the gate is
+// held it answers the shapes it last read: they only order placement, and a
+// create that misses a warm VM cold-boots.
 func (m *Manager) warmShapes(template string) []string {
 	image, _ := m.Templates.Image(template)
-	m.Gate.Lock()
-	defer m.Gate.Unlock()
+	return m.readyWarmShapes(template, func(w *warmVM) bool {
+		return image != "" && w.rec.TemplateTag == image && w.rec.FromDiskSnapshot == ""
+	})
+}
+
+// warmSnapshotShapes is warmShapes for VMs booted from a disk snapshot.
+func (m *Manager) warmSnapshotShapes(id string) []string {
+	return m.readyWarmShapes("disk-snapshot/"+id, func(w *warmVM) bool { return w.rec.FromDiskSnapshot == id })
+}
+
+func (m *Manager) readyWarmShapes(key string, match func(*warmVM) bool) []string {
+	m.warmShapesMu.Lock()
+	defer m.warmShapesMu.Unlock()
+	if !m.Gate.TryLock() {
+		return append([]string{}, m.lastWarmShapes[key]...)
+	}
 	shapes := []string{}
 	for _, w := range m.warm {
-		if w.ready && image != "" && w.rec.TemplateTag == image {
+		if w.ready && match(w) {
 			shapes = append(shapes, fmt.Sprintf("%dx%d", w.rec.VCPUs, w.rec.MemoryMB))
 		}
 	}
+	m.Gate.Unlock()
 	sort.Strings(shapes)
-	return shapes
+	if m.lastWarmShapes == nil {
+		m.lastWarmShapes = map[string][]string{}
+	}
+	m.lastWarmShapes[key] = shapes
+	return append([]string{}, shapes...)
 }

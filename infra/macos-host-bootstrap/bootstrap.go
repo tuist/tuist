@@ -18,7 +18,9 @@
 //
 // Steps, in order, idempotent on retry:
 //  1. Wait for SSH (host has just booted from the provider's image).
-//  2. Grant the SSH user passwordless sudo using UserPassword.
+//  2. Grant the SSH user passwordless sudo using UserPassword, then,
+//     with ResetUserPassword, set UserPassword as its password if it has
+//     another and no secure token yet (ensureUserPassword).
 //  3. Configure GUI auto-login via /etc/kcpassword + autoLoginUser
 //     so Virtualization.framework has a live console session. A host
 //     still without an Aqua session for the user is restarted once and
@@ -65,6 +67,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -73,9 +76,10 @@ type Config struct {
 	IP      string
 	SSHUser string
 
-	// UserPassword is the SSH user's password. Used for two
-	// macOS-specific bootstrap steps (passwordless-sudoers entry
-	// + /etc/kcpassword for auto-login) and nothing else; the
+	// UserPassword is the SSH user's password. Used for three
+	// macOS-specific bootstrap steps (passwordless-sudoers entry,
+	// setting it on a user that has another and no secure token yet,
+	// and /etc/kcpassword for auto-login) and nothing else; the
 	// caller is responsible for obtaining it.
 	UserPassword string
 
@@ -192,6 +196,15 @@ type Config struct {
 	// reinstall Tailscale normally. Transport-only: never set in the
 	// canonical config, so it doesn't affect HostConfigHash.
 	SkipTailscaleInstall bool
+
+	// ResetUserPassword lets Run set UserPassword as the SSH user's password
+	// when the user has another one and no secure token yet
+	// (ensureUserPassword). Off, Run leaves the password alone and a
+	// mismatch fails at EnableAutoLogin's kcpassword check, as it always
+	// has. The rack provider turns it on from an operator ConfigMap, for
+	// Macs the MDM enrolls with a throwaway password. Transport-only: it
+	// changes no rendered output, so it is not in HostConfigHash.
+	ResetUserPassword bool
 
 	// TakeOver marks the push that takes a rack host's runtime over from
 	// another env. Tailscale logs in afresh (`--force-reauth`), so the device
@@ -365,6 +378,12 @@ type Config struct {
 	// the host (the per-Mac Tailscale egress Service).
 	VNCRelayPortCount int
 
+	// SandboxPortRelayPort is where tart-kubelet listens for macOS sandbox
+	// port forwards (`--sandbox-port-relay-port`), advertised under
+	// VNCRelayHost like the VNC relay. 0 renders no flag, which leaves
+	// forwarding off and the host's config hash unchanged.
+	SandboxPortRelayPort int
+
 	// NodeLabels is the set of labels tart-kubelet stamps on the
 	// Node it registers. The bootstrap layer is generic — fleet
 	// membership is just one entry the caller adds (typically
@@ -449,6 +468,22 @@ type Config struct {
 	CustomCacheURL            string
 	CustomCacheNamespace      string
 	CustomCacheServiceAccount string
+	// ActionsCacheStoreURL is the store holding the host's site's GitHub
+	// Actions cache entries. Set with CustomCacheURL, tart-kubelet serves the
+	// Actions cache to the host's guests and the VM guard lets them reach it.
+	ActionsCacheStoreURL string
+
+	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
+	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
+	// lets the hidden tuist-diag user accept certificates for this host's
+	// principal (installHostSSH); empty or invalid removes that login. Not a
+	// credential, so it is fleet config and hashed.
+	HostSSHCAPublicKey string
+
+	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
+	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
+	// infra/tart-build.
+	BlockCacheVolumes bool
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -490,6 +525,11 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	// runtime.
 	if err := claimRuntime(ctx, client, cfg.RuntimeOwner); err != nil {
 		return hk.Observed(), err
+	}
+	if cfg.ResetUserPassword {
+		if err := ensureUserPassword(ctx, client, cfg.SSHUser, cfg.UserPassword); err != nil {
+			return hk.Observed(), fmt.Errorf("user password: %w", err)
+		}
 	}
 	if err := EnableAutoLogin(ctx, client, cfg.SSHUser, cfg.UserPassword); err != nil {
 		return hk.Observed(), fmt.Errorf("auto-login: %w", err)
@@ -588,6 +628,12 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	// or failed install must never cost the host anything else.
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
+	}
+	// After everything that makes this a working Node, and best-effort: it is
+	// diagnostic access, so it must never be what stops a bootstrap or roll.
+	// A failure has already left the host without certificate login.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
 	}
 	return hk.Observed(), nil
 }
@@ -739,6 +785,10 @@ func UpdateTartKubelet(ctx context.Context, cfg Config) (fingerprint string, err
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
+	// Best-effort, as in Run.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
+	}
 	return hk.Observed(), nil
 }
 
@@ -783,6 +833,9 @@ type PerHost struct {
 	// SkipTailscaleInstall is transport-only: it gates whether
 	// installTailscale runs and changes no rendered output.
 	SkipTailscaleInstall bool
+	// ResetUserPassword is an operator switch for one bootstrap, not fleet
+	// config.
+	ResetUserPassword bool
 	// TakeOver and RuntimeOwner belong to a handover and an owner, never to
 	// the fleet.
 	TakeOver     bool
@@ -810,6 +863,7 @@ func (c Config) WithPerHost(p PerHost) Config {
 	c.GHActionsRunner = p.GHActionsRunner
 	c.DisableVMGC = p.DisableVMGC
 	c.SkipTailscaleInstall = p.SkipTailscaleInstall
+	c.ResetUserPassword = p.ResetUserPassword
 	c.TakeOver = p.TakeOver
 	c.RuntimeOwner = p.RuntimeOwner
 	return c
@@ -889,6 +943,7 @@ func hostConfigMaterial(cfg Config) string {
 		{"tart-prune", renderTartPruneScript(hostTartLayout)},
 		{"ssh-reachability", renderSSHReachabilityScript()},
 		{"ssh-ingress-guard", sshGuard},
+		{"host-ssh", renderHostSSHScript(cfg)},
 	} {
 		b.WriteString(part.name)
 		b.WriteByte('\x00')
@@ -999,9 +1054,17 @@ cat >"$NEW"
 # that user so it can write VM logs / userdata / read its kubeconfig.
 sudo mkdir -p /var/log/tart-vms /var/lib/tart-userdata /var/lib/tart-vnc-control /etc/tart-kubelet
 sudo touch /var/log/tart-kubelet.log
-sudo chown -R %[1]s:staff /var/log/tart-vms /var/lib/tart-userdata /var/lib/tart-vnc-control /var/log/tart-kubelet.log
+sudo chown -R %[1]s:staff /var/log/tart-vms /var/lib/tart-vnc-control /var/log/tart-kubelet.log
+# The encrypted sandbox store is an APFS volume mounted inside
+# /var/lib/tart-userdata. tart-kubelet already owns its files, and root
+# cannot chown the volume's .Spotlight-V100, so stay on the Data volume.
+sudo find /var/lib/tart-userdata -xdev -exec chown -h %[1]s:staff {} +
 sudo chown %[1]s:staff /etc/tart-kubelet/kubeconfig
 sudo chmod 0600 /etc/tart-kubelet/kubeconfig
+# tart-kubelet replaces its own token in /etc/tart-kubelet/token (written to a
+# temporary file there and renamed), so the directory is the user's too.
+sudo chown %[1]s:staff /etc/tart-kubelet
+sudo chmod 0700 /etc/tart-kubelet
 
 # pid prints the launchd-tracked PID (empty when not running). settled
 # waits for a NEW pid (different from the pre-reload one) and confirms it
@@ -1153,6 +1216,9 @@ func renderLaunchdPlist(cfg Config) string {
 			vncRelayPortArg += fmt.Sprintf("\n    <string>--vnc-relay-port-count=%d</string>", cfg.VNCRelayPortCount)
 		}
 	}
+	if cfg.SandboxPortRelayPort > 0 {
+		vncRelayPortArg += fmt.Sprintf("\n    <string>--sandbox-port-relay-port=%d</string>", cfg.SandboxPortRelayPort)
+	}
 	// Same rule, and the threshold is 1 rather than 0 because that is
 	// tart-kubelet's own default: a single-guest host resolves this to
 	// 1, and rendering it explicitly would say nothing while changing
@@ -1170,6 +1236,12 @@ func renderLaunchdPlist(cfg Config) string {
 		runnerCacheArg += fmt.Sprintf("\n    <string>--runner-cache-budget-gib=%d</string>", cfg.RunnerCacheVolumeGiB)
 		if cfg.CustomCacheURL != "" {
 			runnerCacheArg += fmt.Sprintf("\n    <string>--custom-cache-url=%s</string>\n    <string>--custom-cache-namespace=%s</string>\n    <string>--custom-cache-service-account=%s</string>", xmlEscape(cfg.CustomCacheURL), xmlEscape(cfg.CustomCacheNamespace), xmlEscape(cfg.CustomCacheServiceAccount))
+			if cfg.ActionsCacheStoreURL != "" {
+				runnerCacheArg += fmt.Sprintf("\n    <string>--actions-cache-store=%s</string>", xmlEscape(cfg.ActionsCacheStoreURL))
+			}
+			if cfg.BlockCacheVolumes {
+				runnerCacheArg += "\n    <string>--block-cache-volumes</string>"
+			}
 		}
 	}
 	imageMirrorArgs := ""
@@ -1390,6 +1462,55 @@ EOF
 sudo chmod 440 /etc/sudoers.d/%[1]s-nopasswd
 `, user, password)
 	return RunCommand(ctx, client, script)
+}
+
+// ensureUserPassword, which Run calls only with ResetUserPassword, gives
+// the SSH user the operator's password when its password is a different one
+// and macOS lets root replace it, which is only while the user holds no
+// secure token. That is the state the fleet MDM
+// leaves a Mac in when it creates the account with a throwaway password
+// (ENROLLER_ACCOUNT_PASSWORD=per-enrollment in infra/mdm), so the shared
+// password reaches the host over this SSH session instead of in an MDM
+// command. The new bootstrap pkg's NOPASSWD sudoers entry is what lets the
+// session reach root without knowing the old password. A host whose password
+// already matches is left alone, which is every host the fleet-password MDM
+// mode or a provider install set up.
+//
+// It runs before EnableAutoLogin, whose kcpassword is the password the user
+// must have, and before any login gives the user a secure token. A host whose
+// user has a token and another password is refused: a reset without the old
+// password would leave the token on the old one.
+//
+// The password arrives on stdin; dscl only takes it as an argument, so it is
+// in dscl's argv for the moment each call runs, on a host that has no other
+// workload yet.
+func ensureUserPassword(ctx context.Context, client *ssh.Client, user, password string) error {
+	if password == "" {
+		return nil
+	}
+	return RunCommandWithStdin(ctx, client, ensureUserPasswordScript(user), strings.NewReader(password+"\n"))
+}
+
+func ensureUserPasswordScript(user string) string {
+	return fmt.Sprintf(`set -eu
+IFS= read -r pw
+if dscl /Local/Default -authonly %[1]s "$pw" >/dev/null 2>&1; then
+  exit 0
+fi
+token="$(sysadminctl -secureTokenStatus %[1]s 2>&1 || true)"
+case "$token" in
+  *"Secure token is DISABLED"*) ;;
+  *)
+    echo "the user's password is not the operator's, and macOS cannot reset it without the old one: $token" >&2
+    exit 1
+    ;;
+esac
+sudo -n dscl . -passwd /Users/%[1]s "$pw"
+if ! dscl /Local/Default -authonly %[1]s "$pw" >/dev/null 2>&1; then
+  echo "the user's password still does not match after the reset" >&2
+  exit 1
+fi
+`, shellQuote(user))
 }
 
 // EnableAutoLogin sets the macOS auto-login flag so a desktop session
@@ -1968,7 +2089,13 @@ sudo launchctl bootout system/dev.tuist.pfctl-runners 2>/dev/null || true
 sudo launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.pfctl-runners.plist
 `
 	script = strings.Replace(script, "@CARVEOUT@", carveOut, 1)
-	return script + renderVMGuardScript(strings.ReplaceAll(carveOut, "pass out quick", "pass in quick")), nil
+	// tart-kubelet serves the GitHub Actions cache to its guests on the vmnet
+	// gateway, the host's own bridge address (podagent.ActionsCacheGuestURL).
+	hostIn := ""
+	if cfg.ActionsCacheStoreURL != "" {
+		hostIn = "pass in quick proto tcp from <vm_sources> to <vm_sources> port 8090 keep state\n"
+	}
+	return script + renderVMGuardScript(strings.ReplaceAll(carveOut, "pass out quick", "pass in quick"), hostIn), nil
 }
 
 // vmPrivateDestinations is everything a guest has no business reaching:
@@ -1991,7 +2118,7 @@ const vmPrivateDestinations = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64
 // pass first. Every host address (static `self`, re-expanded by the re-arm) is
 // dropped next, ahead of the carve-outs, because a carve-out range can hold
 // one of them (the host's PN address is in the PN CIDR). The cluster's node
-// ports (Cilium VXLAN, cilium-health, kubelet) are dropped to every
+// ports (Cilium VXLAN and WireGuard, cilium-health, kubelet) are dropped to every
 // destination: a rack guest leaves through the address the storage node uses
 // as its cluster InternalIP, so Cilium would take it for that node. Then the
 // carve-outs, the `tuist.runners` ones turned inbound, and a drop for
@@ -2015,20 +2142,20 @@ const vmPrivateDestinations = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64
 // Same sub-anchor trick and re-arm as installSSHIngressGuard: a
 // `com.apple/` sub-anchor is live the moment it is loaded, and the re-arm
 // restores it within a minute of a reboot or a flush.
-func renderVMGuardScript(carveOutIn string) string {
+func renderVMGuardScript(carveOutIn, hostIn string) string {
 	return fmt.Sprintf(`
 sudo tee /etc/pf.anchors/tuist.vmguard >/dev/null <<'PFCONF'
 # Tuist runner VM egress guard, on the vmnet bridge, before NAT.
 vm_bridges = "{ bridge100, bridge101, bridge102, bridge103 }"
 table <vm_sources> persist { 192.168.64.0/22 }
-table <vm_private_dst> persist { %s }
+table <vm_private_dst> persist { %[1]s }
 pass out quick from <vm_sources> to <vm_sources> flags any keep state
 pass in quick proto udp from <vm_sources> to <vm_sources> port { 53, 67 } keep state
 pass in quick proto tcp from <vm_sources> to <vm_sources> port 53 keep state
-block drop in quick from <vm_sources> to self
-block drop in quick proto udp from <vm_sources> to any port 8472
+%[3]sblock drop in quick from <vm_sources> to self
+block drop in quick proto udp from <vm_sources> to any port { 8472, 51871 }
 block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }
-%s
+%[2]s
 block drop in quick from <vm_sources> to <vm_private_dst>
 pass in quick on $vm_bridges inet6 proto { tcp, udp } to self port 53 keep state
 block drop in quick on $vm_bridges inet6 proto { tcp, udp } to self
@@ -2073,7 +2200,7 @@ sudo chown root:wheel /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
 sudo chmod 0644 /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
 sudo launchctl bootout system/dev.tuist.pfctl-vmguard 2>/dev/null || true
 sudo launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
-`, vmPrivateDestinations, carveOutIn)
+`, vmPrivateDestinations, carveOutIn, hostIn)
 }
 
 // renderVMNATScript builds the VM->cache NAT helper + its launchd
@@ -3238,7 +3365,8 @@ sudo rm -rf /var/lib/tuist-log-shipper
 // and node name are substituted here, so this script is config-shaped and
 // folds into the hash.
 //
-// Only /var/log/tart-kubelet.log is tailed. The other host logs (tailscaled,
+// /var/log/tart-kubelet.log is tailed, and with host SSH configured the
+// sshd and sudo lines in hostSSHAuthLog. The other host logs (tailscaled,
 // node_exporter, the shipper's own) are either already observable by other
 // means or are diagnostics for the transport itself — shipping the shipper's
 // push failures through the shipper would turn one outage into a loop.
@@ -3247,6 +3375,11 @@ func renderLogShipperInstallScript(cfg Config) string {
 		"/usr/local/bin/tuist-log-shipper",
 		"--url=" + cfg.LogShipURL,
 		"--file=" + tartKubeletLogJob + "=" + tartKubeletLogPath,
+	}
+	if hostSSHCAKey(cfg) != "" {
+		// Who logged in with which certificate, and what they ran with
+		// sudo (installHostSSH streams both into the file).
+		args = append(args, "--file="+hostSSHAuthLogJob+"="+hostSSHAuthLog)
 	}
 	if cfg.NodeName != "" {
 		// Explicit rather than relying on the agent's os.Hostname() default,

@@ -57,6 +57,15 @@ public enum ShardServiceError: LocalizedError, Equatable {
 }
 
 public struct ShardService: ShardServicing {
+    /// The most shard artifacts downloading at once, each over `FileClient.parallelRangeLanes` connections.
+    static let artifactDownloadsAhead = 3
+
+    private static func seconds(_ duration: Duration) -> String {
+        let components = duration.components
+        let value = Double(components.seconds) + Double(components.attoseconds) / 1e18
+        return String(format: "%.2fs", value)
+    }
+
     private let getShardService: GetShardServicing
     private let ciController: CIControlling
     private let fileClient: FileClienting
@@ -128,23 +137,88 @@ public struct ShardService: ShardServicing {
             Logger.current.debug("Extracted local shard archive to \(resolvedTestProductsPath.pathString)")
         } else {
             let extractedTestProductsPath = try await fileSystem.makeTemporaryDirectory(prefix: "tuist-shard-unzip")
+            let downloadURLs = try shard.download_urls.map { downloadURLString in
+                guard let downloadURL = URL(string: downloadURLString) else {
+                    throw ShardServiceError.invalidDownloadURL(downloadURLString)
+                }
+                return downloadURL
+            }
+            let clock = ContinuousClock()
+            let fetchStart = clock.now
+            var streamingShared = Duration.zero
+            var waitedForDownloads = Duration.zero
+            var extracting = Duration.zero
+            var downloadsFinished = fetchStart
+            var archiveBytes: Int64 = 0
             try await fileSystem.runInTemporaryDirectory(prefix: "tuist-shard-downloads") { downloadedArtifactsPath in
-                // The shard's products are split across artifacts (a shared bundle plus one per module
-                // assigned to the shard); download each and extract them into a single merged directory.
-                for (downloadIndex, downloadURLString) in shard.download_urls.enumerated() {
-                    guard let downloadURL = URL(string: downloadURLString) else {
-                        throw ShardServiceError.invalidDownloadURL(downloadURLString)
+                // The shard's products are split across artifacts, extracted into a single merged directory in plan
+                // order: the shared bundle first (the server always lists it first), which holds most of the bytes,
+                // then one per module assigned to the shard. The shared bundle extracts as it downloads, while the
+                // module artifacts download ahead to disk and extract once it is in place.
+                let archivePaths = downloadURLs.indices.map {
+                    downloadedArtifactsPath.appending(component: "artifact-\($0).aar")
+                }
+                try await withThrowingTaskGroup(of: Int.self) { group in
+                    let fileClient = fileClient
+                    let retryProvider = retryProvider
+                    var started = 1
+                    func startDownload() {
+                        let index = started
+                        started += 1
+                        group.addTask {
+                            try await retryProvider.runWithRetries {
+                                try await fileClient.downloadInParallel(url: downloadURLs[index], to: archivePaths[index])
+                            }
+                            return index
+                        }
                     }
-                    let shardArchiveDestinationPath = downloadedArtifactsPath
-                        .appending(component: "artifact-\(downloadIndex).aar")
-                    try await retryProvider.runWithRetries {
-                        try await fileClient.download(url: downloadURL, to: shardArchiveDestinationPath)
+                    while started < min(1 + Self.artifactDownloadsAhead, downloadURLs.count) {
+                        startDownload()
                     }
-                    try await appleArchiver.decompress(archive: shardArchiveDestinationPath, to: extractedTestProductsPath)
-                    try? await fileSystem.remove(shardArchiveDestinationPath)
+
+                    let sharedStart = clock.now
+                    if let sharedURL = downloadURLs.first, let sharedArchivePath = archivePaths.first {
+                        do {
+                            archiveBytes += try await appleArchiver.decompress(
+                                chunks: fileClient.downloadInOrder(url: sharedURL),
+                                to: extractedTestProductsPath
+                            )
+                        } catch OrderedDownloadError.rangesNotServed {
+                            try await retryProvider.runWithRetries {
+                                try await fileClient.downloadInParallel(url: sharedURL, to: sharedArchivePath)
+                            }
+                            archiveBytes += Int64((try? await fileSystem.fileMetadata(at: sharedArchivePath))?.size ?? 0)
+                            try await appleArchiver.decompress(archive: sharedArchivePath, to: extractedTestProductsPath)
+                            try? await fileSystem.remove(sharedArchivePath)
+                        }
+                    }
+                    streamingShared = sharedStart.duration(to: clock.now)
+                    downloadsFinished = clock.now
+
+                    var downloaded = Set<Int>()
+                    for index in downloadURLs.indices.dropFirst() {
+                        let waitStart = clock.now
+                        while !downloaded.contains(index), let finished = try await group.next() {
+                            downloaded.insert(finished)
+                            downloadsFinished = max(downloadsFinished, clock.now)
+                            if started < downloadURLs.count {
+                                startDownload()
+                            }
+                        }
+                        waitedForDownloads += waitStart.duration(to: clock.now)
+                        archiveBytes += Int64((try? await fileSystem.fileMetadata(at: archivePaths[index]))?.size ?? 0)
+                        let extractStart = clock.now
+                        try await appleArchiver.decompress(archive: archivePaths[index], to: extractedTestProductsPath)
+                        extracting += extractStart.duration(to: clock.now)
+                        try? await fileSystem.remove(archivePaths[index])
+                    }
                 }
             }
-            Logger.current.debug("Downloaded \(shard.download_urls.count) test products artifact(s).")
+            // Debug only: it shows with --verbose and in the session log. Whatever follows it until xcodebuild
+            // reports the tests starting is xcodebuild's own startup.
+            Logger.current.debug(
+                "Fetched \(downloadURLs.count) test products artifact(s), \(archiveBytes / 1_000_000) MB, in \(Self.seconds(fetchStart.duration(to: clock.now))): shared artifact downloaded and extracted in \(Self.seconds(streamingShared)), downloads finished after \(Self.seconds(fetchStart.duration(to: downloadsFinished))), \(Self.seconds(extracting)) extracting modules, \(Self.seconds(waitedForDownloads)) waiting for module downloads"
+            )
             resolvedTestProductsPath = try await normalizeExtractedTestProductsPath(extractedTestProductsPath)
             Logger.current.debug("Extracted test products to \(resolvedTestProductsPath.pathString)")
         }

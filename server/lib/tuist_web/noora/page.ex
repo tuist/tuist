@@ -26,10 +26,38 @@ defmodule TuistWeb.Noora.Page do
   foundations) define `content/1` instead of, or in addition to, examples.
   Pass `nav_title:` when the sidebar should name the page differently from
   its heading.
+
+  Examples are static unless the page defines `example_assigns/0` and
+  `handle_example_event/3`. `example_assigns/0` maps example ids (the
+  slugs of their titles) to the assigns each starts from. Each of those
+  examples receives its own assigns, and the events examples send update
+  them: `handle_example_event/3` runs on every example's assigns, so it
+  changes only those its event concerns. An example can then show a
+  component reacting as it would in an app, its code reading the assigns
+  like an app's template would, and its preview has a Reset button that
+  puts it back as it started:
+
+      def example_assigns, do: %{"counter" => %{count: 0}}
+
+      def handle_example_event("increment", _params, %{count: count} = assigns),
+        do: %{assigns | count: count + 1}
+
+      def handle_example_event(_event, _params, assigns), do: assigns
+
+      example "Counter" do
+        ~H\"\"\"
+        <.button label="Add one" phx-click="increment" />
+        <.badge label={to_string(@count)} />
+        \"\"\"
+      end
+
+  Each visitor's assigns start over when they open the page.
   """
 
   @callback content(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
-  @optional_callbacks content: 1
+  @callback example_assigns() :: %{String.t() => map()}
+  @callback handle_example_event(event :: String.t(), params :: map(), assigns :: map()) :: map()
+  @optional_callbacks content: 1, example_assigns: 0, handle_example_event: 3
 
   defmacro __using__(opts) do
     quote do
@@ -85,6 +113,8 @@ defmodule TuistWeb.Noora.Page do
       toast" button that pops the rendered output into the bottom corner of
       the page, where it dismisses itself after a few seconds. Pass
       `:preserve` instead of `true` for a toast that stays until dismissed.
+    * `:device` - `:mobile` renders the example on a page of its own, shown
+      in a phone-width frame, so components switch to their mobile layout.
   """
   defmacro example(title, opts \\ [], do: block) do
     source = source!(block, __CALLER__)
@@ -98,6 +128,7 @@ defmodule TuistWeb.Noora.Page do
         description: unquote(Keyword.get(opts, :description)),
         layout: unquote(Keyword.get(opts, :layout, :row)),
         toast: unquote(Keyword.get(opts, :toast, false)),
+        device: unquote(Keyword.get(opts, :device)),
         source: unquote(source),
         highlighted_source: TuistWeb.Noora.Code.highlight(unquote(source)),
         function: unquote(function)

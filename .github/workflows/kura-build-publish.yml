@@ -4,7 +4,8 @@ name: Kura Build & Publish
 # promote workflows. The caller computes the version + exact commit to build;
 # this workflow only builds, packages, and publishes.
 #
-# The four build stages (prepare → binaries matrix → docker → publish) are
+# The build stages (binaries matrix → docker → publish, with the release notes
+# generated alongside the binaries) are
 # cloned from what used to live inline in server-production-deployment.yml as
 # `release-kura-prepare` / `release-kura-binaries` / `release-kura-docker`.
 # The only behavioral differences from that inline path are:
@@ -52,13 +53,15 @@ on:
         default: false
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
-  GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
+  # Only the GitHub Release reads the notes, so they are generated alongside
+  # the binaries rather than ahead of them.
   release-kura-prepare:
-    name: Release Kura Metadata
+    name: Release Kura Notes
     runs-on: tuist-linux
     timeout-minutes: 20
     permissions:
@@ -70,10 +73,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
       - uses: ./.github/actions/mise-install
         with:
-          install: "git-cliff rust"
+          install: "git-cliff"
           cache: "false"
           working-directory: kura
           github-token: ${{ env.MISE_GITHUB_TOKEN }}
@@ -96,36 +98,8 @@ jobs:
           fi
           echo "EOF" >> "$GITHUB_OUTPUT"
 
-      - name: Update Kura package version
-        working-directory: kura
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          # The first `version =` is [workspace.package]'s, which kura and kura-core inherit.
-          sed -i "0,/^version = \".*\"/s//version = \"${VERSION}\"/" Cargo.toml
-          sed -i "s/^KURA_VERSION = \".*\"/KURA_VERSION = \"${VERSION}\"/" bazel/version.bzl
-          env -u RUSTUP_TOOLCHAIN cargo update -w
-
-      - name: Update CHANGELOG.md
-        working-directory: kura
-        env:
-          VERSION: ${{ inputs.version }}
-        run: git cliff --include-path "kura/**/*" --config cliff.toml --repository "../" --tag "kura@${VERSION}" -o CHANGELOG.md 2>/dev/null
-
-      - name: Upload Kura release metadata
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: kura-release-metadata
-          path: |
-            kura/CHANGELOG.md
-            kura/bazel/version.bzl
-            kura/Cargo.toml
-            kura/Cargo.lock
-          retention-days: 1
-
   release-kura-binaries:
     name: Release Kura Binary (${{ matrix.target }})
-    needs: release-kura-prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # id-token: OIDC for `tuist bazel setup`. Job permissions replace (not
@@ -161,11 +135,17 @@ jobs:
           working_directory: kura
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
-      - name: Download Kura release metadata
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: kura-release-metadata
-          path: kura
+      - name: Stamp the release version
+        working-directory: kura
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # The first `version =` is [workspace.package]'s, which kura and kura-core
+          # inherit. Portable between GNU sed (Linux) and BSD sed (macOS).
+          sed -i.bak "1,/^version = /s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
+          sed -i.bak "s/^KURA_VERSION = \".*\"/KURA_VERSION = \"${VERSION}\"/" bazel/version.bzl
+          rm Cargo.toml.bak bazel/version.bzl.bak
+          env -u RUSTUP_TOOLCHAIN cargo update -w
 
       - name: Install C/C++ toolchain for -sys crates (rocksdb/aws-lc bindgen)
         if: runner.os == 'Linux'
@@ -211,7 +191,7 @@ jobs:
 
   release-kura-docker:
     name: Release Kura Docker Image
-    needs: [release-kura-prepare, release-kura-binaries]
+    needs: [release-kura-binaries]
     runs-on: tuist-linux
     timeout-minutes: 30
     permissions:
@@ -309,17 +289,37 @@ jobs:
     name: Publish Kura GitHub Release
     needs: [release-kura-prepare, release-kura-binaries, release-kura-docker]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     permissions:
       contents: write
       packages: read
-    env:
-      GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked 1password-cli"
+          cache: "false"
+      # From this workflow's revision: the checked-out source can be a release
+      # branch cut before this action existed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .github-app-token
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
+      # The release's tag points at inputs.ref, which can be a release-branch
+      # commit whose workflow files differ from main's. Creating that tag needs
+      # the workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github-app-token/.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
 
       - name: Download Kura Linux x86_64 artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -387,7 +387,7 @@ jobs:
         with:
           draft: false
           repository: tuist/tuist
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.release-token.outputs.token }}
           target_commitish: ${{ inputs.ref }}
           make_latest: ${{ inputs.make_latest }}
           prerelease: ${{ inputs.prerelease }}

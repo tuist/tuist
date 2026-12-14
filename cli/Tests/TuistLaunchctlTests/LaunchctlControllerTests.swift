@@ -4,8 +4,10 @@ import Path
 import Testing
 import TuistProcess
 
+import TestCoverageAttribution
 @testable import TuistLaunchctl
 
+@Suite(.coverageAttribution)
 struct LaunchctlControllerTests {
     private let subject: LaunchctlController
     private let commandRunner = MockCommandRunning()

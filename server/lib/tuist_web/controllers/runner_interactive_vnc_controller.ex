@@ -34,21 +34,32 @@ defmodule TuistWeb.RunnerInteractiveVNCController do
     end
   end
 
-  defp vnc_token(conn) do
+  def vnc_token(conn) do
+    header_token =
+      conn
+      |> get_req_header("x-tuist-runner-vnc-token")
+      |> Enum.find(&Regex.match?(@token_protocol_pattern, &1))
+
     conn
     |> get_req_header("sec-websocket-protocol")
     |> Enum.flat_map(&String.split(&1, ","))
     |> Enum.map(&String.trim/1)
     |> Enum.find(&Regex.match?(@token_protocol_pattern, &1))
     |> case do
-      token when is_binary(token) -> {:ok, token}
-      nil -> {:error, :missing_token}
+      token when is_binary(token) ->
+        {:ok, token}
+
+      nil ->
+        case header_token do
+          token when is_binary(token) -> {:ok, token}
+          nil -> {:error, :missing_token}
+        end
     end
   end
 
-  defp validate_vnc_session(%{kind: :vnc, state: state, relay_host: host, relay_port: port})
-       when state in [:ready, :active] and is_binary(host) and host != "" and is_integer(port) and port > 0 and
-              port <= 65_535, do: :ok
+  def validate_vnc_session(%{kind: :vnc, state: state, relay_host: host, relay_port: port})
+      when state in [:ready, :active] and is_binary(host) and host != "" and is_integer(port) and port > 0 and
+             port <= 65_535, do: :ok
 
-  defp validate_vnc_session(_session), do: {:error, :not_ready}
+  def validate_vnc_session(_session), do: {:error, :not_ready}
 end

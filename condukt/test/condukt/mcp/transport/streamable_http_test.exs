@@ -2,8 +2,10 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
   use ExUnit.Case, async: true
 
   alias Condukt.MCP.{Client, Server}
+  alias Condukt.MCP.Tool
+  alias Condukt.Test.Images
 
-  defp fake_http_request(parent) do
+  defp fake_http_request(parent, tool_result \\ nil) do
     fn _url, envelope, headers ->
       send(parent, {:streamable_request, envelope, normalize_headers(headers)})
 
@@ -24,10 +26,26 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
             })
 
           %{"id" => id, "method" => "tools/call", "params" => %{"name" => "ping"}} ->
-            json_response(id, %{
-              "content" => [%{"type" => "text", "text" => "pong"}],
-              "isError" => false
-            })
+            json_response(
+              id,
+              tool_result ||
+                %{
+                  "content" => [%{"type" => "text", "text" => "pong"}],
+                  "isError" => false
+                }
+            )
+
+          %{"id" => id, "method" => "server/discover"} ->
+            %{
+              status: 400,
+              headers: [{"content-type", "application/json"}],
+              body:
+                JSON.encode!(%{
+                  "jsonrpc" => "2.0",
+                  "id" => id,
+                  "error" => %{"code" => -32_601, "message" => "Method not found"}
+                })
+            }
 
           %{"method" => "notifications/" <> _} ->
             %{status: 202, headers: [], body: ""}
@@ -92,6 +110,92 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     Client.stop(client)
   end
 
+  test "preserves configured MCP headers for legacy fallback and pinned legacy connections" do
+    configured_headers = %{
+      "MCP-Protocol-Version" => "2025-03-26",
+      "MCP-Method" => "legacy-route",
+      "MCP-Name" => "legacy-service",
+      "Mcp-Param-Region" => "eu-west"
+    }
+
+    expected_headers = normalize_headers(configured_headers)
+    legacy_request = fake_http_request(self())
+
+    request = fn url, envelope, headers ->
+      cond do
+        envelope["method"] == "server/discover" ->
+          legacy_request.(url, envelope, headers)
+
+        Enum.all?(expected_headers, &(&1 in headers)) ->
+          legacy_request.(url, envelope, headers)
+
+        true ->
+          {:ok, 403, [], "Configured routing headers required"}
+      end
+    end
+
+    for protocol <- [:auto, "2025-03-26"] do
+      server = %Server{
+        name: "legacy",
+        protocol: protocol,
+        transport: {:streamable_http, url: "https://fake.example.com/mcp", headers: configured_headers}
+      }
+
+      assert {:ok, client} = Client.start_link(server, http_request: request)
+      assert {:ok, "pong"} = Client.call_tool(client, "ping", %{})
+
+      if protocol == :auto do
+        assert_receive {:streamable_request, %{"method" => "server/discover"}, _}, 1_000
+      end
+
+      for method <- ["initialize", "notifications/initialized", "tools/list", "tools/call"] do
+        assert_receive {:streamable_request, %{"method" => ^method}, headers}, 1_000
+        assert Enum.all?(expected_headers, &(&1 in headers))
+      end
+
+      Client.stop(client)
+    end
+  end
+
+  test "prepares mixed MCP image blocks before rendering successful and error results" do
+    normal = Images.attachment().data
+    wide = Images.attachment(Images.png(9001, 1)).data
+
+    parts = [
+      %{"type" => "text", "text" => "before"},
+      %{"type" => "image", "mimeType" => "image/jpeg", "data" => normal},
+      %{"type" => "image", "mimeType" => "image/png", "data" => "%%%invalid%%%"},
+      %{"type" => "image", "mimeType" => "image/png", "data" => wide},
+      %{"type" => "text", "text" => "after"}
+    ]
+
+    for is_error <- [false, true] do
+      server = %Server{name: "images", transport: {:streamable_http, url: "https://fake.example.com/mcp"}}
+      result = %{"content" => parts, "isError" => is_error}
+      {:ok, client} = Client.start_link(server, http_request: fake_http_request(self(), result))
+      [tool] = Tool.inline_tools(client, server)
+      {status, text} = tool.call.(%{}, %{image_policy: Images.policy(self())})
+      assert status == if(is_error, do: :error, else: :ok)
+      assert String.starts_with?(text, "before\n")
+      assert String.ends_with?(text, "\nafter")
+      assert text =~ JSON.encode!(%{"type" => "image", "mimeType" => "image/png", "data" => normal})
+      assert text =~ Base.encode64(Images.png(2, 1))
+      assert text =~ "Image omitted"
+      refute text =~ "%%%invalid%%%"
+      refute text =~ wide
+      assert_receive {:prepared_image, _, _}
+      assert_receive {:prepared_image, _, _}
+
+      {_status, limited} = tool.call.(%{}, %{image_policy: Images.policy(self(), max_images: 1)})
+      assert limited =~ normal
+      refute limited =~ Base.encode64(Images.png(2, 1))
+      {_status, unchanged} = tool.call.(%{}, %{})
+      assert unchanged =~ wide
+      assert unchanged =~ "%%%invalid%%%"
+      Client.stop(client)
+    end
+  end
+
   test "supports SSE-encoded responses for a single request" do
     parent = self()
 
@@ -99,6 +203,14 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
       send(parent, {:streamable_request, envelope, normalize_headers(headers)})
 
       case envelope do
+        %{"id" => id, "method" => "server/discover"} ->
+          {:ok, 400, [{"content-type", "application/json"}],
+           JSON.encode!(%{
+             "jsonrpc" => "2.0",
+             "id" => id,
+             "error" => %{"code" => -32_601, "message" => "Method not found"}
+           })}
+
         %{"id" => id, "method" => "initialize"} ->
           body =
             "event: message\ndata: " <>
@@ -159,8 +271,18 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
   end
 
   test "returns an error when a tool call exceeds its request timeout" do
+    parent = self()
+
     http_request = fn _url, envelope, _headers ->
       case envelope do
+        %{"id" => id, "method" => "server/discover"} ->
+          {:ok, 400, [{"content-type", "application/json"}],
+           JSON.encode!(%{
+             "jsonrpc" => "2.0",
+             "id" => id,
+             "error" => %{"code" => -32_601, "message" => "Method not found"}
+           })}
+
         %{"id" => id, "method" => "initialize"} ->
           response = json_response(id, initialize_result())
           {:ok, response.status, response.headers, response.body}
@@ -184,6 +306,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
 
         %{"method" => "tools/call"} ->
           Process.sleep(200)
+          send(parent, :effect_after_timeout)
           {:ok, 202, [], ""}
       end
     end
@@ -196,6 +319,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     {:ok, client} = Client.start_link(server, http_request: http_request)
 
     assert {:error, :request_timeout} = Client.call_tool(client, "slow", %{}, timeout: 20)
+    refute_receive :effect_after_timeout, 250
 
     Client.stop(client)
   end

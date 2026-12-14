@@ -27,10 +27,14 @@ defmodule TuistWeb.LlmsTxtControllerTest do
 
       assert String.starts_with?(body, "# Tuist\n")
 
-      assert body =~
-               "\n> Tuist is build infrastructure for engineering teams and coding agents."
+      assert body =~ "\n> Tuist is build infrastructure for engineering teams and coding agents"
 
-      assert body =~ "capabilities and prerequisites that vary by feature"
+      assert body =~ "agent sandboxes"
+      assert body =~ "Support and prerequisites differ by feature."
+      assert body =~ "Cargo/Rust"
+      assert body =~ "native integrations for build and test productivity"
+      assert body =~ "Experimental Cargo compilation cache with same-machine reuse"
+      assert body =~ "Cross-machine reuse is not supported"
     end
 
     test "keeps the public definition aligned with the Markdown overview", %{conn: conn} do
@@ -124,7 +128,7 @@ defmodule TuistWeb.LlmsTxtControllerTest do
 
       assert String.starts_with?(
                body,
-               "# Tuist\n\n> Tuist is build infrastructure for engineering teams and coding agents."
+               "# Tuist\n\n> Tuist is build infrastructure for engineering teams and coding agents"
              )
     end
 

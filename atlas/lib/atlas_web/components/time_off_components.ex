@@ -65,6 +65,7 @@ defmodule AtlasWeb.TimeOffComponents do
           />
           <.date_picker
             id={"holiday-date-picker-#{@version}"}
+            typed_ranges={false}
             data-part="holiday-range-picker"
             data-date-only="true"
             label={gettext("Choose holiday dates")}
@@ -77,16 +78,6 @@ defmodule AtlasWeb.TimeOffComponents do
             on_period_change="holiday_dates_changed"
           >
             <:actions>
-              <.button
-                type="button"
-                label={gettext("Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "holiday-date-picker-#{@version}"}
-                  )
-                }
-              />
               <.button
                 type="button"
                 label={gettext("Apply dates")}
@@ -298,7 +289,7 @@ defmodule AtlasWeb.TimeOffComponents do
       phx-value-id={@booking.id}
       phx-value-decision="approved"
     >
-      <.dropdown_item
+      <.menu_item
         id={"reject-holiday-#{@booking.id}"}
         value="reject"
         label={gettext("Reject")}
@@ -324,7 +315,7 @@ defmodule AtlasWeb.TimeOffComponents do
       phx-click="edit_request"
       phx-value-id={@booking.id}
     >
-      <.dropdown_item
+      <.menu_item
         id={"cancel-holiday-#{@booking.id}"}
         value="cancel"
         label={gettext("Cancel holiday")}

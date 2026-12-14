@@ -14,9 +14,11 @@ pub const GITHUB_DARK: &str = "logos/github-dark.png";
 pub const SERVER_ICON: &str = "logos/server.svg";
 /// Lucide (ISC) outline icons at Zed's 16px size, tinted in place.
 pub const THREADS_ICON: &str = "icons/threads.svg";
-pub const HALLS_ICON: &str = "icons/halls.svg";
+pub const HOME_ICON: &str = "icons/house.svg";
+pub const LOUNGES_ICON: &str = "icons/lounges.svg";
 pub const DMS_ICON: &str = "icons/dms.svg";
 pub const PROFILE_ICON: &str = "icons/profile.svg";
+pub const OPS_ICON: &str = "icons/ops.svg";
 pub const EXTERNAL_LINK_ICON: &str = "icons/external-link.svg";
 
 /// The app icon, flattened from the macOS app's `AppIcon.icon`.
@@ -47,16 +49,21 @@ const EMBEDDED: &[(&str, &[u8])] = &[
         include_bytes!("../resources/logos/github-dark.png"),
     ),
     (SERVER_ICON, include_bytes!("../resources/logos/server.svg")),
+    (HOME_ICON, include_bytes!("../resources/icons/house.svg")),
     (
         THREADS_ICON,
         include_bytes!("../resources/icons/threads.svg"),
     ),
-    (HALLS_ICON, include_bytes!("../resources/icons/halls.svg")),
+    (
+        LOUNGES_ICON,
+        include_bytes!("../resources/icons/lounges.svg"),
+    ),
     (DMS_ICON, include_bytes!("../resources/icons/dms.svg")),
     (
         PROFILE_ICON,
         include_bytes!("../resources/icons/profile.svg"),
     ),
+    (OPS_ICON, include_bytes!("../resources/icons/ops.svg")),
     (
         EXTERNAL_LINK_ICON,
         include_bytes!("../resources/icons/external-link.svg"),
@@ -64,6 +71,10 @@ const EMBEDDED: &[(&str, &[u8])] = &[
     (
         "icons/search.svg",
         include_bytes!("../resources/icons/search.svg"),
+    ),
+    (
+        "icons/chevron-down.svg",
+        include_bytes!("../resources/icons/chevron-down.svg"),
     ),
     (
         "icons/circle-check.svg",
@@ -76,6 +87,10 @@ const EMBEDDED: &[(&str, &[u8])] = &[
     (
         "icons/rotate-cw.svg",
         include_bytes!("../resources/icons/rotate-cw.svg"),
+    ),
+    (
+        "icons/arrow-down.svg",
+        include_bytes!("../resources/icons/arrow-down.svg"),
     ),
 ];
 

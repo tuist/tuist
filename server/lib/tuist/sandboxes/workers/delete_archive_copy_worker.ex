@@ -1,8 +1,9 @@
 defmodule Tuist.Sandboxes.Workers.DeleteArchiveCopyWorker do
   @moduledoc """
-  Deletes unreferenced archive migration copies after existing signed restore
-  URLs have expired. Scheduled before copying for abandoned destinations, and
-  transactionally with the route switch for retired rack objects. Failures
+  Deletes unreferenced archive migration copies, and the archives of deleted
+  disk snapshots, after existing signed restore URLs have expired. Scheduled
+  before copying for abandoned destinations, transactionally with the route
+  switch for retired rack objects, and when a disk snapshot is deleted. Failures
   snooze rather than exhausting the erasure obligation or dropping rack-byte
   accounting. The encrypted storage actor survives account deletion.
   """

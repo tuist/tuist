@@ -5,11 +5,13 @@ defmodule Tuist.Automations.Alerts.Alert do
   import Ecto.Changeset
 
   alias Tuist.Projects.Project
+  alias Tuist.Webhooks
 
   @event_driven_monitor_types ~w(test_updated)
-  @recovery_ledger_monitor_types ~w(flakiness_rate flaky_run_count reliability_rate)
+  @recovery_ledger_monitor_types ~w(flakiness_rate flaky_run_count reliability_rate test_duration)
   @monitor_types @recovery_ledger_monitor_types ++ @event_driven_monitor_types
   @comparisons ~w(gte gt lt lte)
+  @duration_statistics ~w(average p50 p90 p99)
   @valid_states ~w(enabled muted skipped)
   @test_updated_events ~w(
     marked_flaky
@@ -19,6 +21,9 @@ defmodule Tuist.Automations.Alerts.Alert do
     state_changed_to_skipped
   )
   @window_types ~w(last_days rolling)
+  # `grouped` Slack actions collect their tests for five minutes and send them
+  # in one `SlackDigestWorker` message instead of one message per test.
+  @slack_deliveries ~w(immediate grouped)
 
   # Trigger windows are served by `test_case_runs_recent_window_per_case`, whose
   # 2000-slot state holds 1000 distinct runs even when every run in the window
@@ -35,6 +40,12 @@ defmodule Tuist.Automations.Alerts.Alert do
   threshold or content filter.
   """
   def test_updated_events, do: @test_updated_events
+
+  @doc """
+  Duration statistics a `test_duration` monitor can compare against its
+  threshold, read from `trigger_config["statistic"]`.
+  """
+  def duration_statistics, do: @duration_statistics
 
   @doc """
   Maximum rolling trigger window the active aggregate storage can serve.
@@ -146,8 +157,8 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   def changeset(alert \\ %__MODULE__{}, attrs) do
     alert
+    |> cast_project(attrs)
     |> cast(attrs, [
-      :project_id,
       :name,
       :enabled,
       :monitor_type,
@@ -164,9 +175,16 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> validate_cadence()
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
+    |> validate_webhook_endpoints()
     |> validate_config()
     |> foreign_key_constraint(:project_id)
   end
+
+  # An alert stays in the project it was created in. Callers authorize the
+  # alert's current project, so letting attrs move it would hand its actions
+  # to a project the caller was never authorized for.
+  defp cast_project(%__MODULE__{__meta__: %{state: :built}} = alert, attrs), do: cast(alert, attrs, [:project_id])
+  defp cast_project(alert, _attrs), do: change(alert)
 
   defp validate_cadence(changeset) do
     validate_change(changeset, :cadence, fn :cadence, cadence ->
@@ -227,13 +245,42 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   defp valid_action?(%{"type" => "change_state", "state" => state}) when state in @valid_states, do: true
 
-  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message})
-       when is_binary(channel) and channel != "" and is_binary(message) and message != "", do: true
+  defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message} = action)
+       when is_binary(channel) and channel != "" and is_binary(message) and message != "",
+       do:
+         Map.get(action, "delivery", "immediate") in @slack_deliveries and valid_digest_message?(action["digest_message"])
+
+  defp valid_action?(%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}) when is_binary(endpoint_id),
+    do: match?({:ok, _}, Ecto.UUID.cast(endpoint_id))
 
   defp valid_action?(%{"type" => "add_label", "label" => label}) when is_binary(label) and label != "", do: true
   defp valid_action?(%{"type" => "remove_label", "label" => label}) when is_binary(label) and label != "", do: true
 
   defp valid_action?(_), do: false
+
+  defp valid_digest_message?(message), do: is_nil(message) or is_binary(message)
+
+  # A send_webhook action must target an endpoint of the project's own account.
+  # Delivery checks this again, since endpoints can be deleted after saving.
+  defp validate_webhook_endpoints(%Ecto.Changeset{valid?: false} = changeset), do: changeset
+
+  defp validate_webhook_endpoints(changeset) do
+    endpoint_ids =
+      [:trigger_actions, :recovery_actions]
+      |> Enum.flat_map(&(get_field(changeset, &1) || []))
+      |> Enum.flat_map(fn
+        %{"type" => "send_webhook", "webhook_endpoint_id" => id} -> [id]
+        _ -> []
+      end)
+      |> Enum.uniq()
+
+    if endpoint_ids == [] or
+         Webhooks.endpoints_belong_to_project_account?(endpoint_ids, get_field(changeset, :project_id)) do
+      changeset
+    else
+      add_error(changeset, :trigger_actions, "references a webhook endpoint outside this account")
+    end
+  end
 
   defp change_state_action?(%{"type" => "change_state"}), do: true
   defp change_state_action?(_), do: false
@@ -270,6 +317,7 @@ defmodule Tuist.Automations.Alerts.Alert do
         "flakiness_rate" -> validate_flakiness_rate_config(changeset, trigger_config)
         "flaky_run_count" -> validate_flaky_run_count_config(changeset, trigger_config)
         "reliability_rate" -> validate_reliability_rate_config(changeset, trigger_config)
+        "test_duration" -> validate_test_duration_config(changeset, trigger_config)
         "test_updated" -> validate_test_updated_config(changeset, trigger_config)
         _ -> changeset
       end
@@ -359,6 +407,31 @@ defmodule Tuist.Automations.Alerts.Alert do
 
   defp validate_reliability_rate_config(changeset, trigger_config) do
     validate_flakiness_rate_config(changeset, trigger_config)
+  end
+
+  # Durations are read from a per-day aggregate that has no per-run ordering,
+  # so only calendar windows can be evaluated. `no_new_matches` recovery needs a
+  # notion of a single matching run, which a percentile does not have.
+  defp validate_test_duration_config(changeset, trigger_config) do
+    threshold = trigger_config["threshold"]
+
+    cond do
+      trigger_config["statistic"] not in @duration_statistics ->
+        add_error(changeset, :trigger_config, "statistic must be one of: #{Enum.join(@duration_statistics, ", ")}")
+
+      !is_integer(threshold) or threshold <= 0 ->
+        add_error(changeset, :trigger_config, "threshold must be a positive integer of milliseconds")
+
+      trigger_config["window_type"] != "last_days" ->
+        add_error(changeset, :trigger_config, "window_type must be last_days for test duration")
+
+      get_field(changeset, :recovery_enabled) and
+          (get_field(changeset, :recovery_config) || %{})["condition"] == "no_new_matches" ->
+        add_error(changeset, :recovery_config, "condition no_new_matches is not supported for test duration")
+
+      true ->
+        validate_window_config(changeset, trigger_config)
+    end
   end
 
   # `window_type` selects between a calendar window ("last_days", configured

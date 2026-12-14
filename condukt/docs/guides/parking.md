@@ -142,6 +142,7 @@ calling process. The result is `:ok` or one of these errors:
 | `{:invalid, reason}` | `cast/1` rejected the value. Nothing is kept. |
 | `:closed` | No turn is running, or the key's wait is over: its deadline came first, another of its keys woke it, or its turn ended. |
 | `:inbox_full` | The turn already holds 100 signals for keys no call has parked on. |
+| `{:journal_failed, reason}` | The store refused the signal. No delivery took place; retry after fixing the store. |
 | `:not_found` | No session answers under that name. |
 
 Treat `:duplicate` and `:closed` as final answers to the sender. Nothing
@@ -248,22 +249,49 @@ the wrapped tool, which may park in turn.
 
 ## Durability
 
-Parked calls, early signals, and used keys live in the session process for
-now. A session that stops or crashes while parked loses its waits. Every change
-to them goes through one step in the session as a list of records
-(`{:park, ...}`, `{:signal, ...}`, `{:timeout, ...}`, `{:done, ...}`,
-`:end_turn`), which
-is where a durable turn journal will store them so that a restarted session can
-resume the wait. Until then, a session that hands off to another node with
-`Condukt.Sessions.stop(id, drain: true)` keeps its parked commands running in
-the sandbox but not its waits.
+With a journal-capable session store, the native loop appends each parking
+change before applying it or acknowledging a signal. The existing run journal
+holds `{:parking, run_id, record}` entries with the `park`, `signal`, `timeout`,
+`done` and `end_turn` vocabulary. The session keeps closed keys in its finished
+run snapshot, so deduplication survives journal cleanup and later turns.
+Snapshot-only stores and sessions without a store keep process-local waits.
 
-The run journal (see
-[Resuming an interrupted run](sessions-and-persistence.md#resuming-an-interrupted-run))
-does not store these records yet. It stores a parked call's intent when the
-call first runs and its result once it wakes and finishes, so a run resumed
-after a crash while a call was parked treats that call as interrupted, or runs
-it again from the start when its tool is replay-safe.
+After a crash or a drained handoff, start the session on the same store and
+call `Condukt.Session.resume/2` or `resume_stream/2`. Loading a session does not
+start a worker, execute tools or arm timers. Explicit resume restores the
+unfinished round, including completed results, waits and early signals, and
+starts the usual worker. A parked call continues through `wake/3`, without
+running `call/2` again. The session rearms the original absolute deadlines;
+an overdue wait wakes on resume rather than starting a fresh timeout period.
+A signal already committed before a crash retains its place before a later
+timeout. Signals sent before explicit resume receive `{:error, :closed}`.
+
+Before entering `wake/3`, the session journals a tool intent marked as a wake.
+If it crashes after that intent but before recording a new park or result,
+resume repeats the wake only when the tool was replay-safe at admission and
+still is. Otherwise the model receives the usual uncertain-effect interruption
+result. A committed park proves the previous callback returned, so resuming
+that wait does not require replaying its effects. Keep parked state and cast
+signal values as durable data, not pids, references or closures, and keep the
+tool and signal modules available to the new owner.
+
+A failed park append refuses the park; a failed signal append leaves the wait
+unchanged and returns `{:error, {:journal_failed, reason}}`. If a deadline or
+turn-end append fails, the session stops without applying that change or
+cancelling the durable wait. Fix the store, restart and resume. A worker crash
+also leaves journaled waits for explicit resume rather than cancelling them.
+A submitted input whose start record committed keeps its eventual outcome for
+the resumed run; handoff or journal-failure shutdown does not signal it as
+aborted. If shutdown comes before its start record, it settles as aborted
+because no run can restore it. Explicit abort commits the terminal parking and
+run records before cancelling waits or reporting an aborted outcome. If that
+commit fails, the session stops with a journal failure and leaves the wait for
+resume instead of claiming it was aborted. Cleanup callbacks are not a durable
+exactly-once effect.
+
+The store determines crash guarantees: Disk does not `fsync`, Memory does not
+survive VM loss, and a handoff needs one writer or a fenced ObjectStore epoch.
+See [Resuming an interrupted run](sessions-and-persistence.md#resuming-an-interrupted-run).
 
 Only native agent loops park. A tool that returns `{:park, state, opts}` under
 another runtime returns an error to that runtime.

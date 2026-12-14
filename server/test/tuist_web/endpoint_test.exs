@@ -3,6 +3,69 @@ defmodule TuistWeb.EndpointTest do
 
   import Plug.Conn
 
+  test "conversation sockets and routes are retired without removing generic sockets or capabilities" do
+    sockets = Enum.map(TuistWeb.Endpoint.__sockets__(), &elem(&1, 0))
+    assert "/live" in sockets
+    assert "/socket" in sockets
+    refute "/threads/socket" in sockets
+    refute "/jams/socket" in sockets
+
+    paths = Enum.map(TuistWeb.Router.__routes__(), & &1.path)
+
+    for prefix <- [
+          "/api/accounts/:account_handle/threads",
+          "/api/accounts/:account_handle/jams",
+          "/api/accounts/:account_handle/halls",
+          "/api/me/thread-runners",
+          "/api/thread-runner"
+        ] do
+      refute Enum.any?(paths, &String.starts_with?(&1, prefix))
+    end
+
+    assert "/api/accounts/:account_handle/luft-context" in paths
+    assert "/api/accounts/:account_handle/workspace-capabilities" in paths
+  end
+
+  describe "body parsers" do
+    defp post_json(path, body, headers) do
+      headers
+      |> Enum.reduce(Plug.Test.conn(:post, path, body), fn {key, value}, conn ->
+        put_req_header(conn, key, value)
+      end)
+      |> put_req_header("content-type", "application/json")
+      |> TuistWeb.Endpoint.call([])
+    end
+
+    # A path no route matches, so the request ends right after the parsers.
+    defp parsed_params(body, headers) do
+      conn = post_json("/api/no-such-route", body, headers)
+      assert conn.status == 404
+      conn.body_params
+    end
+
+    test "inflate an anonymous compressed body to at most 1MB" do
+      # A few kilobytes of gzip used to inflate to the parsers' 50MB before any
+      # authentication. Whitespace keeps this body cheap to decode, so only the
+      # inflation limit refuses it.
+      small = JSON.encode!(%{"email" => "jane@example.com"})
+      padded = :zlib.gzip(small <> String.duplicate(" ", 1_000_000))
+      assert byte_size(padded) < 5_000
+
+      assert_raise Plug.Parsers.RequestTooLargeError, fn ->
+        post_json("/api/auth", padded, [{"content-encoding", "gzip"}])
+      end
+
+      assert parsed_params(:zlib.gzip(small), [{"content-encoding", "gzip"}]) == %{"email" => "jane@example.com"}
+    end
+
+    test "decode dense JSON bodies past the 2MB that Plug's default heap limit allows" do
+      body = JSON.encode!(%{"files" => Enum.map(1..400_000, &[&1, [&1]])})
+      assert byte_size(body) > 4_000_000
+
+      assert length(parsed_params(body, [])["files"]) == 400_000
+    end
+  end
+
   test "keeps credential headers and actor claims out of Sentry events" do
     conn =
       :post
@@ -24,20 +87,6 @@ defmodule TuistWeb.EndpointTest do
       )
 
     assert request.headers == %{"accept" => "application/json"}
-  end
-
-  test "keeps private thread request bodies out of Sentry" do
-    for collection <- ["threads", "jams"] do
-      conn = %{
-        Plug.Test.conn(:post, "/api/accounts/account/#{collection}/thread/messages")
-        | params: %{"content" => "Private conversation", "request_id" => "private-approval"}
-      }
-
-      request =
-        Sentry.PlugContext.build_request_interface_data(conn, body_scrubber: {TuistWeb.Endpoint, :scrub_sentry_body})
-
-      assert request.data == %{}
-    end
   end
 
   test "keeps second-factor codes out of Sentry request bodies" do

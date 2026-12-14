@@ -8,11 +8,19 @@ if ! command -v tuist-runner-cache >/dev/null 2>&1; then
 fi
 
 arguments=(activate "$cache")
+usage=$(tuist-runner-cache -h 2>&1 || true)
 size=${TUIST_RUNNER_CACHE_SIZE:-}
 if [ -n "$size" ]; then
-  case "$(tuist-runner-cache -h 2>&1 || true)" in
+  case "$usage" in
     *--size*) arguments+=(--size "$size") ;;
     *) echo "::warning::This runner image does not support the size input yet; the cache keeps its current size." ;;
+  esac
+fi
+key=${TUIST_RUNNER_CACHE_KEY:-}
+if [ -n "$key" ]; then
+  case "$usage" in
+    *--key*) arguments+=(--key "$key") ;;
+    *) echo "::warning::This runner image does not support the key input yet; the cache uses the shared volume." ;;
   esac
 fi
 

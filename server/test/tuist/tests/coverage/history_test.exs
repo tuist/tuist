@@ -6,6 +6,7 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
   alias Tuist.GitHistory
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
   alias Tuist.Tests.CoverageCommit
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -510,6 +511,50 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
       # The branch page describes its newest listed commit, as it does any incomplete one.
       assert History.head_commit(project, "main").git_commit_sha == "c1"
     end
+
+    test "leave out a commit whose runs selective testing skipped whole without carrying its tests, so the branch's head keeps its targets and files",
+         %{project: project, account: account} do
+      CoverageFixtures.seed_history(
+        account,
+        [CoverageFixtures.commit("c0", [], 0), CoverageFixtures.commit("c1", ["c0"], 1)],
+        branch_heads: [{"main", "c1"}]
+      )
+
+      run(project, account, %{git_commit_sha: "c0"}, [1, 1, 0, 0])
+      Commits.signal_complete(project, "c0")
+
+      # Selective testing skipped every test of c1 and their evidence couldn't
+      # carry them: no run of c1 measured a line, and its published figure is a
+      # lower bound with nothing to list, as main's head was on production.
+      now = DateTime.utc_now()
+
+      Repo.insert!(%CoverageCommit{
+        project_id: project.id,
+        git_commit_sha: "c1",
+        git_branch: "main",
+        committed_at: now,
+        ran_at: DateTime.add(now, 60),
+        complete: true,
+        reported_kind: "partial",
+        reported_executable_lines: 4,
+        skipped_tests_count: 2,
+        gap_reasons: GapReasons.encode([:no_evidence, :not_linked]),
+        inserted_at: DateTime.truncate(now, :second),
+        updated_at: DateTime.truncate(now, :second)
+      })
+
+      head = History.head_commit(project, "main")
+      assert head.git_commit_sha == "c0"
+      assert Commits.targets(project.id, head.git_commit_sha) != []
+
+      assert Enum.map(branch_commits(project, "main"), &{&1.git_commit_sha, Commits.status(&1)}) == [
+               {"c1", :not_measured},
+               {"c0", :complete}
+             ]
+
+      assert Enum.map(History.commit_cursor_page(project, "main", status: "incomplete").commits, & &1.git_commit_sha) ==
+               []
+    end
   end
 
   describe "a branch whose only commits measured no product line" do
@@ -563,6 +608,56 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
 
       assert Enum.map(History.trend_points(project, "main").points, &{&1.git_commit_sha, &1.coverage}) ==
                [{"a", 25.0}, {"c", 75.0}]
+    end
+
+    test "draws a branch's commits measured through merge checkouts with their newest one, as the list shows them", %{
+      project: project,
+      account: account
+    } do
+      # feature: p1 → p2 → p3 off main's d. p1 was merged twice (main
+      # unchanged, a re-run), p2 once, and p3 ran on its own commit. q is a
+      # force-pushed head the branch no longer holds, and mq its merge.
+      repository =
+        CoverageFixtures.seed_history(account, [
+          CoverageFixtures.commit("a", [], 0),
+          CoverageFixtures.commit("d", ["a"], 1),
+          CoverageFixtures.commit("q", ["d"], 2),
+          CoverageFixtures.commit("p1", ["d"], 3),
+          CoverageFixtures.commit("p2", ["p1"], 4),
+          CoverageFixtures.commit("p3", ["p2"], 5),
+          CoverageFixtures.commit("mq", ["d", "q"], 6),
+          CoverageFixtures.commit("m1a", ["d", "p1"], 7),
+          CoverageFixtures.commit("m1b", ["d", "p1"], 8),
+          CoverageFixtures.commit("m2", ["d", "p2"], 9)
+        ])
+
+      pull_request = %{git_branch: "feature", is_pull_request: true, pull_request_number: 1}
+
+      for {sha, ran_at, counts} <- [
+            {"mq", ~N[2026-09-01 09:00:00], [0, 0, 0, 0]},
+            {"m1a", ~N[2026-09-01 10:00:00], [1, 0, 0, 0]},
+            {"m1b", ~N[2026-09-01 10:30:00], [1, 1, 0, 0]},
+            {"m2", ~N[2026-09-01 11:00:00], [1, 1, 1, 0]},
+            {"p3", ~N[2026-09-01 12:00:00], [1, 1, 1, 1]}
+          ] do
+        GitHistory.record_branch_heads(repository, [%{branch: "feature", sha: sha}, %{branch: "main", sha: "d"}], "main")
+        run(project, account, Map.merge(pull_request, %{git_commit_sha: sha, ran_at: ran_at}), counts)
+        Commits.signal_complete(project, sha)
+      end
+
+      assert CoverageFixtures.branch_head(repository, "feature") == "p3"
+      listed = Enum.map(branch_commits(project, "feature"), &{&1.git_commit_sha, &1.coverage})
+      assert listed == [{"p3", 100.0}, {"m2", 75.0}, {"m1b", 50.0}]
+
+      trend = History.trend_points(project, "feature")
+      assert Enum.map(trend.points, &{&1.git_commit_sha, &1.coverage}) == Enum.reverse(listed)
+      # Each merge checkout stands at the commit it merged.
+      assert hd(trend.points).committed_at == ~U[2026-09-01 00:03:00.000000Z]
+      assert History.latest_complete_commit(project, "feature") == "p3"
+
+      # The period bounds the branch's commits, not when their merge checkouts ran.
+      since = ~U[2026-09-01 00:04:00Z]
+      assert shas(History.trend_points(project, "feature", since: since)) == ["m2", "p3"]
     end
 
     test "draws every complete commit when they fit", %{project: project} do

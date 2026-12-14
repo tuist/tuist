@@ -1,0 +1,69 @@
+name: Server laws
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/**
+      - tuist_common/**
+      - tuist_ex/**
+      - noora/**
+      - condukt/**
+      - mldsa/**
+      - mise.toml
+      - mise.lock
+      - .github/actions/**
+      - .github/workflows/server-laws.yml
+  pull_request:
+    paths:
+      - server/**
+      - tuist_common/**
+      - tuist_ex/**
+      - noora/**
+      - condukt/**
+      - mldsa/**
+      - mise.toml
+      - mise.lock
+      - .github/actions/**
+      - .github/workflows/server-laws.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-laws-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  laws:
+    name: Lean proofs
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: server/laws
+    env:
+      MIX_ENV: test
+      LYNX_CACHE: "0"
+      MISE_GITHUB_ATTESTATIONS: "0"
+      MISE_GITHUB_SLSA: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-server-mix
+      - name: Compile server dependencies and structs
+        working-directory: server
+        run: mix compile
+      - name: Install Elan
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: mix local.hex --force
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+      - run: mix test --warnings-as-errors

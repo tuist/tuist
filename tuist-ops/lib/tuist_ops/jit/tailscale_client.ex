@@ -17,7 +17,8 @@ defmodule TuistOps.JIT.TailscaleClient do
   Two surfaces:
 
     * `user_role/1` — `{:ok, role}` for an email's tailnet role,
-      or `{:error, :not_found}` if the email isn't on the tailnet.
+      or `{:error, :not_found}` if the email isn't an active or idle
+      member of the tailnet.
     * `list_users/1` — raw `GET /tailnet/-/users` payload, cached
       for #{30}s in `:persistent_term`.
 
@@ -42,19 +43,29 @@ defmodule TuistOps.JIT.TailscaleClient do
   # kube-impersonator policy call.
   @users_cache_ttl_seconds 30
 
+  # A role counts only for a member of this tailnet whose access is
+  # live. Suspended, needs-approval and over-billing-limit users keep
+  # their role in the API but cannot use the tailnet, and a `shared`
+  # user belongs to another tailnet; all of them read as not found.
+  # `idle` only means not seen for 28 days.
+  @eligible_statuses ["active", "idle"]
+
   @doc """
   Returns `{:ok, role}` where role is one of `:owner`, `:admin`,
   `:network_admin`, `:it_admin`, `:auditor`, `:billing_admin`,
-  `:member`, or `{:error, :not_found}` if `email` is not on the
-  tailnet. Role-from-tailnet is the source of truth the JIT policy
+  `:member`, or `{:error, :not_found}` if `email` is not an active or
+  idle member of the tailnet. Role-from-tailnet is the source of truth the JIT policy
   uses to decide who can self-approve and who can act as the second
   human; see `TuistOps.JIT.Policy` for the mapping.
   """
   def user_role(email) when is_binary(email) do
     with {:ok, users} <- list_users() do
       case Enum.find(users, fn u -> Map.get(u, "loginName") == email end) do
-        nil -> {:error, :not_found}
-        user -> {:ok, parse_role(Map.get(user, "role"))}
+        %{"type" => "member", "status" => status} = user when status in @eligible_statuses ->
+          {:ok, parse_role(Map.get(user, "role"))}
+
+        _ ->
+          {:error, :not_found}
       end
     end
   end

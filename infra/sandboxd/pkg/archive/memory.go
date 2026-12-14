@@ -78,6 +78,16 @@ func WriteMemory(w io.Writer, offset int64, mem *os.File) (MemoryIndex, int64, e
 // WriteChunks is WriteMemory for any file, a disk image too: chunks in a
 // hole are left out like chunks of zeros, without being read.
 func WriteChunks(w io.Writer, offset int64, mem *os.File) (MemoryIndex, int64, error) {
+	return writeChunks(w, offset, mem, nil)
+}
+
+// WriteChunksSealed is WriteChunks with every chunk sealed by seal (see
+// Seal); the index then describes the sealed frames.
+func WriteChunksSealed(w io.Writer, offset int64, mem *os.File, seal *Seal) (MemoryIndex, int64, error) {
+	return writeChunks(w, offset, mem, seal)
+}
+
+func writeChunks(w io.Writer, offset int64, mem *os.File, seal *Seal) (MemoryIndex, int64, error) {
 	info, err := mem.Stat()
 	if err != nil {
 		return MemoryIndex{}, 0, err
@@ -89,7 +99,7 @@ func WriteChunks(w io.Writer, offset int64, mem *os.File) (MemoryIndex, int64, e
 	}
 	defer enc.Close()
 	buf := make([]byte, MemoryChunkSize)
-	var frame []byte
+	var frame, sealed []byte
 	var stored int64
 	for pos := int64(0); pos < index.Size; pos += MemoryChunkSize {
 		n := min(MemoryChunkSize, index.Size-pos)
@@ -106,6 +116,10 @@ func WriteChunks(w io.Writer, offset int64, mem *os.File) (MemoryIndex, int64, e
 		}
 		frame = append(frame[:0], 0, 0, 0, 0, 0, 0, 0, 0)
 		frame = enc.EncodeAll(buf[:n], frame)
+		if seal != nil {
+			sealed = seal.sealChunk(sealed[:0], offset+8, frame[8:])
+			frame = append(frame[:8], sealed...)
+		}
 		binary.LittleEndian.PutUint32(frame[0:], skippableMagic)
 		binary.LittleEndian.PutUint32(frame[4:], uint32(len(frame)-8))
 		if _, err := w.Write(frame); err != nil {
@@ -186,14 +200,21 @@ type RemoteMemory struct {
 	url    string
 	index  MemoryIndex
 	dec    *zstd.Decoder
+	seal   *Seal
 }
 
 func NewRemoteMemory(client *http.Client, url string, index MemoryIndex) (*RemoteMemory, error) {
+	return NewRemoteMemorySealed(client, url, index, nil)
+}
+
+// NewRemoteMemorySealed reads chunks WriteChunksSealed wrote with seal; a
+// nil seal reads unsealed ones.
+func NewRemoteMemorySealed(client *http.Client, url string, index MemoryIndex, seal *Seal) (*RemoteMemory, error) {
 	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(0), zstd.WithDecoderMaxMemory(MemoryChunkSize))
 	if err != nil {
 		return nil, err
 	}
-	return &RemoteMemory{client: client, url: url, index: index, dec: dec}, nil
+	return &RemoteMemory{client: client, url: url, index: index, dec: dec, seal: seal}, nil
 }
 
 func (m *RemoteMemory) Size() int64      { return m.index.Size }
@@ -235,6 +256,11 @@ func (m *RemoteMemory) Chunk(ctx context.Context, i int) ([]byte, error) {
 	}
 	if sha256.Sum256(frame) != c.Sum {
 		return nil, fmt.Errorf("%w: memory chunk %d checksum", ErrInvalid, i)
+	}
+	if m.seal != nil {
+		if frame, err = m.seal.openChunk(c.Offset, frame); err != nil {
+			return nil, err
+		}
 	}
 	want := min(m.index.ChunkSize, m.index.Size-int64(i)*m.index.ChunkSize)
 	data, err := m.dec.DecodeAll(frame, make([]byte, 0, want))

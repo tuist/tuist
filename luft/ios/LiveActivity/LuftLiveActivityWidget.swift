@@ -11,9 +11,6 @@ struct LuftLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LuftActivityAttributes.self) { context in
             LuftActivityView(attributes: context.attributes, state: context.state, stale: context.isStale)
-                .activityBackgroundTint(.black.opacity(0.86))
-                .activitySystemActionForegroundColor(.white)
-                .foregroundStyle(.white)
                 .widgetURL(context.attributes.threadsURL)
         } dynamicIsland: { context in
             let lead = context.state.supported ? context.state.threads.first : nil
@@ -21,7 +18,7 @@ struct LuftLiveActivityWidget: Widget {
             let tint = lead?.tint ?? context.state.summary.tint
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    LuftActivityIcon(symbol: symbol, tint: tint, size: 32)
+                    LuftActivityMark(width: 28).frame(height: 28)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(lead?.headline ?? context.state.summary.headline)

@@ -11,7 +11,7 @@ test('managed product configuration scopes Pulse to each environment\'s Tuist ac
       '-f', 'infra/helm/tuist/values-managed-common.yaml',
       '-f', `infra/helm/tuist/values-managed-${environment}.yaml`,
       '-f', 'infra/helm/tuist/values-ci.yaml']);
-    const objects = JSON.parse(execFileSync('yq', ['ea', '-o=json', '-I=0', '[.]', '-'], {input: yaml}));
+    const objects = JSON.parse(execFileSync('yq', ['ea', '-o=json', '-I=0', '[.]', '-'], {input: yaml})).filter(Boolean);
     const server = objects.find(object => object.kind === 'Deployment' &&
       object.metadata.labels?.['app.kubernetes.io/component'] === 'server');
     const container = server.spec.template.spec.containers.find(container => container.name === 'server');
@@ -49,6 +49,11 @@ const get = args.indexOf('get');
 const kind = args[get + 1];
 const name = args[get + 2];
 if (get < 0 || /^secrets?$/i.test(kind)) process.exit(99);
+if (kind === 'certificate') {
+  // The Pulse CA that an https pulseClient needs.
+  console.log(JSON.stringify({status:{conditions:[{type:'Ready', status:process.env.CA_UNREADY ? 'False' : 'True'}]}}));
+  process.exit(0);
+}
 if (kind === 'externalsecret') {
   if (scenario === 'ingest login missing') process.exit(1);
   console.log(JSON.stringify({spec:{target:{template:{data:{passwd:'', 'ingest-username':'tuist', 'ingest-password':''}}}},
@@ -106,6 +111,12 @@ console.log(JSON.stringify(value));
         if (scenario in accepted) assert.match(result.stdout, accepted[scenario], output);
       }
     }
+    // A collector chart that sends to Pulse over https waits for its CA.
+    const unready = spawnSync('bash', ['-c', step], {encoding:'utf8', env:{...process.env,
+      PATH:`${work}:${process.env.PATH}`, SCENARIO:'standalone', CA_UNREADY:'1', DEPLOY_ENV:'staging',
+      OBSERVABILITY_NAMESPACE:'observability', OBSERVABILITY_CHART_PATH:'infra/helm/k8s-monitoring'}});
+    assert.notEqual(unready.status, 0, unready.stdout + unready.stderr);
+    assert.match(unready.stdout + unready.stderr, /Pulse CA is not ready/);
     // Collectors that write to Pulse need its ingest login before Helm runs.
     const chart = join(work, 'chart');
     execFileSync('mkdir', ['-p', chart]);

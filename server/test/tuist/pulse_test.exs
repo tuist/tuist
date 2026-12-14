@@ -24,6 +24,20 @@ defmodule Tuist.PulseTest do
     %{user: user, account: organization.account, organization: organization, config: config}
   end
 
+  test "queries reach Pulse over TLS, verified against its CA, once the CA is configured", ctx do
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+    config = Keyword.merge(ctx.config, base_url: "http://pulse.internal:4000/", cacerts: [ca])
+    stub(Environment, :pulse_config, fn -> config end)
+
+    expect(Req, :request, fn request ->
+      assert URI.to_string(request.url) == "https://pulse.internal:4000/v1/prometheus/api/v1/query"
+      assert request.options.connect_options == [timeout: 10_000, transport_opts: [verify: :verify_peer, cacerts: [ca]]]
+      response(metric_body([]))
+    end)
+
+    assert {:ok, _} = Pulse.query(ctx.user, ctx.account, "metrics", %{})
+  end
+
   test "logs use readonly SQL rows in the configured database", ctx do
     expect(Req, :request, 3, fn request ->
       assert request.url.path == "/v1/sql"
@@ -550,6 +564,7 @@ defmodule Tuist.PulseTest do
                " FROM errors WHERE timestamp > to_timestamp_seconds(#{start}) AND timestamp <= to_timestamp_seconds(#{finish})"
 
       assert sql =~ " AND service = 'server''s' AND fingerprint = '#{@fingerprint}'"
+      assert sql =~ " AND environment = 'prod''uction'"
 
       cond do
         sql =~ "GROUP BY service, fingerprint" ->
@@ -602,6 +617,7 @@ defmodule Tuist.PulseTest do
     assert {:ok, detail} =
              Pulse.error_issue(ctx.user, ctx.account, @fingerprint, %{
                "service" => "server's",
+               "environment" => "prod'uction",
                "end_at" => "2026-11-06T12:00:00Z",
                "page" => "2",
                "page_size" => "2"
@@ -731,6 +747,8 @@ defmodule Tuist.PulseTest do
           {400, :invalid_query},
           {422, :invalid_query},
           {429, :rate_limited},
+          {408, :timeout},
+          {504, :timeout},
           {302, :upstream_error},
           {401, :upstream_error},
           {500, :upstream_error}
@@ -1102,8 +1120,8 @@ defmodule Tuist.PulseTest do
              ]},
             {"errors", "errors", ~w(events fatal services),
              [
-               ~s|count(*) AS "events"|,
-               ~s|count(*) FILTER (WHERE "level" = 'fatal') AS "fatal"|,
+               ~s|count(DISTINCT event_id) AS "events"|,
+               ~s|count(DISTINCT event_id) FILTER (WHERE "level" = 'fatal') AS "fatal"|,
                ~s|count(DISTINCT nullif(service, '')) AS "services"|
              ]}
           ] do

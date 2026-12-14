@@ -13,7 +13,7 @@ Its [remote cache](https://www.buildbuddy.io/remote-cache/) and [remote executio
 | Requirement | Tuist | BuildBuddy evidence to evaluate |
 | --- | --- | --- |
 | Reuse Bazel outputs | [Bazel Cache](/en/docs-markdown/guides/features/cache/bazel-cache) shares compatible action outputs between developer machines, CI, and agents, without requiring Tuist Runners. | BuildBuddy provides a Bazel remote cache too. Compare locality, transfer, retention, trust, and diagnostics. |
-| Execute actions on remote workers | For enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, which read from and write to the same remote cache. Actions need to run on the executors' Linux toolchain rather than local host tools. | BuildBuddy documents remote execution with platform and executor configuration. Remote execution and cache reuse have separate platform and executor requirements. |
+| Execute actions on remote workers | For enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-compare-buildbuddy) to enable it), `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, which read from and write to the same remote cache. Actions need to run on the executors' Linux toolchain rather than local host tools. | BuildBuddy documents remote execution with platform and executor configuration. Remote execution and cache reuse have separate platform and executor requirements. |
 | Explain a Bazel build | [Build Insights](/en/docs-markdown/guides/features/build-insights/bazel) records invocations, profiles, critical paths, and cache behavior, with authorized [MCP access](/en/docs-markdown/guides/features/agentic-coding/mcp) for agents. | BuildBuddy also documents cloud/on-prem [MCP access](https://www.buildbuddy.io/docs/enterprise-mcp/) to build/test metadata, logs, artifacts, and target statuses. Compare tool coverage and permissions. |
 | Operate across several toolchains | Tuist also supports Xcode, Gradle, and Elixir insights; caching and test acceleration vary by integration. | The cited BuildBuddy capabilities are Bazel-focused. Verify any additional offering separately rather than inferring unsupported integrations from this comparison. |
 | Inspect or self-host | Tuist publishes source; [supported server self-hosting](/en/docs-markdown/guides/server/self-host/server) requires Enterprise and component terms vary. | BuildBuddy publishes an MIT core and self-hosting instructions; commercial features can have different requirements. |
@@ -56,7 +56,7 @@ Configure [Tuist Bazel Cache](/en/docs-markdown/guides/features/cache/bazel-cach
 
 ### Is Tuist a BuildBuddy alternative?
 
-For Bazel remote caching, build and test results, and agent access to that evidence, yes: Tuist covers the same jobs through Bazel's standard remote cache and Build Event Service protocols. Tuist also runs Bazel actions remotely on Linux executors for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it. The difference is scope: the same platform serves Xcode, Gradle, and Elixir builds.
+For Bazel remote caching, build and test results, and agent access to that evidence, yes: Tuist covers the same jobs through Bazel's standard remote cache and Build Event Service protocols. Tuist also runs Bazel actions remotely on Linux executors for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-compare-buildbuddy) to enable it. The difference is scope: the same platform serves Xcode, Gradle, and Elixir builds.
 
 ### Do I need to change my BUILD files to switch?
 
@@ -64,7 +64,7 @@ No. Tuist connects through Bazel flags in a generated `.bazelrc.tuist`. Targets,
 
 ### Does Tuist support Bazel remote execution?
 
-Yes, for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it. `tuist bazel setup --remote-execution` points Bazel at Tuist's Linux executors in addition to the remote cache, so cache misses run remotely instead of on the local machine or CI runner.
+Yes, for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-compare-buildbuddy) to enable it. `tuist bazel setup --remote-execution` points Bazel at Tuist's Linux executors in addition to the remote cache, so cache misses run remotely instead of on the local machine or CI runner.
 
 ### Can I self-host Tuist like BuildBuddy?
 

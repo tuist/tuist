@@ -611,7 +611,7 @@ defmodule TuistWeb.SnapshotBuildLive do
       data-mode={@mode}
       style={@image.width && @image.height && "--snapshot-aspect: #{@image.width} / #{@image.height}"}
     >
-      <div data-part="compare-frame">
+      <div data-part="compare-frame" style={screen_corners(@image)}>
         <img
           src={@src.(:baseline)}
           alt={dgettext("dashboard_snapshots", "Baseline")}
@@ -650,7 +650,11 @@ defmodule TuistWeb.SnapshotBuildLive do
     <div data-part="panes">
       <figure data-part="pane">
         <figcaption>{dgettext("dashboard_snapshots", "Diff")}</figcaption>
-        <img src={@src.(:diff)} alt={dgettext("dashboard_snapshots", "Diff")} />
+        <img
+          src={@src.(:diff)}
+          alt={dgettext("dashboard_snapshots", "Diff")}
+          style={screen_corners(@image)}
+        />
       </figure>
     </div>
     """
@@ -661,11 +665,19 @@ defmodule TuistWeb.SnapshotBuildLive do
     <div data-part="panes">
       <figure data-part="pane">
         <figcaption>{dgettext("dashboard_snapshots", "Baseline")}</figcaption>
-        <img src={@src.(:baseline)} alt={dgettext("dashboard_snapshots", "Baseline")} />
+        <img
+          src={@src.(:baseline)}
+          alt={dgettext("dashboard_snapshots", "Baseline")}
+          style={screen_corners(@image)}
+        />
       </figure>
       <figure data-part="pane">
         <figcaption>{dgettext("dashboard_snapshots", "New")}</figcaption>
-        <img src={@src.(:head)} alt={dgettext("dashboard_snapshots", "New")} />
+        <img
+          src={@src.(:head)}
+          alt={dgettext("dashboard_snapshots", "New")}
+          style={screen_corners(@image)}
+        />
       </figure>
     </div>
     """
@@ -676,7 +688,12 @@ defmodule TuistWeb.SnapshotBuildLive do
     <div data-part="panes">
       <figure data-part="pane">
         <figcaption>{dgettext("dashboard_snapshots", "Baseline")}</figcaption>
-        <img src={@src.(:baseline)} alt={dgettext("dashboard_snapshots", "Baseline")} loading="lazy" />
+        <img
+          src={@src.(:baseline)}
+          alt={dgettext("dashboard_snapshots", "Baseline")}
+          loading="lazy"
+          style={screen_corners(@image)}
+        />
       </figure>
     </div>
     """
@@ -686,7 +703,7 @@ defmodule TuistWeb.SnapshotBuildLive do
     ~H"""
     <div data-part="panes">
       <figure data-part="pane">
-        <img src={@src.(:head)} alt={@image.name} loading="lazy" />
+        <img src={@src.(:head)} alt={@image.name} loading="lazy" style={screen_corners(@image)} />
       </figure>
     </div>
     """
@@ -822,6 +839,22 @@ defmodule TuistWeb.SnapshotBuildLive do
   def image_src(account, project, image, variant) do
     ~p"/#{account.name}/#{project.name}/snapshots/#{image.build_id}/images/#{image.id}/#{Atom.to_string(variant)}"
   end
+
+  @doc """
+  The corners of an iPhone's screen, for an image shaped like one: about 14%
+  of the screen's width (55pt on the 393pt iPhone 16, 62pt on the 440pt
+  Pro Max), so the snapshot reads as the screen it was rendered for. A CSS
+  percentage radius is relative to the width horizontally but to the height
+  vertically, so the vertical one is scaled by the aspect ratio to keep the
+  corners circular. Other shapes (components, iPads, long captures) keep the
+  default radius.
+  """
+  def screen_corners(%{width: width, height: height})
+      when is_integer(width) and is_integer(height) and width > 0 and height / width >= 2.0 and height / width <= 2.3 do
+    "--snapshot-screen-radius: 14% / #{:erlang.float_to_binary(14 * width / height, decimals: 2)}%"
+  end
+
+  def screen_corners(_image), do: nil
 
   defp dimensions_changed?(image) do
     image.status == "changed" and not is_nil(image.baseline_width) and

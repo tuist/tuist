@@ -9,7 +9,7 @@
 
 <a id="once-previews"></a>
 
-[Struo](https://struo.run/docs/guide/infrastructure/tuist#publish-application-previews) can publish application artifacts to Tuist so teammates can try a build without rebuilding it locally. Use [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later and a Tuist server with the artifact receiver.
+[Struo](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-previews#publish-application-previews) can publish application artifacts to Tuist so teammates can try a build without rebuilding it locally. Use [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later and a Tuist server with the artifact receiver.
 
 ## Configure the destination
 

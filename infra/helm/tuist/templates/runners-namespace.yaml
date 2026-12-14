@@ -56,10 +56,17 @@ metadata:
 rules:
   - apiGroups: [tuist.dev]
     resources: [runnerpools]
-    # Read-only: the chart renders RunnerPool CRs from
-    # `runnersFleet` values; the server only reads them at dispatch
-    # time to discover the fleet name.
-    verbs: [get, list, watch]
+    # The chart renders RunnerPool CRs from `runnersFleet` values; the
+    # server reads them at dispatch time to discover the fleet name. A
+    # runner image rollout (`Tuist.Runners.LineImages`) creates and
+    # deletes a line's candidate pool, which carries no Helm ownership,
+    # and patches `spec.image` of the line's pools when it promotes it.
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    # `tuist-runner-line-images`: the images rollouts promoted, which
+    # the chart renders the lines' pools on (`templates/runner-pool.yaml`).
+    verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [serviceaccounts]
     # `get`/`list` read SA labels (`tuist.dev/runner-pool`) during
@@ -302,6 +309,22 @@ spec:
         - protocol: TCP
           port: 9000
     {{- end }}
+    {{- with .Values.runnersFleet.remoteExecutionGateway }}
+    {{- if .name }}
+    # Struo remote execution through the in-cluster gateway
+    # (runnersFleet.remoteExecutionGateway).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app: {{ .name | quote }}
+      ports:
+        - protocol: TCP
+          port: 50051
+    {{- end }}
+    {{- end }}
 ---
 # Dispatch-egress policy: lets a runner Pod reach the in-cluster
 # Tuist server's dispatch endpoint. Split out from the base policy
@@ -348,6 +371,16 @@ spec:
 # so CNI Pods hit the in-cluster Service URL, while macOS uses the
 # public path (vmnet bypasses CNI). Scoped to the server's Pod
 # label so it doesn't widen access to ClickHouse / Postgres / Kura.
+#
+# Scoped to the server's HTTP port too, the only one the
+# `/api/internal/runners/*` endpoints are served on. The server Pod
+# also listens for metrics (9091), Once events gRPC (4001), EPMD
+# (4369) and Erlang distribution (9100), none of which a runner
+# needs, and the `runner` container's workflow code shares this
+# network namespace. The same code can still send HTTP to the
+# server directly, so the server must not believe its forwarding
+# headers: `server.trustedProxies` names the ingress Pods instead of
+# trusting every private peer.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -369,6 +402,15 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if include "tuist.internalTLSRunnerDispatch" . }}
+        # The internal API's TLS port (server.internalTLS.runnerDispatch):
+        # the same /api/internal/runners endpoints, served over TLS.
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
 {{- if .Values.registryCache.enabled }}
 ---
 # Cache-egress policy: lets a runner Pod reach the in-cluster Docker

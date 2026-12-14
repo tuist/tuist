@@ -30,6 +30,12 @@ public protocol Environmenting: Sendable {
     /// True if the program has been started to render the output as JSON.
     var isJSONOutput: Bool { get }
 
+    /// Returns true if standard output is connected to an interactive terminal.
+    var isStandardOutputInteractive: Bool { get }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    var isStandardInputInteractive: Bool { get }
+
     /// Returns the arguments that have been passed to the process.
     var arguments: [String] { get }
 
@@ -195,6 +201,15 @@ public struct Environment: Environmenting {
     /// graph loader after the config has been loaded.
     @TaskLocal public static var additionalManifestEnvironmentKeys: [String] = []
 
+    /// Manifest loading variables that cache keys leave out: a Tuist sandbox sets them afresh for
+    /// every command, only on the Mac building a repository's disk snapshot, or per region (the
+    /// cache endpoint) and per run (verbose logging), so keying on them reused no manifest or
+    /// helpers module across commands or across the Macs that boot from one snapshot.
+    public static let perInvocationVariableKeys: Set<String> = [
+        "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
+        "TUIST_CACHE_ENDPOINT", "TUIST_CONFIG_VERBOSE",
+    ]
+
     public var processId: String
     public var variables: [String: String]
     public var arguments: [String]
@@ -258,6 +273,11 @@ public struct Environment: Environmenting {
             return true
         }
         return false
+    }
+
+    /// Returns true if standard input is connected to an interactive terminal.
+    public var isStandardInputInteractive: Bool {
+        isatty(fileno(stdin)) != 0
     }
 
     public var isVerbose: Bool {

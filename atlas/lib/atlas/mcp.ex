@@ -245,14 +245,76 @@ defmodule Atlas.MCP do
     end
   end
 
-  def mark_oauth_session_needs_authorization(%OAuthSession{} = session, error) do
+  @doc """
+  Ends the user's session with an upstream: revokes its access token there when
+  the upstream has a revocation endpoint, then deletes Atlas's copy whatever
+  the revocation returned, so the stored credential is gone either way.
+  """
+  def end_oauth_session(%User{} = user, server_name) when is_binary(server_name) do
+    with {:ok, %Server{} = server} <- get_server(server_name),
+         %OAuthSession{} = session <- get_oauth_session(user, server_name) do
+      {:ok, delete_revoked_session(server, session)}
+    else
+      nil -> {:ok, false}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  @doc """
+  One-off cleanup for upstreams with `discard_refresh_token`: sessions stored
+  before the option kept a refresh token. Revokes each such session's tokens at
+  the upstream and deletes it. Returns how many sessions ended and how many of
+  those the upstream confirmed revoking.
+  """
+  def end_discarded_refresh_sessions do
+    names =
+      for %Server{auth_type: :oauth2, discard_refresh_token: true} = s <- Proxy.configured_servers(), do: {s.name, s}
+
+    servers = Map.new(names)
+
+    OAuthSession
+    |> where([s], s.server_name in ^Map.keys(servers) and not is_nil(s.refresh_token))
+    |> Repo.all()
+    |> Enum.reduce(%{ended: 0, revoked: 0}, fn session, acc ->
+      revoked? = delete_revoked_session(Map.fetch!(servers, session.server_name), session)
+      %{ended: acc.ended + 1, revoked: acc.revoked + if(revoked?, do: 1, else: 0)}
+    end)
+  end
+
+  # Deletes Atlas's copy whatever the upstream answered, so the stored
+  # credential is gone either way.
+  defp delete_revoked_session(%Server{} = server, %OAuthSession{} = session) do
+    revoked? = revoke_session_tokens(server, session)
+    Repo.delete!(session)
+
+    Audit.record("mcp_oauth_session.ended", %{
+      target_type: "mcp_oauth_session",
+      target_id: session.id,
+      target_label: session.server_name,
+      metadata: %{"path" => "/admin/mcps", "server_name" => session.server_name, "revoked" => revoked?}
+    })
+
+    revoked?
+  end
+
+  # True when the upstream confirmed revoking every token the session holds.
+  defp revoke_session_tokens(%Server{} = server, %OAuthSession{} = session) do
+    client = client_for(session, server)
+
+    results =
+      for {token, hint} <- [{session.access_token, "access_token"}, {session.refresh_token, "refresh_token"}],
+          is_binary(token) and token != "",
+          do: OAuth.revoke_token(server, token, client, hint)
+
+    results != [] and Enum.all?(results, &(&1 == :ok))
+  end
+
+  def mark_oauth_session_needs_authorization(%OAuthSession{} = session, error, attrs \\ %{}) do
     result =
       session
-      |> OAuthSession.changeset(%{
-        status: "needs_authorization",
-        last_error: inspect(error),
-        access_token: nil
-      })
+      |> OAuthSession.changeset(
+        Map.merge(%{status: "needs_authorization", last_error: inspect(error), access_token: nil}, attrs)
+      )
       |> Repo.update()
 
     case result do
@@ -379,6 +441,14 @@ defmodule Atlas.MCP do
     DateTime.compare(expires_at, cutoff) in [:lt, :eq]
   end
 
+  # A session stored before `discard_refresh_token` still holds a refresh
+  # token. Never use it: revoke both tokens and require a new connection.
+  defp refresh_locked_session(%Server{discard_refresh_token: true} = server, %OAuthSession{} = session) do
+    revoke_session_tokens(server, session)
+    mark_oauth_session_needs_authorization(session, :refresh_token_discarded, %{refresh_token: nil})
+    {:error, :authorization_required}
+  end
+
   defp refresh_locked_session(%Server{} = server, %OAuthSession{} = session) do
     client = client_for(session, server)
 
@@ -434,7 +504,11 @@ defmodule Atlas.MCP do
     )
   end
 
-  @tool_approval_ttl_seconds 3600
+  # A pending request stays approvable for a day, so a person who returns to
+  # a thread hours later can still approve it. Approving restarts the clock at
+  # an hour, so an approved call is spent soon or not at all.
+  @tool_approval_pending_ttl_seconds 24 * 3600
+  @tool_approval_approved_ttl_seconds 3600
 
   @doc """
   Spends the caller's approval for this exact call, or files a request for one.
@@ -444,8 +518,13 @@ defmodule Atlas.MCP do
   two concurrent calls cannot share it. Otherwise returns
   `{:approval_required, approval}` with the pending request a person decides in
   the Atlas web UI, reusing an open request for the same call.
+
+  `opts[:context]` is a function returning what the person needs to decide,
+  such as a Slack conversation's name; it runs only when a new request is
+  filed, and its result is shown with the request but is not part of the
+  digest, so it never changes what the approval covers.
   """
-  def authorize_tool_call(%User{} = user, server_name, tool_name, arguments)
+  def authorize_tool_call(%User{} = user, server_name, tool_name, arguments, opts \\ [])
       when is_binary(server_name) and is_binary(tool_name) and is_map(arguments) do
     digest = arguments_digest(arguments)
     now = DateTime.truncate(DateTime.utc_now(), :second)
@@ -454,7 +533,7 @@ defmodule Atlas.MCP do
     with :approval_required <- consume_tool_approval(matching, now) do
       case Repo.one(from(a in matching, where: a.status == "pending", order_by: [desc: a.inserted_at], limit: 1)) do
         %ToolApproval{} = approval -> {:approval_required, approval}
-        nil -> request_tool_approval(user, server_name, tool_name, arguments, digest, now)
+        nil -> request_tool_approval(user, server_name, tool_name, arguments, digest, now, opts[:context])
       end
     end
   end
@@ -480,7 +559,7 @@ defmodule Atlas.MCP do
     end
   end
 
-  defp request_tool_approval(user, server_name, tool_name, arguments, digest, now) do
+  defp request_tool_approval(user, server_name, tool_name, arguments, digest, now, context) do
     {:ok, approval} =
       %ToolApproval{}
       |> ToolApproval.changeset(%{
@@ -489,7 +568,8 @@ defmodule Atlas.MCP do
         tool_name: tool_name,
         arguments: arguments,
         arguments_digest: digest,
-        expires_at: DateTime.add(now, @tool_approval_ttl_seconds, :second)
+        context: if(context, do: context.(), else: %{}),
+        expires_at: DateTime.add(now, @tool_approval_pending_ttl_seconds, :second)
       })
       |> Repo.insert()
 
@@ -549,6 +629,11 @@ defmodule Atlas.MCP do
         _ -> []
       end
 
+    changes =
+      if decision == "approved",
+        do: [expires_at: DateTime.add(now, @tool_approval_approved_ttl_seconds, :second)] ++ changes,
+        else: changes
+
     case Repo.update_all(query, set: [status: decision, decided_at: now, updated_at: now] ++ changes) do
       {1, [approval]} ->
         audit_tool_approval("mcp_tool_approval.#{decision}", approval)
@@ -564,15 +649,45 @@ defmodule Atlas.MCP do
       target_type: "mcp_tool_approval",
       target_id: approval.id,
       target_label: "#{approval.server_name}/#{approval.tool_name}",
-      metadata: %{
-        "path" => "/approvals/#{approval.id}",
-        "server_name" => approval.server_name,
-        "tool_name" => approval.tool_name,
-        "arguments" => approval.arguments,
-        "status" => approval.status
-      }
+      metadata:
+        %{
+          "path" => "/approvals/#{approval.id}",
+          "server_name" => approval.server_name,
+          "tool_name" => approval.tool_name,
+          "arguments" => audit_approval_arguments(approval),
+          "status" => approval.status
+        }
+        |> Map.merge(audit_approval_context(approval))
     })
   end
+
+  # Where a Slack post was going (name, kind, external) is evidence; file
+  # previews are content and stay on the row.
+  defp audit_approval_context(%ToolApproval{server_name: "slack", tool_name: "post-message", context: context}),
+    do: %{"context" => Map.take(context || %{}, ["channel"])}
+
+  defp audit_approval_context(_approval), do: %{}
+
+  # A Slack post's text is shown to its approver from the row, but the audit
+  # trail keeps only where it goes and which files it carries.
+  defp audit_approval_arguments(%ToolApproval{server_name: "slack", tool_name: "post-message", arguments: arguments}),
+    do: Map.delete(arguments, "text")
+
+  # Atlas's own mail likewise keeps where it went, not what it said.
+  defp audit_approval_arguments(%ToolApproval{server_name: "atlas", arguments: arguments}) do
+    arguments
+    |> Map.drop(["body", "body_markdown", "recipient_emails"])
+    |> Map.update("attachments", nil, fn files -> Enum.map(files, &Map.delete(&1, "text_preview")) end)
+    |> then(fn audited ->
+      case arguments["recipient_emails"] do
+        emails when is_list(emails) -> Map.put(audited, "recipient_count", length(emails))
+        _ -> audited
+      end
+    end)
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  defp audit_approval_arguments(%ToolApproval{arguments: arguments}), do: arguments
 
   # Map key order is not part of a call's meaning, so the digest is taken over
   # JSON with every object's keys sorted.

@@ -37,7 +37,7 @@ pub mod upstream;
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use proxy_proto::{ProxyClient, Resolution};
 use reapi::OpStats;
@@ -269,11 +269,50 @@ fn env_bool(name: &str, default: bool) -> bool {
 /// CLI's `Environment.stateDirectory`: the plugin resolves this itself inside
 /// compiler frontends (an Xcode ⌘B build carries no CLI environment), so it must
 /// agree with the launchd proxy from `HOME` alone.
-pub fn default_proxy_socket() -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => format!("{home}/.local/state/tuist/cas-proxy.sock"),
-        _ => "/tmp/tuist-cas-proxy.sock".to_string(),
+///
+/// With `HOME` unset or empty it falls back to the user's passwd entry, which is
+/// where the CLI's `NSHomeDirectory()` looks first, and with neither there is no
+/// well-known socket.
+/// It must never fall back to a shared directory such as `/tmp`: another user
+/// could bind that name first and answer this user's cache lookups.
+pub fn default_proxy_socket() -> Option<String> {
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|home| !home.is_empty())
+        .or_else(passwd_home)?;
+    Some(format!("{home}/.local/state/tuist/cas-proxy.sock"))
+}
+
+/// The proxy socket a client or the proxy itself uses: `TUIST_CAS_PROXY_SOCKET`
+/// when set, else `default_proxy_socket`.
+pub fn proxy_socket() -> Option<String> {
+    std::env::var("TUIST_CAS_PROXY_SOCKET")
+        .ok()
+        .filter(|socket| !socket.is_empty())
+        .or_else(default_proxy_socket)
+}
+
+fn passwd_home() -> Option<String> {
+    let mut buffer = vec![0 as c_char; 16 * 1024];
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
     }
+    let home = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) }
+        .to_str()
+        .ok()?
+        .to_string();
+    (!home.is_empty()).then_some(home)
 }
 
 /// The value of a plugin option the build system passed to `set_option`
@@ -324,40 +363,6 @@ fn resolve_upload(state: &OptionsState) -> bool {
         Some(value) => !value.eq_ignore_ascii_case("false"),
         None => env_bool("TUIST_CAS_UPLOAD", true),
     }
-}
-
-/// Whether a put hands its record to the proxy and moves on, rather than
-/// waiting for the upload.
-///
-/// A developer machine keeps its store and a proxy that outlives the build, so
-/// the upload finishes after the build does. A CI job's store, and usually its
-/// machine, go away with the job, taking any record still spooled with them.
-/// A Tuist runner is the exception for the store under `TUIST_CAS_DRAINED_STORE`,
-/// the directory its teardown drains before the machine goes away. Only a store
-/// inside it qualifies: a job that points its compilation cache anywhere else
-/// leaves a spool nothing waits for.
-fn resolve_upload_in_background(cas_dir: Option<&std::path::Path>) -> bool {
-    upload_in_background(
-        on_ci(),
-        cas_dir,
-        std::env::var_os("TUIST_CAS_DRAINED_STORE").as_deref(),
-    )
-}
-
-fn upload_in_background(
-    on_ci: bool,
-    cas_dir: Option<&std::path::Path>,
-    drained_store: Option<&std::ffi::OsStr>,
-) -> bool {
-    if !on_ci {
-        return true;
-    }
-    let (Some(cas_dir), Some(drained_store)) = (cas_dir, drained_store.filter(|store| !store.is_empty()))
-    else {
-        return false;
-    };
-    let resolved = |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    resolved(cas_dir).starts_with(resolved(std::path::Path::new(drained_store)))
 }
 
 /// Whether a local-only lookup (`globally = false`) answers a local miss without
@@ -418,9 +423,6 @@ fn inherited_instance(store: &std::path::Path) -> Option<String> {
 
 static LOGGED_INHERITANCE: AtomicBool = AtomicBool::new(false);
 
-/// How long a put waits for its upload before leaving it to the proxy.
-const UPLOAD_WAIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
-
 struct CasState {
     up: &'static Upstream,
     cas: llcas_cas_t,
@@ -442,8 +444,6 @@ struct CasState {
     // the `tuist-upload` plugin option (so it reaches every frontend, including a
     // ⌘B build) with the `TUIST_CAS_UPLOAD` env as a fallback; see resolve_upload.
     upload: bool,
-    // See `resolve_upload_in_background`.
-    upload_in_background: bool,
     // See `local_lookups_stay_local`.
     local_lookups_stay_local: bool,
     // (key -> value digest) associations served FROM the remote by this
@@ -486,6 +486,67 @@ struct CasState {
     stats_mat_store: OpStats,
     stats_mat_store_bytes: AtomicU64,
     stats_local_put_ms: AtomicU64,
+    queries: Arc<QueryTracker>,
+}
+
+#[derive(Default)]
+struct QueryTracker {
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+type QueryJob = Box<dyn FnOnce() + Send>;
+
+fn dispatch_query(job: QueryJob) -> Result<(), QueryJob> {
+    static QUERIES: OnceLock<Option<std::sync::mpsc::SyncSender<QueryJob>>> = OnceLock::new();
+    let sender = QUERIES.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<QueryJob>(256);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut started = 0;
+        for _ in 0..16 {
+            let receiver = Arc::clone(&receiver);
+            if std::thread::Builder::new().name("cas-query".into()).spawn(move || loop {
+                let job = receiver.lock().unwrap().recv();
+                let Ok(job) = job else { return };
+                job();
+            }).is_ok() {
+                started += 1;
+            }
+        }
+        (started != 0).then_some(sender)
+    });
+    let Some(sender) = sender else { return Err(job) };
+    sender.try_send(job).map_err(|error| match error {
+        std::sync::mpsc::TrySendError::Full(job) | std::sync::mpsc::TrySendError::Disconnected(job) => job,
+    })
+}
+
+thread_local! {
+    static IN_QUERY_CALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct QueryCallback(bool);
+
+impl QueryCallback {
+    fn enter() -> Self {
+        Self(IN_QUERY_CALLBACK.replace(true))
+    }
+}
+
+impl Drop for QueryCallback {
+    fn drop(&mut self) {
+        IN_QUERY_CALLBACK.set(self.0);
+    }
+}
+
+struct QueryCompletion(Arc<QueryTracker>);
+
+impl Drop for QueryCompletion {
+    fn drop(&mut self) {
+        let mut queries = self.0.pending.lock().unwrap();
+        *queries -= 1;
+        self.0.done.notify_all();
+    }
 }
 
 /// Process CPU (user+system) in milliseconds, for attributing wall-time gaps
@@ -689,11 +750,9 @@ pub unsafe extern "C" fn llcas_cas_create(
     // an unset socket falls back to the well-known path rather than disabling
     // remote caching, because the Xcode ⌘B case carries no CLI environment and
     // would otherwise silently build local-only. If nothing is listening there
-    // the connect fails per op and we degrade to the local CAS.
-    let socket_path = std::env::var("TUIST_CAS_PROXY_SOCKET")
-        .ok()
-        .filter(|socket| !socket.is_empty())
-        .unwrap_or_else(default_proxy_socket);
+    // the connect fails per op and we degrade to the local CAS. With no home
+    // directory there is no well-known path, and the empty one never connects.
+    let socket_path = proxy_socket().unwrap_or_default();
     let proxy = ProxyClient { socket_path };
     // Logged once per CAS create: a build that degrades to local-only (proxy
     // unreachable) is otherwise indistinguishable from a cold cache, since both
@@ -722,21 +781,19 @@ pub unsafe extern "C" fn llcas_cas_create(
         .as_ref()
         .and_then(|p| p.to_str().ok())
         .map(std::path::PathBuf::from);
-    let upload_in_background = resolve_upload_in_background(cas_dir.as_deref());
     let store_key = cas_dir
         .as_deref()
         .map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     if let (Some(store), Some(instance)) = (&store_key, &declared_instance) {
         declare_instance(store, instance);
     }
-    let state_ptr = Box::into_raw(Box::new(CasState {
+    let state_ptr = Arc::into_raw(Arc::new(CasState {
         up,
         cas: upstream_cas,
         proxy,
         proxy_instance,
         store_key,
         upload: resolve_upload(state),
-        upload_in_background,
         local_lookups_stay_local: local_lookups_stay_local(
             option_value(state, "remote-service-path").is_some(),
             proxy_failure::running_in_build_service(),
@@ -757,6 +814,7 @@ pub unsafe extern "C" fn llcas_cas_create(
         stats_mat_store: OpStats::default(),
         stats_mat_store_bytes: AtomicU64::new(0),
         stats_local_put_ms: AtomicU64::new(0),
+        queries: Arc::new(QueryTracker::default()),
     }));
     state_ptr as llcas_cas_t
 }
@@ -803,19 +861,22 @@ pub unsafe extern "C" fn llcas_cas_dispose(cas: llcas_cas_t) {
     if cas.is_null() {
         return;
     }
-    let state_ptr = cas as *mut CasState;
-    proxy_failure::handle_disposed(state_ptr as usize);
-    {
-        // Workers reference this state; join them before freeing anything.
-        // Prefetches are droppable; queued uploads must flush.
-        let state = &*state_ptr;
-        // Drain FIRST: it sets the uploader's shutdown flag, which is what
-        // tells a still-waiting sweeper to abort. Joining the sweeper before
-        // the flag is set would serialize its startup delay onto every
-        // process exit. Post-shutdown sweeper enqueues are dropped harmlessly
-        // (the records persist for a later sweep).
-        // Bounded drain keeps process exit off the build's critical path;
+    let state = Arc::from_raw(cas as *const CasState);
+    // A callback may release this or another handle. Waiting from a pool
+    // callback can deadlock on itself or on callbacks queued behind it. Each
+    // outstanding query retains an Arc, so native disposal is deferred safely.
+    if !IN_QUERY_CALLBACK.get() {
+        let mut queries = state.queries.pending.lock().unwrap();
+        while *queries != 0 {
+            queries = state.queries.done.wait(queries).unwrap();
+        }
+    }
+}
 
+impl Drop for CasState {
+    fn drop(&mut self) {
+        let state = &*self;
+        proxy_failure::handle_disposed(state as *const CasState as usize);
         // A summary only: most compiler processes exit without disposing (see the
         // PublishRecord note above), so the per-event lines are the real signal.
         // This does cover the build system's own instance, which issues the gets.
@@ -851,9 +912,8 @@ pub unsafe extern "C" fn llcas_cas_dispose(cas: llcas_cas_t) {
                 state.stats_local_put_ms.load(Ordering::Relaxed),
             ));
         }
-        (state.up.llcas_cas_dispose)(state.cas);
+        unsafe { (state.up.llcas_cas_dispose)(state.cas) };
     }
-    drop(Box::from_raw(state_ptr));
 }
 
 
@@ -1373,6 +1433,17 @@ unsafe fn actioncache_get_impl(
         return LLCAS_LOOKUP_RESULT_NOTFOUND;
     }
 
+    actioncache_get_remote(state, key, globally, p_value, error)
+}
+
+unsafe fn actioncache_get_remote(
+    state: &CasState,
+    key: &[u8],
+    globally: bool,
+    p_value: *mut llcas_objectid_t,
+    error: *mut *mut c_char,
+) -> llcas_lookup_result_t {
+    let key_digest = llcas_digest_t { data: key.as_ptr(), size: key.len() };
     let _demand_guard = DemandWaitGuard { state, started: std::time::Instant::now() };
     let client = &state.proxy;
     let cas_path = state
@@ -1630,21 +1701,71 @@ pub unsafe extern "C" fn llcas_actioncache_get_for_digest_async(
 ) {
     let state = cas_state(cas);
     let key_bytes = std::slice::from_raw_parts(key.data, key.size).to_vec();
-    let _ = ours_cancel_token(cancel_tok);
+    let cancelled = ours_cancel_token(cancel_tok);
 
-    // Answered on the caller's thread; see llcas_cas_load_object_async. Do not
-    // reintroduce a local "fast path" here: it saves nothing (this is synchronous
-    // either way), and a second home for the local decision is how this entry point
-    // came to be missing the verification the sync one had.
     let mut value = llcas_objectid_t { opaque: 0 };
     let mut error: *mut c_char = std::ptr::null_mut();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        actioncache_get_impl(state, &key_bytes, globally, &mut value, &mut error)
+        if globally {
+            verified_local_get(state, key, globally, &mut value, &mut error)
+        } else {
+            actioncache_get_impl(state, &key_bytes, globally, &mut value, &mut error)
+        }
     }))
     .unwrap_or_else(|_| {
         set_error(&mut error, "tuist-cas-plugin: panic during cache query");
         LLCAS_LOOKUP_RESULT_ERROR
     });
+    if globally && result == LLCAS_LOOKUP_RESULT_NOTFOUND {
+        // Copy borrowed inputs and retain the native store through the callback.
+        *state.queries.pending.lock().unwrap() += 1;
+        let queries = Arc::clone(&state.queries);
+        let state_ptr = state as *const CasState as usize;
+        Arc::increment_strong_count(state_ptr as *const CasState);
+        let ctx = ctx_cb as usize;
+        let job: QueryJob = Box::new(move || {
+            // Drop the native-store owner BEFORE waking an ordinary disposer.
+            // The independent tracker outlives the store even when a callback
+            // has already released the handle's original ownership.
+            let _completion = QueryCompletion(queries);
+            let state = Arc::from_raw(state_ptr as *const CasState);
+            let mut value = llcas_objectid_t { opaque: 0 };
+            let mut error = std::ptr::null_mut();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if cancelled.load(Ordering::Relaxed) {
+                    log_line("async query cancelled before remote lookup");
+                    LLCAS_LOOKUP_RESULT_NOTFOUND
+                } else {
+                    actioncache_get_remote(&state, &key_bytes, true, &mut value, &mut error)
+                }
+            }))
+            .unwrap_or_else(|_| {
+                set_error(&mut error, "tuist-cas-plugin: panic during cache query");
+                LLCAS_LOOKUP_RESULT_ERROR
+            });
+            // Cancellation may arrive while a bounded proxy request is active.
+            // Complete exactly once, but do not advertise its result as a hit.
+            let result = if cancelled.load(Ordering::Relaxed) {
+                log_line("async query cancelled before completion");
+                llcas_string_dispose(error);
+                error = std::ptr::null_mut();
+                value = llcas_objectid_t { opaque: 0 };
+                LLCAS_LOOKUP_RESULT_NOTFOUND
+            } else {
+                result
+            };
+            let _callback = QueryCallback::enter();
+            callback(ctx as *mut c_void, result, value, error);
+        });
+        if let Err(job) = dispatch_query(job) {
+            // Preserve hits under bursts without growing the queue or spawning
+            // unbounded workers. The ABI permits synchronous completion; this
+            // exceptional path pays the bounded lookup on the caller instead.
+            log_line("async query dispatch refused; running on caller");
+            job();
+        }
+        return;
+    }
     callback(ctx_cb, result, value, error);
 }
 
@@ -1673,19 +1794,8 @@ unsafe fn actioncache_put_remote(state: &CasState, key: &[u8], value: llcas_obje
                 .map(|dir| dir.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let record_path = path.to_string_lossy();
-            // Either answer is final: the proxy published the record, or it
-            // finishes it in the background. Without an answer (no proxy
-            // listening, one too old to know the op, or one past the budget) the
-            // put sends the plain notice, which a proxy that already took the
-            // record drops as a duplicate.
-            if !state.upload_in_background
-                && state
-                    .proxy
-                    .publish_and_wait(&cas_path, &state.instance(), &record_path, UPLOAD_WAIT_BUDGET)
-                    .is_ok()
-            {
-                return;
-            }
+            // Uploads run in the proxy, including on CI. Ephemeral stores must
+            // be drained before teardown to finish any outstanding publications.
             // Failure is fine: the record survives for the proxy sweep.
             let _ = state.proxy.publish(&cas_path, &state.instance(), &record_path);
         }
@@ -1763,6 +1873,64 @@ pub unsafe extern "C" fn llcas_actioncache_put_for_digest_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Another local user could bind a socket in a shared directory such as
+    // `/tmp` before the proxy does, and answer every build's cache lookups.
+    // Run in a child so the test never edits this process's environment.
+    #[test]
+    fn without_home_the_proxy_socket_stays_in_the_users_own_home() {
+        const CHILD: &str = "TUIST_CAS_TEST_PRINT_PROXY_SOCKET";
+        if std::env::var_os(CHILD).is_some() {
+            println!("socket={:?}", default_proxy_socket());
+            return;
+        }
+        let expected =
+            passwd_home().map(|home| format!("{home}/.local/state/tuist/cas-proxy.sock"));
+        // Every macOS user has a directory-services record, so a lookup that finds
+        // none is broken and would leave an Xcode build without HOME local-only.
+        #[cfg(target_os = "macos")]
+        assert!(expected.is_some(), "no passwd home for this user");
+        for home in [None, Some("")] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "tests::without_home_the_proxy_socket_stays_in_the_users_own_home",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env_remove("TUIST_CAS_PROXY_SOCKET");
+            match home {
+                Some(home) => command.env("HOME", home),
+                None => command.env_remove("HOME"),
+            };
+            let output = command.output().expect("run child");
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("socket={expected:?}")),
+                "HOME={home:?}: expected {expected:?}, child printed:\n{stdout}"
+            );
+            assert!(!stdout.contains("\"/tmp/"), "HOME={home:?}: {stdout}");
+        }
+        // A set HOME still decides, so the CLI, launchd and Xcode agree on it.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::without_home_the_proxy_socket_stays_in_the_users_own_home",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", "/Users/someone")
+            .output()
+            .expect("run child");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("socket=Some(\"/Users/someone/.local/state/tuist/cas-proxy.sock\")"),
+            "{output:?}"
+        );
+    }
 
     // tests/unbacked_local_hit.rs covers the behaviour end to end against Apple's
     // plugin. What it cannot reach is the other branch: a real storage error must
@@ -1883,33 +2051,4 @@ mod tests {
         }
     }
 
-    /// On CI only a store the runner's teardown drains may upload in the
-    /// background. A job pointing its own compilation cache elsewhere leaves a
-    /// spool nothing waits for, so its puts wait for their uploads.
-    #[test]
-    fn only_a_drained_store_uploads_in_the_background_on_ci() {
-        let dir = std::env::temp_dir().join(format!("tuist-drained-store-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        let store = dir.join("cas");
-        let inside = store.join("plugin");
-        let sibling = dir.join("cas-other").join("plugin");
-        std::fs::create_dir_all(&inside).unwrap();
-        std::fs::create_dir_all(&sibling).unwrap();
-        let linked = dir.join("linked");
-        std::os::unix::fs::symlink(&store, &linked).unwrap();
-        let store_path = store.as_os_str();
-
-        assert!(upload_in_background(false, Some(&sibling), None));
-        assert!(!upload_in_background(true, Some(&inside), None));
-        assert!(!upload_in_background(true, None, Some(store_path)));
-        assert!(upload_in_background(true, Some(&inside), Some(store_path)));
-        assert!(!upload_in_background(true, Some(&sibling), Some(store_path)));
-        assert!(
-            upload_in_background(true, Some(&linked.join("plugin")), Some(store_path)),
-            "a store spelled through a symlink is still the drained one"
-        );
-        assert!(!upload_in_background(true, Some(&inside), Some(std::ffi::OsStr::new(""))));
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
 }

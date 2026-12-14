@@ -271,19 +271,19 @@ defmodule TuistWeb.CoverageLiveTest do
   end
 
   describe "build systems" do
-    test "shows the pages of Xcode, Mix, Cargo and Gradle projects in every account and no others", %{
+    test "shows the pages of Xcode, Mix, Cargo, Gradle and Once projects in every account and no others", %{
       conn: conn,
       organization: organization
     } do
       # Production, where coverage once needed an account flag.
       stub(Tuist.Environment, :env, fn -> :prod end)
 
-      for build_system <- [:xcode, :mix, :cargo, :gradle] do
+      for build_system <- [:xcode, :mix, :cargo, :gradle, :once] do
         project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
         assert {:ok, _lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
       end
 
-      for build_system <- [:bazel, :once] do
+      for build_system <- [:bazel] do
         project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
         base = "/#{organization.account.name}/#{project.name}/tests/coverage"
 
@@ -434,7 +434,7 @@ defmodule TuistWeb.CoverageLiveTest do
       refute table =~ "Release"
 
       newest = List.last(runs)
-      assert has_element?(lv, "#coverage-recent-runs-table a[href$='/tests/test-runs/#{newest.id}']")
+      assert has_element?(lv, "#coverage-recent-runs-table a[href*='/tests/test-runs/#{newest.id}?from=']")
 
       more =
         lv
@@ -475,6 +475,27 @@ defmodule TuistWeb.CoverageLiveTest do
         |> Enum.map(&(&1 |> Floki.text() |> String.trim()))
 
       assert labels == ["mix test · clickhouse-current", "mix test"]
+    end
+
+    test "lists a run selective testing skipped whole as Partial", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      measured = main_run(project, organization, "a", [file("Sources/A.swift", [1, 0])])
+
+      skipped =
+        main_run(project, organization, "b", [], %{
+          scheme: "Acceptance",
+          coverage_enabled: true,
+          xcode_coverage: nil,
+          recompute: false,
+          complete: false
+        })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{skipped.id}", "Partial")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{measured.id}", "Full")
     end
 
     test "says when no run named the branch in the period", %{conn: conn, organization: organization, project: project} do

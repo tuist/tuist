@@ -21,7 +21,8 @@
     font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
   }
 
-  & > [data-part="preview-access-card-section"] {
+  & > [data-part="preview-access-card-section"],
+  & > [data-part="sandbox-prebuilds-card-section"] {
     & > [data-part="content"] {
       display: flex;
       flex-direction: column;
@@ -86,6 +87,7 @@
   & > [data-part="rename-card-section"],
   & > [data-part="delete-project-card-section"],
   & > [data-part="preview-access-card-section"],
+  & > [data-part="sandbox-prebuilds-card-section"],
   & > [data-part="github-card-section"],
   & > [data-part="default-branch-card-section"],
   & > [data-part="logo-card-section"] {

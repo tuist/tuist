@@ -5,30 +5,24 @@
       label={@analytics_environment_label}
       secondary_text={dgettext("dashboard_tests", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_tests", "Any")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "any") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "any"}
-      >
-        <:right_icon :if={@analytics_environment == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "any"}
+      />
+      <.menu_item
         value="local"
         label={dgettext("dashboard_tests", "Local")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "local") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "local"}
-      >
-        <:right_icon :if={@analytics_environment == "local"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "local"}
+      />
+      <.menu_item
         value="ci"
         label={dgettext("dashboard_tests", "CI")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "ci") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "ci"}
-      >
-        <:right_icon :if={@analytics_environment == "ci"}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == "ci"}
+      />
     </.dropdown>
     <.date_picker
       id="flaky-tests-analytics-date-range-picker"
@@ -62,15 +56,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "flaky-tests-analytics-date-range-picker"}
-            )
-          }
-        />
         <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
@@ -377,48 +362,45 @@
           }
           secondary_text={dgettext("dashboard_tests", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="flaky_runs_count"
             label={dgettext("dashboard_tests", "Flaky runs")}
             patch={sort_by_patch(@uri, "flaky_runs_count")}
-            data-selected={@flaky_tests_sort_by == "flaky_runs_count"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@flaky_tests_sort_by == "flaky_runs_count"}
+          />
+          <.menu_item
             value="name"
             label={dgettext("dashboard_tests", "Test Case")}
             patch={sort_by_patch(@uri, "name")}
-            data-selected={@flaky_tests_sort_by == "name"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@flaky_tests_sort_by == "name"}
+          />
+          <.menu_item
             value="last_flaky_at"
             label={dgettext("dashboard_tests", "Last flaky run")}
             patch={sort_by_patch(@uri, "last_flaky_at")}
-            data-selected={@flaky_tests_sort_by == "last_flaky_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@flaky_tests_sort_by == "last_flaky_at"}
+          />
+          <.menu_item
             value="marked_flaky_at"
             label={dgettext("dashboard_tests", "Marked flaky at")}
             patch={sort_by_patch(@uri, "marked_flaky_at")}
-            data-selected={@flaky_tests_sort_by == "marked_flaky_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@flaky_tests_sort_by == "marked_flaky_at"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_tests", "Filter")}
+          all_used_label={dgettext("dashboard_tests", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_tests", "Clear filters")}
+        />
       </div>
 
       <div :if={not Enum.empty?(@flaky_tests)} data-part="flaky-tests-table">
@@ -496,7 +478,12 @@
             <.link_button
               :if={test_case.flaky_runs_count > 0}
               navigate={
-                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{test_case.last_flaky_run_id}"
+                TestRunLive.href(
+                  @selected_project.account,
+                  @selected_project,
+                  test_case.last_flaky_run_id,
+                  @current_path_and_query
+                )
               }
               label={Tuist.Utilities.DateFormatter.from_now(test_case.last_flaky_at)}
               underline

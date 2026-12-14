@@ -113,6 +113,29 @@ struct CargoProcess {
         )
     }
 
+    /// Whether this process is Tuist's executable, which runs the role a link names (`CargoCommand.links`); its entry
+    /// point sets it. Another host, such as a unit test, can't be started through a link.
+    nonisolated(unsafe) static var startsLinks = false
+
+    /// Makes `link` start Tuist itself, as `CargoCommand.hookArguments` reads its name, rather than a shell script:
+    /// Debian's `/bin/sh` (dash) drops environment variables whose names aren't shell identifiers, such as Cargo's
+    /// `CARGO_BIN_EXE_<bin-name>`, before the script runs. Cargo takes a single program for `RUSTC_WRAPPER` and
+    /// `RUSTDOC`, so the role is in the link's name. A link left by another Tuist executable is replaced.
+    @discardableResult
+    static func installLink(at link: URL) throws -> URL {
+        let target = try ownExecutable()
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == target { return link }
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = link.deletingLastPathComponent().appendingPathComponent(".\(link.lastPathComponent)-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(atPath: staging.path, withDestinationPath: target)
+        // A rename replaces the link, or a script an earlier version wrote, atomically for concurrent sessions.
+        guard rename(staging.path, link.path) == 0 else {
+            try? FileManager.default.removeItem(at: staging)
+            throw CargoReportError(message: "Cannot install \(link.path): \(String(cString: strerror(errno))).")
+        }
+        return link
+    }
+
     static func ownExecutable() throws -> String {
         let name = CommandLine.arguments[0]
         if name.contains("/") { return URL(fileURLWithPath: name).standardizedFileURL.resolvingSymlinksInPath().path }

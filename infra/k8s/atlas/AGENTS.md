@@ -28,8 +28,9 @@ self-host ever becomes a target, fork.
 - `cluster-production.yaml` — Cluster API CR (topology mode against
   tuist/tuist's `tuist-hcloud` ClusterClass) for the atlas workload
   cluster on Hetzner, fsn1.
-- `ci-service-account.yaml` — namespaced SA + cluster-admin binding
-  used by the GitHub Actions deployer.
+- `ci-deployers.yaml` — RBAC for the GitHub Actions deployer, which
+  authenticates with GitHub OIDC rather than a stored token (see
+  `../ci-deployers.md`).
 - `onboarding.md` — end-to-end runbook for standing up everything
   from scratch.
 

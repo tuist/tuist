@@ -27,6 +27,8 @@ import com.google.gson.annotations.SerializedName
  * @param suites The test suites assigned to this shard, grouped by module name.
  * @param downloadUrl Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used.
  * @param skip Test identifiers this shard must skip (`-skip-testing`). Set on the final suite catch-all shard, which runs everything not explicitly assigned to earlier shards so newly added or un-enumerated suites are not dropped. Empty for regular shards.
+ * @param testImpactRunId The impact run the plan was created with, whatever its outcome, so the shard's report names it. Absent for other plans.
+ * @param skippedTests For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. Absent for other plans.
  */
 
 
@@ -54,7 +56,15 @@ data class Shard (
 
     /* Test identifiers this shard must skip (`-skip-testing`). Set on the final suite catch-all shard, which runs everything not explicitly assigned to earlier shards so newly added or un-enumerated suites are not dropped. Empty for regular shards. */
     @SerializedName("skip")
-    val skip: kotlin.collections.List<kotlin.String>? = null
+    val skip: kotlin.collections.List<kotlin.String>? = null,
+
+    /* For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. Absent for other plans. */
+    @SerializedName("skipped_tests")
+    val skippedTests: kotlin.collections.List<SkippedTest>? = null,
+
+    /* The impact run the plan was created with, whatever its outcome, so the shard's report names it. Absent for other plans. */
+    @SerializedName("test_impact_run_id")
+    val testImpactRunId: kotlin.String? = null
 
 ) {
 

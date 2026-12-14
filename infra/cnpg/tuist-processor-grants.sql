@@ -49,7 +49,7 @@ GRANT USAGE ON SCHEMA :"tuist_schema" TO tuist_processor;
 -- correction table is written while processing xcresult test runs. The Bazel
 -- tables are the bounded durable staging area consumed by the Bazel test
 -- processor.
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits TO tuist_processor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits, :"tuist_schema".clickhouse_inserts, :"tuist_schema".coverage_receipts TO tuist_processor;
 GRANT USAGE, SELECT ON SEQUENCE :"tuist_schema".oban_jobs_id_seq TO tuist_processor;
 
 -- Read-only lookups the workers perform. These rows are not written by the
@@ -59,7 +59,8 @@ GRANT USAGE, SELECT ON SEQUENCE :"tuist_schema".oban_jobs_id_seq TO tuist_proces
 -- already measured, and the git_* graph tables to count a test case run on a
 -- commit the default branch has since reached as not new. The snapshot
 -- comparison walks git_commit_parents to find a pull request's baseline.
-GRANT SELECT ON TABLE :"tuist_schema".accounts, :"tuist_schema".projects, :"tuist_schema".automation_alerts, :"tuist_schema".webhook_endpoints, :"tuist_schema".feature_flags, :"tuist_schema".coverage_commits, :"tuist_schema".git_repositories, :"tuist_schema".git_refs, :"tuist_schema".git_commits, :"tuist_schema".git_commit_parents TO tuist_processor;
+-- Shard report ingestion reads a new plan's copy in recent_shard_plans first.
+GRANT SELECT ON TABLE :"tuist_schema".accounts, :"tuist_schema".projects, :"tuist_schema".automation_alerts, :"tuist_schema".webhook_endpoints, :"tuist_schema".feature_flags, :"tuist_schema".coverage_commits, :"tuist_schema".git_repositories, :"tuist_schema".git_refs, :"tuist_schema".git_commits, :"tuist_schema".git_commit_parents, :"tuist_schema".recent_shard_plans TO tuist_processor;
 
 -- Profile workers read staged uploads, record their terminal state and clear
 -- the payload. Upload creation and expiration belong to the web runtime.

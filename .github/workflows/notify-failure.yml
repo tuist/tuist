@@ -5,15 +5,16 @@ on:
     workflows:
       - Android
       - App
-      - Cache
-      - Cache Deploy
-      - Cache Release
       - CLI
       - CLI Cache EE
       - CLI Canary Release
       - CLI Promote to Stable
       - CLI Release Candidate
+      - Cloudflare IP Ranges
       - CNPG Restore Drill
+      - Container Image Scan
+      - Elixir Dependency Audit
+      - External Vulnerability Scan
       - Gradle
       - Gradle Cache Acceptance
       - Gradle Release
@@ -23,6 +24,7 @@ on:
       - Mgmt Cluster Apply
       - Noora
       - Noora Storybook Deployment
+      - OpenSSH Noble Backport
       - Processor
       - Processor Deploy
       - Runners Acceptance
@@ -64,7 +66,9 @@ jobs:
       github.event.workflow_run.conclusion == 'cancelled'))
     runs-on: ubuntu-latest
     steps:
-      - uses: 1password/install-cli-action@v2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load secrets from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.CACHE_OP_SERVICE_ACCOUNT_TOKEN }}
@@ -84,6 +88,9 @@ jobs:
         run: |
           SHORT_SHA="${SHA:0:7}"
           COMMIT_URL="${REPO_URL}/commit/${SHA}"
+          # Squash merges make a contributor's PR title the commit message; escape it
+          # so Slack shows it as text instead of parsing mentions or labelled links.
+          COMMIT_MESSAGE=$(jq -rn --arg m "$COMMIT_MESSAGE" '$m | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')
           case "$CONCLUSION" in
             cancelled) OUTCOME="was cancelled" ;;
             timed_out) OUTCOME="timed out" ;;
@@ -95,7 +102,7 @@ jobs:
             TEXT=$(printf ':x: <%s|%s> %s (triggered by %s)' "$RUN_URL" "$WORKFLOW_NAME" "$OUTCOME" "$EVENT")
           fi
           jq -n --arg text "$TEXT" '{text: $text}' > "$RUNNER_TEMP/slack-payload.json"
-      - uses: slackapi/slack-github-action@v2
+      - uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
           webhook: ${{ env.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook

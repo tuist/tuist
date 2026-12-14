@@ -429,31 +429,23 @@ defmodule TuistWeb.ProjectBundleSettingsLive do
           data-part="search-input"
         />
       </:search>
-      <.dropdown_item
+      <.menu_item
         value="all-bundles"
         label={dgettext("dashboard_projects", "All bundles")}
         phx-click={@on_select}
         phx-value-id={@threshold_id}
         phx-value-tag=""
-        data-selected={@selected == ""}
-      >
-        <:right_icon :if={@selected == ""}>
-          <.icon name="check" />
-        </:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@selected == ""}
+      />
+      <.menu_item
         :for={tag <- @tags}
         value={"tag:#{tag}"}
         label={tag}
         phx-click={@on_select}
         phx-value-id={@threshold_id}
         phx-value-tag={tag}
-        data-selected={@selected == tag}
-      >
-        <:right_icon :if={@selected == tag}>
-          <.icon name="check" />
-        </:right_icon>
-      </.dropdown_item>
+        selected={@selected == tag}
+      />
     </.dropdown>
     """
   end

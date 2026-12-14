@@ -35,6 +35,13 @@ defmodule Tuist.Runners.LearnedWarmFloors do
   save the most cold boots. It also counts the hours of those 14 days in
   which the pool had a job (`hours_with_jobs/1`), which breaks ties.
 
+  A line's candidate pool (`<pool>-candidate`) learns nothing: its jobs
+  count toward the line's own pool, which also claims them
+  (`Catalog.claimable_fleet_names/1`). Warm runners for the accounts trying a
+  release then sit on the image every account of the line can use, instead
+  of holding seats only those accounts' jobs reach (on 2026-12-05 the
+  Golden Gate candidate held 7 idle runners for one account's 54 jobs).
+
   One query computes every pool. Each replica caches the result for ten
   minutes, so the autoscaler's polls never reach ClickHouse.
   """
@@ -102,7 +109,7 @@ defmodule Tuist.Runners.LearnedWarmFloors do
     query = """
     WITH jobs AS (
       SELECT
-        argMax(fleet_name, updated_at) AS fleet,
+        replaceRegexpOne(argMax(fleet_name, updated_at), '-candidate$', '') AS fleet,
         argMax(account_id, updated_at) AS account,
         argMax(enqueued_at, updated_at) AS enqueued,
         argMax(conclusion, updated_at) AS final_conclusion

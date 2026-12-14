@@ -5,8 +5,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistAutomation
 
+@Suite(.coverageAttribution)
 struct XcodeBuildArgumentParserTests {
     private let subject = XcodeBuildArgumentParser()
 

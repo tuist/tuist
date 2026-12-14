@@ -32,12 +32,12 @@
           size="large"
           label={@category || dgettext("marketing", "All")}
         >
-          <.dropdown_item
+          <.menu_item
             value="all"
             label={dgettext("marketing", "All")}
             patch={Localization.localized_href(~p"/changelog")}
           />
-          <.dropdown_item
+          <.menu_item
             :for={category <- @categories}
             value={category}
             label={category}

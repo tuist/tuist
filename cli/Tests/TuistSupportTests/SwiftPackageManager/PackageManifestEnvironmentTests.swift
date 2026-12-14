@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct PackageManifestEnvironmentTests {
     @Test func automatic_defaults_stabilize_manifest_inputs_across_github_jobs_without_overrides() async {
         let packageInputs = [
@@ -96,11 +98,15 @@ struct PackageManifestEnvironmentTests {
             "TUIST_OIDC_TOKEN": "sandbox-token",
             "STRUO_PROGRESS": "/progress.jsonl",
             "ONCE_PROGRESS": "/progress.jsonl",
+            "TUIST_SANDBOX_SNAPSHOT": "1",
+            "TUIST_SHARD_REFERENCE": "github-45690019550-tuist-1",
+            "TUIST_SHARD_INDEX": "1",
+            "TUIST_SHARD_PLAN_ID": "plan",
             "TUIST_EE": "1",
             "SSH_AUTH_SOCK": "/agent.sock",
         ]
         await PackageManifestEnvironment.withConfiguration(.init()) {
-            #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock"])
+            #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1"])
             #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true) == [
                 "TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock", "TUIST_OIDC_TOKEN": "sandbox-token",
             ])
@@ -132,6 +138,7 @@ struct PackageManifestEnvironmentTests {
         let sessionVariables = [
             "PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID", "ITERM_SESSION_ID", "SECURITYSESSIONID",
             "TMUX_PANE", "XPC_SERVICE_NAME", "__MISE_ORIG_PATH", "__MISE_ZSH_PRECMD_RUN",
+            "MISE_INSTALLED_TOOLS", "MISE_NO_HOOKS", "MISE_ORIGINAL_CWD", "MISE_PROJECT_ROOT",
             "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
         ]
 
@@ -155,7 +162,8 @@ struct PackageManifestEnvironmentTests {
                 "SSH_AUTH_SOCK": "/agent.sock",
             ])
         }
-        #expect(filtered == nil)
+        // Provider prefixes stay outside CI; the per-login SSH agent socket is hidden everywhere.
+        #expect(filtered == ["RUNNER_NAME": "local-name", "GITHUB_STATE": "/local/state"])
     }
 
     @Test func explicit_includes_restore_runner_and_tuist_metadata() async {

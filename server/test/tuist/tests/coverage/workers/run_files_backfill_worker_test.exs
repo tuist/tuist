@@ -73,6 +73,30 @@ defmodule Tuist.Tests.Coverage.Workers.RunFilesBackfillWorkerTest do
     assert :ok = perform_job(RunFilesBackfillWorker, %{pass: 2})
     assert copied_rows(run_id) == 3
 
+    # The run's totals pin each shard's copied report.
+    Coverage.record_reports([
+      %{
+        project_id: project.id,
+        test_run_id: run_id,
+        build_system: "xcode",
+        coverage_tool: "",
+        coverage_tool_version: "",
+        git_object_format: "",
+        scheme: "",
+        platform: "",
+        paths: [],
+        git_commit_sha: "a",
+        covered_lines: 2,
+        executable_lines: 3,
+        partial: false,
+        files: 2,
+        version: 1,
+        inserted_at: reported_at,
+        report_shards: [0, 1],
+        report_inserted_at: [reported_at, reported_at]
+      }
+    ])
+
     rows = Commits.file_rows(project.id, [run_id], "Sources/A.swift")
 
     # Read back as the rows they were, but for what the copy doesn't keep.

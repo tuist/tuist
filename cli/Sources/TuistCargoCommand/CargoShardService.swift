@@ -13,6 +13,9 @@ struct CargoShardService {
         let id: String
         let modules: [String]
         let archive: URL
+        /// The plan's coverage-based selection: its impact run, and the tests the run leaves out.
+        var testImpactRunID: String?
+        var skippedTests: [SkippedTest] = []
     }
 
     let runner: CommandRunning
@@ -31,7 +34,8 @@ struct CargoShardService {
         directory: AbsolutePath,
         environment: [String: String],
         fullHandle: String,
-        serverURL: URL
+        serverURL: URL,
+        select: (([String]) async -> CargoTestImpact.Decision)? = nil
     ) async throws {
         guard let reference = environment["TUIST_SHARD_REFERENCE"] ?? CIController().ciInfo()?.shardReference else {
             throw CargoReportError(message: "Set TUIST_SHARD_REFERENCE to identify the shard plan.")
@@ -58,12 +62,18 @@ struct CargoShardService {
         let inventory = try JSONDecoder().decode(NextestInventory.self, from: Data(listing.utf8))
         guard !inventory.modules.isEmpty else { throw CargoReportError(message: "No enabled Cargo test binaries were found.") }
         let options = parsed.options
-        let plan = try await CreateShardPlanService(concurrentModules: inventory.modules).createShardPlan(
-            fullHandle: fullHandle, serverURL: serverURL, reference: reference, modules: inventory.modules,
+        // A coverage-based selection plans the binaries it left something of, and its shards read the skip list and
+        // the impact run from the plan. A selection of nothing still plans every binary, so each shard reports the run.
+        let decision = await select?(inventory.modules) ?? .none
+        let unselected = CargoTestImpact.unselectedModules(decision.skippedTests)
+        let selected = inventory.modules.filter { !unselected.contains($0) }
+        let modules = selected.isEmpty ? inventory.modules : selected
+        let plan = try await CreateShardPlanService(concurrentModules: modules).createShardPlan(
+            fullHandle: fullHandle, serverURL: serverURL, reference: reference, modules: modules,
             parallelizableModules: nil, testSuites: nil, skippedTestSuites: nil,
             shardMin: options["--shard-min"], shardMax: options["--shard-max"], shardTotal: options["--shard-total"],
             shardMaxDuration: options["--shard-max-duration"], shardGranularity: .module, buildRunId: nil, gitBranch: nil,
-            testImpactRunId: nil
+            testImpactRunId: decision.runID
         )
         if environment["TUIST_TEST_SHARD_ARCHIVE_PATH"] == nil {
             try await upload(archive, planID: plan.id, reference: reference, fullHandle: fullHandle, serverURL: serverURL)
@@ -181,7 +191,10 @@ struct CargoShardService {
             let archive = URL(fileURLWithPath: local, relativeTo: URL(fileURLWithPath: directory.pathString)).standardizedFileURL
             guard FileManager.default.fileExists(atPath: archive.path)
             else { throw CargoReportError(message: "The local Cargo shard archive is missing.") }
-            return Shard(id: shard.shard_plan_id, modules: shard.modules, archive: archive)
+            return Shard(
+                id: shard.shard_plan_id, modules: shard.modules, archive: archive,
+                testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard)
+            )
         }
         guard shard.download_urls.count == 1, let url = URL(string: shard.download_urls[0]),
               ["https", "http"].contains(url.scheme ?? "")
@@ -190,7 +203,14 @@ struct CargoShardService {
         }
         let archive = temporary.appendingPathComponent("tests.tar.zst")
         try await Self.downloadArchive(from: url, to: archive)
-        return Shard(id: shard.shard_plan_id, modules: shard.modules, archive: archive)
+        return Shard(
+            id: shard.shard_plan_id, modules: shard.modules, archive: archive,
+            testImpactRunID: shard.test_impact_run_id, skippedTests: Self.skippedTests(shard)
+        )
+    }
+
+    private static func skippedTests(_ shard: Components.Schemas.Shard) -> [SkippedTest] {
+        (shard.skipped_tests ?? []).map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) }
     }
 
     static func downloadArchive(

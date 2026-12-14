@@ -130,6 +130,37 @@ func TestExecuteAndReconnectAcrossGateways(t *testing.T) {
 	}
 }
 
+func TestCredentialExpiringWhileWaitingAsksTheClientToReconnect(t *testing.T) {
+	for _, refusal := range []int{401, 403} {
+		polls := 0
+		client, _ := gateway(t, func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				return response(202, `{"id":"`+id+`","state":"executing"}`), nil
+			}
+			polls++
+			return response(refusal, `{}`), nil
+		})
+		stream, err := client.Execute(authenticated(), &re.ExecuteRequest{InstanceName: "app", ActionDigest: &re.Digest{Hash: strings.Repeat("a", 64), SizeBytes: 5}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first, err := stream.Recv(); err != nil || first.Name != "accounts/tuist/projects/app/operations/"+id {
+			t.Fatalf("first message: %v %v", first, err)
+		}
+		if _, err = stream.Recv(); status.Code(err) != codes.Unavailable || polls != 1 {
+			t.Fatalf("%d while waiting: %v after %d polls", refusal, err, polls)
+		}
+		// Reconnecting with the same refused credential fails instead of looping.
+		wait, err := client.WaitExecution(authenticated(), &re.WaitExecutionRequest{Name: "accounts/tuist/projects/app/operations/" + id})
+		if err == nil {
+			_, err = wait.Recv()
+		}
+		if code := status.Code(err); code != codes.PermissionDenied && code != codes.Unauthenticated {
+			t.Fatalf("%d on reconnect: %v", refusal, err)
+		}
+	}
+}
+
 func TestQueueTimePreservesCachedAndLegacyMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -200,6 +231,38 @@ func TestDisabledCapabilityAndBoundedResponse(t *testing.T) {
 	_, caps = gatewayWith(t, New("https://control.example"), func(*http.Request) (*http.Response, error) { return response(200, strings.Repeat("x", 300000)), nil })
 	if _, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"}); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("oversized: %v", err)
+	}
+}
+
+func TestRequestsPastTheStreamLimitWaitForASlot(t *testing.T) {
+	g := New("https://control.example")
+	_, caps := gatewayWith(t, g, func(*http.Request) (*http.Response, error) { return response(200, `{}`), nil })
+	for range maxStreams {
+		g.slots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(authenticated(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := caps.GetCapabilities(ctx, &re.GetCapabilitiesRequest{InstanceName: "app"}); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("full gateway: %v, want the request to wait until its deadline", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("answered before a slot was free: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-g.slots
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("after a slot was freed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after a slot was freed")
 	}
 }
 
@@ -437,8 +500,10 @@ type blobStore struct {
 	// fail answers every read with an error, unavailable its first reads.
 	fail        bool
 	unavailable int32
-	reads       atomic.Int32
-	treeCalls   atomic.Int32
+	// delay holds every read back, until the caller gives up.
+	delay     time.Duration
+	reads     atomic.Int32
+	treeCalls atomic.Int32
 }
 
 func (b *blobStore) GetTree(r *re.GetTreeRequest, s grpc.ServerStreamingServer[re.GetTreeResponse]) error {
@@ -480,6 +545,11 @@ func (b *blobStore) message(m proto.Message) *re.Digest {
 func (b *blobStore) BatchReadBlobs(ctx context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
 	if b.reads.Add(1) <= b.unavailable {
 		return nil, status.Error(codes.Unavailable, "cache busy")
+	}
+	select {
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case <-time.After(b.delay):
 	}
 	if b.fail {
 		return nil, status.Error(codes.Internal, "cache failure")

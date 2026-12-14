@@ -5,7 +5,7 @@
       label={environment_label(@analytics_environment)}
       secondary_text={dgettext("dashboard_cache", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={
           {value, label} <- [
             {"any", dgettext("dashboard_cache", "Any")},
@@ -16,10 +16,8 @@
         value={value}
         label={label}
         patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-        data-selected={@analytics_environment == value}
-      >
-        <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == value}
+      />
     </.dropdown>
     <.date_picker
       id="modules-date-range-picker"
@@ -53,15 +51,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_cache", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "modules-date-range-picker"}
-            )
-          }
-        />
         <.button
           label={dgettext("dashboard_cache", "Apply")}
           phx-click={
@@ -142,7 +131,7 @@
         selected={@analytics_selected_widget == "misses"}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             :for={
               {value, label, color} <- [
                 {"all", dgettext("dashboard_cache", "All"), "amber"},
@@ -165,7 +154,7 @@
                 {if totals, do: format_number(miss_reason_value(totals, value))}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
     </div>
@@ -366,15 +355,13 @@
           label={sort_label(@sort_by)}
           secondary_text={dgettext("dashboard_cache", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={value <- ~w(invalidations hit_rate blast_radius)}
             value={value}
             label={sort_label(value)}
             patch={sort_dropdown_patch(@uri, value)}
-            data-selected={@sort_by == value}
-          >
-            <:right_icon :if={@sort_by == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == value}
+          />
         </.dropdown>
       </div>
 

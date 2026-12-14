@@ -35,8 +35,11 @@ type Accounter struct {
 	CheckoutsDir string
 	// CacheImagesDir holds runner-cache masters copied for cache drives.
 	CacheImagesDir string
-	BudgetBytes    uint64
-	Exclusive      Exclusive
+	// HostDataDir, when set, is a directory on the host filesystem DataDir's
+	// volume sits on; its size and free space are reported as the host's.
+	HostDataDir string
+	BudgetBytes uint64
+	Exclusive   Exclusive
 }
 
 type inode struct {
@@ -54,6 +57,14 @@ func (a Accounter) Report() (protocol.DiskReport, error) {
 	}
 	report.TotalBytes = total
 	report.AvailableBytes = available
+	if a.HostDataDir != "" {
+		hostTotal, hostAvailable, err := Filesystem(a.HostDataDir)
+		if err != nil {
+			return report, err
+		}
+		report.HostTotalBytes = hostTotal
+		report.HostAvailableBytes = hostAvailable
+	}
 
 	exclusive := a.Exclusive
 	if exclusive == nil {
@@ -111,6 +122,13 @@ func jailID(jailDir, path string) string {
 
 func sum(root string, seen map[inode]struct{}, exclusive Exclusive, each func(path string, bytes uint64)) (uint64, error) {
 	var total uint64
+	var rootDev uint64
+	haveRoot := false
+	if info, err := os.Stat(root); err == nil {
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			rootDev, haveRoot = uint64(stat.Dev), true //nolint:unconvert // Dev is int32 on darwin.
+		}
+	}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// Jails come and go under the walker; a vanished entry is
@@ -131,6 +149,15 @@ func sum(root string, seen map[inode]struct{}, exclusive Exclusive, each func(pa
 			return err
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			// A file on another device is a mount over the walk, such as
+			// a restore's lazy disk, served over FUSE by this process:
+			// opening it registers it with Go's poller, whose FUSE poll
+			// request this process can then never answer, and the daemon
+			// hung past SIGKILL (production, 2026-12-01). Its bytes are in
+			// the .fill file beside it.
+			if haveRoot && uint64(stat.Dev) != rootDev { //nolint:unconvert // Dev is int32 on darwin.
+				return nil
+			}
 			key := inode{dev: uint64(stat.Dev), ino: uint64(stat.Ino)} //nolint:unconvert // Dev is int32 on darwin.
 			if _, dup := seen[key]; dup {
 				return nil

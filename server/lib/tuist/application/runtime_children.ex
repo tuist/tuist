@@ -10,6 +10,8 @@ defmodule Tuist.Application.RuntimeChildren do
   default and has to opt in.
   """
 
+  alias Tuist.Processor.XCResultTempDirs
+
   def cluster([]), do: []
 
   def cluster(topologies) do
@@ -86,37 +88,6 @@ defmodule Tuist.Application.RuntimeChildren do
   def marketing_stats(_), do: []
 
   @doc """
-  Child specs for hosting durable agent sessions, gated on pod mode.
-
-  `Tuist.Agents.Hosts` always starts, as the supervisor kinds start their
-  session processes under. The runner that claims sessions starts in
-  `:agents`, and in `:web` unless `delegated?` (dedicated agents pods
-  exist), so a self-hosted install without them still runs its agents. It
-  goes last of the two so it stops first and drains its sessions while
-  their supervisor is up. `runner_opts` with `enabled: false` (tests) leaves
-  it out.
-
-  A web pod's runner stops after the preStop wait and the endpoint drain, so
-  it gets 15 seconds, up to 10 of them waiting for sessions, instead of an
-  agents pod's 30 and 25: a session still draining when the pod is killed
-  only waits out its lease before another host resumes it.
-  """
-  def agents(mode, delegated?, runner_opts) do
-    hosts = {DynamicSupervisor, name: Tuist.Agents.Hosts, strategy: :one_for_one}
-    {shutdown, drain_ms} = if mode == :web, do: {15_000, 10_000}, else: {30_000, 25_000}
-
-    runner =
-      runner_opts
-      |> Keyword.delete(:enabled)
-      |> Keyword.put_new(:drain_ms, drain_ms)
-      |> then(&Supervisor.child_spec({Tuist.Agents.Runner, &1}, shutdown: shutdown))
-
-    runner? = mode == :agents or (mode == :web and not delegated?)
-
-    if runner? and Keyword.get(runner_opts, :enabled, true), do: [hosts, runner], else: [hosts]
-  end
-
-  @doc """
   Child spec for the readiness listener, gated on pod mode.
 
   Returns a listener serving `Tuist.Readiness.Plug` on
@@ -132,4 +103,15 @@ defmodule Tuist.Application.RuntimeChildren do
   end
 
   def readiness_server(_), do: []
+
+  @doc """
+  Child spec for the sweeper of stale xcresult extraction directories.
+
+  Returns `Tuist.Processor.XCResultTempDirs` wherever the `process_xcresult`
+  queue runs: the xcresult processor, and the web tier when it does not
+  delegate that queue. Empty for every other mode.
+  """
+  def xcresult_temp_dirs(:xcresult_processor, _delegated?), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(:web, false), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(_mode, _delegated?), do: []
 end

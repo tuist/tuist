@@ -185,14 +185,14 @@ defmodule TuistWeb.TestsLiveTest do
     refute has_element?(lv, "[data-part='selective-testing']")
   end
 
-  test "lists Code Coverage in the sidebar for Xcode, Mix, Cargo and Gradle projects in every account", %{
+  test "lists Code Coverage in the sidebar for Xcode, Mix, Cargo, Gradle and Once projects in every account", %{
     conn: conn,
     organization: organization
   } do
     # Production, where coverage once needed an account flag.
     stub(Tuist.Environment, :env, fn -> :prod end)
 
-    for {build_system, visible?} <- [xcode: true, bazel: false, gradle: true, mix: true, cargo: true, once: false] do
+    for {build_system, visible?} <- [xcode: true, bazel: false, gradle: true, mix: true, cargo: true, once: true] do
       project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
       coverage_path = ~p"/#{organization.account.name}/#{project.name}/tests/coverage"
 
@@ -200,6 +200,23 @@ defmodule TuistWeb.TestsLiveTest do
 
       assert has_element?(lv, "a[href='#{coverage_path}']") == visible?,
              "expected Code Coverage visible?=#{visible?} for #{build_system} projects"
+    end
+  end
+
+  test "lists Test Selection in the sidebar for the build systems that select while the flag is on", %{
+    conn: conn,
+    organization: organization
+  } do
+    for {build_system, selects?} <- [xcode: true, gradle: true, mix: true, cargo: true, bazel: false, once: false],
+        flag? <- [true, false] do
+      stub(Tuist.FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> flag? end)
+      project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
+      selection_path = ~p"/#{organization.account.name}/#{project.name}/tests/test-selection"
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests")
+
+      assert has_element?(lv, "a[href='#{selection_path}']") == (selects? and flag?),
+             "expected Test Selection visible?=#{selects? and flag?} for #{build_system} projects with the flag #{flag?}"
     end
   end
 end

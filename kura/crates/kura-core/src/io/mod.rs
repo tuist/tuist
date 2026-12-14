@@ -44,6 +44,9 @@ pub struct TrackedFile {
 
 pub struct PersistentFile {
     file: std::fs::File,
+    /// Set when this file's file system refused a page-cache-only read, so
+    /// its readers stop asking (see `segment::reader`).
+    cached_reads_unsupported: std::sync::atomic::AtomicBool,
     _lease: FileDescriptorLease,
 }
 
@@ -182,7 +185,7 @@ impl IoController {
             "open_persistent_read_file",
             "persistent file",
             path,
-            |path| std::fs::File::open(path),
+            open_read_only,
         )
         .await
     }
@@ -247,6 +250,7 @@ impl IoController {
             move || {
                 open(&path).map(|file| PersistentFile {
                     file,
+                    cached_reads_unsupported: std::sync::atomic::AtomicBool::new(false),
                     _lease: lease,
                 })
             }
@@ -614,9 +618,43 @@ pub fn run_blocking_file_operation<T>(operation: impl FnOnce() -> T) -> T {
     }
 }
 
+/// Opens a file for reading without updating its access time. Kura never
+/// reads access times, and under `relatime` every read of a segment that is
+/// still being appended to dirties its inode, which can make even a read that
+/// is answered from the page cache wait on the file system's journal.
+fn open_read_only(path: &Path) -> io::Result<std::fs::File> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        // Only a file's owner may skip its access time, and a file system is
+        // free to refuse the flag its own way. Whatever the failure, the
+        // ordinary open below decides whether the file can be read and
+        // reports why not.
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOATIME)
+            .open(path)
+        {
+            return Ok(file);
+        }
+    }
+    std::fs::File::open(path)
+}
+
 impl PersistentFile {
     pub fn as_std(&self) -> &std::fs::File {
         &self.file
+    }
+
+    pub(crate) fn cached_reads_unsupported(&self) -> bool {
+        self.cached_reads_unsupported
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn mark_cached_reads_unsupported(&self) {
+        self.cached_reads_unsupported
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn write_all_at(&self, bytes: &[u8], offset: u64) -> Result<(), io::Error> {

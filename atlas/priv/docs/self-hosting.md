@@ -87,7 +87,7 @@ ingress:
 
 Provision the certificate Secret before installing. If you use [cert-manager](https://cert-manager.io/docs/) to issue certificates, you can set `ingress.clusterIssuer` to an existing issuer instead. The chart doesn't install an ingress controller for you.
 
-The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. Atlas currently does not verify the database server's certificate; keep database access restricted to trusted networks as well.
+The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. `DATABASE_SSL` alone encrypts the connection without checking who answers it, so anyone on the network path could read the database password. To verify the server, also set `DATABASE_SSL_CA_CERT_FILE` to a PEM file in the container with the CA that signed the database's certificate. Atlas then requires that certificate to chain to that CA and to name the host in `DATABASE_URL`, and it refuses to start when the file is missing. The chart doesn't mount a CA file for an external database, so build it into your image or mount it yourself, and keep database access restricted to trusted networks until you do.
 
 With both files ready, create the namespace and application Secret, then install your chosen release:
 
@@ -170,6 +170,15 @@ docker compose up -d --force-recreate migrate atlas
 ```
 
 For [Helm](https://helm.sh/docs/), repeat the installation command with the new `--version`. Keep in mind that returning to an older image does not reverse database migrations. Check their compatibility before using a Helm rollback.
+
+## Rotate keys
+
+Give each key its own value, so a leaked key can be replaced without touching the others. Atlas can replace two of them without signing anyone out or losing data:
+
+- `GUARDIAN_SECRET_KEY` signs the access tokens MCP clients use. Move the current value to `GUARDIAN_SECRET_KEY_PREVIOUS`, set a new `GUARDIAN_SECRET_KEY`, and restart. Tokens signed with the previous key keep working until they expire a day later; then remove it.
+- `ENCRYPTION_KEY` encrypts saved integration credentials. Add a new key as `ENCRYPTION_KEYS=<id>:<base64 key>` and restart, then set `ENCRYPTION_CURRENT_KEY=<id>` and restart again. Run `bin/atlas eval 'Atlas.Release.reencrypt_vault("<id>")'` until it succeeds, then remove `ENCRYPTION_KEY`. With several replicas, also list every key id in `ENCRYPTION_KEY_IDS`, so a replica that lacks a key refuses to start instead of failing to read values the others write.
+
+Replacing `SECRET_KEY_BASE` signs everyone out of the web app, and makes saved AI provider keys unreadable until they are entered again.
 
 ## Keep the installation healthy
 

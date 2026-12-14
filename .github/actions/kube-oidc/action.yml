@@ -1,0 +1,70 @@
+name: kube-oidc
+description: |
+  Writes a kubeconfig that authenticates to one of our clusters with the job's
+  GitHub OIDC token instead of a stored credential.
+
+  The kubeconfig holds no secret. kubectl and helm run `credential.sh` as an
+  exec credential plugin, which asks GitHub for an ID token with the cluster's
+  audience and hands it to client-go with its expiry, so a long helm --wait
+  fetches a fresh token when the previous one runs out. The API server trusts
+  GitHub's issuer through the structured authentication config the
+  `tuist-hcloud` ClusterClass renders (`githubActionsOIDC*` variables), which
+  also checks the repository, the GitHub environment and, on canary and
+  production, that the run is on main. RBAC binds the identity per workflow
+  file: see infra/k8s/ci-deployers.md.
+
+  The job sets KUBECONFIG to the path to write, needs
+  `permissions: id-token: write`, and must reference a GitHub
+  environment the cluster accepts (server-k8s-<env>, or `production` for
+  Atlas). Workflows that check out another ref than the workflow's own (a
+  pinned deploy SHA) check this action out separately so it exists there.
+
+inputs:
+  cluster:
+    description: Key in clusters.json, such as tuist-production.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write OIDC kubeconfig
+      shell: bash
+      env:
+        CLUSTER: ${{ inputs.cluster }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::error::kube-oidc needs 'permissions: id-token: write' on this job (and on the caller of a reusable workflow)."
+          exit 1
+        fi
+        cluster="$(jq -ce --arg c "$CLUSTER" '.[$c] // empty' "$ACTION_DIR/clusters.json")" || {
+          echo "::error::Unknown cluster '$CLUSTER' in .github/actions/kube-oidc/clusters.json"
+          exit 1
+        }
+        server="$(jq -r .server <<<"$cluster")"
+        ca="$(jq -r .certificateAuthorityData <<<"$cluster")"
+        audience="$(jq -r .audience <<<"$cluster")"
+        if [ -z "$server" ] || [ -z "$ca" ]; then
+          echo "::error::clusters.json has no endpoint or CA for '$CLUSTER' yet (see infra/k8s/ci-deployers.md)."
+          exit 1
+        fi
+        # The job sets KUBECONFIG; the action writes the file it names.
+        target="${KUBECONFIG:?set KUBECONFIG in the job env to where kube-oidc should write the kubeconfig}"
+        # The plugin is copied out of the workspace so a later checkout or
+        # clean step cannot remove it while kubectl still needs it.
+        plugin_dir="$RUNNER_TEMP/kube-oidc"
+        mkdir -p "$plugin_dir" "$(dirname "$target")"
+        install -m 0755 "$ACTION_DIR/credential.sh" "$plugin_dir/credential.sh"
+        umask 077
+        jq -n --arg name "$CLUSTER" --arg server "$server" --arg ca "$ca" \
+          --arg audience "$audience" --arg plugin "$plugin_dir/credential.sh" '{
+          apiVersion: "v1", kind: "Config",
+          clusters: [{name: $name, cluster: {server: $server, "certificate-authority-data": $ca}}],
+          users: [{name: "github-actions", user: {exec: {
+            apiVersion: "client.authentication.k8s.io/v1",
+            command: $plugin, args: [$audience],
+            interactiveMode: "Never", provideClusterInfo: false}}}],
+          contexts: [{name: $name, context: {cluster: $name, user: "github-actions"}}],
+          "current-context": $name}' > "$target"
+        echo "Wrote an OIDC kubeconfig for $CLUSTER ($server, audience $audience)."

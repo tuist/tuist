@@ -17,13 +17,15 @@ struct ReplyComposer: View {
     @ObservedObject var voice: VoiceInput
     /// Suggests people after `@` and says what mentioning them does; nil offers no mentions.
     var mentions: Mentions?
-    /// The hall's title, for the invite note.
+    /// The lounge's title, for the invite note.
     var place: String?
     var placeholder: LocalizedStringKey = "Reply"
     /// Lets the caller raise or hide the keyboard.
     var focus: FocusState<Bool>.Binding?
-    /// Nil keeps hall/DM composers text-only.
+    /// Nil keeps lounge/DM composers text-only.
     var attachments: Binding<[PromptAttachment]>?
+    /// Only agent-thread composers offer the organization's saved prompts.
+    var promptClient: AppClient?
     let send: () -> Void
     @State private var pickingFiles = false
     @State private var pickingPhotos = false
@@ -32,15 +34,29 @@ struct ReplyComposer: View {
     @State private var attachmentError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .body) private var scaledField: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var scaledTarget: CGFloat = 44
+    /// The field and its buttons grow with Dynamic Type, never below their default sizes.
+    private var field: CGFloat { max(Self.field, scaledField) }
+    private var target: CGFloat { max(Self.target, scaledTarget) }
+    private var inset: CGFloat { Self.inset * target / Self.target }
 
     private var recording: Bool { voice.phase != .idle }
     private var canSend: Bool {
-        !disabled && !sending && !importing
+        !disabled && !sending && !importing && !recording
             && (!reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments?.wrappedValue.isEmpty == false)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let promptClient, !recording {
+                SavedPromptPickerButton(client: promptClient, text: $reply) {
+                    focus?.wrappedValue = true
+                }
+                .disabled(sending)
+                .padding(.bottom, 4)
+            }
             if let attachments, !attachments.wrappedValue.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -74,11 +90,21 @@ struct ReplyComposer: View {
                 MentionBar(mentions: mentions, text: $reply, place: place)
             }
             if let message = voice.errorMessage {
-                Text(verbatim: message).font(.caption).foregroundStyle(Noora.labelDestructive)
-                    .padding(.horizontal, 12)
+                HStack(spacing: 8) {
+                    Text(verbatim: message).font(.caption).foregroundStyle(Noora.labelDestructive)
+                    if let permission = voice.deniedPermission {
+                        Spacer(minLength: 0)
+                        Button("Open Settings") { openSettings(for: permission) }
+                            .font(.caption.weight(.medium))
+                            .frame(minHeight: 44)
+                    }
+                }
+                .padding(.horizontal, 12)
             }
             if #available(iOS 26, macOS 26, *) {
-                GlassEffectContainer(spacing: 8) { composerControls }
+                // Below the 6-point gap the attachment button's overhanging glass leaves beside the
+                // field, so the two stay separate shapes instead of melting into one.
+                GlassEffectContainer(spacing: 4) { composerControls }
             } else {
                 composerControls
             }
@@ -117,14 +143,27 @@ struct ReplyComposer: View {
         HStack(alignment: .bottom, spacing: 8) {
             if let attachments, !recording {
                 Menu {
-                    Section("Up to 4 files, 1 MiB each") {
+                    Section("Up to 4 Files, 1 MB Each") {
                         Button("Photos", systemImage: "photo") { pickingPhotos = true }
                         Button("Files", systemImage: "doc") { pickingFiles = true }
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 18)).frame(width: 20, height: 20)
+                    Image(systemName: "plus").font(.body.weight(.medium))
+                        .foregroundStyle(Noora.labelPrimary)
                 }
-                .glassButtonStyle().buttonBorderShape(.circle).controlSize(.large)
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: field, height: field)
+                .tint(Noora.labelPrimary)
+                #else
+                .menuStyle(.button)
+                .glassButtonStyle()
+                .controlSize(.large)
+                .buttonBorderShape(.circle)
+                .frame(width: target, height: target)
+                .padding(-2)
+                #endif
                 .accessibilityLabel("Add attachments")
                 .disabled(sending || importing || attachments.wrappedValue.count >= 4)
             }
@@ -132,46 +171,52 @@ struct ReplyComposer: View {
                 Group {
                     if voice.phase == .requesting {
                         Text("Waiting for permission…").font(.callout).foregroundStyle(Noora.labelSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: field, alignment: .leading)
                     } else if voice.phase == .recording {
                         HStack(alignment: .center, spacing: 3) {
                             ForEach(voice.levels.indices, id: \.self) { index in
                                 Capsule().fill(Noora.primary)
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 4 + voice.levels[index] * 24)
+                                    .frame(height: 4 + voice.levels[index] * 22)
                             }
                         }
-                        .frame(height: 44)
+                        .frame(height: field)
                         .animation(reduceMotion ? nil : .linear(duration: 0.05), value: voice.levels)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Recording on this device")
                         .accessibilityHint("Release the microphone or tap stop to add editable text. Nothing is sent automatically.")
                     } else {
                         TextField(placeholder, text: $reply, axis: .vertical)
+                            // In a macOS Form the title would otherwise show as a label beside the text.
+                            .labelsHidden()
                             .focused(given: focus)
                             // Keep the conversation above the keyboard at accessibility sizes.
                             .lineLimit(1 ... (dynamicTypeSize.isAccessibilitySize ? 2 : 6))
                             .textFieldStyle(.plain)
-                            .padding(.vertical, 11).padding(.leading, 12)
+                            .padding(.vertical, 9)
                             // Typing stays open while the agent works; only sending waits for it.
-                            .disabled(sending)
                             .onSubmit { if canSend { send() } }
                     }
                 }
-                .padding(.leading, recording ? 52 : 0).padding(.trailing, recording ? 8 : 44)
+                // Leaves room for the overlaid microphone.
+                .padding(.leading, recording ? field : 14).padding(.trailing, recording ? 0 : field)
                 if recording {
                     Button { voice.cancel() } label: {
-                        Image(systemName: "xmark").font(.system(size: 18)).frame(width: 44, height: 44)
+                        Image(systemName: "xmark").font(.subheadline.weight(.medium))
+                            .frame(width: target, height: target)
                             .foregroundStyle(Noora.labelSecondary)
-                            .background { Circle().fill(.quaternary).padding(4) }
+                            .background { Circle().fill(.quaternary).padding(inset) }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding(-2)
                     .accessibilityLabel("Discard dictation")
                     .accessibilityHint("Keeps your typed reply unchanged.")
                 }
             }
+            .frame(minHeight: field)
             .overlay(alignment: recording ? .bottomLeading : .bottomTrailing) {
+                // Like Amp's, the microphone lives in the field and Send sits beside it.
                 // Keep the native touch target alive while a held microphone moves.
                 MicrophoneButton(
                     active: recording,
@@ -180,28 +225,74 @@ struct ReplyComposer: View {
                     cancel: { voice.cancel() }
                 )
                 .disabled(sending && !voice.busy)
+                // The 44-point target overhangs the 40-point field so the visible circle sits 4 points in.
+                .padding(-2)
             }
-            .padding(4)
             .foregroundStyle(Noora.labelPrimary)
-            .interactiveGlass(in: RoundedRectangle(cornerRadius: 26))
-            if !recording {
-                Button(action: send) {
-                    Group {
-                        if sending {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
-                        }
-                    }
-                    .frame(width: 20, height: 20)
-                }
-                .prominentGlassButtonStyle().tint(Noora.primary)
-                .buttonBorderShape(.circle).controlSize(.large)
-                .disabled(!canSend)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityLabel("Send")
-            }
+            .interactiveGlass(in: RoundedRectangle(cornerRadius: field / 2))
+            #if os(macOS)
+                sendButton
+            #else
+                sendButton.padding(-2)
+            #endif
         }
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            #if os(macOS)
+                Group {
+                    if sending {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up").font(.subheadline.weight(.bold))
+                    }
+                }
+                .frame(width: 24, height: 24)
+            #else
+                ZStack {
+                    // As big as the field, like Amp's send button.
+                    Circle().fill(Noora.primary).padding((target - field) / 2)
+                    if sending {
+                        ProgressView().controlSize(.small).tint(Noora.primaryLabel)
+                    } else {
+                        Image(systemName: "arrow.up").font(.subheadline.weight(.bold))
+                            .foregroundStyle(Noora.primaryLabel)
+                    }
+                }
+                .frame(width: target, height: target)
+                .contentShape(Rectangle())
+            #endif
+        }
+        #if os(macOS)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        #else
+        .buttonStyle(.plain)
+        .opacity(canSend || sending ? 1 : 0.35)
+        #endif
+        .disabled(!canSend)
+        .keyboardShortcut(.return, modifiers: .command)
+        .accessibilityLabel("Send")
+    }
+
+    /// The field's minimum height; it grows with multi-line text.
+    static let field: CGFloat = 40
+    /// The tap target of the buttons in and beside the field.
+    static let target: CGFloat = 44
+    /// Insets a 32-point circle in the tap target.
+    static let inset: CGFloat = 6
+
+    /// Opens the app's settings on iOS, or the Privacy pane for the permission on the Mac.
+    private func openSettings(for permission: VoiceInput.Permission) {
+        #if os(iOS)
+            let settings = UIApplication.openSettingsURLString
+        #else
+            let pane = permission == .speech ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
+            let settings = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
+        #endif
+        if let url = URL(string: settings) { openURL(url) }
     }
 
     private func importFiles(_ load: @escaping @Sendable () async throws -> [PromptAttachment]) {
@@ -221,6 +312,45 @@ struct ReplyComposer: View {
     }
 }
 
+struct SuggestedReplies: View {
+    let suggestions: [String]
+    let icons: [String: String]
+    let select: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
+                    Button { select(suggestion) } label: {
+                        HStack(spacing: 6) {
+                            if let icon = icons[suggestion],
+                               let symbol = ["investigate": "magnifyingglass", "test": "checkmark.circle", "explain": "text.bubble", "retry": "arrow.clockwise"][icon] {
+                                Image(systemName: symbol).accessibilityHidden(true)
+                            }
+                            Text(verbatim: suggestion).lineLimit(1)
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .glassButtonStyle()
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(Noora.labelPrimary)
+                    .containerRelativeFrame(.horizontal)
+                    .compositingGroup()
+                    .clipShape(Capsule())
+                    .accessibilityHint("Adds an editable reply. Nothing is sent automatically.")
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.vertical, 4)
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollIndicators(.hidden)
+        .padding(.trailing, 8)
+    }
+}
+
 private extension View {
     @ViewBuilder func focused(given focus: FocusState<Bool>.Binding?) -> some View {
         if let focus { focused(focus) } else { self }
@@ -233,21 +363,21 @@ private struct MicrophoneButton: View {
     let stop: () -> Void
     let cancel: () -> Void
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric(relativeTo: .body) private var scaledTarget: CGFloat = ReplyComposer.target
+    private var target: CGFloat { max(ReplyComposer.target, scaledTarget) }
 
     var body: some View {
         ZStack {
             if active {
-                Circle().fill(Color.red.opacity(0.12)).padding(4)
-            } else {
-                Circle().fill(.quaternary).padding(4)
+                Circle().fill(Color.red.opacity(0.12)).padding(ReplyComposer.inset * target / ReplyComposer.target)
             }
-            Image(systemName: active ? "stop.fill" : "mic.fill")
-                .font(.system(size: 17, weight: .medium))
+            Image(systemName: active ? "stop.fill" : "mic")
+                .font(active ? .subheadline : .body)
                 .foregroundStyle(active ? Color.red : Noora.labelSecondary)
                 .accessibilityHidden(true)
             MicrophoneTouchTarget(active: active, enabled: enabled, start: start, stop: stop, cancel: cancel)
         }
-        .frame(width: 44, height: 44)
+        .frame(width: target, height: target)
         .opacity(enabled ? 1 : 0.4)
     }
 }

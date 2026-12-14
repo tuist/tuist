@@ -7,23 +7,14 @@ import (
 
 // PoolDemand is one pool's input to the compute allocation.
 // All pools in a single AllocateCompute call share one capacity budget
-// (the contention domain): the schedulable memory across the fleet's
-// nodes, for both Linux bare metal and macOS Mac minis.
+// (the contention domain): schedulable memory bytes or Linux CPU millicores.
 type PoolDemand struct {
 	Name string
 
-	// PerPodCost is what one Pod consumes from the shared budget,
-	// in the same unit as `fleetCapacity` — per-Pod memory request
-	// in bytes on both platforms, because memory is the only
-	// bin-packed dimension on either:
-	//   - Linux: kata microVMs pin memory per sandbox; CPU is
-	//     deliberately oversubscribed. Includes RuntimeClass
-	//     overhead, which is charged at admission.
-	//   - macOS: tart-kubelet advertises the host's usable RAM and
-	//     the guest is sized from the Pod's request, so the
-	//     quotient is how many Tart guests the host admits. Apple's
-	//     Virtualization.framework SLA caps that at 2 regardless,
-	//     and Tart enforces it.
+	// PerPodCost is one Pod's request in the same unit as fleetCapacity,
+	// including RuntimeClass overhead. Linux CPU grants bound the targets
+	// passed to the memory allocation; macOS uses only the memory budget
+	// and placement caps.
 	PerPodCost int64
 
 	// Floor is `WarmFloor`: `minWarmPoolFloor`, or load plus the learned
@@ -71,6 +62,21 @@ type PoolDemand struct {
 	// actually seat for that shape. Empty opts the pool out of the cap.
 	// See AllocateCompute's `shapeCaps`.
 	ShapeKey string
+
+	// LoadSeats is how many Pods of the pool's shape (or whole-host group)
+	// the fleet's nodes could seat if no sandbox held any of them. Load may
+	// fill a shape cap up to it rather than the cap itself: a sandbox is
+	// not a permanent tenant, and a queued job with no Pod has no Pending
+	// Pod to start a host reservation or show its wait. Warm tiers stay
+	// within the cap. Zero leaves load to the cap.
+	LoadSeats int32
+
+	// ProtectedFloor is the pool's minWarmPoolFloor when sandboxes may not
+	// reclaim its floor (protectFloorFromSandboxes), else 0. Inside a
+	// shape cap those warm runners are seated with load, up to LoadSeats:
+	// a floor runner replaced after its job must not lose its host to a
+	// sandbox for lack of a Pending Pod to reserve one.
+	ProtectedFloor int32
 }
 
 // AllocateCompute distributes `fleetCapacity` across pools sharing a
@@ -84,8 +90,9 @@ type PoolDemand struct {
 //     pool whose work is temporarily unservable from being classified as
 //     idle and starved of a Pod forever on a saturated fleet.
 //  2. Warm stock — a baseline (the explicit minimum, or one above load
-//     for pools in use), then remaining learned spare for active pools,
-//     recently used quiet pools, and finally idle pools. Each sub-tier
+//     for pools in use), then one above load for every pool with a learned
+//     floor, then remaining learned spare for active pools, recently used
+//     quiet pools, and finally idle pools. Each sub-tier
 //     funds pools whole in cold-job, usage, recency and name order, concentrating
 //     useful bursts rather than splitting capacity proportionally.
 //     Withheld-only work does not earn active burst priority.
@@ -111,7 +118,7 @@ type PoolDemand struct {
 // A partially funded warm sub-tier leaves lower tiers unfunded.
 // Result per pool is in `[load_i, Target_i]`. The algorithm is
 // unit-agnostic: `fleetCapacity` and `PerPodCost` just need to be in
-// the same unit (allocatable memory bytes on both platforms today).
+// the same unit.
 //
 // `shapeCaps` is an optional per-ShapeKey ceiling on the number of Pods
 // the fleet can actually place for that shape, applied before the byte
@@ -123,7 +130,7 @@ func AllocateCompute(pools []PoolDemand, fleetCapacity int64, shapeCaps map[stri
 	out := make(map[string]int32, len(pools))
 
 	var loadWants, headWants []tierWant
-	warmCeilings := []func(PoolDemand) int32{baselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling}
+	warmCeilings := []func(PoolDemand) int32{baselineCeiling, learnedBaselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling}
 	warmWants := make([][]tierWant, len(warmCeilings))
 	byName := make(map[string]PoolDemand, len(pools))
 
@@ -372,10 +379,26 @@ func capByShape(pools []PoolDemand, shapeCaps map[string]int32) []PoolDemand {
 
 		sort.Slice(members, func(a, b int) bool { return out[members[a]].Name < out[members[b]].Name })
 
+		// Load and a protected floor may use the seats an empty fleet has
+		// for the shape: the Pods above the cap go Pending, which is what
+		// starts a reservation once a host can seat one. Every later tier
+		// shares what is left of the cap.
+		loadLimit := limit
+		for _, i := range members {
+			loadLimit = max(loadLimit, out[i].LoadSeats)
+		}
+
 		granted := make([]int32, len(members))
-		remaining := limit
-		ceilings := []func(PoolDemand) int32{loadCeiling, baselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling, targetCeiling}
+		remaining := loadLimit
+		ceilings := []func(PoolDemand) int32{seatedFirstCeiling, baselineCeiling, learnedBaselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling, targetCeiling}
 		for phase, ceiling := range ceilings {
+			if phase == 1 {
+				var used int32
+				for _, g := range granted {
+					used += g
+				}
+				remaining = max(limit-used, 0)
+			}
 			// Every warm tier uses the byte allocator's ordering. Load and
 			// headroom retain round-robin placement inside the shape cap.
 			if phase > 0 && phase < len(ceilings)-1 {
@@ -435,18 +458,39 @@ func baselineCeiling(p PoolDemand) int32 {
 	return clampMax(clampMin(baseline, loadCeiling(p)), targetCeiling(p))
 }
 
+// learnedBaselineCeiling adds the first warm runner of every pool with a
+// learned floor, which the server learns only for a pool with a job in the
+// last day. It is funded before any pool's further warm runners: a pool's
+// first warm runner saves its next job a cold start, a burst's eighth only
+// a job of an eight-job burst. Without it a pool with a job every few hours
+// drops into the idle tier an hour after each job and, on a full rack, has
+// no warm runner when the next one comes (27.2's 16 vCPU pool, 2026-11-23).
+func learnedBaselineCeiling(p PoolDemand) int32 {
+	baseline := baselineCeiling(p)
+	if p.Floor > p.Load && baseline < p.Load+1 {
+		baseline = p.Load + 1
+	}
+	return clampMax(baseline, targetCeiling(p))
+}
+
 func activeFloorCeiling(p PoolDemand) int32 {
 	if p.Active {
 		return floorCeiling(p)
 	}
-	return baselineCeiling(p)
+	return learnedBaselineCeiling(p)
 }
 
 func inUseFloorCeiling(p PoolDemand) int32 {
 	if p.InUse || p.Active {
 		return floorCeiling(p)
 	}
-	return baselineCeiling(p)
+	return learnedBaselineCeiling(p)
+}
+
+// seatedFirstCeiling is capByShape's first tier: load, raised to the
+// protected floor.
+func seatedFirstCeiling(p PoolDemand) int32 {
+	return clampMax(max(clampMin(p.Load, 0), p.ProtectedFloor), targetCeiling(p))
 }
 
 func loadCeiling(p PoolDemand) int32 {
@@ -455,7 +499,7 @@ func loadCeiling(p PoolDemand) int32 {
 
 func floorCeiling(p PoolDemand) int32 {
 	floor := clampMin(p.Floor, 0)
-	if baseline := baselineCeiling(p); floor < baseline {
+	if baseline := learnedBaselineCeiling(p); floor < baseline {
 		floor = baseline
 	}
 	return clampMax(floor, targetCeiling(p))

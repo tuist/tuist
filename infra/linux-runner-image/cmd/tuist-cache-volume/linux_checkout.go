@@ -20,7 +20,18 @@ import (
 // On Linux the host loop-mounts the job's clone under the pod's cache directory,
 // and the mount broker binds its working tree at the workspace.
 const linuxCacheRoot = "/home/runner/work/_tuist_cache"
-const linuxCheckoutStatePath = "/home/runner/.tuist-checkout.json"
+var linuxCheckoutStatePath = runnerStateFile(".tuist-checkout.json")
+
+// runnerStateFile is where the runner keeps a file between the job-start hook
+// and the teardown after the job: the runner's home in Tuist's image, or the
+// agent's state directory when the controller runs Tuist's agent in a job image
+// it did not build (TUIST_AGENT_ROOT), whose home may be elsewhere or read-only.
+func runnerStateFile(name string) string {
+	if root := os.Getenv("TUIST_AGENT_ROOT"); root != "" {
+		return filepath.Join(root, "state", name)
+	}
+	return filepath.Join("/home/runner", name)
+}
 
 // The export is assembled on the work volume, so a cold job's LFS objects are
 // hard-linked into it rather than copied.

@@ -17,9 +17,11 @@ import TuistXcodeProjectOrWorkspacePathLocator
 import TuistXCResultService
 import XCResultParser
 
+import TestCoverageAttribution
 @testable import TuistInspectCommand
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct InspectTestCommandServiceTests {
     private let subject: InspectTestCommandService
     private let configLoader = MockConfigLoading()

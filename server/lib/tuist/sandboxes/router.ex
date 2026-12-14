@@ -212,7 +212,10 @@ defmodule Tuist.Sandboxes.Router do
       %Sandbox{state: state} = sandbox when state in [:running, :paused, :creating, :resuming, :archived] ->
         {:ok, sandbox, false}
 
-      %Sandbox{platform: :darwin, state: :error} ->
+      # A placed macOS sandbox keeps its disk for recovery. One without a
+      # node (a create refused for room, or a failed create whose host
+      # deleted it) holds nothing and is replaced below.
+      %Sandbox{platform: :darwin, state: :error, node_name: node_name} when is_binary(node_name) ->
         {:error, :sandbox_recovery_required}
 
       # A sandbox that died or was deleted from under us cannot be
@@ -250,11 +253,22 @@ defmodule Tuist.Sandboxes.Router do
                template: agent_environment.template,
                vcpus: agent_environment.vcpus,
                memory_mb: agent_environment.memory_mb,
-               workspace_gb: agent_environment.workspace_gb
+               workspace_gb: agent_environment.workspace_gb,
+               created_by_user_id: session_creator_id(agent_environment, session_id)
              },
              Keyword.take(opts, [:from_disk_snapshot, :prefer_nodes, :cache])
            ) do
       {:ok, sandbox, true}
+    end
+  end
+
+  # The member who started the session through Tuist, whose per-member
+  # limit the sandbox counts against. Sessions started elsewhere (the
+  # Console, Claude Code) name nobody Tuist knows.
+  defp session_creator_id(agent_environment, session_id) do
+    case AgentSessions.get_agent_session_by_anthropic_session_id(session_id) do
+      %{agent_environment_id: id, created_by_user_id: user_id} when id == agent_environment.id -> user_id
+      _ -> nil
     end
   end
 

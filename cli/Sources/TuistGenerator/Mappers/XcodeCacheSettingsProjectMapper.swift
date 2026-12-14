@@ -215,6 +215,11 @@ public struct XcodeCacheSettingsProjectMapper: ProjectMapping {
 
     /// Appends `flags` to an existing `OTHER_SWIFT_FLAGS` value, preserving inherited
     /// flags when the setting is absent.
+    ///
+    /// When it is absent, the flags go ahead of `$(inherited)`. That order tells the
+    /// `$(inherited)` added here apart from one the project sets itself, which comes
+    /// first, so `SettingsContentHasher` can hash the value as absent and enabling
+    /// caching keeps the project's module cache hashes.
     private static func appending(
         _ flags: [String],
         to existing: SettingValue?
@@ -225,7 +230,7 @@ public struct XcodeCacheSettingsProjectMapper: ProjectMapping {
         case let .string(value):
             return .array([value] + flags)
         case nil:
-            return .array(["$(inherited)"] + flags)
+            return .array(flags + ["$(inherited)"])
         }
     }
 

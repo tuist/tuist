@@ -25,7 +25,7 @@ project = "app"
 provider = "tuist"
 ```
 
-Authenticate with `struo auth login --provider tuist`. No Tuist executable or additional cache plugin is required. The same provider supports [cacheable scripts](https://struo.run/docs/guide/scripted/caching) and [graph targets](https://struo.run/docs/guide/graph).
+Authenticate with `struo auth login --provider tuist`. No Tuist executable or additional cache plugin is required. The same provider supports [cacheable scripts](https://struo.run/docs/guide/scripted/caching?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-cache) and [graph targets](https://struo.run/docs/guide/graph?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-cache).
 
 Only work declared cacheable by Struo can be reused. Declare the inputs, outputs, and environment the work depends on; configuring a remote cache does not make an arbitrary command reproducible.
 
@@ -53,4 +53,4 @@ Use `TUIST_TOKEN` or Struo's headless OIDC login, as described in <.localized_li
 
 The account's <.localized_link href="/guides/features/cache#restrict-uploads-to-ci">cache upload policy</.localized_link> determines who can publish results. A read-only developer can consume CI-produced entries without becoming a cache writer.
 
-See [Struo's Tuist integration](https://struo.run/docs/guide/infrastructure/tuist#connection-recovery) for connection retries and troubleshooting. Retries do not make interrupted uploads resumable.
+See [Struo's Tuist integration](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-cache#connection-recovery) for connection retries and troubleshooting. Retries do not make interrupted uploads resumable.

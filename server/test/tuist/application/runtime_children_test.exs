@@ -4,6 +4,7 @@ defmodule Tuist.Application.RuntimeChildrenTest do
   alias Cluster.Strategy.Kubernetes.DNS
   alias Tuist.Application.RuntimeChildren
   alias Tuist.Environment
+  alias Tuist.Processor.XCResultTempDirs
 
   describe "cluster/1" do
     test "starts discovery whenever a topology is configured" do
@@ -83,34 +84,6 @@ defmodule Tuist.Application.RuntimeChildrenTest do
     end
   end
 
-  describe "agents/3" do
-    defp runner?(children), do: Enum.any?(children, &match?(%{id: Tuist.Agents.Runner}, &1))
-
-    test "agents pods and undelegated web pods host sessions; no other mode does" do
-      for mode <- Environment.modes(), delegated? <- [false, true] do
-        children = RuntimeChildren.agents(mode, delegated?, [])
-        assert {DynamicSupervisor, name: Tuist.Agents.Hosts, strategy: :one_for_one} in children
-
-        assert runner?(children) == (mode == :agents or (mode == :web and not delegated?)),
-               "unexpected runner for mode=#{inspect(mode)} delegated?=#{delegated?}"
-      end
-    end
-
-    # A web pod stops its runner only after the preStop wait and the endpoint
-    # drain, so it must stop well inside the 60 s grace period.
-    test "the runner stops within its pod's budget, after waiting for its sessions" do
-      for {mode, budget} <- [agents: 30_000, web: 15_000] do
-        [_hosts, %{shutdown: shutdown, start: {_, _, [opts]}}] = RuntimeChildren.agents(mode, false, [])
-        assert shutdown == budget
-        assert Keyword.fetch!(opts, :drain_ms) < shutdown
-      end
-    end
-
-    test "a disabled runner is left out" do
-      refute runner?(RuntimeChildren.agents(:agents, false, enabled: false))
-    end
-  end
-
   describe "readiness_server/1" do
     test ":xcresult_processor serves Tuist.Readiness.Plug on the readiness port" do
       assert [{Tuist.XcresultDrain, []}, {Plug.Cowboy, opts}] = RuntimeChildren.readiness_server(:xcresult_processor)
@@ -122,6 +95,18 @@ defmodule Tuist.Application.RuntimeChildrenTest do
       for mode <- Environment.modes(), mode != :xcresult_processor do
         assert RuntimeChildren.readiness_server(mode) == [],
                "expected no readiness listener for #{inspect(mode)}; only the xcresult processor is probed through it"
+      end
+    end
+  end
+
+  describe "xcresult_temp_dirs/2" do
+    test "sweeps wherever the process_xcresult queue runs" do
+      assert RuntimeChildren.xcresult_temp_dirs(:xcresult_processor, true) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, false) == [XCResultTempDirs]
+      assert RuntimeChildren.xcresult_temp_dirs(:web, true) == []
+
+      for mode <- Environment.modes(), mode not in [:xcresult_processor, :web] do
+        assert RuntimeChildren.xcresult_temp_dirs(mode, false) == []
       end
     end
   end

@@ -1,6 +1,6 @@
 # Compare Tuist with other developer tools
 
-Faster runners run wasted work faster. Tuist helps you skip that work, then size machines for what remains. Choose build infrastructure by the work your team needs to do. Compare Tuist with Develocity, Namespace, and Buildkite across setup, execution environments, caching, test visibility, and the way people, agents, and CI work together.
+Choose build infrastructure by the work your team needs to do. Start with Tuist caching on existing CI or evaluate managed runners directly, then expand the capabilities that fit. Compare Tuist with Develocity, Namespace, and Buildkite across setup, execution environments, caching, test visibility, and the way people, agents, and CI work together.
 
 ## What is Tuist?
 
@@ -26,13 +26,21 @@ Include service charges, execution usage, and the team's operational work. Separ
 
 Follow the [documentation](/en/docs-markdown/guides/get-started), choose one supported capability, and consult [pricing](/marketing-markdown/pricing) for current terms. Adoption does not have to begin with moving CI or changing agents.
 
+## Compare a category
+
+[Remote build cache options for Xcode, Gradle, and Bazel](/marketing-markdown/compare/remote-build-cache) lists the managed and self-hosted caches teams most often evaluate, A to Z, with what each one's documentation says it caches and where Tuist fits.
+
+[Managed macOS CI runners compared: GitHub Actions, GitLab CI, and Buildkite](/marketing-markdown/compare/macos-ci-runners) lists the managed macOS runner services teams evaluate, A to Z, with the hardware and CI platforms each documents.
+
+[macOS sandboxes for coding agents: hosted options compared](/marketing-markdown/compare/macos-agent-sandboxes) lists the hosted macOS environments a coding agent can drive, A to Z, with what each provides and how agents control it.
+
 ## Compare project and build tools
 
 Some evaluations start from a developer tool rather than an infrastructure provider. [XcodeGen vs Tuist](/marketing-markdown/compare/xcodegen) shows how a team that keeps XcodeGen adds Tuist's build infrastructure, such as the Xcode cache, build and test insights, and previews, and when migrating to Tuist generated projects is worth it. [Swift Package Manager vs Tuist](/marketing-markdown/compare/swift-package-manager) compares modularizing an app with local packages and with a Tuist project, and shows how Tuist keeps using Swift Package Manager for dependencies. [Nx vs Tuist](/marketing-markdown/compare/nx) compares a monorepo task runner with build infrastructure that works inside each build system's own cache.
 
 ## More existing comparison guides
 
-For a different evaluation, the existing guides remain available: [Appcircle](/marketing-markdown/compare/appcircle), [Bitrise](/marketing-markdown/compare/bitrise), [Blacksmith](/marketing-markdown/compare/blacksmith), [BuildBuddy](/marketing-markdown/compare/buildbuddy), [BuildJet](/marketing-markdown/compare/buildjet), [Cachely](/marketing-markdown/compare/cachely), [CircleCI](/marketing-markdown/compare/circleci), [Cirun](/marketing-markdown/compare/cirun), [Codemagic](/marketing-markdown/compare/codemagic), [Depot](/marketing-markdown/compare/depot), [EngFlow](/marketing-markdown/compare/engflow), [RunsOn](/marketing-markdown/compare/runs-on), [Ubicloud](/marketing-markdown/compare/ubicloud), and [WarpBuild](/marketing-markdown/compare/warpbuild). Each retains its own scope and source-review date.
+For a different evaluation, the existing guides remain available: [Appcircle](/marketing-markdown/compare/appcircle), [Bitrise](/marketing-markdown/compare/bitrise), [Blacksmith](/marketing-markdown/compare/blacksmith), [BuildBuddy](/marketing-markdown/compare/buildbuddy), [BuildJet](/marketing-markdown/compare/buildjet), [Cachely](/marketing-markdown/compare/cachely), [CircleCI](/marketing-markdown/compare/circleci), [Cirun](/marketing-markdown/compare/cirun), [Codemagic](/marketing-markdown/compare/codemagic), [Depot](/marketing-markdown/compare/depot), [EngFlow](/marketing-markdown/compare/engflow), [RunsOn](/marketing-markdown/compare/runs-on), [Ubicloud](/marketing-markdown/compare/ubicloud), [WarpBuild](/marketing-markdown/compare/warpbuild), and [Xcode Cloud](/marketing-markdown/compare/xcode-cloud). Each retains its own scope and source-review date.
 
 ## Sources and review
 

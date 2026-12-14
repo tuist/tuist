@@ -42,9 +42,9 @@ defmodule Tuist.Tests.Coverage do
   disjoint tests over the same sources.
 
   Shards report concurrently, so no report can safely rewrite totals another
-  one computed. The run page derives the totals from the reports, and the
-  coverage trend reads `coverage_runs`, where every report publishes the
-  totals over the shards reported so far and the most complete computation
+  one computed. The run page derives the totals from the reports, and every
+  report publishes the totals over the shards reported so far to the
+  PostgreSQL ledger, `coverage_reports`, where the most complete computation
   wins, whatever order the reports land in. The totals carry the run's scheme
   and the tool and version that measured them, and the repository's Git
   object format, so figures are only ever compared like with like.
@@ -59,27 +59,31 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.ClickHouse.ArrayInParams
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
-  alias Tuist.GitHistory
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Projects.Project
-  alias Tuist.Tests
+  alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.ExcludedPaths
+  alias Tuist.Tests.Coverage.Receipts
+  alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.Coverage.Workers.CommitWorker
+  alias Tuist.Tests.Coverage.Workers.TotalsWorker
   alias Tuist.Tests.CoverageFileLayout
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.CoverageRunFile
   alias Tuist.Tests.Test
   alias Tuist.Tests.Workers.PublishCoverageWorker
+  alias TuistCommon.Ingestion.Bufferable
 
   @insert_chunk_size 2_000
   @max_count 4_294_967_295
 
   # The build systems whose clients report coverage (`supported?/1`). Add one
   # here once its client does.
-  @build_systems [:xcode, :mix, :cargo, :gradle]
+  @build_systems [:xcode, :mix, :cargo, :gradle, :once]
 
   # ClickHouse sends every query parameter as an HTTP form field and refuses a
   # request carrying more than `http_max_fields`, which defaults to 1000. A
@@ -93,27 +97,30 @@ defmodule Tuist.Tests.Coverage do
   @max_query_parameters 900
 
   @doc """
-  Refolds the commit of the run a command event belongs to once the targets
-  the event reported are stored, when any target was skipped or a repository
-  target came from the binary cache. Reported coverage reads them to know
-  which targets a run left out and whether it ran code without coverage
-  counters, and they are written through a buffer after the run itself, so a
-  fold triggered by the run or by the completion signal can run without them.
-  The refold waits out the buffer.
+  Records the targets a run's command event stored (`stored_graph`, from
+  `Tuist.Xcode.create_xcode_graph/1`) as an input of the fold of the run's
+  commit when a fold reads them (`Tuist.Tests.Coverage.RunInputs.event_written/3`),
+  and refolds the commit when any target was skipped or a repository target
+  came from the binary cache.
+  Reported coverage reads them to know which targets a run left out and
+  whether it ran code without coverage counters. The event usually lands
+  after the run, whose fold went without them; the refold waits until every
+  replica holds them. The commit is the event's, which names the same
+  checkout as its run.
   """
-  def refold_after_selective_testing(%{test_run_id: test_run_id, project_id: project_id}, xcode_graph)
-      when is_binary(test_run_id) and test_run_id != "" do
-    with true <- selective_testing_hit?(xcode_graph) or binary_cache_hit?(xcode_graph),
-         true <- enabled_for_project?(project_id),
-         {:ok, %Test{git_commit_sha: sha, git_dirty: dirty}} when is_binary(sha) and sha != "" and dirty != true <-
-           Tests.get_test(test_run_id) do
-      CommitWorker.enqueue_refold(project_id, sha, div(Environment.clickhouse_flush_interval_ms(), 1000) + 5)
+  def refold_after_selective_testing(command_event, xcode_graph, stored_graph) do
+    hit? = selective_testing_hit?(xcode_graph) or binary_cache_hit?(xcode_graph)
+    RunInputs.event_written(command_event, stored_graph, hit?)
+
+    with %{test_run_id: run_id, git_commit_sha: sha, project_id: project_id}
+         when is_binary(run_id) and run_id != "" and is_binary(sha) and sha != "" <- command_event,
+         true <- hit?,
+         true <- enabled_for_project?(project_id) do
+      CommitWorker.enqueue(project_id, sha)
     else
       _ -> :skipped
     end
   end
-
-  def refold_after_selective_testing(_command_event, _xcode_graph), do: :skipped
 
   defp selective_testing_hit?(xcode_graph) do
     xcode_graph
@@ -217,6 +224,9 @@ defmodule Tuist.Tests.Coverage do
   end
 
   defp rows(coverage) do
+    paths = Scope.patterns(value(coverage, :paths, []))
+    scope = Scope.new(paths)
+
     files =
       case value(coverage, :path, nil) do
         nil ->
@@ -230,11 +240,16 @@ defmodule Tuist.Tests.Coverage do
           |> Stream.map(&(&1 |> JSON.decode!() |> file_row()))
       end
 
+    # Files outside the project's scope are never stored, so no figure or
+    # reader has to leave them out.
+    files = if scope, do: Stream.filter(files, &Scope.in_scope?(scope, &1.path)), else: files
+
     %{
       partial: value(coverage, :partial, false),
       tool: value(coverage, :tool, ""),
       tool_version: value(coverage, :tool_version, ""),
       platform: value(coverage, :platform, ""),
+      paths: paths,
       files: files
     }
   end
@@ -245,21 +260,19 @@ defmodule Tuist.Tests.Coverage do
   `expected_shards` is how many shards the run's plan has: until each of them
   reported coverage, the published totals are partial, since the missing
   shards' tests are not in them.
+
+  The totals reach the `coverage_reports` ledger only once every replica
+  holds the report's rows (`Workers.TotalsWorker`): at once when they already do,
+  otherwise moments later from a job, which then folds the commit again.
+
+  It does not fold the run's commit: the caller schedules that with
+  `enqueue_fold/2` once it has written the rest of the run.
   """
   def publish(test, coverage, shard_index, expected_shards \\ 1)
 
   def publish(%Test{reporting_version: 1}, _coverage, _shard_index, _expected_shards), do: :skipped
 
-  # A run that measured nothing still changes what its commit knows: a scheme
-  # selective testing skipped whole reports no coverage, and the commit's
-  # reported figure carries that scheme's tests forward only once it can see
-  # the run. It can land after the completion signal, so the commit is
-  # refolded here — but only when it is already measured, so a project that
-  # never reports coverage schedules nothing.
-  def publish(%Test{} = test, nil, _shard_index, _expected_shards) do
-    if Commits.measured?(test.project_id, test.git_commit_sha), do: Commits.enqueue_recompute(test)
-    :ok
-  end
+  def publish(%Test{}, nil, _shard_index, _expected_shards), do: :ok
 
   def publish(%Test{} = test, coverage, shard_index, expected_shards) do
     shard_index = shard_index || 0
@@ -270,11 +283,40 @@ defmodule Tuist.Tests.Coverage do
       others = other_shards(test.project_id, test.id, shard_index, excluded)
       excluded_regex = ExcludedPaths.compile(excluded)
       folded = insert_files_and_fold(test, coverage, shard_index, reported_at, others, excluded_regex)
-      :ok = publish_totals(test, coverage, expected_shards, reported_at, others, folded)
-      Commits.enqueue_recompute(test)
+      Receipts.put_report(test.project_id, test.id, shard_index, "coverage_run_files", reported_at, folded.files)
+      run = totals_row(test, coverage, {shard_index, expected_shards}, reported_at, others, folded)
+
+      :ok =
+        TotalsWorker.publish(run, shard_index, reported_at, folded.files,
+          expected_shards: expected_shards,
+          partial: coverage.partial
+        )
 
       {:ok, %{files: folded.files, covered_lines: elem(folded.totals, 0), executable_lines: elem(folded.totals, 1)}}
     end)
+  end
+
+  @doc """
+  Schedules the fold of the run's commit (`Commits.enqueue_recompute/1`).
+  Call it only after everything the run reports is written, test case runs
+  included: the fold reads them, and nothing folds the commit again when they
+  land after it. `coverage` is the run's `coverage` block, or nil.
+
+  A run that measured nothing still changes what its commit knows: a scheme
+  selective testing skipped whole reports no coverage, and the commit's
+  reported figure carries that scheme's tests forward only once it can see
+  the run. It can land after the completion signal, so the commit is
+  refolded then too, but only when it is already measured, so a project that
+  never reports coverage schedules nothing.
+  """
+  def enqueue_fold(%Test{reporting_version: 1}, _coverage), do: :skipped
+  def enqueue_fold(%Test{submission_auth: "network_trusted"}, _coverage), do: :skipped
+
+  def enqueue_fold(%Test{} = test, coverage) do
+    if (not is_nil(coverage) and enabled_for_project?(test.project_id)) or
+         Commits.measured?(test.project_id, test.git_commit_sha),
+       do: Commits.enqueue_recompute(test),
+       else: :skipped
   end
 
   @doc """
@@ -284,6 +326,15 @@ defmodule Tuist.Tests.Coverage do
   """
   def storage_key(%{account: %{name: account}, name: project}, test_run_id) do
     "#{account}/#{project}/runs/#{test_run_id}/coverage.ndjson.deflate"
+  end
+
+  @doc """
+  Where a client uploads a run's per-test coverage evidence when it doesn't
+  send it inline (`Tuist.Tests.Coverage.Evidence.with_uploaded/2`), beside
+  the run's coverage.
+  """
+  def evidence_storage_key(%{account: %{name: account}, name: project}, test_run_id) do
+    "#{account}/#{project}/runs/#{test_run_id}/coverage_evidence.ndjson.deflate"
   end
 
   @doc """
@@ -305,6 +356,7 @@ defmodule Tuist.Tests.Coverage do
         tool: value(coverage, :tool, ""),
         tool_version: value(coverage, :tool_version, ""),
         platform: value(coverage, :platform, ""),
+        paths: Scope.patterns(value(coverage, :paths, [])),
         shard_index: shard_index,
         expected_shards: expected_shards
       }
@@ -315,14 +367,21 @@ defmodule Tuist.Tests.Coverage do
     end
   end
 
-  # One pass over the report's files, which may be a lazy stream: each chunk is
-  # inserted and folded into the run's totals as it goes by, so nothing holds
-  # the report whole. The report's own files are merged from memory, since rows
-  # inserted moments ago are not reliably read back within the same request;
-  # the other shards' latest reports come from ClickHouse. A file's lines are
-  # only kept when another shard reported the same path, for the union; every
-  # other file adds its counts and is let go. Excluded paths are stored and
-  # counted as files, but add nothing to the totals.
+  # One pass over the report's files, which may be a lazy stream: each chunk's
+  # layouts are inserted and its files folded into the run's totals as it goes
+  # by, so nothing holds the report whole. The report's own files are merged
+  # from memory, since rows inserted moments ago are not reliably read back
+  # within the same request; the other shards' latest reports come from
+  # ClickHouse. A file's lines are only kept when another shard reported the
+  # same path, for the union; every other file adds its counts and is let go.
+  # Excluded paths are stored and counted as files, but add nothing to the
+  # totals.
+  #
+  # The run's rows are encoded to a scratch file as the chunks go by and sent
+  # afterwards as one insert. They share one `inserted_at`, so they land as
+  # one part, which every replica attaches whole: a reader sees all of the
+  # report or none of it, never the chunks inserted so far. Each chunk's
+  # layouts were acknowledged before that insert starts.
   defp insert_files_and_fold(
          %Test{id: test_run_id, project_id: project_id} = test,
          coverage,
@@ -345,12 +404,20 @@ defmodule Tuist.Tests.Coverage do
     }
 
     {{covered, executable}, overlap, object_format, files} =
-      coverage.files
-      |> Stream.chunk_every(@insert_chunk_size)
-      |> Enum.reduce({{0, 0}, %{}, "", 0}, fn chunk, acc ->
-        insert_report_files(report, chunk)
+      with_scratch_file(fn path ->
+        folded =
+          File.open!(path, [:write, :binary], fn io ->
+            coverage.files
+            |> Stream.chunk_every(@insert_chunk_size)
+            |> Enum.reduce({{0, 0}, %{}, "", 0}, fn chunk, acc ->
+              IO.binwrite(io, insert_report_layouts(report, chunk))
 
-        Enum.reduce(chunk, acc, &fold_file(&1, &2, others_by_path, excluded))
+              Enum.reduce(chunk, acc, &fold_file(&1, &2, others_by_path, excluded))
+            end)
+          end)
+
+        if elem(folded, 3) > 0, do: insert_encoded_file(CoverageRunFile, path)
+        folded
       end)
 
     totals =
@@ -383,12 +450,13 @@ defmodule Tuist.Tests.Coverage do
     end
   end
 
-  # A chunk of a report's files: their versions the week doesn't hold yet,
-  # then the run's rows naming them. Shards reporting at once may both write
-  # a version; readers take either copy. Known versions are looked up within
-  # the chunk's range of paths, which the layouts' sort key starts with after
-  # the week, so reports listing files in path order read only theirs.
-  defp insert_report_files(report, files) do
+  # A chunk of a report's files: inserts their versions the week doesn't hold
+  # yet and returns the run's rows naming them, encoded for the report's one
+  # insert. Shards reporting at once may both write a version; readers take
+  # either copy. Known versions are looked up within the chunk's range of
+  # paths, which the layouts' sort key starts with after the week, so reports
+  # listing files in path order read only theirs.
+  defp insert_report_layouts(report, files) do
     files =
       Enum.map(files, &Map.merge(&1, %{layout_id: layout_id(&1), epoch: layout_epoch(&1.path, report.reported_on)}))
 
@@ -423,7 +491,7 @@ defmodule Tuist.Tests.Coverage do
 
     if new_layouts != [], do: insert_encoded(CoverageFileLayout, new_layouts)
 
-    insert_encoded(CoverageRunFile, Enum.map(files, &run_file_row(report, &1)))
+    encode_rows(CoverageRunFile, Enum.map(files, &run_file_row(report, &1)))
   end
 
   # A run row stores counts only when something ran, so a file the run
@@ -455,16 +523,47 @@ defmodule Tuist.Tests.Coverage do
   # Encodes the rows to ClickHouse's RowBinary as the ingestion buffers do,
   # without Ecto dumping every value of every array first.
   defp insert_encoded(schema, rows) do
-    %{fields: fields, encoding_types: types, header: header, insert_sql: sql, insert_opts: opts} =
-      TuistCommon.Ingestion.Bufferable.compile_time_prepare(schema)
+    %{header: header, insert_sql: sql, insert_opts: opts} = Bufferable.compile_time_prepare(schema)
+    IngestRepo.query!(sql, [header, encode_rows(schema, rows)], opts)
+  end
 
-    body =
-      rows
-      |> Enum.map(fn row -> Enum.map(fields, &Map.fetch!(row, &1)) end)
-      |> Ch.RowBinary._encode_rows(types)
-      |> IO.iodata_to_binary()
+  defp encode_rows(schema, rows) do
+    %{fields: fields, encoding_types: types} = Bufferable.compile_time_prepare(schema)
 
-    IngestRepo.query!(sql, [header, body], opts)
+    rows
+    |> Enum.map(fn row -> Enum.map(fields, &Map.fetch!(row, &1)) end)
+    |> Ch.RowBinary._encode_rows(types)
+    |> IO.iodata_to_binary()
+  end
+
+  # Sends the rows `encode_rows/2` wrote to the file as one insert, streamed
+  # from disk in a chunked request. ClickHouse cuts an insert into parts only
+  # past `max_insert_block_size` rows (about a million), far above any report.
+  defp insert_encoded_file(schema, path) do
+    %{header: header, insert_sql: sql, insert_opts: opts} = Bufferable.compile_time_prepare(schema)
+
+    IngestRepo.query!(
+      sql,
+      Stream.concat([header], File.stream!(path, 1_048_576)),
+      Keyword.put(opts, :timeout, insert_timeout())
+    )
+  end
+
+  @doc """
+  How long one streamed coverage insert may hold its ClickHouse connection. A
+  report's rows go in as a single insert so readers see all of them or none,
+  and a large one takes longer to send than the pool's 15 s default.
+  """
+  def insert_timeout, do: to_timeout(minute: 2)
+
+  defp with_scratch_file(fun) do
+    path = Path.join(System.tmp_dir!(), "tuist-coverage-#{UUIDv7.generate()}.rowbinary")
+
+    try do
+      fun.(path)
+    after
+      File.rm(path)
+    end
   end
 
   @doc """
@@ -495,10 +594,128 @@ defmodule Tuist.Tests.Coverage do
     id
   end
 
-  defp publish_totals(
+  @doc """
+  The key a shard report's receipt is recorded under
+  (`Tuist.Tests.Coverage.Receipts`).
+  """
+  def report_key(test_run_id, shard_index), do: "#{test_run_id}/#{shard_index || 0}"
+
+  @report_fields CoverageReport.__schema__(:fields) -- [:project_id, :test_run_id]
+  # The run's own fields, which a row computed by a server of the release
+  # before them lacks.
+  @run_fields [:git_branch, :pull_request_number, :git_dirty]
+  @no_run_fields Map.new([:ran_at | @run_fields], &{&1, nil})
+
+  @doc """
+  Records `runs`, reports' totals, in the `coverage_reports` ledger: each
+  run's row unless one of a higher `version` is already there, so reports
+  landing in any order leave the most complete totals. The run's own fields
+  are kept when a row lacks them (a report a server of the release before
+  them computed), and `ran_at` stays the earliest a shard reported.
+  `Workers.TotalsWorker` records a report once every replica holds the rows
+  its totals pin; `Workers.ReportsBackfillWorker` copies the runs published
+  to ClickHouse's `coverage_runs` before the ledger.
+  """
+  def record_reports(runs) do
+    rows =
+      Enum.map(runs, fn run ->
+        @no_run_fields
+        |> Map.merge(Map.take(run, [:project_id, :test_run_id | @report_fields]))
+        |> Map.update!(:inserted_at, &utc_usec/1)
+        |> Map.update!(:report_inserted_at, fn ats -> Enum.map(ats, &utc_usec/1) end)
+        |> Map.update!(:ran_at, &(&1 && utc_usec(&1)))
+      end)
+
+    newer =
+      from(r in CoverageReport,
+        where: r.version < fragment("EXCLUDED.version"),
+        update: [set: ^Enum.map(@report_fields, &report_update/1)]
+      )
+
+    {count, _} = Repo.insert_all(CoverageReport, rows, on_conflict: newer, conflict_target: [:project_id, :test_run_id])
+    count
+  end
+
+  defp report_update(:ran_at), do: {:ran_at, dynamic([r], fragment("LEAST(?, EXCLUDED.ran_at)", r.ran_at))}
+
+  defp report_update(field) when field in @run_fields,
+    do: {field, dynamic([r], fragment("COALESCE(EXCLUDED.?, ?)", literal(^to_string(field)), field(r, ^field)))}
+
+  defp report_update(field), do: {field, dynamic([], fragment("EXCLUDED.?", literal(^to_string(field))))}
+
+  @doc """
+  Drops the ledger rows past the run totals' retention
+  (`Tuist.Environment.coverage_retention_days/1`'s `runs`), daily from
+  `Workers.RetentionWorker`. Returns how many it dropped.
+  """
+  def prune_reports(days \\ Environment.coverage_retention_days().runs) do
+    cutoff = DateTime.add(DateTime.utc_now(), -days, :day)
+    {count, _} = Repo.delete_all(from(r in CoverageReport, where: r.inserted_at < ^cutoff))
+    count
+  end
+
+  defp utc_usec(%NaiveDateTime{} = at), do: at |> DateTime.from_naive!("Etc/UTC") |> utc_usec()
+  defp utc_usec(%DateTime{} = at), do: %{at | microsecond: {elem(at.microsecond, 0), 6}}
+
+  @doc """
+  The totals of the project's runs that gathered coverage, from the
+  `coverage_reports` ledger: a product line measured, or a file listed. One
+  map per run with its scheme, build system, commit, lines and whether it
+  was partial. Narrowed by `ids:` (run ids) or `shas:` (commits), read
+  through the primary key or the SHA index.
+  """
+  def gathered_reports(project_id, opts) do
+    query =
+      from(r in CoverageReport,
+        where: r.project_id == ^project_id and (r.executable_lines > 0 or r.files > 0),
+        select:
+          map(r, [:test_run_id, :scheme, :build_system, :git_commit_sha, :covered_lines, :executable_lines, :partial])
+      )
+
+    query =
+      case opts do
+        [ids: ids] -> where(query, [r], r.test_run_id in ^ids)
+        [shas: shas] -> where(query, [r], r.git_commit_sha in ^shas)
+      end
+
+    Repo.all(query)
+  end
+
+  @doc """
+  The ledger rows of `test_run_ids`, gathered or not, by run id.
+  """
+  def reports(_project_id, []), do: %{}
+
+  def reports(project_id, test_run_ids) do
+    from(r in CoverageReport, where: r.project_id == ^project_id and r.test_run_id in ^test_run_ids)
+    |> Repo.all()
+    |> Map.new(&{&1.test_run_id, &1})
+  end
+
+  @doc """
+  The shard reports the runs' ledger rows pin, as `test_run_id/shard_index/`
+  `inserted_at` (Unix microseconds) keys: what `pinned_reports_sql/1`
+  matches `coverage_run_files` rows against.
+  """
+  def report_pins(project_id, test_run_ids) do
+    project_id
+    |> reports(test_run_ids)
+    |> Map.values()
+    |> Enum.flat_map(fn report ->
+      Enum.zip_with(report.report_shards, report.report_inserted_at, fn shard, at ->
+        "#{report.test_run_id}/#{shard}/#{DateTime.to_unix(at, :microsecond)}"
+      end)
+    end)
+  end
+
+  # The report's ledger row: totals over the shards reported so far,
+  # versioned by how many those are, then by the newest report among them,
+  # pinning the reports they cover: the others' newest, and this one when it
+  # stored rows.
+  defp totals_row(
          %Test{id: test_run_id, project_id: project_id} = test,
          coverage,
-         expected_shards,
+         {shard_index, expected_shards},
          reported_at,
          others,
          folded
@@ -506,7 +723,13 @@ defmodule Tuist.Tests.Coverage do
     {covered, executable} = folded.totals
     newest_report_at = Enum.max([reported_at, others.newest_report_at], NaiveDateTime)
 
-    IngestRepo.insert_all(CoverageRun, [
+    version =
+      (others.shards_count + 1) * @shard_count_weight +
+        NaiveDateTime.diff(newest_report_at, ~N[1970-01-01 00:00:00], :microsecond)
+
+    pins = Enum.sort(if(folded.files > 0, do: [{shard_index, reported_at}], else: []) ++ others.reports)
+
+    Map.merge(
       %{
         project_id: project_id,
         test_run_id: test_run_id,
@@ -516,19 +739,29 @@ defmodule Tuist.Tests.Coverage do
         git_object_format: folded.object_format,
         scheme: test.scheme || "",
         platform: Map.get(coverage, :platform) || "",
+        paths: Map.get(coverage, :paths) || [],
         git_commit_sha: test.git_commit_sha || "",
         covered_lines: covered,
         executable_lines: executable,
         files: folded.files + others.files_count,
         partial: coverage.partial or others.partial or others.shards_count + 1 < expected_shards,
-        version:
-          (others.shards_count + 1) * @shard_count_weight +
-            NaiveDateTime.diff(newest_report_at, ~N[1970-01-01 00:00:00], :microsecond),
-        inserted_at: NaiveDateTime.utc_now()
-      }
-    ])
+        version: version,
+        inserted_at: NaiveDateTime.utc_now(),
+        report_shards: Enum.map(pins, &elem(&1, 0)),
+        report_inserted_at: Enum.map(pins, &elem(&1, 1))
+      },
+      run_fields(test)
+    )
+  end
 
-    :ok
+  # The run's own fields the runs lists filter and order by.
+  defp run_fields(test) do
+    %{
+      ran_at: test.ran_at,
+      git_branch: test.git_branch || "",
+      pull_request_number: test.pull_request_number || 0,
+      git_dirty: test.git_dirty || false
+    }
   end
 
   # A blob id is 40 hex digits in a SHA-1 repository and 64 in a SHA-256 one;
@@ -537,8 +770,63 @@ defmodule Tuist.Tests.Coverage do
   defp git_object_format(%{git_blob_id: <<_::binary-size(40)>>}), do: "sha1"
   defp git_object_format(_file), do: ""
 
-  defp other_shards(project_id, test_run_id, shard_index, excluded) do
-    reports = from(f in report_files(project_id, test_run_id), where: f.shard_index != ^shard_index)
+  @doc """
+  `run`, a shard report's ledger row (`publish/4`), with its totals
+  recomputed over the shard reports `pins` names (`{shard_index,
+  inserted_at}`), which every replica holds: for totals that left out a shard
+  reporting at the same time, which `Workers.TotalsWorker` finds through the
+  run's receipts. `reported_at` is the report's own, and `expected_shards`
+  and `partial` (whether the report itself was partial) what `publish/4` had;
+  without them the row keeps its `partial`.
+  """
+  def retotal(run, pins, shard_index, reported_at, expected_shards, partial) do
+    excluded = ExcludedPaths.pattern_for_project(run.project_id)
+
+    keys =
+      for {shard, at} <- pins,
+          do: "#{run.test_run_id}/#{shard}/#{NaiveDateTime.diff(at, ~N[1970-01-01 00:00:00], :microsecond)}"
+
+    shards = shard_reports(run.project_id, run.test_run_id, excluded, pinned: keys)
+
+    {covered, executable} =
+      Enum.reduce(shards.files, {0, 0}, fn {_path, evidence}, {covered, executable} ->
+        {path_covered, path_executable} = merge_evidence([evidence])
+        {covered + path_covered, executable + path_executable}
+      end)
+
+    shards_count = pins |> Enum.map(&elem(&1, 0)) |> Enum.concat([shard_index]) |> Enum.uniq() |> length()
+    newest_report_at = Enum.max([reported_at | Enum.map(pins, &elem(&1, 1))], NaiveDateTime)
+
+    partial =
+      if is_nil(expected_shards),
+        do: run.partial,
+        else: partial or shards.partial or shards_count < expected_shards
+
+    %{
+      run
+      | covered_lines: covered,
+        executable_lines: executable,
+        files: shards.files_count,
+        partial: partial,
+        version:
+          shards_count * @shard_count_weight +
+            NaiveDateTime.diff(newest_report_at, ~N[1970-01-01 00:00:00], :microsecond),
+        inserted_at: NaiveDateTime.utc_now(),
+        report_shards: Enum.map(pins, &elem(&1, 0)),
+        report_inserted_at: Enum.map(pins, &elem(&1, 1))
+    }
+  end
+
+  defp other_shards(project_id, test_run_id, shard_index, excluded),
+    do: shard_reports(project_id, test_run_id, excluded, pinned: false, except: shard_index)
+
+  # The run's shard reports `pinned:` names (`report_files_for_runs/3`), but
+  # the one of shard `except:`, as the paths' evidence and a summary.
+  defp shard_reports(project_id, test_run_id, excluded, opts) do
+    pinned = Keyword.fetch!(opts, :pinned)
+    except = Keyword.get(opts, :except)
+    without_shard = fn query -> if except, do: where(query, [f], f.shard_index != ^except), else: query end
+    reports = without_shard.(report_files_for_runs(project_id, [test_run_id], pinned: pinned))
 
     files =
       from(f in without_excluded(reports, excluded),
@@ -553,7 +841,7 @@ defmodule Tuist.Tests.Coverage do
           fragment("groupUniqArrayArray(arrayFilter((l, c) -> c > 0, ?, ?))", f.line_numbers, f.execution_counts)
         }
       )
-      |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
+      |> ClickHouseRepo.all()
       |> Enum.map(fn
         {path, 0, covered, executable, _lines, _covered_lines} -> {path, {:counts, covered, executable}}
         {path, _, _, _, lines, covered_lines} -> {path, {:lines, MapSet.new(lines), MapSet.new(covered_lines)}}
@@ -561,16 +849,15 @@ defmodule Tuist.Tests.Coverage do
 
     summary =
       ClickHouseRepo.one(
-        from(f in report_files_for_runs(project_id, [test_run_id], lines: false),
-          where: f.shard_index != ^shard_index,
+        from(f in without_shard.(report_files_for_runs(project_id, [test_run_id], lines: false, pinned: pinned)),
           select: %{
             shards_count: fragment("uniqExact(?)", f.shard_index),
             files_count: count(),
             partial_rows: fragment("countIf(?)", f.partial),
-            newest_report_at: max(f.inserted_at)
+            newest_report_at: max(f.inserted_at),
+            reports: fragment("groupUniqArray((?, ?))", f.shard_index, f.inserted_at)
           }
-        ),
-        settings: [select_sequential_consistency: 1]
+        )
       )
 
     %{
@@ -578,8 +865,23 @@ defmodule Tuist.Tests.Coverage do
       files_count: summary.files_count,
       shards_count: summary.shards_count,
       partial: summary.partial_rows > 0,
-      newest_report_at: summary.newest_report_at || ~N[1970-01-01 00:00:00]
+      newest_report_at: summary.newest_report_at || ~N[1970-01-01 00:00:00],
+      reports: summary.reports || []
     }
+  end
+
+  # Each shard's newest report among `rows`.
+  defp newest_reports(rows) do
+    newest =
+      from(f in rows,
+        group_by: [f.test_run_id, f.shard_index],
+        select: %{test_run_id: f.test_run_id, shard_index: f.shard_index, inserted_at: max(f.inserted_at)}
+      )
+
+    from(f in rows,
+      join: r in subquery(newest),
+      on: r.test_run_id == f.test_run_id and r.shard_index == f.shard_index and r.inserted_at == f.inserted_at
+    )
   end
 
   defp file_evidence(%{line_numbers: [], covered_lines: covered, executable_lines: executable}),
@@ -611,50 +913,6 @@ defmodule Tuist.Tests.Coverage do
   end
 
   @doc """
-  The published totals of every run of the project that gathered coverage,
-  one row per run with the scheme they were measured for and whether the run
-  was partial. A run gathered coverage when it measured a product line or its
-  reports listed a file: a run whose product code all came from the binary
-  cache without counters lists only its test files, and what it took from the
-  cache is still the commit's to judge (`Tuist.Tests.Coverage.Instrumentation`).
-  Rows published before the count existed carry 0 and count by their lines.
-  `shas:` narrows it to the runs of those commits, read through
-  the table's index on the SHA rather than across the project's history.
-  """
-  def run_totals_query(project_id, opts \\ []) do
-    project_id
-    |> run_totals_base(Keyword.get(opts, :shas))
-    |> select([c], %{
-      test_run_id: c.test_run_id,
-      scheme: fragment("argMax(?, ?)", c.scheme, c.version),
-      build_system: fragment("argMax(?, ?)", c.build_system, c.version),
-      git_commit_sha: fragment("argMax(?, ?)", c.git_commit_sha, c.version),
-      covered_lines: fragment("argMax(?, ?)", c.covered_lines, c.version),
-      executable_lines: fragment("argMax(?, ?)", c.executable_lines, c.version),
-      partial: fragment("argMax(?, ?)", c.partial, c.version)
-    })
-  end
-
-  @doc """
-  The project's `coverage_runs` grouped by run and kept to the runs that
-  gathered coverage, as `run_totals_query/2` keeps them, for a reader that
-  selects its own columns.
-  """
-  def gathered_runs_query(project_id), do: run_totals_base(project_id, nil)
-
-  defp run_totals_base(project_id, nil) do
-    from(c in CoverageRun,
-      where: c.project_id == ^project_id,
-      group_by: c.test_run_id,
-      having:
-        fragment("argMax(?, ?)", c.executable_lines, c.version) > 0 or
-          fragment("argMax(?, ?)", c.files, c.version) > 0
-    )
-  end
-
-  defp run_totals_base(project_id, shas), do: where(run_totals_base(project_id, nil), [c], c.git_commit_sha in ^shas)
-
-  @doc """
   Every product file of the run with its shards' reports merged: path, blob,
   targets and line counts, without the line data. What a comparison of two
   runs reads.
@@ -666,8 +924,9 @@ defmodule Tuist.Tests.Coverage do
   end
 
   @retention_tables %{
-    files: ["coverage_files", "coverage_run_files", "coverage_file_layouts", "test_impact_diffs"],
-    runs: ["coverage_runs", "test_impact_runs"]
+    files: ["coverage_files", "coverage_run_files", "coverage_file_layouts"],
+    # The run totals live in PostgreSQL (`prune_reports/1`).
+    runs: []
   }
 
   @commit_retention_tables ["coverage_file_deltas", "coverage_commit_targets"]
@@ -679,9 +938,9 @@ defmodule Tuist.Tests.Coverage do
   deltas and targets with the commit totals, by when the commit was made
   (`Tuist.Environment.coverage_commit_retention_days/1`). The tables get it
   at creation; this re-applies it after the configuration changed. The
-  commits' uploaded listings, the per-test evidence in `coverage_files`
-  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) and the target sources
-  keep their own fixed days (`Tuist.GitHistory.listing_retention_days/0`).
+  per-test evidence in `coverage_files`
+  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) keeps its own fixed
+  days.
   """
   def apply_retention do
     detail =
@@ -698,10 +957,7 @@ defmodule Tuist.Tests.Coverage do
         {table, days}
       end
 
-    listing_days = GitHistory.listing_retention_days()
-    IngestRepo.query!("ALTER TABLE git_commit_files MODIFY TTL toDateTime(inserted_at) + INTERVAL #{listing_days} DAY")
-
-    detail ++ commits ++ [{"git_commit_files", listing_days}]
+    detail ++ commits
   end
 
   # The run's own rows keep the file retention; its evidence (every other
@@ -812,30 +1068,51 @@ defmodule Tuist.Tests.Coverage do
     |> Enum.sort_by(&{&1.line_number, &1.name})
   end
 
-  # The run-scoped rows of each shard's latest report.
-  defp report_files(project_id, test_run_id), do: report_files_for_runs(project_id, [test_run_id])
-
   @doc """
-  The rows of the given runs' latest report per shard, each with its file
-  version's blob, lines and functions and its counts laid out against them
-  (zeros where the run stored none): what every reader of a run's, or a
-  commit's, coverage starts from. A subquery, so a reader's filter on the
-  path reaches both the rows and the layouts it joins. `lines: false` leaves
-  the layouts out, for a reader of paths, targets and counts only.
+  The rows of the given runs' reports their published totals cover, one per
+  shard, each with its file version's blob, lines and functions and its
+  counts laid out against them (zeros where the run stored none): what every
+  reader of a run's, or a commit's, coverage starts from. A subquery, so a
+  reader's filter on the path reaches both the rows and the layouts it joins.
+  `lines: false` leaves the layouts out, for a reader of paths, targets and
+  counts only.
+
+  The reports are the ones the run's `coverage_reports` ledger row pins
+  (`report_shards`, `report_inserted_at`), which every replica held when it
+  was written: a replica that already holds a retried shard's newer report
+  keeps serving the pinned one until totals covering the retry are written.
+  `pinned: false` reads each shard's newest report instead, synced or not,
+  for the write path, whose totals cover the reports the others made so far
+  (`Workers.TotalsWorker` waits for those to reach every replica too), and a
+  list of `report_pins/2` keys reads the reports it names.
   """
   def report_files_for_runs(project_id, test_run_ids, opts \\ []) do
     rows = from(f in CoverageRunFile, where: f.project_id == ^project_id and f.test_run_id in ^test_run_ids)
 
-    latest_reports =
-      from(f in rows,
-        group_by: [f.test_run_id, f.shard_index],
-        select: %{test_run_id: f.test_run_id, shard_index: f.shard_index, inserted_at: max(f.inserted_at)}
-      )
+    rows =
+      case Keyword.get(opts, :pinned, true) do
+        false ->
+          newest_reports(rows)
+
+        pinned ->
+          # The ledger names each pinned report: one PostgreSQL read instead
+          # of a ClickHouse one that could hit a replica behind the totals.
+          pins = if pinned == true, do: report_pins(project_id, test_run_ids), else: pinned
+
+          where(
+            rows,
+            [f],
+            fragment(
+              "concat(toString(?), '/', toString(?), '/', toString(toUnixTimestamp64Micro(?)))",
+              f.test_run_id,
+              f.shard_index,
+              f.inserted_at
+            ) in ^pins
+          )
+      end
 
     reported =
       from(f in rows,
-        join: r in subquery(latest_reports),
-        on: r.test_run_id == f.test_run_id and r.shard_index == f.shard_index and r.inserted_at == f.inserted_at,
         select: %{
           test_run_id: f.test_run_id,
           shard_index: f.shard_index,
@@ -851,15 +1128,22 @@ defmodule Tuist.Tests.Coverage do
       )
 
     if Keyword.get(opts, :lines, true) do
+      # One read of the runs' rows names the layouts by week and id; two
+      # (`epoch IN` and `layout_id IN`) read them twice for a looser filter.
       layouts =
         from(l in CoverageFileLayout,
           where:
-            l.project_id == ^project_id and l.epoch in subquery(select(rows, [f], f.epoch)) and
-              l.layout_id in subquery(select(rows, [f], f.layout_id))
+            l.project_id == ^project_id and
+              fragment(
+                "(?, ?) IN ?",
+                l.epoch,
+                l.layout_id,
+                subquery(select(rows, [f], %{epoch: f.epoch, layout_id: f.layout_id}))
+              )
         )
 
       subquery(
-        from([f, _r] in reported,
+        from(f in reported,
           left_join: l in subquery(layouts),
           hints: ["ANY"],
           on: l.path == f.path and l.layout_id == f.layout_id,
@@ -879,6 +1163,20 @@ defmodule Tuist.Tests.Coverage do
     else
       subquery(reported)
     end
+  end
+
+  @doc """
+  `report_files_for_runs/3`'s choice of reports as a raw SQL condition on a
+  `coverage_run_files` row (aliased `table`, or unaliased), for raw queries
+  that read the rows themselves (`Tuist.TestImpactAnalysis.TestEvidence`):
+  it matches the parameter `{param:Array(String)}`, which
+  `report_pins/2` fills from the ledger.
+  """
+  def pinned_reports_sql(param, table \\ nil) do
+    column = if table, do: &"#{table}.#{&1}", else: & &1
+
+    "concat(toString(#{column.("test_run_id")}), '/', toString(#{column.("shard_index")}), '/', " <>
+      "toString(toUnixTimestamp64Micro(#{column.("inserted_at")}))) IN {#{param}:Array(String)}"
   end
 
   @doc """
@@ -908,7 +1206,9 @@ defmodule Tuist.Tests.Coverage do
   """
   def merged_files_query_for_runs(project_id, test_run_ids, excluded) do
     from(f in without_excluded(report_files_for_runs(project_id, test_run_ids), excluded),
-      where: not f.is_test,
+      # A file without executable lines, such as an external resource a Mix
+      # module read at compile time, is only there as evidence.
+      where: not f.is_test and f.executable_lines > 0,
       group_by: f.path,
       select: %{
         path: f.path,

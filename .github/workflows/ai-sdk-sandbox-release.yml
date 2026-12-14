@@ -1,0 +1,157 @@
+name: AI SDK Sandbox Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ai-sdk-sandbox/**
+      - mise/tasks/release/components.json
+      - .github/workflows/ai-sdk-sandbox*.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-sdk-sandbox-release
+  cancel-in-progress: false
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  check:
+    name: Check for releasable changes
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Before the first ai-sdk-sandbox@ tag, git-cliff walks the whole history:
+    # about 3 minutes in a local rehearsal. Later checks start from the tag.
+    timeout-minutes: 15
+    outputs:
+      should-release: ${{ steps.check.outputs.ai-sdk-sandbox-should-release }}
+      next-version: ${{ steps.check.outputs.ai-sdk-sandbox-next-version }}
+      next-version-number: ${{ steps.check.outputs.ai-sdk-sandbox-next-version-number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked git-cliff jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - id: check
+        run: mise run --skip-tools release:check ai-sdk-sandbox
+
+  validate:
+    needs: check
+    if: needs.check.outputs.should-release == 'true'
+    uses: ./.github/workflows/ai-sdk-sandbox.yml
+    with:
+      source-sha: ${{ github.sha }}
+
+  publish:
+    name: Publish @tuist/ai-sdk-sandbox
+    needs: [check, validate]
+    if: needs.check.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # npm trusted publishing: npmjs.com trusts this workflow file in the
+    # main-only npm-publish environment and exchanges the job's OIDC token for
+    # a short-lived publish token, with provenance. No NPM_TOKEN is stored.
+    # This job holds no GitHub write credential; the release job tags.
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: ai-sdk-sandbox
+    env:
+      RELEASE_VERSION: ${{ needs.check.outputs.next-version-number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube"
+          cache: "false"
+          working-directory: ai-sdk-sandbox
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          # The version is stamped here and never committed: the tag names the
+          # tested event SHA.
+          npm version "$RELEASE_VERSION" --no-git-tag-version
+          aube install --frozen-lockfile
+          # A rerun after a publish that went through must not fail on the
+          # version npm already holds.
+          if npm view "@tuist/ai-sdk-sandbox@$RELEASE_VERSION" version >/dev/null 2>&1; then
+            echo "@tuist/ai-sdk-sandbox@$RELEASE_VERSION is already published"
+          else
+            npm publish --access public --provenance
+          fi
+
+  release:
+    name: Tag the GitHub release
+    needs: [check, publish]
+    if: needs.check.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # TUIST_AUTOMATION_APP_PRIVATE_KEY exists only in main-only environments.
+    environment: github-automation
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ai-sdk-sandbox
+    env:
+      RELEASE_TAG: ${{ needs.check.outputs.next-version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "git-cliff"
+          cache: "false"
+          working-directory: ai-sdk-sandbox
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'ai-sdk-sandbox@*' | sort -V | tail -n1)
+          range=()
+          if [ -n "$latest" ]; then
+            range=("$latest..HEAD")
+          fi
+          git cliff --include-path 'ai-sdk-sandbox/**/*' --config cliff.toml --repository .. \
+            --tag "$RELEASE_TAG" -- "${range[@]}" > "$RUNNER_TEMP/ai-sdk-sandbox-release.md"
+          test -s "$RUNNER_TEMP/ai-sdk-sandbox-release.md"
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked 1password-cli"
+          cache: "false"
+          # Only for the App token below; keep this job's toolchain env.
+          env: "false"
+      # The tag points at the event SHA, which main may have moved past by
+      # now; tagging a commit whose workflow files differ from main's needs the
+      # workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          token: ${{ steps.release-token.outputs.token }}
+          target_commitish: ${{ github.sha }}
+          tag_name: ${{ needs.check.outputs.next-version }}
+          name: AI SDK Sandbox ${{ needs.check.outputs.next-version-number }}
+          body_path: ${{ runner.temp }}/ai-sdk-sandbox-release.md

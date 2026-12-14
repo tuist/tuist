@@ -570,6 +570,13 @@ public class GraphTraverser: GraphTraversing {
         )
     }
 
+    public func loginItemDependencies(path: Path.AbsolutePath, name: String) -> Set<GraphTargetReference> {
+        Set(
+            directLocalTargetDependencies(path: path, name: name)
+                .filter { $0.target.product == .loginItem }
+        )
+    }
+
     public func appClipDependencies(path: Path.AbsolutePath, name: String) -> GraphTargetReference? {
         directLocalTargetDependencies(path: path, name: name)
             .first { $0.target.product == .appClip }
@@ -626,11 +633,18 @@ public class GraphTraverser: GraphTraversing {
 
         var references = Set<GraphDependencyReference>()
 
+        // Only the application that embeds a login item embeds its frameworks. For any other target, such as the UI tests
+        // of a login item, the login item is a separate product, like an application.
+        let embedsLoginItemFrameworks = target.target.product == .app
+        let isSkippedLoginItem: (GraphDependency) -> Bool = { dependency in
+            !embedsLoginItemFrameworks && self.testTarget(dependency: dependency) { $0.product == .loginItem }
+        }
+
         // Precompiled frameworks
         var precompiledFrameworks = filterDependencies(
             from: .target(name: name, path: path),
             test: \.isPrecompiledDynamicAndLinkable,
-            skip: or(canDependencyEmbedBinaries, isDependencyPrecompiledMacro)
+            skip: or(canDependencyEmbedBinaries, or(isDependencyPrecompiledMacro, isSkippedLoginItem))
         )
         // Skip merged precompiled libraries from merging into the runnable binary
         if case let .manual(dependenciesToMerge) = target.target.mergedBinaryType {
@@ -656,7 +670,7 @@ public class GraphTraverser: GraphTraversing {
             from: .target(name: name, path: path),
             test: isEmbeddableDependencyTarget,
             skip: { dependency in
-                testTarget(dependency: dependency) { target in
+                isSkippedLoginItem(dependency) || testTarget(dependency: dependency) { target in
                     canEmbedFrameworks(target: target) || target.product == .macro
                 }
             }
@@ -2392,6 +2406,7 @@ public class GraphTraverser: GraphTraversing {
             .first(where: { $0.target.product.canHostTests() })?.graphTarget
     }
 
+    /// Login items are left out on purpose: like app extensions, the host application embeds the frameworks they link.
     func canEmbedFrameworks(target: Target) -> Bool {
         var validProducts: [Product] = [
             .app,
@@ -2423,6 +2438,7 @@ public class GraphTraverser: GraphTraversing {
             .watch2Extension,
             .systemExtension,
             .xpc,
+            .loginItem,
         ]
         return validProducts.contains(target.product)
     }

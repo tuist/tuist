@@ -22,16 +22,21 @@ public struct GitChangedFile: Equatable, Sendable {
     public let status: String
     /// The file's blob in the working tree, nil when it's deleted.
     public let blobId: String?
+    /// Whether the working tree has the file differing from HEAD, as `git diff HEAD` reports it,
+    /// rather than only the commits since the baseline changing it.
+    public let dirty: Bool
 
-    public init(path: String, status: String, blobId: String?) {
+    public init(path: String, status: String, blobId: String?, dirty: Bool = false) {
         self.path = path
         self.status = status
         self.blobId = blobId
+        self.dirty = dirty
     }
 }
 
 /// The files that differ between a baseline and the working tree, in path order, and whether the
-/// working tree had dirty or untracked files, which makes the diff the checkout's alone.
+/// working tree changed files Git tracks, which makes the diff the checkout's alone. Untracked files
+/// are neither listed nor make it dirty, as with a coverage run's `git_dirty`.
 public struct GitChangedFiles: Equatable, Sendable {
     public let files: [GitChangedFile]
     public let dirty: Bool
@@ -91,16 +96,115 @@ extension GitController {
         // aren't changes of this repository.
         let rawDiff = git + ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=dirty"]
         let committed = GitHistoryParser.parseRawDiff(try await capture(arguments: rawDiff + [baselineSHA, "HEAD"]))
+        // Untracked files are left out, as the coverage dirty check leaves them out: they're mostly
+        // what the CI job wrote, such as build outputs.
         let workingTree = GitHistoryParser.parseRawDiff(try await capture(arguments: rawDiff + ["HEAD"]))
-        let untracked = try await capture(arguments: git + ["ls-files", "--others", "--exclude-standard", "-z"])
-            .split(separator: "\0").map(String.init)
 
-        let changes = Self.workingTreeChanges(committed: committed, workingTree: workingTree, untracked: untracked)
+        let changes = Self.workingTreeChanges(committed: committed, workingTree: workingTree)
         let hashed = try await hashObjects(git: git, paths: changes.filter(\.needsHash).map(\.path))
         return .changed(GitChangedFiles(
             files: Self.changedFiles(committed: committed, workingTreeChanges: changes, hashed: hashed),
-            dirty: !workingTree.isEmpty || !untracked.isEmpty
+            dirty: !workingTree.isEmpty
         ))
+    }
+
+    /// How many of the bases the server offers are compared: each is one `git diff --name-only`
+    /// over two trees.
+    static let commitFilesUploadBases = 4
+
+    public func commitFilesUpload(
+        workingDirectory: AbsolutePath,
+        sha: String,
+        bases: [String],
+        limits: GitHistoryLimits
+    ) async throws -> GitCommitFilesUpload {
+        let git = ["git", "-C", workingDirectory.pathString]
+        var local: [String] = []
+        for base in bases where await hasCommit(git: git, sha: base) {
+            local.append(base)
+        }
+        if local.isEmpty, let base = await fetchBase(git: git, bases: bases, limits: limits) {
+            local = [base]
+        }
+
+        var nearest: (base: String, paths: Int)?
+        for base in local.prefix(Self.commitFilesUploadBases) {
+            guard let names = try? await captureData(
+                arguments: git + ["diff", "--name-only", "-z", "--no-renames", base, sha]
+            ) else { continue }
+            let paths = names.reduce(0) { $1 == 0 ? $0 + 1 : $0 }
+            if nearest == nil || paths < nearest!.paths { nearest = (base, paths) }
+        }
+
+        // Git's own bytes, not a string: a path that isn't UTF-8 has to reach the server as Git
+        // wrote it.
+        if let nearest {
+            return GitCommitFilesUpload(
+                base: nearest.base,
+                output: try await captureData(
+                    arguments: git + ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", nearest.base, sha]
+                )
+            )
+        }
+        return GitCommitFilesUpload(
+            base: nil,
+            output: try await captureData(arguments: git + ["ls-tree", "-r", "-z", "--full-tree", sha])
+        )
+    }
+
+    /// Fetches the nearest base's commit and trees into a shallow clone that has none of the bases,
+    /// within the budget: a diff from it is a fraction of the tree. Only with `.history` access, which
+    /// callers allow only on CI, since the fetch makes the clone a partial one. `--refmap=` keeps the
+    /// checkout's remote-tracking refs where they are.
+    private func fetchBase(git: [String], bases: [String], limits: GitHistoryLimits) async -> String? {
+        guard let base = bases.first, limits.remoteAccess == .history else { return nil }
+        let shallow = (try? await capture(arguments: git + ["rev-parse", "--is-shallow-repository"]))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        guard shallow else { return nil }
+        let deadline = Date().addingTimeInterval(TimeInterval(limits.deepenBudgetSeconds))
+        let fetch = git + ["fetch", "--quiet", "--no-tags", "--refmap=", "--depth=1", "--filter=blob:none", "origin", base]
+        guard await self.fetch(arguments: fetch, deadline: deadline) == .succeeded,
+              await hasCommit(git: git, sha: base)
+        else { return nil }
+        return base
+    }
+
+    public func uncommittedFiles(workingDirectory: AbsolutePath) async throws -> [GitUncommittedFile] {
+        let git = ["git", "-C", workingDirectory.pathString]
+        let changes = GitHistoryParser.parseRawDiff(
+            try await capture(arguments: git + [
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                "--ignore-submodules=dirty",
+                "HEAD",
+            ])
+        )
+        // `git diff HEAD` names no blob for a working-tree change that isn't staged.
+        let hashed = try await hashObjects(
+            git: git,
+            paths: changes.filter { $0.status != "D" && $0.dstBlob == nil }.map(\.path)
+        )
+        return changes.map { change in
+            GitUncommittedFile(
+                path: change.path,
+                status: change.status,
+                blobId: change.status == "D" ? nil : change.dstBlob ?? hashed[change.path],
+                headBlobId: change.srcBlob
+            )
+        }
+        .sorted { $0.path < $1.path }
+    }
+
+    /// The command's standard output as bytes. Fails when it exits unsuccessfully.
+    private func captureData(arguments: [String]) async throws -> Data {
+        var bytes: [UInt8] = []
+        for try await event in runInOwnProcessGroup(arguments: arguments) {
+            if case let .standardOutput(chunk) = event { bytes += chunk }
+        }
+        return Data(bytes)
     }
 
     private struct WorkingTreeChange {
@@ -116,15 +220,14 @@ extension GitController {
     /// commits didn't change the file.
     private static func workingTreeChanges(
         committed: [GitHistoryParser.RawChange],
-        workingTree: [GitHistoryParser.RawChange],
-        untracked: [String]
+        workingTree: [GitHistoryParser.RawChange]
     ) -> [WorkingTreeChange] {
         let committedChanges = Dictionary(committed.map { ($0.path, $0) }) { _, last in last }
         func baselineBlob(_ path: String, head: String?) -> String? {
             if let change = committedChanges[path] { return change.srcBlob }
             return head
         }
-        let changes = workingTree.map { change in
+        return workingTree.map { change in
             WorkingTreeChange(
                 path: change.path,
                 baselineBlob: baselineBlob(change.path, head: change.srcBlob),
@@ -132,9 +235,6 @@ extension GitController {
                 needsHash: change.status != "D" && change.dstBlob == nil,
                 typeChanged: change.status == "T" || committedChanges[change.path]?.status == "T"
             )
-        }
-        return changes + untracked.map {
-            WorkingTreeChange(path: $0, baselineBlob: baselineBlob($0, head: nil), blob: nil, needsHash: true, typeChanged: false)
         }
     }
 
@@ -154,7 +254,7 @@ extension GitController {
                 continue
             }
             let status = change.baselineBlob == nil ? "A" : blob == nil ? "D" : change.typeChanged ? "T" : "M"
-            files[change.path] = GitChangedFile(path: change.path, status: status, blobId: blob)
+            files[change.path] = GitChangedFile(path: change.path, status: status, blobId: blob, dirty: true)
         }
         return files.values.sorted { $0.path < $1.path }
     }

@@ -4,9 +4,10 @@
     import TuistEnvironment
     import TuistEnvironmentTesting
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
-    @Suite(.serialized)
+    @Suite(.serialized, .coverageAttribution)
     struct URLSessionTuistTests {
         @Test(.withMockedEnvironment())
         func all_Apple_session_factories_install_the_trust_policy_without_custom_anchors() {

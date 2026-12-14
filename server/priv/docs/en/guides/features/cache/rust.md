@@ -2,12 +2,12 @@
 {
   "title": "Cargo build cache for Rust",
   "titleTemplate": ":title · Cache · Features · Guides · Tuist",
-  "description": "Cut Rust compile time in CI and fresh clones with Tuist's Cargo build cache, which reuses compilation outputs locally and through a remote cache."
+  "description": "Experimental Cargo compilation cache with same-machine reuse, qualified on Apple silicon Macs. Cross-machine reuse is not supported."
 }
 ---
 # Cargo build cache for Rust {#rust-cache}
 
-Tuist caches supported Rust compilation outputs so Cargo can reuse them after its build outputs have been removed, such as after `cargo clean`, a branch switch, or in another checkout. You might also see this called a Cargo build cache or a Rust compile cache: it shortens Rust compile times by reusing what an earlier build compiled, including your workspace's incrementally compiled crates. The cache is built into the Tuist CLI. There is no separate cache executable or Cargo plugin to install.
+Tuist's experimental Cargo compilation cache reuses supported outputs on the same machine after `cargo clean`, a branch switch, or a checkout at another path. It is qualified on Apple silicon Macs; cross-machine reuse is not supported. The cache is built into the Tuist CLI, with no separate cache executable or Cargo plugin to install. Reuse can avoid compilation, but input checks and cache operations add overhead, so measure total build time for your workload.
 
 <!-- @snippet: ./_rust-experimental -->
 

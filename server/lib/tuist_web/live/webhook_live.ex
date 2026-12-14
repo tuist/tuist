@@ -263,6 +263,7 @@ defmodule TuistWeb.WebhookLive do
         id: "status",
         field: "status",
         display_name: dgettext("dashboard_account", "Status"),
+        searchable: false,
         type: :option,
         options: ["delivered", "failed"],
         options_display_names: %{

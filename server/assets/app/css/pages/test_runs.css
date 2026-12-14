@@ -77,9 +77,6 @@
   }
 
   & > [data-part="analytics"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="test-runs-chart"] {

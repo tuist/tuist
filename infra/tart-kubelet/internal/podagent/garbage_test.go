@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
 
@@ -312,11 +313,11 @@ fi
 				return []string{o.(*corev1.Pod).Spec.NodeName}
 			}).Build()
 		c := &Collector{
-			K8s:          k,
-			Tart:         &tart.Client{Binary: bin},
-			NodeName:     node,
-			HostDiskFree: hostFree,
-			IsRunning:    func(_ context.Context, name string) (bool, error) { return running(name), nil },
+			K8s:       k,
+			Tart:      &tart.Client{Binary: bin},
+			NodeName:  node,
+			HostDisk:  func() (hostdisk.Stats, error) { f, err := hostFree(); return diskAt(f), err },
+			IsRunning: func(_ context.Context, name string) (bool, error) { return running(name), nil },
 		}
 		read := func(t *testing.T) []string {
 			t.Helper()
@@ -511,7 +512,7 @@ func TestRunOnceReapsImagesNoPoolRuns(t *testing.T) {
 			Fleet:           collectorFleet,
 			GoldenRetention: 24 * time.Hour,
 			Now:             func() time.Time { return now },
-			HostDiskFree:    func() (float64, error) { return 50, nil },
+			HostDisk:        func() (hostdisk.Stats, error) { return diskAt(50), nil },
 			IsRunning:       func(context.Context, string) (bool, error) { return false, nil },
 		}
 		read := func(t *testing.T) []string {
@@ -588,6 +589,51 @@ func TestRunOnceReapsImagesNoPoolRuns(t *testing.T) {
 		c.RunOnce(context.Background())
 		if got, want := read(t), []string{goldenVMName(superseded), superseded}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("deletes = %v, want only the superseded golden and its OCI entry %v", got, want)
+		}
+	})
+
+	t.Run("prewarmed bases follow budget, supersession, mirrors and disk pressure", func(t *testing.T) {
+		base, old, other := repo+"@sha256:base", repo+"@sha256:oldbase", repo+"@sha256:otherbase"
+		mirror, err := ParseImageMirror("ghcr.io=http://rack-cache:5000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mirrored := "rack-cache:5000/tuist/tuist-runner@sha256:base"
+		for _, tc := range []struct {
+			name     string
+			budget   string
+			next     string
+			pressure bool
+			want     []string
+		}{
+			{"retains only selected base records before overlays publish", "1", base, false, []string{old, other}},
+			{"zero budget", "0", base, false, []string{base, mirrored, old, other}},
+			{"superseded base is released", "1", old, false, []string{base, mirrored, other}},
+			{"disk pressure overrides speculative retention", "1", base, true, []string{base, mirrored, old, other}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				pools := &poolLister{pools: []unstructured.Unstructured{
+					bundlePool("warm", running, "bundle-26", "stacked", 1, 1),
+					bundlePool("cold", current, "bundle-27", "stacked", 0, 0),
+				}}
+				bases := &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Name: "bases", Labels: map[string]string{upcomingBasesLabel: "true"}},
+					Data:       map[string]string{"bundle-26.stacked": tc.next, "bundle-27.stacked": other},
+				}
+				budget := &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Name: "budget", Labels: map[string]string{goldenBudgetsLabel: "true"}},
+					Data:       map[string]string{fleet: tc.budget},
+				}
+				c, read := newCollector(t, []entry{{base, "OCI"}, {mirrored, "OCI"}, {old, "OCI"}, {other, "OCI"}}, pools, fleet, bases, budget)
+				c.Images = &ImageSources{Mirrors: []ImageMirror{mirror}}
+				if tc.pressure {
+					c.HostDisk = func() (hostdisk.Stats, error) { return diskAt(10), nil }
+				}
+				c.RunOnce(context.Background())
+				if got := read(t); !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("deleted %v, want %v", got, tc.want)
+				}
+			})
 		}
 	})
 

@@ -7,7 +7,8 @@ defmodule TuistOpsWeb.Plugs.SlackWebhookPlug do
 
   Wired into the slack-webhook pipeline in `TuistOpsWeb.Router`.
   Pulls the signing secret from `TuistOps.Environment` at call time
-  so test code can override via Mimic.
+  so test code can override via Mimic. `app: :oncall` verifies with
+  the Tuist On-call app's secret instead of Tuist Ops'.
   """
 
   @behaviour Plug
@@ -25,12 +26,12 @@ defmodule TuistOpsWeb.Plugs.SlackWebhookPlug do
   def init(opts), do: opts
 
   @impl true
-  def call(conn, _opts) do
+  def call(conn, opts) do
     with [signature] <- get_req_header(conn, @signature_header),
          [timestamp_str] <- get_req_header(conn, @timestamp_header),
          {timestamp, ""} <- Integer.parse(timestamp_str),
          :ok <- check_timestamp(timestamp),
-         {:ok, secret} <- resolve_secret(),
+         {:ok, secret} <- resolve_secret(Keyword.get(opts, :app, :ops)),
          true <- valid_signature?(conn, secret, signature, timestamp) do
       conn
     else
@@ -63,8 +64,14 @@ defmodule TuistOpsWeb.Plugs.SlackWebhookPlug do
     Plug.Crypto.secure_compare(signature, expected)
   end
 
-  defp resolve_secret do
-    case Environment.slack_signing_secret() do
+  defp resolve_secret(app) do
+    secret =
+      case app do
+        :ops -> Environment.slack_signing_secret()
+        :oncall -> Environment.oncall_slack_signing_secret()
+      end
+
+    case secret do
       nil -> :error
       "" -> :error
       secret when is_binary(secret) -> {:ok, secret}

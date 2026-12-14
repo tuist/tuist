@@ -1,0 +1,26 @@
+{{- /*
+How the collectors reach Pulse (`pulseClient.scheme`), read at runtime by the
+`pulse-client` destination in the workload overlays, so every Pulse writer
+follows it without a restart (Alloy polls it about once a minute). Rendered in
+every environment: Alloy fails its whole config load when a ConfigMap it
+reads is missing.
+
+`scheme-override`, which this chart never renders, wins over `scheme`. An
+operator adds it to fall back to plaintext without a deploy, and Helm keeps a
+key it did not render across upgrades. See README.md, "Pulse TLS".
+*/}}
+{{- $scheme := .Values.pulseClient.scheme }}
+{{- if not (has $scheme (list "http" "https")) }}
+{{- fail (printf "pulseClient.scheme must be http or https, got %q" $scheme) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k8s-monitoring-pulse-client
+  namespace: {{ .Release.Namespace }}
+data:
+  scheme: {{ $scheme | quote }}
+  # The Secret whose `ca.crt` the writers verify Pulse against. Over http
+  # nothing is verified, so it names the ingest login, which always exists;
+  # pulse-tls-ca exists only once the Pulse release serves TLS.
+  ca-secret: {{ ternary "pulse-tls-ca" "pulse-dashboard-auth" (eq $scheme "https") | quote }}

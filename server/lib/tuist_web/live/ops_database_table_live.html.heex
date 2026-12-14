@@ -40,6 +40,7 @@
             <.filter_dropdown
               id="ops-db-table-filter"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
@@ -48,19 +49,21 @@
               label={@sort_column}
               secondary_text={dgettext("dashboard", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={col <- @column_names}
                 value={col}
                 label={col}
                 patch={sort_patch(@schema, @name, col, assigns)}
-                data-selected={@sort_column == col}
-              >
-                <:right_icon :if={@sort_column == col}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_column == col}
+              />
             </.dropdown>
           </div>
           <div :if={Enum.any?(@active_filters)} data-part="ops-db-table-active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
 
           <.alert :if={@preview_error} status="error" title={@preview_error} />

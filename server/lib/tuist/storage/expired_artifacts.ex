@@ -265,9 +265,18 @@ defmodule Tuist.Storage.ExpiredArtifacts do
   end
 
   defp delete_prefixes_and_continue(%Account{} = account, prefixes, next_cursor, progress_cursor) do
-    prefixes |> Enum.uniq() |> Enum.each(&Storage.delete_all_objects(&1, account))
+    result =
+      prefixes
+      |> Enum.uniq()
+      |> Enum.reduce_while(:ok, fn prefix, :ok ->
+        case Storage.delete_all_objects(prefix, account) do
+          :ok -> {:cont, :ok}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
 
-    with :ok <- persist_progress_cursor(account, progress_cursor) do
+    with :ok <- result,
+         :ok <- persist_progress_cursor(account, progress_cursor) do
       {:ok, next_cursor}
     end
   end

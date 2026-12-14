@@ -53,7 +53,10 @@ defmodule TuistWeb.Components.CacheBreakdown do
               type: "bar",
               stack: "total",
               emphasis: %{focus: "series"},
-              data: [segment.count],
+              # Noora's chart opens a bar's `url` when it's clicked.
+              data: [
+                if(segment[:url], do: %{value: segment.count, url: segment.url}, else: segment.count)
+              ],
               color: segment.color,
               itemStyle: %{borderRadius: border_radius(@segments, index)}
             }

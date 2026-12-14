@@ -7,8 +7,10 @@ import Testing
 import TuistConstants
 import TuistRootDirectoryLocator
 
+import TestCoverageAttribution
 @testable import TuistConfigLoader
 
+@Suite(.coverageAttribution)
 struct TuistTomlConfigLoaderTests {
     private let fileSystem = FileSystem()
 
@@ -103,6 +105,7 @@ struct TuistTomlConfigLoaderTests {
 
             [test_insights.coverage]
             upload = true
+            scope = "test"
             """,
             at: tomlPath
         )
@@ -117,6 +120,7 @@ struct TuistTomlConfigLoaderTests {
         let config = try await subject.loadConfig(at: temporaryDirectory)
 
         #expect(config?.testInsights?.coverage?.upload == true)
+        #expect(config?.testInsights?.coverage?.scope == "test")
     }
 
     @Test(.inTemporaryDirectory)
@@ -223,6 +227,11 @@ struct TuistTomlConfigLoaderTests {
             [workspace.metadata.tuist.test_insights.coverage]
             upload = true
 
+            [workspace.metadata.tuist.selective_testing]
+            strategy = "coverage"
+            tracked_files = ["tests/fixtures/**", "!tests/fixtures/README.md"]
+            local = true
+
             [profile.dev]
             debug = "line-tables-only"
             """,
@@ -243,6 +252,9 @@ struct TuistTomlConfigLoaderTests {
         let config = try await TuistTomlConfigLoader(fileSystem: fileSystem).loadCargoManifestConfig(at: source)
 
         #expect(config?.project == "org/workspace")
+        #expect(config?.selectiveTesting == .init(
+            strategy: "coverage", trackedFiles: ["tests/fixtures/**", "!tests/fixtures/README.md"], local: true
+        ))
         #expect(config?.url == URL(string: "https://custom.tuist.dev")!)
         #expect(config?.testInsights?.coverage?.upload == true)
     }

@@ -137,15 +137,13 @@ defmodule AtlasWeb.AutomationLive.Table do
         label={Map.new(@state.sort_options)[@state.sort_by]}
         secondary_text={gettext("Sort by:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={{field, label} <- @state.sort_options}
           value={field}
           label={label}
           patch={sort_path(@section, @params, @state, field)}
-          data-selected={@state.sort_by == field}
-        >
-          <:right_icon :if={@state.sort_by == field}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@state.sort_by == field}
+        />
       </.dropdown>
       <.filter_dropdown
         id={@id <> "-filter-dropdown"}

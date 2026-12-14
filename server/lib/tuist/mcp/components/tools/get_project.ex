@@ -29,6 +29,7 @@ defmodule Tuist.MCP.Components.Tools.GetProject do
         "id" => %{"type" => "integer"},
         "full_handle" => %{"type" => "string"},
         "default_branch" => %{"type" => "string"},
+        "sandbox_prebuild_interval_hours" => %{"type" => ["integer", "null"]},
         "visibility" => %{"type" => "string", "enum" => ["private", "public"]},
         "build_system" => %{"type" => "string"},
         "repository_url" => %{"type" => ["string", "null"]},
@@ -53,6 +54,7 @@ defmodule Tuist.MCP.Components.Tools.GetProject do
          id: project.id,
          full_handle: "#{project.account.name}/#{project.name}",
          default_branch: project.default_branch,
+         sandbox_prebuild_interval_hours: project.sandbox_prebuild_interval_hours,
          visibility: to_string(project.visibility),
          build_system: to_string(project.build_system),
          repository_url: Projects.get_repository_url(project)

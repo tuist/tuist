@@ -27,8 +27,8 @@ printf '%s' "${TUIST_CACHE_ENDPOINT-unset}" >"${TUIST_RUNNER_JIT_PATH}.observed-
 SH
 chmod +x "${fixtures}/executor"
 awk '/^BUILDKITE_ENV_PATH=/ {exit} {print}' run-job.sh |
-  sed -e "s|/usr/local/bin/tuist-gitlab-runner|${fixtures}/executor|g" \
-      -e "s|/usr/local/bin/vitals.sh|${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
+  sed -e 's|${AGENT_BIN}/tuist-gitlab-runner|'"${fixtures}/executor|g"  \
+      -e 's|${AGENT_BIN}/vitals.sh|'"${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
 TUIST_RUNNER_JIT_PATH="${JIT_OUTPUT_PATH}" bash "${fixtures}/run.sh"
 test "$(cat "${JIT_OUTPUT_PATH}.observed-endpoint")" = "http://kura-local:4000"
 echo "ok: Linux stages the endpoint and the GitLab executor inherits it"

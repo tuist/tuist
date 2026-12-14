@@ -22,7 +22,6 @@ defmodule Tuist.MCP.SideQuests do
 
   alias Tuist.Automations
   alias Tuist.Environment
-  alias Tuist.FeatureFlags
   alias Tuist.MCP.Authorization
   alias Tuist.Projects.Project
   alias Tuist.Repo
@@ -149,13 +148,18 @@ defmodule Tuist.MCP.SideQuests do
   # compilation cache, so a clean build with none never asked a cache for
   # anything. An incremental build with nothing to compile has none either,
   # and a build still processing reports 0 before its counts arrive.
+  #
+  # The uploader writes `xcode_version`, so the tip names only its parsed major
+  # version: free text there would read as Tuist's own advice to the agent.
   defp xcode_compilation_cache(build) do
+    xcode_major_version = xcode_major_version(build)
+
     if to_string(Map.get(build, :status)) in ["success", "failure"] and Map.get(build, :category) == "clean" and
-         Map.get(build, :cacheable_tasks_count) == 0 and xcode_major_version(build) >= 26 do
+         Map.get(build, :cacheable_tasks_count) == 0 and xcode_major_version >= 26 do
       %{
         id: "xcode_compilation_cache",
         tip:
-          "This clean build ran Xcode #{build.xcode_version} with no cacheable compilation tasks, so it compiled " <>
+          "This clean build ran Xcode #{xcode_major_version} with no cacheable compilation tasks, so it compiled " <>
             "everything locally instead of reusing compilation results from the Tuist cache. Running " <>
             "`tuist setup cache` and adding the build settings it prints lets this machine, CI and teammates " <>
             "share compiled outputs.",
@@ -248,19 +252,13 @@ defmodule Tuist.MCP.SideQuests do
          false <- WorkflowJobs.any_for_account?(project.account.id) do
       profile = if project.build_system == :xcode, do: "tuist-macos", else: "tuist-linux"
 
-      access =
-        if FeatureFlags.runners_enabled?(project.account),
-          do: "Runners are enabled for this account; in #{provider}, #{switch_instructions(provider, profile)}.",
-          else:
-            "Runners are invite-only for now, but the Tuist team gives teams access to try them: the user can " <>
-              "ask at contact@tuist.dev or in the community Slack (https://slack.tuist.dev)."
-
       %{
         id: "tuist_runners",
         tip:
           "This CI run used #{provider} machines, and this account has not run jobs on Tuist Runners. Tuist " <>
             "Runners run the same #{provider} jobs on machines next to the Tuist cache, so cache downloads and " <>
-            "uploads stay on a private network instead of crossing the internet. #{access} Moving one " <>
+            "uploads stay on a private network instead of crossing the internet. Every account can use them; " <>
+            "in #{provider}, #{switch_instructions(provider, profile)}. Moving one " <>
             "representative job and comparing its duration with this run shows whether it is faster.",
         docs: "#{@docs_url}/features/runners/ci-providers/#{docs}"
       }

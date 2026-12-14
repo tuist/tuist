@@ -91,7 +91,14 @@ defmodule Tuist.Sandboxes.AllocationTest do
   end
 
   test "pressure pauses idle VMs immediately, preserves active turns and bypasses growth hold", %{node: node} do
-    idle = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+    idle =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -60)
+      )
+
     active = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096, residency_work_id: "active")
     assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
 
@@ -121,6 +128,44 @@ defmodule Tuist.Sandboxes.AllocationTest do
 
     assert [%{args: %{"node_names" => [^node_name], "ci" => true}}] =
              all_enqueued(worker: ArchiveSandboxesWorker)
+  end
+
+  test "pressure spares a sandbox created or used in the last ten seconds", %{node: node} do
+    settled =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -11)
+      )
+
+    created = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+
+    used =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -600),
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -2)
+      )
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
+    settled_id = settled.id
+
+    stub(Nodes, :call, fn
+      _name, "pause", %{sandbox_id: ^settled_id}, _ -> {:ok, %{}}
+      _name, "pause", %{sandbox_id: id}, _ -> flunk("paused #{id}, which was used a moment ago")
+      _name, _op, _args, _ -> {:ok, %{}}
+    end)
+
+    stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _, _, _ -> {:ok, %{}} end)
+    stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+    assert :ok = Capacity.reconcile_allocation(node.name)
+    assert Repo.reload!(settled).state == :paused
+    assert Repo.reload!(created).state == :running
+    assert Repo.reload!(used).state == :running
   end
 
   test "an expired grant reclaims without moving paused sandboxes off the node", %{node: node, row: row} do
@@ -174,7 +219,7 @@ defmodule Tuist.Sandboxes.AllocationTest do
   end
 
   test "a newer allocation between desired-state growth and resize cancels the API write", %{node: node} do
-    assert :ok = Capacity.update_allocation(grant(node))
+    assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
     # Reclaim sends a command after lowering desired state but before resizing.
     # Simulate a different replica publishing/reconciling a newer desired size.
     expect(Nodes, :call, fn _, "reclaim", _, _ ->
@@ -183,7 +228,8 @@ defmodule Tuist.Sandboxes.AllocationTest do
     end)
 
     reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
-    assert {:error, :superseded} = Capacity.shrink(node, true)
+    # The newer size's writer resizes the Pod, so the reclaim job succeeds.
+    assert :ok = Capacity.reconcile_allocation(node.name)
     assert Repo.get!(SandboxNode, node.name).memory_limit_bytes == 8 * @gib
   end
 
@@ -253,6 +299,21 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert {:ok, 2250} = Capacity.sync_cpu(node)
     end
 
+    test "a sandbox that paused a moment ago keeps its guarantee until CI reclaims the node", %{cpu_node: node} do
+      ago = fn seconds -> DateTime.add(DateTime.utc_now(:second), -seconds, :second) end
+      sandbox_fixture(node_name: node.name, state: :running, vcpus: 1, memory_mb: 2048)
+      sandbox_fixture(node_name: node.name, state: :paused, paused_at: ago.(60), memory_mb: 8192)
+      sandbox_fixture(node_name: node.name, state: :paused, paused_at: ago.(600), memory_mb: 16_384)
+
+      # 250m floor + 500m running + 2000m for the one paused a minute ago; the
+      # one paused ten minutes ago has given its 4000m back.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 8000}))
+      assert {:ok, 2750} = Capacity.sync_cpu(node)
+
+      assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "cpu_free_milli" => 0}))
+      assert {:ok, 750} = Capacity.sync_cpu(node)
+    end
+
     test "grows into idle warm runners' CPU, and lowers a deferred growth the grant stops funding", %{
       cpu_node: node,
       pod: pod
@@ -291,6 +352,32 @@ defmodule Tuist.Sandboxes.AllocationTest do
 
       for _ <- 1..3, do: sandbox_fixture(node_name: node.name, state: :resuming)
       assert {:ok, 3000} = Capacity.sync_cpu(node)
+    end
+
+    test "a remote execution worker's request follows its warm slots' CPU within its own ceiling", %{cpu_node: node} do
+      worker = node |> Map.put(:execution_slots, 6) |> put_in([:elastic, :cpu_ceiling_milli], 12_000)
+      # The agent daemons' server ceiling must not cap a worker.
+      stub(Environment, :sandbox_cpu_ceiling_milli, fn -> 8000 end)
+      # Its VMs burst into idle cores: they never raise the request.
+      sandbox_fixture(node_name: node.name, state: :running, vcpus: 8, purpose: :remote_execution)
+
+      # A worker the allocator packed no warm slots onto holds only its floor.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
+
+      # Five warm slots are 10 CPUs, held while the grant is fresh.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000, "warm_cpu_milli" => 10_000}))
+      assert {:ok, 10_000} = Capacity.sync_cpu(worker)
+
+      # Seven would pass its 12 CPU ceiling.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000, "warm_cpu_milli" => 14_000}))
+      assert {:ok, 12_000} = Capacity.sync_cpu(worker)
+
+      # A host reserved for a runner revokes the grant: back to the floor.
+      assert :ok =
+               Capacity.update_allocation(grant(node, %{"reclaim" => true, "cpu_free_milli" => 0, "warm_cpu_milli" => 0}))
+
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
     end
 
     test "the server's ceiling wins over the daemon's", %{cpu_node: node} do
@@ -364,5 +451,43 @@ defmodule Tuist.Sandboxes.AllocationTest do
     test "rejects a negative free CPU grant", %{cpu_node: node} do
       assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => -1}))
     end
+  end
+
+  test "a grant's disk guard holds the node until a grant without it, even once it expires", %{node: node, row: row} do
+    assert :ok = Capacity.update_allocation(grant(node, %{"disk_guard" => true}))
+    assert Capacity.disk_guarded?(node.name)
+
+    row
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+    |> Repo.update!()
+
+    assert Capacity.disk_guarded?(node.name)
+
+    # A controller from before the disk guard sends no disk_guard.
+    assert :ok = Capacity.update_allocation(grant(node))
+    refute Capacity.disk_guarded?(node.name)
+
+    assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"disk_guard" => "yes"}))
+  end
+
+  test "a fresh grant's avoid marks the node until a grant without it or the grant expires", %{node: node, row: row} do
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+    assert Capacity.avoided?(node.name)
+
+    # A controller from before protected-floor hosts sends no avoid.
+    assert :ok = Capacity.update_allocation(grant(node))
+    refute Capacity.avoided?(node.name)
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+
+    row
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+    |> Repo.update!()
+
+    refute Capacity.avoided?(node.name)
+
+    assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"avoid" => "yes"}))
   end
 end

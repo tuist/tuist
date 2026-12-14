@@ -29,8 +29,8 @@ printf '%s %s' "$*" "${TUIST_CACHE_ENDPOINT-unset}" >"${TUIST_RUNNER_JIT_PATH}.o
 SH
 chmod +x "${fixtures}/executor"
 awk '/^if \[ -s "\$\{JIT_PATH\}.gitlab.json" \]/ {exit} {print}' run-job.sh |
-  sed -e "s|/usr/local/bin/tuist-job-runner|${fixtures}/executor|g" \
-      -e "s|/usr/local/bin/vitals.sh|${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
+  sed -e 's|${AGENT_BIN}/tuist-job-runner|'"${fixtures}/executor|g"  \
+      -e 's|${AGENT_BIN}/vitals.sh|'"${fixtures}/no-vitals|g" >"${fixtures}/run.sh"
 TUIST_RUNNER_JIT_PATH="${JIT_OUTPUT_PATH}" bash "${fixtures}/run.sh"
 grep -q -- "--job-file ${JIT_OUTPUT_PATH}.api-job.json" "${JIT_OUTPUT_PATH}.observed"
 grep -q "http://kura-local:4000" "${JIT_OUTPUT_PATH}.observed"

@@ -4,6 +4,7 @@ defmodule TuistWeb.API.WebhooksController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Webhooks
+  alias TuistWeb.API.RequestParams
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
@@ -129,6 +130,121 @@ defmodule TuistWeb.API.WebhooksController do
   def show(%{assigns: %{selected_account: account}, params: %{webhook_endpoint_id: endpoint_id}} = conn, _params) do
     case Webhooks.get_account_endpoint(endpoint_id, account.id) do
       {:ok, endpoint} -> json(conn, serialize_endpoint(endpoint))
+      {:error, :not_found} -> not_found(conn, "Webhook endpoint not found.")
+    end
+  end
+
+  @endpoint_body_properties %{
+    name: %Schema{type: :string, description: "How the endpoint is listed in the dashboard (1 to 100 characters)."},
+    url: %Schema{type: :string, format: :uri, description: "HTTPS URL Tuist POSTs signed events to."},
+    event_types: %Schema{type: :array, items: %Schema{type: :string}, description: "Events to deliver."}
+  }
+
+  operation(:create,
+    summary: "Create a webhook endpoint.",
+    description:
+      "Creates an endpoint. Pass signing_secret (at least 32 characters) to use a secret you already hold; otherwise Tuist generates one and returns it once as signing_secret.",
+    operation_id: "createWebhookEndpoint",
+    parameters: @account_parameters,
+    request_body:
+      {"Webhook endpoint", "application/json",
+       %Schema{
+         type: :object,
+         properties:
+           Map.put(@endpoint_body_properties, :signing_secret, %Schema{
+             type: :string,
+             minLength: 32,
+             description: "Optional signing secret. When omitted, Tuist generates one."
+           }),
+         required: [:name, :url, :event_types]
+       }},
+    responses: %{
+      created:
+        {"Created webhook endpoint", "application/json",
+         %Schema{
+           type: :object,
+           properties: %{
+             endpoint: @endpoint_schema,
+             signing_secret: %Schema{
+               type: :string,
+               nullable: true,
+               description: "The generated secret, shown once. Null when the caller supplied the secret."
+             }
+           },
+           required: [:endpoint]
+         }},
+      unprocessable_entity: {"Validation error", "application/json", Error},
+      forbidden: {"Forbidden", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def create(%{assigns: %{selected_account: account}, body_params: body_params} = conn, _params) do
+    attrs = body_params |> RequestParams.normalize() |> Map.take(["name", "url", "event_types", "signing_secret"])
+    supplied_secret? = Map.has_key?(attrs, "signing_secret")
+
+    case Webhooks.create_endpoint(account.id, attrs) do
+      {:ok, endpoint, plaintext} ->
+        conn
+        |> put_status(:created)
+        |> json(%{endpoint: serialize_endpoint(endpoint), signing_secret: if(supplied_secret?, do: nil, else: plaintext)})
+
+      {:error, :invalid_signing_secret} ->
+        unprocessable(conn, "signing_secret must be at least 32 characters.")
+
+      {:error, changeset} ->
+        unprocessable(conn, RequestParams.format_errors(changeset))
+    end
+  end
+
+  operation(:update,
+    summary: "Update a webhook endpoint.",
+    operation_id: "updateWebhookEndpoint",
+    parameters: @account_parameters ++ @endpoint_parameters,
+    request_body:
+      {"Webhook endpoint update", "application/json", %Schema{type: :object, properties: @endpoint_body_properties}},
+    responses: %{
+      ok: {"Updated webhook endpoint", "application/json", @endpoint_schema},
+      not_found: {"Webhook endpoint not found", "application/json", Error},
+      unprocessable_entity: {"Validation error", "application/json", Error},
+      forbidden: {"Forbidden", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def update(
+        %{assigns: %{selected_account: account}, params: %{webhook_endpoint_id: endpoint_id}, body_params: body_params} =
+          conn,
+        _params
+      ) do
+    attrs = body_params |> RequestParams.normalize() |> Map.take(["name", "url", "event_types"])
+
+    with {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account.id),
+         {:ok, updated} <- Webhooks.update_endpoint(endpoint, attrs) do
+      json(conn, serialize_endpoint(updated))
+    else
+      {:error, :not_found} -> not_found(conn, "Webhook endpoint not found.")
+      {:error, changeset} -> unprocessable(conn, RequestParams.format_errors(changeset))
+    end
+  end
+
+  operation(:delete,
+    summary: "Delete a webhook endpoint.",
+    operation_id: "deleteWebhookEndpoint",
+    parameters: @account_parameters ++ @endpoint_parameters,
+    responses: %{
+      no_content: {"Deleted", "application/json", nil},
+      not_found: {"Webhook endpoint not found", "application/json", Error},
+      forbidden: {"Forbidden", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+  )
+
+  def delete(%{assigns: %{selected_account: account}, params: %{webhook_endpoint_id: endpoint_id}} = conn, _params) do
+    with {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account.id),
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+      send_resp(conn, :no_content, "")
+    else
       {:error, :not_found} -> not_found(conn, "Webhook endpoint not found.")
     end
   end
@@ -284,4 +400,6 @@ defmodule TuistWeb.API.WebhooksController do
   end
 
   defp not_found(conn, message), do: conn |> put_status(:not_found) |> json(%{message: message})
+
+  defp unprocessable(conn, message), do: conn |> put_status(:unprocessable_entity) |> json(%{message: message})
 end

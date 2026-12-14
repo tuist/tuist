@@ -67,7 +67,16 @@ general node with a `maxUnavailable: 1` disruption budget:
 | `pulse-kafka` | 3 | KRaft brokers/controllers holding the remote WAL |
 | `pulse-metasrv` | 3 | Leader-elected through etcd; region failover enabled |
 | `pulse-datanode` | 3 | Regions; local disk is a rebuildable cache |
+| `pulse-flownode` | 1 | Runs the [Symptoms](#symptoms-inputs) Flows; keeps no data |
 | `pulse-frontend` | 2 | Authenticated HTTP API behind Service `pulse:4000` |
+| `pulse-flownode` | 1 | Runs flows (the `error_issues` rollup, see [Errors](#errors)) |
+
+The flownode queries the frontends on their internal gRPC port 4010, which
+skips the static users; `pulse-internal` admits only Pulse's own pods to it,
+and no policy opens it to clients. Writes and reads never pass through the
+flownode, so it has no disruption budget and `pulse-readiness.sh` does not
+gate collectors on it; a down flownode only delays the rollup, which the next
+deploy's flush recomputes.
 
 The metasrv leader creates the WAL topics once, when it starts leading, and
 does not retry, so each metasrv pod first waits until the topics exist or all
@@ -85,9 +94,9 @@ backend's objects in the same bucket. The target is surviving one general-node
 failure without losing acknowledged writes; every general node is in
 `fsn1-dc14`, so this is not datacenter resilience.
 
-Production's requests (`values-production.yaml`) total 8.6 CPUs and 23 GiB.
+Production's requests (`values-production.yaml`) total 11.65 CPUs and 23.1 GiB.
 The chart's defaults size staging and canary, whose whole standalone backend
-used about 600 MiB and 0.05 CPU, at 2 CPUs and 5.75 GiB. The install's capacity
+used about 600 MiB and 0.05 CPU, at 2.05 CPUs and 5.9 GiB. The install's capacity
 gate places every replica on a distinct host, keeps the server's 1-CPU surge
 slot, and must still fit after losing any one general node
 (`CAPACITY_TOLERATE_NODE_LOSS=1`).
@@ -193,8 +202,13 @@ Each environment moves in this order:
    the probe. CI then applies `ALTER DATABASE public SET 'ttl' = '7d'` in
    staging/canary and **`'forever'` in production**, bootstraps native OTLP
    metrics/logs/traces, the `loki_otlp` pipeline (`loki-otlp.yaml`), the `errors`
-   table (`errors.sql`, 90-day TTL in production, 7 days elsewhere) and the
-   `sentry_errors` pipeline (`sentry-errors.yaml`; see [Errors](#errors)), and smoke
+   table (`errors.sql`, append-only, 90-day TTL in production, 7 days
+   elsewhere), the `error_issue_hours` table and `error_issues` flow
+   (`error-issues.sql`), the `sentry_errors` pipeline (`sentry-errors.yaml`;
+   see [Errors](#errors)) and the `sessions` table (`sessions.sql`, same TTL as
+   `errors`; see [Release health](#release-health)) and,
+   once a trace exists, the Symptoms columns, Flows and tables (`symptoms.sql`;
+   see [Symptoms inputs](#symptoms-inputs)), flushes the flow, and smoke
    tests dashboard reads, rejected dashboard mutation, rejected writer reads and
    unauthenticated rejection, then rereads the data after restarting every
    stateful component.
@@ -238,7 +252,13 @@ ESO reads existing `PULSE_TOKEN/password` into a separate provider file containi
 `dashboard:ro=<token>` and `tuist:wo=<token>`. In the environments listed in
 `sentryWriter.environments` (none by default) it also holds `sentry:wo=<writer>`
 from `PULSE_SENTRY_WRITER/password`, the identity in Sentry producers' DSNs, so a
-DSN never carries the dashboard's token. List an environment only once that item
+DSN never carries the dashboard's token. In the environments listed in
+`symptomsReader.environments` (staging, canary and production) it also holds
+`symptoms:ro=<reader>` from `PULSE_SYMPTOMS_READER/password`, the Symptoms
+evaluator's own read-only identity, so the evaluator never holds
+`PULSE_TOKEN`, which is also the collectors' write password. Pulse's
+permission checker lets a `wo` user run every non-read statement, DDL
+(`DROP`, `ALTER`, `TRUNCATE`) included, not only inserts. List an environment only once that item
 exists in its vault, or the ExternalSecret fails and the deploy stops. Use only
 letters and digits for it (1Password's generator adds symbols by default): it
 goes into DSNs unescaped, and a `,`, `@`, `/`, `#` or `=` breaks every copy. The
@@ -252,7 +272,8 @@ are not per-table/per-tenant authorization; server account authorization remains
 necessary.
 
 Logs retain native `timestamp`, `body`, `resource_attributes`, `severity_text`,
-`trace_id`; traces expose `timestamp`, `service_name`, `span_name`,
+`trace_id`, and Loki lines add the [Symptoms](#symptoms-inputs) columns
+`service`, `level`, `template_key`, `template` and `exception_fp`; traces expose `timestamp`, `service_name`, `span_name`,
 `duration_nano`, `span_status_code`, `trace_id`. Loki normalization keeps labels
 and metadata separately in JSON resource/log attributes, preserves nanosecond
 timestamps, maps `service_name` to `service.name`, prefers metadata trace IDs and
@@ -263,6 +284,10 @@ peers for server component pods and exact PDC-agent labels (name=tuist,
 instance=tuist, component=pdc-agent). Namespace and Pod selectors are ANDed:
 `tuist-staging`, `tuist-canary`, **`tuist` for production**. No backend public
 Ingress exists. Parent manages server/PDC endpoint configuration.
+With `dashboard.enabled`, `pulse-private` also admits the symptoms evaluator
+(`app.kubernetes.io/name=symptoms`, `component=evaluator`, from
+`infra/helm/symptoms`) in `symptoms-<environment>` to TCP 4000; it reads as the
+read-only dashboard user.
 
 Environments listed in `pulse.postgres` (`templates/_helpers.tpl`: production)
 also serve PostgreSQL on TCP 4003 from the frontends for Grafana's SQL log alerts
@@ -283,6 +308,144 @@ kube-apiserver and etcd on the host network, so its writes carry a node
 identity that Kubernetes `podSelector`/`ipBlock` rules never match; without
 this policy Hubble shows them as `POLICY_DENIED` and Pulse has no
 `tuist-kube-apiserver` or `tuist-etcd` series. Pulse still authenticates them.
+
+### TLS (`tls.mode`)
+
+The frontends serve TLS on their HTTP (4000) and Postgres (4003) ports when
+`tls.mode.<environment>` says so, one step per deploy, staging first, then
+canary, then production:
+
+| Mode | 4000 and 4003 accept | Rolls |
+| --- | --- | --- |
+| `off` | plaintext | - |
+| `serve` | TLS and plaintext on the same port (`[http.tls]` and `[postgres.tls]` mode `prefer`) | frontends |
+| `only` | TLS only (`require`); the readiness probe moves to HTTPS | frontends |
+
+`serve` changes nothing for a client that keeps `http://`. Between `serve`
+and `only`, move each client to `https://` and have it verify against the CA
+in Secret `pulse-tls-ca` (`ca.crt`), in its own deploy: the Alloy writers
+(`infra/helm/k8s-monitoring`), the server's `TUIST_PULSE_URL` and the
+`sentryPulse` DSNs (server, registry, Kura), Symptoms, and Grafana's data
+sources through the PDC agents. The chart refuses `off` to `only` and back in
+one deploy. cert-manager issues the CA (`pulse-tls-ca`) and the frontends'
+certificate (Certificate `pulse-tls`, Secret `pulse-frontend-cert`, renewed a month before it expires and reloaded
+without a restart), because Pulse's deployer cannot read Secrets back to keep
+a Helm-generated CA; both Secrets outlive a return to `off`. The frontends
+mount only the certificate and its key. Clients in other namespaces need the
+CA certificate copied to them, which the client steps add. rustls on
+aws-lc-rs offers X25519MLKEM768 first, so a client that supports it gets
+hybrid post-quantum key exchange; one that does not gets X25519.
+
+The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
+`PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
+then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
+the last source's value, and `config.toml` leaves `mode` out because Pulse
+ranks its config file above env. So each step reverts without a deploy, and the
+revert survives later deploys (`observability` write; canary and production
+need an elevation):
+
+```sh
+# From only: plaintext again (prefer). From serve: TLS off (disable).
+kubectl -n observability create configmap pulse-tls-override \
+  --from-literal=PULSE_FRONTEND__HTTP__TLS__MODE=prefer \
+  --from-literal=PULSE_FRONTEND__POSTGRES__TLS__MODE=prefer
+kubectl -n observability rollout restart deployment/pulse-frontend
+```
+
+Delete `pulse-tls-override` and restart the frontends to undo it, and before
+the next step forward. By deploy:
+
+- Revert from `only`: `serve` admits plaintext again.
+- Revert from `serve`: `off`. Move clients back to `http://` first.
+
+### Kafka WAL TLS (`cluster.kafka.tls.mode`)
+
+The WAL's client traffic (metasrv, the datanodes and metasrv's `wait-for-wal`
+init container to the brokers) moves to TLS through
+`cluster.kafka.tls.mode.<environment>` in `values.yaml`, one step per deploy,
+staging first, then canary, then production. Every environment ships `off`,
+which renders byte-identical to the chart before this setting existed.
+
+| Mode | Brokers | WAL clients | Rolls |
+| --- | --- | --- | --- |
+| `off` | PLAINTEXT 9092 | 9092 | - |
+| `serve` | PLAINTEXT 9092 and SSL 9094 | 9092 | brokers, one at a time |
+| `use` | unchanged from `serve` | SSL 9094, verifying `ca.crt` of Secret `pulse-tls-ca` | metasrv, then datanodes (`pulse-datanode-rollout.sh`) |
+
+Back the same way: `use` -> `serve` moves the clients back to 9092,
+`serve` -> `off` removes the listener. The chart refuses `off` to `use` and
+back in one deploy, reading the live `pulse-kafka` StatefulSet's
+`tuist.dev/kafka-tls-mode` annotation.
+
+Inter-broker replication (PLAINTEXT 9092) and the KRaft controller quorum
+(9093) stay plaintext in both steps. Moving them is a separate later step:
+changing `inter.broker.listener.name` or the controller listener's protocol
+needs its own rolling restart in which brokers on both settings still reach
+each other, and reverting it is not a client-side switch. The `use` step keeps
+every revert to a client restart.
+
+cert-manager issues the broker certificate (Certificate `pulse-kafka-tls`,
+Secret `pulse-kafka-cert`) from the same CA as the frontends (`pulse-ca`),
+for `pulse-kafka-{0,1,2}.pulse-kafka.observability.svc[.cluster.local]` and
+the `pulse-kafka` Service names. Kafka 4.3.2 reads a PEM keystore
+(`ssl.keystore.type=PEM`) whose unencrypted key must be PKCS#8
+(`DefaultSslEngineFactory.PemStore` builds a `PKCS8EncodedKeySpec`), so the
+Certificate sets `privateKey.encoding: PKCS8`; the broker concatenates
+`tls.key` and `tls.crt` into `/tmp/kafka-tls/keystore.pem` at start. Brokers
+load it only at start. The certificate lasts a year and renews 90 days
+early; the renewal bumps the Certificate's `status.revision`, which the chart
+hashes into the brokers' `checksum/kafka-cert`, so the next deploy rolls them
+onto it. If no deploy will run before the old certificate expires, restart the
+brokers one at a time after the renewal (`kubectl -n observability delete pod
+pulse-kafka-<n>`, waiting until `kafka-topics.sh --describe
+--under-replicated-partitions` is empty before the next). The listener speaks
+TLS 1.3 only and does not ask clients for certificates.
+
+Post-quantum key exchange: Pulse's WAL client is rskafka on rustls 0.23 with
+aws-lc-rs. No crate in Pulse's graph enables rustls' `prefer-post-quantum`
+feature, so the client offers X25519 first and lists X25519MLKEM768 after the
+classical groups. The brokers run the Temurin 21.0.12 JRE of
+`apache/kafka:4.3.2`, whose TLS 1.3 has no ML-KEM hybrid groups (JEP 527 is in
+JDK 27 and 25.0.5; the 21 backport is 21.0.14), so the handshake negotiates
+X25519. Treat Kafka WAL TLS as classical-only until the broker image's JDK
+gains JEP 527.
+
+#### Reverting without a deploy
+
+ConfigMap `pulse-kafka-tls-override` (key `PULSE_KAFKA_TLS_CAP`, `serve` or
+`off`) caps the mode. The chart never renders it. The pods read it through
+`envFrom` when they start: in `use`, metasrv and the datanodes start on the
+plaintext `config.toml` the chart keeps beside `config-kafka-tls.toml`, and
+`wait-for-wal` uses 9092; with `off`, the brokers start without the SSL
+listener. The chart reads the cap with `lookup` and renders the capped mode, so
+every later deploy keeps the revert. The task sets the cap, restarts what it
+affects, and lowers the StatefulSet's annotation (`observability` write;
+canary and production need an elevation):
+
+```sh
+mise -C infra run k8s:pulse-kafka-tls-cap <env> serve  # WAL clients back to plaintext 9092; brokers keep 9094
+mise -C infra run k8s:pulse-kafka-tls-cap <env> off    # also restarts the brokers one at a time without 9094
+mise -C infra run k8s:pulse-kafka-tls-cap <env> clear  # deletes the cap once the values match it
+```
+
+`serve` restarts metasrv, then the datanodes through
+`pulse-datanode-rollout.sh` (regions move away first). `off` then deletes
+`pulse-kafka-2`, `-1`, `-0` in turn and waits until no partition is
+under-replicated before the next, because `min.insync.replicas=2` refuses
+writes while two brokers are behind. Before stepping forward again, lower
+`cluster.kafka.tls.mode` to the cap and `clear` it; the chart refuses `use`
+over a capped `off`.
+
+#### Risks
+
+- Each step restarts one tier. A broker restart moves its partition
+  leadership; Pulse writes retry against the new leader, and with replication
+  factor 3 and `min.insync.replicas=2` one broker down never refuses a write.
+  The StatefulSet's rolling update waits only for 9092 to accept connections,
+  not for the broker to rejoin every ISR, so watch under-replicated partitions
+  during the `serve` deploy.
+- In `use` the clients need Secret `pulse-tls-ca`; the pods wait for it
+  rather than starting without TLS.
 
 ## Errors
 
@@ -305,17 +468,238 @@ stores only a scrubbed projection (no user, request headers, cookies, bodies or
 query strings, frame variables or module lists; credential, contact and
 IP-address keys filtered; credentials in URLs, query strings, emails, bearer and
 Basic credentials, Tuist tokens, JWTs and IPv4 and IPv6 addresses redacted in
-stored text). The table is not append-only: retried events with the same issue
-and timestamp merge on read.
+stored text).
 
-`sentry-errors-cases.json` holds grouping cases with Atlas's fingerprints. Atlas's
-`fingerprint_test.exs` and `test-sentry-errors.mjs`, which the validate job runs
-against the pinned Pulse image, both check them; change the pipeline and Atlas's
-`Fingerprint` together. To run it locally against a disposable Pulse:
+`errors` is append-only (`append_mode`): with `(service, fingerprint)` as the
+primary key and no append mode, two different events of one issue at the same
+timestamp collapsed into one row (checked against the pinned image). Tables
+created before were switched by the deploy's `ALTER TABLE errors SET
+'append_mode' = 'true'`, which Pulse allows only in that direction. An SDK's
+resend of an event is now a second row with the same `event_id`, so readers
+count `DISTINCT event_id` and list events with `SELECT DISTINCT`, as the
+server's `Tuist.Pulse.Errors` does.
+
+### Grouping
+
+The fingerprint hashes the first exception's type, its top in-app frame (or
+last frame) and the normalized message (or exception value), then `Type: value`
+for every further exception in the chain, joined with `|`. Sentry sends a chain
+oldest first, so the first exception is the root cause and the rest wrapped it:
+the same root cause raised through different callers is a different issue, as
+in Sentry. Titles and culprits still come from the first exception and keep the
+real text. Events with no exception, frame or message group by logger,
+normalized transaction, level and tracing event name, and an SDK `fingerprint`
+replaces all of this (`{{ default }}` expands to it).
+
+Normalization replaces values with typed placeholders, in this order, so a URL
+or UUID is replaced whole before its digits, and dates, addresses and hex
+before ints: `<url>`, `<email>`, `<uuid>`, `<date>` (ISO dates with an
+optional time and zone), `<ip>` (IPv4), `<git_sha>` (40 lowercase hex digits),
+`<hex>` (`0x…`, or 16 or more hex digits), `<float>`, `<int>`. Whitespace then
+collapses and the text is cut at 200 characters. It applies to grouping only.
+
+Changing these rules regroups events. In Pulse an issue only exists within the
+query window, so new fingerprints simply start new issues; rows already stored
+keep the fingerprint they were written with. Atlas derives issue IDs from the
+fingerprint and keeps state on them, so its `IssueCoalescer` starts each new
+issue from the issue the previous rules
+(`Atlas.Engineering.Errors.Fingerprint.compute_legacy/1`) grouped the event
+into: status, assignee, resolution and first sighting carry over and a resolved
+one regresses on a newer event, while counts and impacted accounts start over.
+All observed legacy origins are reconciled, including across batches. Ignored
+or resolved status carries only when origins agree; conflicting statuses stay
+unresolved. The earliest first sighting and a deterministic non-null assignee
+survive. Repeated known origins do not overwrite later operator decisions.
+
+### Issue lifecycle
+
+`errors` covers at most its TTL, and the dashboard reads at most a day of it.
+The `error_issues` flow (`error-issues.sql`) keeps `error_issue_hours` with no
+TTL: one row per issue and hour it occurred in, with the first and last
+occurrence in that hour and its count of distinct events. The flow recomputes
+dirty hours as events arrive. After bootstrap the deploy runs
+`ADMIN flush_flow('error_issues', true)` to recompute the retained day's hours,
+including the whole leading hour, under the same execution lock as live flow
+evaluations. Repeating recovery replaces the same sink keys without adding
+counts or touching older history. Concurrent arrivals remain dirty for the
+next evaluation; no independent repair writer can overwrite newer results.
+This requires every flownode to support retained recomputation (the frontend
+rejects an unacknowledged request during an upgrade). The optional flag only
+supports ordinary, time-windowed batching flows with finite `EXPIRE AFTER`.
+The one-argument flush drains dirty windows only; a recreated flow has none,
+so that alone cannot repair an outage. Hours missed
+while no flownode ran heal at the next deploy within a day. Events that arrive
+more than a day late, and history from before the flow existed, are not in it.
+
+```sql
+-- Lifetime state of every issue.
+SELECT "service", fingerprint, min(first_seen) AS first_seen,
+  max(last_seen) AS last_seen, sum(events) AS events
+FROM error_issue_hours GROUP BY "service", fingerprint;
+
+-- New: first seen in the last day.
+SELECT "service", fingerprint FROM error_issue_hours GROUP BY "service", fingerprint
+HAVING min(first_seen) > now() - INTERVAL '1 day';
+
+-- Regressed: seen in the last day after at least a week of silence.
+SELECT "service", fingerprint FROM error_issue_hours GROUP BY "service", fingerprint
+HAVING max(last_seen) > now() - INTERVAL '1 day'
+  AND max(CASE WHEN last_seen <= now() - INTERVAL '1 day' THEN last_seen END)
+    < now() - INTERVAL '8 days';
+```
+
+Pulse has no resolve action, so a regression here is a return after silence,
+not after a resolution; Atlas keeps resolution state.
+
+`sentry-errors-cases.json` holds grouping cases with Atlas's fingerprints,
+derived by hand from the rules above. Atlas's `fingerprint_test.exs` and
+`test-sentry-errors.mjs`, which the validate job runs against the pinned Pulse
+image, both check them; change the pipeline and Atlas's `Fingerprint` together.
+`test-sentry-errors.mjs` also checks that same-timestamp events are all kept,
+that resends count once, and the issue rollup and its queries. To run it locally against a disposable Pulse:
 
 ```bash
 PULSE_URL=http://127.0.0.1:4000 PULSE_AUTH=pilot:<password> node infra/helm/pulse/test-sentry-errors.mjs
 ```
+
+## Release health
+
+The same endpoint accepts Sentry's `session` and `sessions` items and writes
+them to append-only `sessions` (`sessions.sql`): one row per individual session
+update, or one per pre-aggregated group from server-mode SDKs. Readers select
+the highest `seq` and then latest `updated` timestamp for each immutable
+`service, release, environment, session_id, started` identity, independent of
+replica or delivery order. `init: true` forces sequence zero; omitted sequence
+and timestamp default to receipt's Unix milliseconds and UTC time respectively.
+Exact replays count once. Aggregates get independent `aggregate-<uuid>` IDs:
+they add counts and are never deduplicated by the distinct user/device ID.
+`sessions` counts the sessions a row
+stands for, and `errored`, `crashed`, `abnormal` and `unhandled` split them by
+outcome; `distinct_id` is the SDK's user or device ID, hashed. Pulse never
+creates this table itself, so sessions sent before the deploy installs it are
+dropped. Crash-free rates per release:
+
+```sql
+WITH ranked AS (
+  SELECT *, ROW_NUMBER() OVER (
+    PARTITION BY service, "release", environment, session_id, started
+    ORDER BY seq DESC NULLS LAST, updated DESC NULLS LAST,
+      crashed DESC, abnormal DESC, unhandled DESC, errored DESC
+  ) AS session_rank
+  FROM sessions
+  WHERE service = 'server' AND started > now() - INTERVAL '1 day'
+)
+SELECT "release",
+  1 - CAST(sum(crashed + abnormal + unhandled) AS DOUBLE) / sum(sessions) AS crash_free_sessions,
+  1 - CAST(count(DISTINCT CASE WHEN crashed + abnormal + unhandled > 0 THEN distinct_id END) AS DOUBLE)
+    / count(DISTINCT distinct_id) AS crash_free_users
+FROM ranked
+WHERE session_rank = 1
+GROUP BY "release"
+```
+
+The health counts break exact logical-clock/timestamp ties conservatively,
+so a conflicting replay cannot erase a crash. Pre-upgrade rows lack ordering
+metadata and rank behind sequenced updates; already-overwritten states cannot
+be recovered. User rates count only rows with a distinct ID; Sentry treats `abnormal` as
+crashed for its crash-free figures, and so does this query. The endpoint also
+writes Sentry `log` items to `opentelemetry_logs` and spans to
+`opentelemetry_traces` (see `pulse/FORK.md`), and limits each service to
+`http.sentry_events_per_minute` error events per frontend (600 by default),
+answering more with Sentry's `429` rate-limit headers.
+
+## Symptoms inputs
+
+The [Symptoms](../../../symptoms/README.md) evaluator reads these from database
+`public`. Windows are UTC and start at `time_window`, the sink tables' time
+index; counts are per window. The deployment smoke installs them alongside
+`loki_otlp`: `loki-otlp.yaml`, then `symptoms.sql` once a trace exists, both
+idempotent. The Flows' sink tables keep 35 days whatever the database TTL.
+The evaluator reads as its own read-only `symptoms` user
+(`symptomsReader`, from `PULSE_SYMPTOMS_READER/password`) and writes
+nothing to Pulse. An earlier `symptoms_span_edges_1h` table is no longer
+created or filled; drop it once no evaluator reads it.
+
+**Log columns** on `opentelemetry_logs`, written by `loki_otlp` for every Loki
+line (native OTLP rows leave them null):
+
+| Column | Value |
+| --- | --- |
+| `service` | `service.name`, or `unknown` |
+| `level` | `debug`, `info`, `warning`, `error`, `critical` or `unknown`: the stream's `level`, else a JSON line's `level` or a console line's `[level]` |
+| `template_key` | `code:<16 hex>`, a hash of the logger call site when the line's metadata names it (OTel `code.function`, `code.filepath`, `code.lineno`; Elixir `mfa`, `module`, `function`, `file`, `line`); else `text:<16 hex>`, a hash of the tracing `target` and `template` |
+| `template` | The message's first line, masked, at most 256 characters. A JSON line's message is its `message` (or `fields.message`); a console line's is what follows `[level] ` |
+| `exception_fp` | For a line with an Elixir exception banner (`** (Type) message`) and stack trace, the `errors` table's `fingerprint` for the Sentry event of the same crash; null otherwise |
+
+Before anything else, credentials become `<token>` in both `template` and the
+stored `body`: the word after `Bearer`, JWTs (`eyJ….….…`), and runs of 32 or
+more base64/base64url characters with upper case, lower case and a digit (with
+`/` only alongside `+` or `=`, so paths survive). `exception_fp` still hashes
+the raw line, so it keeps matching Sentry's fingerprint.
+
+Masking replaces timestamps (`<ts>`), runner and temporary paths (`<path>`),
+emails, UUIDs, Elixir terms such as `#PID<…>` and `#Ecto.Changeset<…>`
+(`<term>`), bare PIDs, maps and structs up to three levels deep (`<map>`),
+quoted strings, IPv4 and IPv6 addresses, hex of 8 or more characters with a
+digit and `0x…` (`<hex>`), and numbers (`<n>`). A number after `status`,
+`http`, `code`, `errno`, `sqlstate`, `error`, `exit status`, `exit code` or
+`HTTP/1.1` is kept, and so are codes inside words (`E1001`, `v2`). Words are
+never masked, so a message that interpolates a name (an account handle) gets
+one template per name.
+
+The server's Loki handler sends no call-site metadata today, so its keys are
+`text:`. Adding `:mfa`, `:file` and `:line` to its `structured_metadata`
+switches them to `code:` keys, which then change whenever the line moves. Pod
+console logs arrive one line per entry, so only the server's own Loki handler
+delivers a whole stack trace in one line. `exception_fp` follows
+`sentry-errors.yaml`: type, the innermost frame's function and module
+(`Elixir.<Module>`, or the bare Erlang module; the Elixir SDK marks no frame
+in-app, so Atlas picks that frame too) and the exception message normalized the
+same way. It covers `Sentry.capture_exception` and crashes the logger handler
+reports as exceptions, not Rust panics.
+
+**Flows** (batching mode). Each writes the sink table of the same name, whose
+primary key is its non-count columns other than `time_window`; sinks also get
+the Flow engine's `update_at` column.
+
+| Flow and table | Window | Keys | Values |
+| --- | --- | --- | --- |
+| `symptoms_trace_counts_1m` | 1 min | `service_name`, `span_kind` (`SPAN_KIND_SERVER`, …), `span_name`, `service_version` (resource `service.version`, null when unset) | `span_count`, `error_count` (spans with `span_status_code = 'STATUS_CODE_ERROR'`) |
+| `symptoms_trace_latency_5m` | 5 min | The same, plus `latency_bucket` | `span_count` |
+| `symptoms_log_counts_1m` | 1 min | `service`, `level`, `template_key` | `line_count` |
+| `symptoms_log_totals_1m` | 1 min | `service` | `line_count` |
+
+`latency_bucket` is `floor(ln(duration in ms) / ln 1.1)` clamped to 0..115:
+bucket `b` holds `[1.1^b, 1.1^(b+1))` ms, bucket 0 also everything under
+1.1 ms, and bucket 115 everything from about 57.6 s. Both log Flows count only
+lines with a `template_key`, that is, lines that went through `loki_otlp`.
+
+Flows count rows written while they run. They do not backfill earlier data,
+and rows written while the flownode is down (frontends log `Failed to insert
+data into flownode`) are missing from their windows unless a later row lands in
+the same window. Treat a missing window as unknown, never as zero. To repair a
+range, run the Flow's own `SELECT` restricted to it and `INSERT` the result into
+the sink, which overwrites rows with the same keys.
+
+**Span edges.** A Flow cannot join, so the evaluator runs the read-only
+`span-edges.sql` every hour, for the hour that ended at least 10 minutes
+earlier, and keeps the result (keys `caller_service`, `caller_span_name`,
+`callee_service`, `callee_span_name`; value `edge_count`) in its own database.
+It counts each span whose parent is in the same trace and started at most an
+hour before the window, by the child's start.
+
+**Cost.** Frontends mirror every write to `opentelemetry_traces` and
+`opentelemetry_logs` to the flownode and keep those tables off the bulk insert
+path, and each Flow reruns its query over the windows that changed. The
+span-edge query self-joins up to two hours of spans. None of this has been
+measured at production volume; watch frontend and datanode memory and the
+`pulse-flownode` pod after the first deploy. `DROP FLOW` on a `symptoms_*` Flow
+stops its cost without touching ingest.
+
+The flownode queries frontends on their internal gRPC listener (4010), which
+does not authenticate; `pulse-internal` admits only Pulse's own pods to it.
+`pulse-readiness.sh` does not gate server deploys on the flownode: ingest does
+not depend on it.
 
 ## Rollback boundaries
 
@@ -323,10 +707,16 @@ Rolling back a collector change means pointing `k8s-monitoring` back at
 whatever backend should receive writes. To send them back to Grafana Cloud,
 follow the rollback in
 [`pulse-grafana.md`](../k8s-monitoring/pulse-grafana.md#cloud-storage-stopped-on-november-17-2026).
-Rolling back a backend change is a `helm rollback pulse` to an earlier revision.
+Rolling back a backend change is a `helm rollback pulse` to an earlier revision. The release history lives in ConfigMaps on the workload clusters, so run Helm there with `HELM_DRIVER=configmap`.
 Do not uninstall the backend or shrink its PVC as a rollback shortcut. Pulse
 data is not copied between releases, and historical objects are neither
 imported nor deleted.
+
+Two errors changes outlive a rollback. `errors` stays append-only (Pulse
+refuses to turn it off), so a server from before distinct counting counts an
+SDK's resends twice. The `error_issues` flow and its table stay in metadata; on
+a chart without the flownode the flow does not run, and the next deploy that
+runs one recomputes the last day.
 
 ## Storage probe
 
@@ -342,6 +732,7 @@ bash infra/helm/pulse/test-managed.sh
 node --test .github/scripts/pulse-storage.test.mjs
 node --test .github/scripts/pulse-readiness.test.mjs
 PULSE_URL=http://127.0.0.1:4000 PULSE_AUTH=pilot:<password> node infra/helm/pulse/test-sentry-errors.mjs
+PULSE_URL=http://127.0.0.1:4000 PULSE_AUTH=pilot:<password> node infra/helm/pulse/test-symptoms-inputs.mjs
 helm repo add grafana https://grafana.github.io/helm-charts
 helm dependency build infra/helm/k8s-monitoring
 bash .github/scripts/pulse-collectors.test.sh

@@ -68,11 +68,11 @@ All third parties must maintain reasonable organizational and technical controls
 
 ## Exceptions
 
-Requests for exceptions must be submitted to the IT Manager for approval.
+Requests for exceptions must be submitted to the CTO for approval.
 
 ## Violations & enforcement
 
-Violations of this policy must be reported to the IT Manager. Non-compliance may result in disciplinary actions, up to termination of employment.
+Violations of this policy must be reported to the CTO. Non-compliance may result in disciplinary actions, up to termination of employment.
 
 ## Version history
 

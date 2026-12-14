@@ -87,10 +87,16 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       amp_integration_id: Keyword.get(opts, :amp_integration_id),
       amp_base_snapshot_id: Keyword.get(opts, :amp_base_snapshot_id),
       amp_snapshot_lineage_id: Keyword.get(opts, :amp_snapshot_lineage_id),
+      repository: Keyword.get(opts, :repository),
+      name: Keyword.get(opts, :name),
+      labels: Keyword.get(opts, :labels),
+      created_by_user_id: Keyword.get(opts, :created_by_user_id),
       template: Keyword.get(opts, :template, "default"),
       template_tag: Keyword.get(opts, :template_tag, "sha-abc"),
       vcpus: Keyword.get(opts, :vcpus, 2),
       memory_mb: Keyword.get(opts, :memory_mb, 4096),
+      memory_limit_mb: Keyword.get(opts, :memory_limit_mb),
+      metered_memory_bytes: Keyword.get(opts, :metered_memory_bytes),
       workspace_gb: Keyword.get(opts, :workspace_gb, 10),
       state: Keyword.get(opts, :state, :running),
       node_name: Keyword.get(opts, :node_name, "node-#{TuistTestSupport.Utilities.unique_integer()}"),
@@ -112,6 +118,9 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       archive_memory: Keyword.get(opts, :archive_memory),
       archive_attempted_at: opts |> Keyword.get(:archive_attempted_at) |> truncate(),
       archived_at: opts |> Keyword.get(:archived_at) |> truncate(),
+      archive_cached_epoch: Keyword.get(opts, :archive_cached_epoch),
+      lifetime_seconds: Keyword.get(opts, :lifetime_seconds),
+      expires_at: opts |> Keyword.get(:expires_at) |> truncate(),
       inserted_at: opts |> Keyword.get(:inserted_at) |> truncate()
     })
   end
@@ -120,13 +129,20 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
     account = Keyword.get_lazy(opts, :account, fn -> AccountsFixtures.account_fixture() end)
 
     agent_environment_id = Keyword.get(opts, :agent_environment_id)
+    # A user snapshot (`Tuist.Sandboxes.snapshot/2`) has an expiry and no Amp id.
+    expires_at = opts |> Keyword.get(:expires_at) |> truncate()
 
     Repo.insert!(%DiskSnapshot{
       account_id: account.id,
       amp_snapshot_id:
         Keyword.get_lazy(opts, :amp_snapshot_id, fn ->
-          if is_nil(agent_environment_id), do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
+          if is_nil(agent_environment_id) and is_nil(expires_at),
+            do: "snapshot-#{TuistTestSupport.Utilities.unique_integer()}"
         end),
+      expires_at: expires_at,
+      name: Keyword.get(opts, :name),
+      guest_grant: Keyword.get(opts, :guest_grant),
+      created_by_user_id: Keyword.get(opts, :created_by_user_id),
       lineage_id: Keyword.get(opts, :lineage_id),
       agent_environment_id: agent_environment_id,
       repository: Keyword.get(opts, :repository),
@@ -135,6 +151,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       node_name: Keyword.get(opts, :node_name, "node-a"),
       template: Keyword.get(opts, :template, "default"),
       template_tag: Keyword.get(opts, :template_tag, "sha-abc"),
+      rootfs_source: Keyword.get(opts, :rootfs_source),
       workspace_gb: Keyword.get(opts, :workspace_gb, 10),
       platform: Keyword.get(opts, :platform, :linux),
       disk_bytes: Keyword.get(opts, :disk_bytes),

@@ -2,12 +2,15 @@
 {{- $name := include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
 {{- $namespace := include "tuist.runnerCacheVolumesNamespace" . }}
 {{- $volumes := .Values.runnersFleetLinux.cacheVolumes }}
+{{- $main := ne .Chart.Name "runner-nodes" }}
+{{- if $main }}
 
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $name }}
   namespace: {{ $namespace }}
+{{- end }}
 {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $imageTag := required "cacheVolumes.image.tag or runnersController.image.tag is required" ($volumes.image.tag | default .Values.runnersController.image.tag) }}
 {{- /* sandboxd on the same nodes seeds and exports its sessions' checkouts through this agent. */}}
@@ -15,6 +18,7 @@ metadata:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace = .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 {{- end }}
+{{- if $main }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -103,6 +107,8 @@ spec:
   ports:
     - port: 8090
       targetPort: 8090
+{{- end }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -158,15 +164,21 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
+        # The agent lifts the disk guard it sets, so it must stay on a guarded host.
+        - key: tuist.dev/disk-guard
+          operator: Exists
       containers:
         - name: agent
           image: "{{ $volumes.image.repository }}:{{ $imageTag }}"
           command: [/usr/local/bin/cache-volumes]
           args:
             - --namespace={{ $namespace }}
-            - --authorize-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/cache-volumes/authorize
+            - --authorize-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
+            - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
             - --volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.volumeGB }}
             - --max-volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.maxVolumeGB }}
             {{- if $sandboxNamespace }}
@@ -181,6 +193,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            # Trusts the internal API's CA (server.internalTLS).
+            {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- end }}
           ports:
             - containerPort: 8090
             - name: metrics
@@ -227,7 +243,13 @@ spec:
             - name: kubelet-pods
               mountPath: /kubelet-pods
               readOnly: true
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
+        {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: devices
           hostPath: {path: /dev, type: Directory}
         - name: temporary
@@ -249,6 +271,8 @@ spec:
           hostPath:
             path: /var/lib/kubelet/pods
             type: Directory
+{{- end }}
+{{- if $main }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -304,6 +328,7 @@ spec:
               app.kubernetes.io/component: runner-cache-volumes
       ports:
         - {protocol: TCP, port: 8090}
+{{- end }}
 {{- end }}
 
 {{- end }}

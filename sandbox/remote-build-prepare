@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The [remote.macos] prepare in tuist.toml: Tuist runs it on the fresh macOS
+# runner of each remote build (`tuist xcodebuild build|test --remote`), before
+# it generates the workspace and builds. It installs only the pinned tuist;
+# sandbox/macos-boot, the default, installs every tool mise.toml pins, which
+# a build doesn't need and a runner doesn't have.
+# See https://docs.tuist.dev/en/guides/features/remote-builds/xcode#prepare
+set -euo pipefail
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet tuist

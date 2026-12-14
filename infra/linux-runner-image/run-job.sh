@@ -11,7 +11,7 @@
 # split into its own credential-free container so untrusted workflow
 # code never shares a process namespace with the dispatch token.
 #
-#   JIT present → exec ./run.sh --jitconfig <jit> --disableupdate
+#   JIT present → run ./run.sh --jitconfig <jit> --disableupdate
 #                 (single job, ephemeral, no auto-upgrade).
 #   JIT absent  → the poller exited without a claim (HTTP 410 stale
 #                 image, or an auth/transport abort). Nothing to run;
@@ -20,7 +20,135 @@
 
 set -uo pipefail
 
+# Every provider's executor runs as a child rather than being exec'ed, so
+# post_job runs after it. This script is the container's PID 1, which ignores
+# any signal it has no handler for, so the forwarding trap is installed first;
+# a signal that arrives before an executor starts is held and forwarded as
+# soon as it does. Only the first signal is forwarded: a second one (pod
+# deletion after the idle watchdog, or the reverse) would kill GitHub's run.sh,
+# which drops its trap after the first, mid-cancel.
+# executor_stop_signal is what makes the executor cancel its job now: SIGTERM
+# for most, but buildkite-agent takes a first SIGTERM as "finish the job, then
+# stop", which outlives the pod's grace period, and cancels on SIGQUIT.
+executor_pid=""
+executor_stop_signal=TERM
+signal_pending=""
+forward_signal() {
+  [ -n "${signal_pending}" ] && return
+  signal_pending=1
+  [ -n "${executor_pid}" ] && kill "-${executor_stop_signal}" "${executor_pid}" 2>/dev/null || true
+}
+trap forward_signal TERM INT
+
+# Starts an executor in the background, in its own process group: with job
+# control on, it does not inherit SIGINT as ignored (the Actions runner cancels
+# on SIGINT), and wait_executor can find what it leaves behind.
+start_executor() { # command...
+  set -m
+  "$@" &
+  executor_pid=$!
+  set +m
+  [ -n "${signal_pending}" ] && kill "-${executor_stop_signal}" "${executor_pid}" 2>/dev/null || true
+}
+
+# Whether anything the job started is still running once its executor has
+# exited. As the container's PID 1 that is every other process in the
+# container, whatever group or session it put itself in; elsewhere (tests)
+# only the executor's group.
+leftovers() {
+  if [ "$$" = 1 ]; then
+    local p
+    for p in /proc/[0-9]*; do
+      [ "${p#/proc/}" = 1 ] || return 0
+    done
+    return 1
+  fi
+  kill -0 -- "-${executor_pid}" 2>/dev/null
+}
+signal_leftovers() { # signal
+  if [ "$$" = 1 ]; then
+    kill "-$1" -1 2>/dev/null
+    # Steps may have run processes as root through sudo; bounded, since the job
+    # could have replaced sudo.
+    [ "$(id -u)" = 0 ] || timeout 5 sudo -n kill "-$1" -1 2>/dev/null
+  else
+    kill "-$1" -- "-${executor_pid}" 2>/dev/null
+  fi
+  return 0
+}
+
+# Waits until the executor and its process group are gone, and leaves its exit
+# code in rc. `wait` returns as soon as a trapped signal arrives (128+15);
+# returning then would let this script exit and the runtime SIGKILL the
+# executor mid-cleanup, while under exec it had the full grace period to cancel
+# and report. What the job left running (leftovers) gets 3s after a SIGTERM and
+# is then killed, so nothing of the job writes while post_job runs, and the
+# sweep does not eat the pod's grace period. Containers the job started live in
+# the DinD sidecar; --docker-teardown removes them.
+wait_executor() {
+  wait "${executor_pid}"
+  rc=$?
+  while kill -0 "${executor_pid}" 2>/dev/null; do
+    wait "${executor_pid}"
+    rc=$?
+  done
+  if leftovers; then
+    signal_leftovers CONT
+    signal_leftovers TERM
+    for _ in $(seq 1 30); do
+      leftovers || break
+      sleep 0.1
+    done
+    signal_leftovers KILL
+  fi
+  executor_pid=""
+}
+
+# Hold job steps at RLIMIT_NOFILE 1048576 whatever the Kata guest hands out:
+# Kata 4.4's guest gives soft=hard=2^30, and runtimes that size tables from
+# the limit then allocate at start (every BEAM took about 2.1 GB for its port
+# table, so a few Mix processes ran an 8 GB runner out of memory). Lowering
+# needs no privilege; a guest below the limit keeps its own.
+ulimit -n 1048576 2>/dev/null || true
+
 JIT_PATH=${TUIST_RUNNER_JIT_PATH:-/var/lib/tuist-runner/jit}
+
+# Where Tuist's runner agent lives. The stock runner image carries it under
+# /usr/local and /home/runner/actions-runner. A job image the customer chose
+# does not: the controller copies the agent image's bundle into a volume and
+# names it in TUIST_AGENT_ROOT, so the image itself runs unchanged.
+if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
+  AGENT_BIN="${TUIST_AGENT_ROOT}/bin"
+  AGENT_SHARE="${TUIST_AGENT_ROOT}/share"
+  RUNNER_ROOT="${TUIST_AGENT_ROOT}/actions-runner"
+  # The job's checkout and Docker cache state, kept outside the image's home
+  # (tuist-cache-volume's runnerStateFile).
+  STATE_HOME="${TUIST_AGENT_ROOT}/state"
+  export PATH="${AGENT_BIN}:${PATH}"
+  # The Actions runner is .NET and aborts at start without ICU, which stock
+  # Ubuntu and Debian images lack. Only those images get invariant
+  # globalization: the runner hands its environment to the job's steps.
+  if ! compgen -G "/usr/lib/*/libicuuc.so.*" >/dev/null && ! compgen -G "/usr/lib/libicuuc.so.*" >/dev/null; then
+    export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-1}"
+  fi
+  # Most images run as root, which the runner refuses without this. Their
+  # jobs run as root then, as GitHub's container jobs do, inside the VM. An
+  # image that sets its own USER keeps it.
+  if [ "$(id -u)" = 0 ]; then
+    export RUNNER_ALLOW_RUNASROOT=1
+  fi
+  # Stock images such as ubuntu:24.04 ship no CA bundle, so the runner could
+  # not reach GitHub. They get the agent's, which the job's steps inherit.
+  if [ -z "${SSL_CERT_FILE:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] \
+    && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/cert.pem ]; then
+    export SSL_CERT_FILE="${AGENT_SHARE}/ca-certificates.crt"
+  fi
+else
+  AGENT_BIN=/usr/local/bin
+  AGENT_SHARE=/usr/local/share/tuist
+  RUNNER_ROOT=/home/runner/actions-runner
+  STATE_HOME=/home/runner
+fi
 
 # Dispatch is the only source of this attestation. An untrusted job receives
 # no grant and must not inherit one from the image environment.
@@ -32,7 +160,7 @@ fi
 # Optional: route the job's Tuist cache at the account's per-job
 # endpoint when dispatch-poll.sh staged one. The CLI honors
 # TUIST_CACHE_ENDPOINT as a cache-endpoint override; exporting before
-# exec propagates it to the runner process. The job-start hook below
+# launch propagates it to the runner process. The job-start hook below
 # also publishes it to GitHub's job environment for container steps.
 # Falls back to default cache resolution when the file is absent.
 CACHE_ENDPOINT_PATH="${JIT_PATH}.cache-endpoint"
@@ -44,16 +172,52 @@ if [ -s "${CACHE_ENDPOINT_PATH}" ]; then
   fi
 fi
 
+CACHE_VOLUME_BIN="${AGENT_BIN}/tuist-cache-volume"
+CHECKOUT_STATE="${STATE_HOME}/.tuist-checkout.json"
+
+# Hands the job's caches back to the host once its executor has exited,
+# whichever CI provider ran it. After the job and outside its billed time; it
+# never affects the exit code. Each step does nothing when the job attached
+# nothing it covers.
+post_job() { # [github]
+  # Clean the job's Docker cache volume and hand it back, or report that a job
+  # without one used Docker.
+  if [ "${TUIST_DOCKER_CACHE:-}" = "1" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+    "${CACHE_VOLUME_BIN}" --docker-teardown || true
+  fi
+  # Unmount the job's cache volumes, which the mount broker loop-mounted in
+  # this VM, and report each beside its image; the host publishes none without.
+  if [ -n "${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+    "${CACHE_VOLUME_BIN}" --volume-teardown || true
+  fi
+  # Hand the host what the job's checkout added; the host verifies it and
+  # builds the next cached checkout from it. Only GitHub jobs get a checkout
+  # grant, and the state file is job-writable, so other providers skip it
+  # rather than pack a tree the host will refuse.
+  if [ "${1:-}" = github ] && [ -s "${CHECKOUT_STATE}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+    "${CACHE_VOLUME_BIN}" --checkout-export || true
+  fi
+}
+
+run_executor() {
+  start_executor "$@"
+  wait_executor
+}
+
 if [ -s "${JIT_PATH}.api-job.json" ]; then
-  [ -x /usr/local/bin/vitals.sh ] && /usr/local/bin/vitals.sh &
-  exec /usr/local/bin/tuist-job-runner --job-file "${JIT_PATH}.api-job.json" \
+  [ -x "${AGENT_BIN}/vitals.sh" ] && "${AGENT_BIN}/vitals.sh" &
+  run_executor "${AGENT_BIN}/tuist-job-runner" --job-file "${JIT_PATH}.api-job.json" \
     --builds-dir "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
+  post_job
+  exit "${rc}"
 fi
 
 if [ -s "${JIT_PATH}.gitlab.json" ]; then
-  [ -x /usr/local/bin/vitals.sh ] && /usr/local/bin/vitals.sh &
-  exec /usr/local/bin/tuist-gitlab-runner --job-file "${JIT_PATH}.gitlab.json" \
+  [ -x "${AGENT_BIN}/vitals.sh" ] && "${AGENT_BIN}/vitals.sh" &
+  run_executor "${AGENT_BIN}/tuist-gitlab-runner" --job-file "${JIT_PATH}.gitlab.json" \
     --builds-dir "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
+  post_job
+  exit "${rc}"
 fi
 
 BITRISE_ENV_PATH="${JIT_PATH}.bitrise-env"
@@ -84,7 +248,7 @@ if [ -s "${BITRISE_ENV_PATH}" ]; then
 bitrise_dirs:
   BITRISE_DATA_HOME_DIR: ${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}/bitrise
 hooks:
-  do_on_build_start: /usr/local/share/tuist/bitrise-hooks/build-start
+  do_on_build_start: ${AGENT_SHARE}/bitrise-hooks/build-start
 AGENT_CONFIG
   (
     umask 077
@@ -97,8 +261,8 @@ AGENT_CONFIG
   ) || echo "$(date -u +%FT%TZ) run-job: failed to stage the bitrise job env; the build will run unattributed"
   unset TUIST_RUNNER_REPORT_TOKEN
 
-  if [ -x /usr/local/bin/vitals.sh ]; then
-    /usr/local/bin/vitals.sh &
+  if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+    "${AGENT_BIN}/vitals.sh" &
   fi
 
   # The agent logs `Current task` the moment Bitrise assigns it a build,
@@ -108,13 +272,12 @@ AGENT_CONFIG
   : >"${BITRISE_AGENT_LOG}"
 
   echo "$(date -u +%FT%TZ) run-job: connecting bitrise agent"
-  /usr/local/bin/bitrise-den-agent connect \
+  start_executor "${AGENT_BIN}/bitrise-den-agent" connect \
     --server https://exec.bitrise.io \
     --single-task \
-    --tracking-id "$(hostname)" > >(tee -a "${BITRISE_AGENT_LOG}") 2>&1 &
-  agent_pid=$!
+    --tracking-id "$(hostname)" > >(tee -a "${BITRISE_AGENT_LOG}") 2>&1
+  agent_pid="${executor_pid}"
   unset BITRISE_DEN_AGENT_INTRO_SECRET
-  trap 'kill -TERM "${agent_pid}" 2>/dev/null || true' TERM INT
 
   idle_timeout="${TUIST_RUNNER_IDLE_TIMEOUT_SECONDS:-0}"
   if [ "${idle_timeout}" -gt 0 ] 2>/dev/null; then
@@ -129,14 +292,14 @@ AGENT_CONFIG
       done
       grep -q '"msg":"Current task' "${BITRISE_AGENT_LOG}" 2>/dev/null && exit 0
       echo "$(date -u +%FT%TZ) run-job: no bitrise build assigned within ${idle_timeout}s; terminating idle agent"
-      kill -TERM "${agent_pid}" 2>/dev/null || true
+      kill -TERM $$ 2>/dev/null || true # forward_signal, so it is sent once
     ) &
     printf '%s' "$!" >"${BITRISE_WATCHDOG_PID_FILE}" 2>/dev/null || true
   fi
 
-  wait "${agent_pid}"
-  rc=$?
+  wait_executor
   echo "$(date -u +%FT%TZ) run-job: bitrise agent exited ${rc}"
+  post_job
   exit "${rc}"
 fi
 
@@ -178,19 +341,22 @@ if [ -s "${BUILDKITE_ENV_PATH}" ]; then
   export TUIST_RUNNER_STATE_DIR="${TUIST_RUNNER_STATE_DIR:-/tmp/tuist-runner}"
   mkdir -p "${TUIST_RUNNER_STATE_DIR}" 2>/dev/null || true
 
-  if [ -x /usr/local/bin/vitals.sh ]; then
-    /usr/local/bin/vitals.sh &
+  if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+    "${AGENT_BIN}/vitals.sh" &
   fi
 
   echo "$(date -u +%FT%TZ) run-job: acquiring buildkite job ${BUILDKITE_AGENT_ACQUIRE_JOB}"
-  exec /usr/local/bin/buildkite-agent start \
+  executor_stop_signal=QUIT
+  run_executor "${AGENT_BIN}/buildkite-agent" start \
     --name "$(hostname)" \
-    --hooks-path /usr/local/share/tuist/buildkite-hooks \
+    --hooks-path "${AGENT_SHARE}/buildkite-hooks" \
     --plugins-path "${TUIST_RUNNER_STATE_DIR}/plugins" \
     --build-path "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}" \
     --enable-job-log-tmpfile \
     --job-log-path "${TUIST_RUNNER_STATE_DIR}" \
     --disconnect-after-job
+  post_job
+  exit "${rc}"
 fi
 
 if [ ! -s "${JIT_PATH}" ]; then
@@ -212,7 +378,7 @@ echo "$(date -u +%FT%TZ) run-job: JIT staged, starting runner"
 # step; the poller stages the server's group, which links the job to its
 # Tuist dashboard page.
 if [ -s "${JIT_PATH}.setup-info" ]; then
-  cp "${JIT_PATH}.setup-info" /home/runner/actions-runner/.setup_info 2>/dev/null ||
+  cp "${JIT_PATH}.setup-info" "${RUNNER_ROOT}/.setup_info" 2>/dev/null ||
     echo "$(date -u +%FT%TZ) run-job: could not install setup info; the job will run without the Tuist link"
 fi
 # Forensic vitals for this job's lifetime. Backgrounded so it keeps
@@ -220,8 +386,8 @@ fi
 # before a mid-job death lands in the Pod logs, the only trail left
 # once the VM is reaped. Guarded so a missing script (older image)
 # never blocks the runner.
-if [ -x /usr/local/bin/vitals.sh ]; then
-  /usr/local/bin/vitals.sh &
+if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+  "${AGENT_BIN}/vitals.sh" &
 fi
 
 # Idle watchdog. GitHub assigns a queued job to any label-eligible
@@ -250,8 +416,6 @@ fi
 # earlier, never make it fire on a live job.
 JOB_STARTED_MARKER=/tmp/tuist-runner-job-started
 JOB_STARTED_HOOK=/tmp/tuist-runner-job-started-hook.sh
-CACHE_VOLUME_BIN=/usr/local/bin/tuist-cache-volume
-CHECKOUT_STATE=/home/runner/.tuist-checkout.json
 WATCHDOG_PID_FILE=/tmp/tuist-runner-watchdog.pid
 rm -f "${JOB_STARTED_MARKER}" "${WATCHDOG_PID_FILE}"
 cat >"${JOB_STARTED_HOOK}" <<HOOK
@@ -270,14 +434,9 @@ if [ -n "\${TUIST_CACHE_ENDPOINT:-}" ]; then
     echo "::warning::Could not publish the runner cache endpoint to the job environment"
   fi
 fi
-for _var in TUIST_CACHE_SIGNING_GRANT TUIST_CACHE_VOLUME_URL TUIST_CACHE_VOLUME_POD TUIST_CACHE_VOLUME_UID; do
+for _var in TUIST_CACHE_VOLUME_URL TUIST_CACHE_VOLUME_POD TUIST_CACHE_VOLUME_UID; do
   _value="\${!_var:-}"
   if [ -n "\${_value}" ]; then
-    # GitHub prints GITHUB_ENV values in later step headers. Register the
-    # dispatch credential before publishing it to that environment.
-    if [ "\${_var}" = "TUIST_CACHE_SIGNING_GRANT" ]; then
-      printf '::add-mask::%s\\n' "\${_value}"
-    fi
     printf '%s=%s\\n' "\${_var}" "\${_value}" >> "\${GITHUB_ENV}"
   fi
 done
@@ -286,6 +445,21 @@ done
 # The runner offers a token only to jobs granted id-token: write.
 if [ -n "\${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "\${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
   "${CACHE_VOLUME_BIN}" --prove-execution || true
+fi
+# GitHub runs any queued job its labels match on this runner, not necessarily
+# the one dispatch claimed it for, so the cache-signing grant comes from the
+# host for the job it actually runs: none for a fork's pull request. Only a host
+# that cannot say leaves a grant dispatch staged (an older poller's).
+if [ -n "\${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+  if _grant="\$("${CACHE_VOLUME_BIN}" --grant)"; then
+    TUIST_CACHE_SIGNING_GRANT="\${_grant}"
+  fi
+fi
+if [ -n "\${TUIST_CACHE_SIGNING_GRANT:-}" ]; then
+  # GitHub prints GITHUB_ENV values in later step headers. Register the
+  # credential before publishing it to that environment.
+  printf '::add-mask::%s\\n' "\${TUIST_CACHE_SIGNING_GRANT}"
+  printf 'TUIST_CACHE_SIGNING_GRANT=%s\\n' "\${TUIST_CACHE_SIGNING_GRANT}" >> "\${GITHUB_ENV}"
 fi
 # Move dockerd onto the repository's Docker cache volume before the runner
 # pulls job and service containers, beside the cached checkout and within its
@@ -310,8 +484,8 @@ chmod +x "${JOB_STARTED_HOOK}"
 export ACTIONS_RUNNER_HOOK_JOB_STARTED="${JOB_STARTED_HOOK}"
 # After the job's steps, annotate a job that ran the VM out of memory or came
 # close, so its author sees the cause instead of an unexplained exit 137.
-if [ -x /usr/local/bin/memory-report.sh ]; then
-  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/memory-report.sh
+if [ -x "${AGENT_BIN}/memory-report.sh" ]; then
+  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED="${AGENT_BIN}/memory-report.sh"
 fi
 
 idle_timeout="${TUIST_RUNNER_IDLE_TIMEOUT_SECONDS:-0}"
@@ -326,7 +500,7 @@ idle_timeout="${TUIST_RUNNER_IDLE_TIMEOUT_SECONDS:-0}"
 # stays empty until GitHub actually routes something here. Only the two
 # job-request message types count; a refresh or cancel message is not an
 # assignment.
-RUNNER_PERF_DIR=/home/runner/actions-runner/_perf
+RUNNER_PERF_DIR="${RUNNER_ROOT}/_perf"
 RUNNER_PERF_FILE="${RUNNER_PERF_DIR}/Runner.perf"
 rm -rf "${RUNNER_PERF_DIR}"
 export RUNNER_PERFLOG="${RUNNER_PERF_DIR}"
@@ -339,11 +513,13 @@ job_message_received() {
     "${RUNNER_PERF_FILE}" 2>/dev/null
 }
 
-./run.sh --jitconfig "${jit}" --disableupdate &
-runner_pid=$!
-
-# Forward pod-deletion SIGTERM to the runner so it deregisters cleanly.
-trap 'kill -TERM "${runner_pid}" 2>/dev/null || true' TERM INT
+cd "${RUNNER_ROOT}" || exit 1
+# Without RUNNER_MANUALLY_TRAP_SIG, run.sh dies on SIGTERM and leaves the
+# Listener running; with it, run.sh sends the Listener SIGINT, which cancels
+# the job and deregisters, and waits for it. Job steps see it too; it holds no
+# secret.
+start_executor env RUNNER_MANUALLY_TRAP_SIG=1 ./run.sh --jitconfig "${jit}" --disableupdate
+runner_pid="${executor_pid}"
 
 if [ "${idle_timeout}" -gt 0 ] 2>/dev/null; then
   (
@@ -378,36 +554,13 @@ if [ "${idle_timeout}" -gt 0 ] 2>/dev/null; then
       worker_wait=$((worker_wait + 1))
     done
     echo "$(date -u +%FT%TZ) run-job: no job assigned within ${idle_timeout}s; terminating idle runner"
-    kill -TERM "${runner_pid}" 2>/dev/null || true
+    kill -TERM $$ 2>/dev/null || true # forward_signal, so it is sent once
   ) &
   watchdog_pid=$!
   printf '%s' "${watchdog_pid}" >"${WATCHDOG_PID_FILE}" 2>/dev/null || true
 fi
 
-# Re-wait until the runner is really gone. `wait` returns the moment a
-# trapped signal arrives (128+15), so a single wait would let this script —
-# the container's main process — exit milliseconds after SIGTERM, and the
-# runtime would SIGKILL run.sh mid-cleanup. Under `exec` the runner was the
-# main process and got the full terminationGracePeriod to cancel the job,
-# report status and deregister; looping restores that window, and leaves rc
-# as the runner's real exit code rather than a blanket 143.
-wait "${runner_pid}"
-rc=$?
-while kill -0 "${runner_pid}" 2>/dev/null; do
-  wait "${runner_pid}"
-  rc=$?
-done
+wait_executor
 [ -n "${watchdog_pid:-}" ] && kill "${watchdog_pid}" 2>/dev/null || true
-# Clean the job's Docker cache volume and hand it back, or report that a job
-# without one used Docker. After the job and outside its billed time; never
-# affects the exit code.
-if [ "${TUIST_DOCKER_CACHE:-}" = "1" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
-  "${CACHE_VOLUME_BIN}" --docker-teardown || true
-fi
-# Hand the host what the job's checkout added, after the job and outside its
-# billed time; the host verifies it and builds the next cached checkout from it.
-# Never affects the exit code.
-if [ -s "${CHECKOUT_STATE}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
-  "${CACHE_VOLUME_BIN}" --checkout-export || true
-fi
+post_job github
 exit "${rc}"

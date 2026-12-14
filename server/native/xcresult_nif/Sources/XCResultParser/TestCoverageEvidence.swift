@@ -18,14 +18,15 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
         /// What ran around a suite's tests and belongs to none: class `setUp`, a one-time
         /// bootstrap. Every test of the suite may depend on it.
         case suite
-        /// Everything the target's process executed: the floor for each of its tests.
+        /// Everything the target's process executed. Older clients wrote it; it's decoded so their
+        /// bundles still parse, and ``inRepository(manifest:)`` drops it.
         case target
     }
 
     public struct Scope: Codable, Equatable, Sendable {
         public var kind: Kind
         public var module: String
-        /// Empty for a target scope and for a test outside any suite.
+        /// Empty for a test outside any suite.
         public var suite: String
         /// Empty unless the scope is a test.
         public var name: String
@@ -114,8 +115,8 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
     }
 
     /// The evidence over repository-relative paths, without the files Git cannot vouch for
-    /// (outside the checkout, or in a dependency checkout) and without the scopes left with
-    /// nothing.
+    /// (outside the checkout, or in a dependency checkout), without the target scopes older
+    /// clients wrote, and without the scopes left with nothing.
     public func inRepository(manifest: XcodeCoverageManifest) -> TestCoverageEvidence {
         let roots = XcodeCoverageParser.roots(manifest.rootDirectories)
         var keptPaths: [String] = []
@@ -133,6 +134,7 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
             }
         }
         let keptScopes = scopes.compactMap { scope -> Scope? in
+            guard scope.kind != .target else { return nil }
             var linesByFile: [Int: IndexSet] = [:]
             for (position, file) in scope.files.enumerated() {
                 guard file < newIndex.count, let kept = newIndex[file] else { continue }

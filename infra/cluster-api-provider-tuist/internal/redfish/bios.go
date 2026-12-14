@@ -36,6 +36,69 @@ func (c *Client) attributes(ctx context.Context, path string) (Attributes, error
 	return bios.Attributes, nil
 }
 
+// NamedSetting is one BIOS attribute as of the last POST, with the name and
+// menu the attribute registry gives it.
+type NamedSetting struct {
+	Attribute, Name, Menu string
+	// Value is the registry's display name for the value where it has one.
+	Value any
+}
+
+// BIOSSettings reads every BIOS attribute as of the last POST but MAPIDS,
+// named from the BIOS's attribute registry in its order, then any it does
+// not name, sorted. When the registry cannot be read it returns them all
+// unnamed with the registry's error.
+func (c *Client) BIOSSettings(ctx context.Context) ([]NamedSetting, error) {
+	var bios struct {
+		AttributeRegistry string
+		Attributes        Attributes
+	}
+	if err := c.Get(ctx, biosPath, &bios); err != nil {
+		return nil, err
+	}
+	var registry struct {
+		RegistryEntries struct {
+			Attributes []struct {
+				AttributeName, DisplayName, MenuPath string
+				Value                                []struct{ ValueName, ValueDisplayName string }
+			}
+		}
+	}
+	err := fmt.Errorf("the BIOS names no attribute registry")
+	if bios.AttributeRegistry != "" {
+		err = c.Get(ctx, "/redfish/v1/Registries/"+bios.AttributeRegistry+".json", &registry)
+	}
+	if err != nil {
+		err = fmt.Errorf("read the attribute registry: %w", err)
+	}
+	var settings []NamedSetting
+	named := map[string]bool{mapIDs: true}
+	for _, e := range registry.RegistryEntries.Attributes {
+		value, ok := bios.Attributes[e.AttributeName]
+		if !ok || named[e.AttributeName] {
+			continue
+		}
+		named[e.AttributeName] = true
+		for _, v := range e.Value {
+			if v.ValueDisplayName != "" && fmt.Sprint(value) == v.ValueName {
+				value = v.ValueDisplayName
+			}
+		}
+		settings = append(settings, NamedSetting{Attribute: e.AttributeName, Name: e.DisplayName, Menu: strings.TrimPrefix(e.MenuPath, "./"), Value: value})
+	}
+	var unnamed []string
+	for name := range bios.Attributes {
+		if !named[name] {
+			unnamed = append(unnamed, name)
+		}
+	}
+	sort.Strings(unnamed)
+	for _, name := range unnamed {
+		settings = append(settings, NamedSetting{Attribute: name, Value: bios.Attributes[name]})
+	}
+	return settings, err
+}
+
 // Writable reports which attributes the BIOS lets Redfish set.
 func Writable(attrs Attributes) map[string]bool {
 	list, _ := attrs[mapIDs].(string)

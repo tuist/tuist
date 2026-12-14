@@ -7,10 +7,11 @@ import TuistProcess
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCore
 @testable import TuistTesting
 
-@Suite struct CodesignControllerTests {
+@Suite(.coverageAttribution) struct CodesignControllerTests {
     private let commandRunner = MockCommandRunning()
     private let subject: CodesignController
     private let unsignedPath: AbsolutePath

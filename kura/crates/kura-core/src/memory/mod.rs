@@ -11,6 +11,7 @@ use crate::constants::RESPONSE_STREAM_SEND_BUFFER_BYTES;
 use crate::metrics::Metrics;
 
 mod cgroup;
+mod demand;
 mod pools;
 mod pressure;
 mod reservation;
@@ -21,6 +22,7 @@ pub use cgroup::{
     ContainerMemoryPressureSample, ContainerMemorySnapshot, container_memory_pressure_sample,
     container_memory_protection, container_memory_snapshot,
 };
+pub use demand::FloorDemandSnapshot;
 pub use pressure::MemoryPressure;
 pub use reservation::{
     ForegroundAdmissionTimeout, ForegroundMemoryReservation, MemoryPermit, MmapMemoryPermit,
@@ -28,6 +30,7 @@ pub use reservation::{
     ResponseStreamMemoryPermit, ResponseTransportGuard, TransientMemoryReservation,
 };
 
+use demand::FloorDemand;
 use pools::MemoryPools;
 use pressure::transition;
 use reservation::{
@@ -92,6 +95,7 @@ struct MemoryControllerInner {
     working_set_state: AtomicU8,
     observation_sequence: AtomicU64,
     foreground_waiters: AtomicU64,
+    floor_demand: FloorDemand,
     response_stream_waiters: AtomicU64,
     #[cfg(test)]
     response_stream_notify_without_waiters: AtomicBool,
@@ -219,6 +223,7 @@ impl MemoryController {
                 working_set_state: AtomicU8::new(MemoryPressure::Normal.as_u8()),
                 observation_sequence: AtomicU64::new(0),
                 foreground_waiters: AtomicU64::new(0),
+                floor_demand: FloorDemand::new(),
                 response_stream_waiters: AtomicU64::new(0),
                 #[cfg(test)]
                 response_stream_notify_without_waiters: AtomicBool::new(false),
@@ -422,8 +427,26 @@ impl MemoryController {
         self.inner.pools.transient_reserved_bytes() as u64
     }
 
+    /// Foreground demand on the floor pool, which `/status/rollout` reports
+    /// so the orchestrator can size the floor from it.
+    pub fn floor_demand(&self) -> FloorDemandSnapshot {
+        self.inner.floor_demand.snapshot()
+    }
+
     pub fn elastic_transient_capacity_bytes(&self) -> u64 {
         self.inner.pools.elastic_transient_capacity_bytes() as u64
+    }
+
+    /// Floor bytes set aside for write replies, outside
+    /// `transient_capacity_bytes`.
+    pub fn write_reply_reserve_bytes(&self) -> u64 {
+        self.inner.pools.write_reply_reserve_bytes() as u64
+    }
+
+    /// Floor bytes held, across the shared floor pool and the slice set aside
+    /// for write replies.
+    pub fn floor_reserved_bytes(&self) -> u64 {
+        self.transient_reserved_bytes() + self.inner.pools.write_reply_reserved_bytes() as u64
     }
 
     pub fn elastic_transient_reserved_bytes(&self) -> u64 {
@@ -453,11 +476,13 @@ impl MemoryController {
     /// independent byte permits. Pressure stops elastic borrowing and halves
     /// ceiling-derived capacity. Already-open sessions may drain above this cap.
     pub fn multipart_upload_capacity(&self) -> usize {
+        // Sized from the whole floor, the reply slice included, like the other
+        // floor-derived limits.
+        let floor_bytes = self.transient_capacity_bytes() + self.write_reply_reserve_bytes();
+        let ceiling_bytes = floor_bytes + self.elastic_transient_capacity_bytes();
         let capacity_bytes = match self.pressure() {
-            MemoryPressure::Normal => self.foreground_transient_capacity_bytes(),
-            MemoryPressure::Constrained => self
-                .transient_capacity_bytes()
-                .min(self.foreground_transient_capacity_bytes() / 2),
+            MemoryPressure::Normal => ceiling_bytes,
+            MemoryPressure::Constrained => floor_bytes.min(ceiling_bytes / 2),
             MemoryPressure::Critical => return 0,
         };
         usize::try_from(capacity_bytes / (1024 * 1024))
@@ -618,13 +643,13 @@ impl MemoryController {
             .record_memory_action("response_materialization_admission_wait");
         // Registering as a waiter is what stops a later arrival from taking the
         // headroom this one is queued for.
-        let _waiter = ForegroundWaiter::new(self.inner.clone());
+        let _waiter = ForegroundWaiter::new(self.inner.clone(), requested_bytes as u64);
         let transient = timeout(
             RESPONSE_MATERIALIZATION_ADMISSION_TIMEOUT,
             self.reserve_transient(requested_bytes as u64, AdmissionClass::Foreground),
         )
         .await
-        .map_err(|_| ())??;
+        .map_err(|_| self.inner.floor_demand.record_timeout())??;
         Ok(Some(MemoryPermit {
             _transient: transient,
         }))
@@ -792,7 +817,7 @@ impl MemoryController {
                 self.inner
                     .metrics
                     .record_memory_action("foreground_upload_admission_wait");
-                let _waiter = ForegroundWaiter::new(self.inner.clone());
+                let _waiter = ForegroundWaiter::new(self.inner.clone(), requested_bytes);
                 match timeout(
                     FOREGROUND_ADMISSION_TIMEOUT,
                     self.reserve_transient(requested_bytes, AdmissionClass::Foreground),
@@ -803,6 +828,7 @@ impl MemoryController {
                         Ok((ForegroundMemoryReservation::new(reservation), true))
                     }
                     Ok(Err(())) | Err(_) => {
+                        self.inner.floor_demand.record_timeout();
                         self.inner
                             .metrics
                             .record_memory_action("foreground_upload_admission_timeout");
@@ -1133,6 +1159,14 @@ impl MemoryController {
             self.wait_until_admission_allowed(class).await;
             let permit = self.inner.pools.acquire_transient(permits).await?;
             if self.allow_transient_admission(class) {
+                if class == AdmissionClass::Foreground {
+                    // A foreground caller waits here inside a ForegroundWaiter,
+                    // so its bytes are still queued: count them once.
+                    self.inner.floor_demand.record_admitted(
+                        self.transient_reserved_bytes()
+                            .saturating_sub(requested_bytes),
+                    );
+                }
                 return Ok(TransientMemoryReservation {
                     controller: self.clone(),
                     permit: Some(permit),
@@ -1184,7 +1218,14 @@ impl MemoryController {
         let permits = u32::try_from(requested_bytes).map_err(|_| ())?;
         let mut reservation = self.empty_transient(elasticity);
         match self.inner.pools.try_acquire_transient(permits) {
-            Ok(permit) => reservation.permit = Some(permit),
+            Ok(permit) => {
+                reservation.permit = Some(permit);
+                if class == AdmissionClass::Foreground {
+                    self.inner
+                        .floor_demand
+                        .record_admitted(self.transient_reserved_bytes());
+                }
+            }
             Err(()) if borrows => {
                 reservation.elastic_permit = Some(self.try_acquire_elastic_transient(permits)?)
             }
@@ -1628,7 +1669,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            unbounded.transient_capacity_bytes(),
+            unbounded.transient_capacity_bytes() + unbounded.write_reply_reserve_bytes(),
             ceiling_headroom as u64
         );
 
@@ -1640,7 +1681,10 @@ mod tests {
             hard_limit,
             Some(anon_budget),
         );
-        assert_eq!(bounded.transient_capacity_bytes(), anon_budget);
+        assert_eq!(
+            bounded.transient_capacity_bytes() + bounded.write_reply_reserve_bytes(),
+            anon_budget
+        );
         assert!(bounded.transient_capacity_bytes() < unbounded.transient_capacity_bytes());
 
         // A floor roomier than the ceiling allows cannot inflate the budget past
@@ -1652,7 +1696,10 @@ mod tests {
             hard_limit,
             Some(runtime_limit * 4),
         );
-        assert_eq!(generous.transient_capacity_bytes(), ceiling_headroom as u64);
+        assert_eq!(
+            generous.transient_capacity_bytes() + generous.write_reply_reserve_bytes(),
+            ceiling_headroom as u64
+        );
     }
 
     /// A controller whose floor-derived budget is a fraction of its ceiling
@@ -1670,22 +1717,28 @@ mod tests {
             forced,
             Some(anon_budget),
         );
-        (controller, anon_budget, hard_limit - soft_limit)
+        // The shared floor pool: the published floor less the reply slice.
+        let floor_pool = controller.transient_capacity_bytes();
+        assert_eq!(
+            floor_pool + controller.write_reply_reserve_bytes(),
+            anon_budget
+        );
+        (controller, floor_pool, hard_limit - soft_limit)
     }
 
     #[test]
     fn the_elastic_pool_is_exactly_the_headroom_the_floor_clamp_discards() {
-        let (controller, anon_budget, ceiling_headroom) = elastic_controller(None);
+        let (controller, floor_pool, ceiling_headroom) = elastic_controller(None);
+        let reply_slice = controller.write_reply_reserve_bytes();
 
-        assert_eq!(controller.transient_capacity_bytes(), anon_budget);
         assert_eq!(
             controller.elastic_transient_capacity_bytes(),
-            ceiling_headroom - anon_budget
+            ceiling_headroom - floor_pool - reply_slice
         );
         // Borrowing can never take anonymous admission past what a node with no
         // published floor would already have granted.
         assert_eq!(
-            controller.foreground_transient_capacity_bytes(),
+            controller.foreground_transient_capacity_bytes() + reply_slice,
             ceiling_headroom
         );
     }
@@ -1766,6 +1819,46 @@ mod tests {
             anon_budget - 2 * mebibyte
         );
         assert!(held.try_resize(0).is_ok());
+    }
+
+    // A read queued on a full floor takes every permit the floor releases, so
+    // a try-only reply there fails however small it is. Replies draw on their
+    // own floor slice instead, or a read burst refuses every write.
+    #[tokio::test]
+    async fn a_write_reply_is_admitted_while_a_read_waits_on_a_full_floor() {
+        let (controller, _, _) = elastic_controller(None);
+        let floor = controller.transient_capacity_bytes();
+        let held = controller.try_reserve_foreground_memory(floor).unwrap();
+        let waiting_read = tokio::spawn({
+            let controller = controller.clone();
+            async move {
+                controller
+                    .reserve_response_materialization(512)
+                    .await
+                    .map(drop)
+            }
+        });
+        while controller.inner.foreground_waiters.load(Ordering::Acquire) == 0 {
+            tokio::task::yield_now().await;
+        }
+
+        let mut write = controller.try_reserve_elastic_foreground_memory(0).unwrap();
+        write.try_resize(64 * 1024).unwrap();
+        let reply = write
+            .try_reserve_reply(4096)
+            .expect("the reply slice admits a write's reply behind a queued read")
+            .expect("a non-empty reply holds a permit");
+        assert_eq!(controller.transient_reserved_bytes(), floor);
+
+        // The slice is floor memory set aside, not more of it, and a reply
+        // larger than the slice still falls back to the shared floor.
+        assert!(
+            write
+                .try_reserve_reply(controller.write_reply_reserve_bytes() + 1)
+                .is_err()
+        );
+        drop((reply, write, held));
+        waiting_read.await.unwrap().unwrap();
     }
 
     #[test]
@@ -2621,6 +2714,12 @@ mod tests {
                 .is_err()
         );
         assert!(started_at.elapsed() >= RESPONSE_MATERIALIZATION_ADMISSION_TIMEOUT);
+
+        // The floor is sized from this: the shed response's bytes count as
+        // demand above the full pool, not just as a pool at capacity.
+        let demand = controller.floor_demand();
+        assert_eq!(demand.recent_peak_bytes, anon_budget + 2 * 4096);
+        assert_eq!((demand.waits, demand.timeouts), (1, 1));
     }
 
     #[tokio::test]

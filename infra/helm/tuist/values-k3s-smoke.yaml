@@ -28,9 +28,6 @@ server:
       cpu: 500m
       memory: 512Mi
 
-cache:
-  enabled: false
-
 postgresql:
   embedded:
     persistence:

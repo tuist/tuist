@@ -1,7 +1,7 @@
 defmodule Tuist.MCP.GradleIntegrationGuide do
   @moduledoc false
 
-  @plugin_version "0.10.0"
+  @plugin_version "0.22.0"
 
   def plugin_version, do: @plugin_version
 
@@ -53,19 +53,21 @@ defmodule Tuist.MCP.GradleIntegrationGuide do
 
     1. Use `list_accounts` to discover account handles, then `list_projects` to reuse an existing Gradle project when appropriate.
     2. If needed, call `create_project` with `build_system=gradle`. Create an organization only when the user explicitly wants one.
-    3. Verify command-line authentication against the same server URL:
+    3. If an authorized `TUIST_TOKEN` is supplied to Gradle, use it directly. No Tuist CLI or stored login is required for this path. Keep the token in the environment, not in repository files or tool arguments. The verification build and its accepted reports below check whether it has the required permissions; the variable's presence alone does not prove authentication.
+
+    4. Otherwise, verify a stored command-line login against the same server URL:
 
        ```sh
        tuist auth whoami --url #{server_url}
        ```
 
-    4. If that command is not authenticated, stop and ask the user to run:
+    5. Without a usable build credential, ask the user to supply one through their secret manager or complete an authorized login:
 
        ```sh
        tuist auth login --url #{server_url}
        ```
 
-       Do not invent credentials, reuse a Model Context Protocol token as a build token, or continue to a Gradle verification build. After the user finishes, rerun `tuist auth whoami` yourself.
+       Browser login is an interactive alternative, not a headless requirement. Do not invent credentials or reuse a Model Context Protocol token as a build token. Once credentials are supplied, continue with the matching path above. If a build rejects them, report the denial and request renewal instead of silently falling back to browser login.
 
     Keep the server origin identical everywhere, including the hostname spelling. For example, credentials stored for `localhost` are not discovered when the project uses `127.0.0.1`.
 
@@ -141,7 +143,9 @@ defmodule Tuist.MCP.GradleIntegrationGuide do
     TUIST_SHARD_INDEX=0 ./gradlew test
     ```
 
-    Tune the plan with `-PtuistShardMax`, `-PtuistShardMin`, and `-PtuistShardMaxDuration`. Let Tuist derive the shard reference unless the workflow needs `TUIST_SHARD_REFERENCE`.
+    Tune the plan with `-PtuistShardMax`, `-PtuistShardMin`, and `-PtuistShardMaxDuration`. Let Tuist derive the shard reference unless the workflow needs `TUIST_SHARD_REFERENCE`. When the shards run a test task other than `test`, such as `testDebugUnitTest` in Android projects, pass it to the plan with `-PtuistShardTestTask=testDebugUnitTest` and run that same task in each shard.
+
+    For code coverage, turn it on in the `tuist` block with `coverage { enabled = true }`, or for one invocation with `TUIST_TEST_COVERAGE=1`. The plugin measures JVM and Android unit tests with JaCoCo and uploads coverage with each test run. Once every test job for a commit has finished, run `./gradlew tuistCoverageComplete` in continuous integration.
 
     Report the before-and-after duration, executed task count, remote cache hits, files changed, and any tasks that remain uncacheable.
     """

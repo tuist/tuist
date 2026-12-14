@@ -3,8 +3,10 @@ import Testing
 import TuistEnvironment
 @testable import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct ResourceLocatorTests {
     @Test(.withMockedEnvironment())
     func generatedProjectCASPluginCandidates_prefersTheInstalledCopy() throws {

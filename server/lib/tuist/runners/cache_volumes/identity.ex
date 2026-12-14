@@ -13,6 +13,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.GitLab.Client, as: GitLabClient
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowRuns
   alias Tuist.VCS
@@ -40,7 +42,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: scope,
          repository_id: nil,
          trusted: trusted,
-         writer_branch: buildkite_stored_writer_branch(identity["writer_branch"])
+         writer_branch: buildkite_stored_writer_branch(identity["writer_branch"]),
+         read_only_reason: buildkite_stored_read_only_reason(identity["read_only_reason"])
        }}
     else
       _ -> {:error, :unavailable}
@@ -55,6 +58,20 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
       %GitLab.Job{account_id: ^account_id} = assigned ->
         live_gitlab_identity(assigned)
+
+      _ ->
+        {:error, :unavailable}
+    end
+  end
+
+  # A remote build (`Tuist.Runners.RemoteBuilds`) reads its repository's
+  # GitHub-scoped volumes, the ones CI saves, the way a pull request does: it
+  # builds an uploaded working tree nobody reviewed, so it never saves. Any
+  # other API job runs a caller's script and gets no volumes.
+  def resolve(%{provider: "api", account_id: account_id} = job) do
+    case RemoteBuilds.get(account_id, job.workflow_job_id) do
+      %RemoteBuild{repository_id: repository_id} when is_integer(repository_id) ->
+        read_only(repository_id, true)
 
       _ ->
         {:error, :unavailable}
@@ -348,6 +365,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          repository when is_binary(repository) and repository != "" <- env["BUILDKITE_REPO"] do
       # Use only the server-fetched protected fields, never the plugin's environment.
       repository_hash = :sha256 |> :crypto.hash(repository) |> Base.encode16(case: :lower)
+      writer_branch = buildkite_writer_branch(env, repository)
 
       {:ok,
        %{
@@ -356,7 +374,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: pipeline <> ":" <> repository_hash,
          repository_id: nil,
          trusted: buildkite_writer?(env),
-         writer_branch: buildkite_writer_branch(env, repository)
+         writer_branch: writer_branch,
+         read_only_reason: if(is_nil(writer_branch), do: buildkite_read_only_reason(env))
        }}
     else
       _ -> {:error, :unavailable}
@@ -397,6 +416,27 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
        do: Buildkite.same_repository?(pull_request_repository, repository)
 
   defp buildkite_same_repository_build?(_env, _repository), do: false
+
+  # Why a build has no writer branch, as one of a fixed set of codes, so the job
+  # log can say why it won't save. Never the environment's own value.
+  defp buildkite_read_only_reason(env) do
+    cond do
+      env["BUILDKITE_TAG"] not in [nil, ""] -> "tag"
+      env["BUILDKITE_SOURCE"] not in ["webhook", "schedule"] -> buildkite_source_reason(env["BUILDKITE_SOURCE"])
+      env["BUILDKITE_BRANCH"] in [nil, ""] -> "no_branch"
+      true -> "fork_pull_request"
+    end
+  end
+
+  defp buildkite_source_reason("trigger_job"), do: "trigger_job_build"
+  defp buildkite_source_reason("api"), do: "api_build"
+  defp buildkite_source_reason("ui"), do: "ui_build"
+  defp buildkite_source_reason(_source), do: "unknown_build_source"
+
+  @buildkite_read_only_reasons ~w(tag trigger_job_build api_build ui_build unknown_build_source no_branch fork_pull_request)
+
+  defp buildkite_stored_read_only_reason(reason) when reason in @buildkite_read_only_reasons, do: reason
+  defp buildkite_stored_read_only_reason(_), do: nil
 
   defp buildkite_stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
   defp buildkite_stored_writer_branch(_), do: nil

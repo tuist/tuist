@@ -3,6 +3,8 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
   use Mimic
 
   alias Tuist.Automations.Actions.SendSlackAction
+  alias Tuist.Automations.SlackDigestEntry
+  alias Tuist.Automations.Workers.SlackDigestWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Projects
   alias Tuist.Slack
@@ -40,6 +42,57 @@ defmodule Tuist.Automations.Actions.SendSlackActionTest do
            )
 
     refute JSON.encode!(job.args) =~ "https://hooks.slack.com"
+  end
+
+  test "grouped actions store the test case and send the group five minutes after the first match" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    id = Ecto.UUID.generate()
+    action = %{"type" => "send_slack", "channel" => "C123", "message" => "unused", "delivery" => "grouped"}
+
+    expect(Tests, :get_test_case_by_id, fn ^id ->
+      {:ok, %{id: id, name: "testPay", module_name: "WalletTests", suite_name: "PaySuite", project_id: alert.project_id}}
+    end)
+
+    before = DateTime.utc_now()
+    assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, action, :recovered)
+    assert all_enqueued(worker: SlackNotificationWorker) == []
+
+    assert [send] = all_enqueued(worker: SlackDigestWorker)
+    assert send.args == %{"alert_id" => alert.id, "channel" => "C123"}
+    assert DateTime.diff(send.scheduled_at, before, :second) in 299..301
+
+    assert [entry] = Repo.all(SlackDigestEntry)
+    assert entry.event == "recovered"
+
+    assert %{
+             alert_id: alert_id,
+             channel: "C123",
+             phase: "recovered",
+             test_case_id: ^id,
+             test_case_name: "testPay",
+             module_name: "WalletTests",
+             suite_name: "PaySuite"
+           } = entry
+
+    assert alert_id == alert.id
+  end
+
+  test "grouped entries record the event-driven trigger that fired, sharing one pending send" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    id = Ecto.UUID.generate()
+    action = %{"type" => "send_slack", "channel" => "C123", "message" => "unused", "delivery" => "grouped"}
+
+    expect(Tests, :get_test_case_by_id, 2, fn ^id ->
+      {:ok, %{id: id, name: "testPay", module_name: "WalletTests", suite_name: "PaySuite", project_id: alert.project_id}}
+    end)
+
+    assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id, event: "state_changed_to_muted"}, action)
+    assert :ok = SendSlackAction.execute(alert, %{type: :test_case, id: id}, action)
+
+    assert ["state_changed_to_muted", "triggered"] =
+             SlackDigestEntry |> Repo.all() |> Enum.map(& &1.event) |> Enum.sort()
+
+    assert [_one_send] = all_enqueued(worker: SlackDigestWorker)
   end
 
   test "does not enqueue when the test case is missing" do

@@ -55,6 +55,7 @@ struct CargoBlobStore {
     /// bytes stored even if the source changes meanwhile. A blob already stored is kept and its use renewed.
     @discardableResult
     func publish(_ file: URL, expecting expected: REAPI.Digest? = nil) throws -> REAPI.Digest {
+        let clock = CargoInputHasher.fileClock()
         let source = try? CargoInputHasher.identity(file)
         if let source, source.precise, let digest = Self.published.digest(file.path, source),
            expected.map({ $0 == digest }) ?? true, contains(digest)
@@ -65,11 +66,21 @@ struct CargoBlobStore {
         let blobs = root.appendingPathComponent("blobs", isDirectory: true)
         try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
         let temporary = blobs.appendingPathComponent(".tmp-" + UUID().uuidString, isDirectory: false)
-        try FileManager.default.copyItem(at: file, to: temporary)
         do {
-            let digest = try REAPI.digest(file: temporary)
+            #if os(Linux)
+                /// No clones here: a copy reads every byte, so it hashes them as it goes. The blob's mode follows the
+                /// source's, as a copy's does.
+                let digest = try REAPI.digest(copying: file, to: temporary)
+                if let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] {
+                    try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: temporary.path)
+                }
+            #else
+                // A clone on APFS: the copy is nearly free, and the hash reads what was stored.
+                try FileManager.default.copyItem(at: file, to: temporary)
+                let digest = try REAPI.digest(file: temporary)
+            #endif
             if let expected, digest != expected { throw REAPICacheError.corruptBlob }
-            if let source, source.precise, (try? CargoInputHasher.identity(file)) == source {
+            if let source, CargoInputHasher.settled(source, before: clock), (try? CargoInputHasher.identity(file)) == source {
                 Self.published.set(file.path, source, digest)
             }
             if contains(digest) {

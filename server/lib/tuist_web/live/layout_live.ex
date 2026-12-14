@@ -280,8 +280,16 @@ defmodule TuistWeb.LayoutLive do
 
   defp assign_current_path(socket) do
     attach_hook(socket, :assign_current_path, :handle_params, fn _params, url, socket ->
-      %{path: current_path} = URI.parse(url)
-      {:cont, assign(socket, :current_path, current_path)}
+      %{path: current_path, query: query} = URI.parse(url)
+
+      # The page as it is shown, for links out of it to come back to
+      # (such as a test run's back button, `TestRunLive.href/5`).
+      current_path_and_query = if query in [nil, ""], do: current_path, else: current_path <> "?" <> query
+
+      {:cont,
+       socket
+       |> assign(:current_path, current_path)
+       |> assign(:current_path_and_query, current_path_and_query)}
     end)
   end
 
@@ -306,11 +314,13 @@ defmodule TuistWeb.LayoutLive do
     if is_nil(params["run_id"]) do
       assign(socket, :selected_run, nil)
     else
+      # The URL's project is the only one authorized, so a run of any other
+      # project is treated as missing rather than shown under it.
       case CommandEvents.get_command_event_by_id(params["run_id"]) do
-        {:ok, run} ->
+        {:ok, %{project_id: project_id} = run} when project_id == socket.assigns.selected_project.id ->
           assign(socket, :selected_run, run)
 
-        {:error, :not_found} ->
+        _ ->
           raise NotFoundError,
                 dgettext("dashboard", "The run you are looking for doesn't exist or has been moved.")
       end

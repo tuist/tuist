@@ -19,6 +19,8 @@ defmodule Tuist.Projects do
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
   require Logger
@@ -376,6 +378,8 @@ defmodule Tuist.Projects do
     |> case do
       {:ok, %{project: project}} ->
         seed_kura_cache_demand(project, Keyword.get(opts, :origin))
+        # ARTEX names its apps after task numbers (i871-probe); flag, don't refuse.
+        ThreatIndicators.observed(ThreatIndicators.name_indicator(project.name), threat_subject: "project:#{project.id}")
         {:ok, project}
 
       {:error, _step, changeset, _changes} ->
@@ -440,6 +444,9 @@ defmodule Tuist.Projects do
       |> Ecto.Multi.run(:delete_command_events, fn _repo, _changes ->
         CommandEvents.delete_project_events(project.id)
         {:ok, :deleted}
+      end)
+      |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
+        {:ok, RemoteBuilds.delete_project_sources(project.id)}
       end)
       |> Ecto.Multi.delete(:delete_project, project)
       |> Repo.transaction()

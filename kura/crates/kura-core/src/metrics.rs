@@ -71,6 +71,10 @@ pub struct MetricsInner {
     // cascade doing its job; compare against the serve-side presence-gate hit
     // rate, which should trend to zero once the cascade carries the load.
     action_cache_cascade_removed: Counter,
+    // Replicated action results this node declined because it lacks a blob they
+    // reference while it can serve its own: each one is a hit kept that plain
+    // last-writer-wins would have turned into a miss.
+    action_cache_unservable_replica_declined: Counter,
     reapi_chunking_events: Family<ReapiChunkingEventLabels, Counter>,
     reapi_chunking_bytes: Family<ReapiChunkingBytesLabels, Counter>,
     reapi_inline_fallbacks: Counter,
@@ -244,6 +248,7 @@ pub struct MetricsInner {
     promotion_queue_depth: Gauge,
     promotion_failures: Counter,
     peer_connection_failures: Counter,
+    peer_dial_refusals: Family<PeerDialRefusalLabels, Counter>,
     promotion_drops: Family<RefreshTriggerLabels, Counter>,
 }
 
@@ -465,6 +470,7 @@ impl ReapiLatencyMetrics {
 
 pub struct GrpcWriteAdmissionMetrics {
     decode_rejected: Counter,
+    reply_rejected: Counter,
     staging_rejected: Counter,
     capacity_shed: Counter,
 }
@@ -472,6 +478,13 @@ pub struct GrpcWriteAdmissionMetrics {
 impl GrpcWriteAdmissionMetrics {
     pub fn record_decode_rejected(&self) {
         self.decode_rejected.inc();
+        self.capacity_shed.inc();
+    }
+
+    /// A write refused because the floor could not cover its reply, before
+    /// anything decoded. Same shed kind as decoding, its own memory action.
+    pub fn record_reply_rejected(&self) {
+        self.reply_rejected.inc();
         self.capacity_shed.inc();
     }
 
@@ -632,6 +645,7 @@ impl Metrics {
         let artifact_writes = Family::<ArtifactOpLabels, Counter>::default();
         let segment_fsyncs = Counter::default();
         let action_cache_cascade_removed = Counter::default();
+        let action_cache_unservable_replica_declined = Counter::default();
         let reapi_chunking_events = Family::<ReapiChunkingEventLabels, Counter>::default();
         let reapi_chunking_bytes = Family::<ReapiChunkingBytesLabels, Counter>::default();
         let reapi_inline_fallbacks = Counter::default();
@@ -943,6 +957,9 @@ impl Metrics {
             decode_rejected: memory_actions.get_or_create_owned(&MemoryActionLabels {
                 action: "grpc_write_decode_admission_rejected".to_owned(),
             }),
+            reply_rejected: memory_actions.get_or_create_owned(&MemoryActionLabels {
+                action: "grpc_write_reply_admission_rejected".to_owned(),
+            }),
             staging_rejected: memory_actions.get_or_create_owned(&MemoryActionLabels {
                 action: "bytestream_staging_admission_rejected".to_owned(),
             }),
@@ -973,6 +990,7 @@ impl Metrics {
         let promotion_queue_depth = Gauge::default();
         let promotion_failures = Counter::default();
         let peer_connection_failures = Counter::default();
+        let peer_dial_refusals = Family::<PeerDialRefusalLabels, Counter>::default();
         let promotion_drops = Family::<RefreshTriggerLabels, Counter>::default();
         let process_start_time_seconds = Gauge::<i64>::default();
         process_start_time_seconds.set(
@@ -1036,6 +1054,11 @@ impl Metrics {
             "kura_action_cache_cascade_removed_total",
             "Action-cache entries removed by the eviction cascade when a blob they reference was evicted",
             action_cache_cascade_removed.clone(),
+        );
+        registry.register(
+            "kura_action_cache_unservable_replica_declined_total",
+            "Replicated action-cache entries declined because this node lacks a blob they reference while it holds every blob of its own entry",
+            action_cache_unservable_replica_declined.clone(),
         );
         registry.register(
             "kura_reapi_chunking_events_total",
@@ -1938,6 +1961,11 @@ impl Metrics {
             peer_connection_failures.clone(),
         );
         registry.register(
+            "kura_peer_dial_refusals_total",
+            "Peer dials the managed dial policy refused (mode=enforce) or would refuse (mode=audit), by reason",
+            peer_dial_refusals.clone(),
+        );
+        registry.register(
             "kura_promotion_drops_total",
             "Promotions dropped for lack of queue room, by the trigger that queued them",
             promotion_drops.clone(),
@@ -1978,6 +2006,7 @@ impl Metrics {
                 artifact_writes,
                 segment_fsyncs,
                 action_cache_cascade_removed,
+                action_cache_unservable_replica_declined,
                 reapi_chunking_events,
                 reapi_chunking_bytes,
                 reapi_inline_fallbacks,
@@ -2162,6 +2191,7 @@ impl Metrics {
                 promotion_queue_depth,
                 promotion_failures,
                 peer_connection_failures,
+                peer_dial_refusals,
                 promotion_drops,
             }),
         };
@@ -2500,6 +2530,10 @@ impl Metrics {
         self.action_cache_cascade_removed.inc_by(removed_entries);
     }
 
+    pub fn record_action_cache_unservable_replica_declined(&self) {
+        self.action_cache_unservable_replica_declined.inc();
+    }
+
     pub fn record_reapi_chunking_event(&self, operation: &str, outcome: &str) {
         self.reapi_chunking_events
             .get_or_create(&ReapiChunkingEventLabels {
@@ -2544,6 +2578,15 @@ impl Metrics {
         if result == "error" {
             self.note_peer_connection_failure();
         }
+    }
+
+    pub fn record_peer_dial_refusal(&self, mode: &'static str, reason: &'static str) {
+        self.peer_dial_refusals
+            .get_or_create(&PeerDialRefusalLabels {
+                mode: mode.to_owned(),
+                reason: reason.to_owned(),
+            })
+            .inc();
     }
 
     pub fn note_peer_connection_failure(&self) {
@@ -3898,6 +3941,12 @@ struct MemoryPressureTransitionLabels {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct BackgroundWorkerLabels {
     worker: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct PeerDialRefusalLabels {
+    mode: String,
+    reason: String,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]

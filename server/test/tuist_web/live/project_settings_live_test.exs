@@ -196,6 +196,58 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     assert Projects.get_project_by_id(project.id).default_branch == "develop"
   end
 
+  test "sets the sandbox snapshot rebuild schedule of a project connected to GitHub", %{
+    conn: conn,
+    organization: organization,
+    user: user
+  } do
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        vcs_connection: [repository_full_handle: "acme/app"]
+      )
+
+    {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings")
+    assert has_element?(lv, "#sandbox-prebuilds-card-section", "acme/app")
+    assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Off")
+
+    Logger.put_module_level(TuistWeb.ProjectSettingsLive, :info)
+    on_exit(fn -> Logger.delete_module_level(TuistWeb.ProjectSettingsLive) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+      end)
+
+    assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    assert log =~
+             "projects: sandbox prebuild schedule of project #{project.id} set to every 24 hours (was off) by user #{user.id}"
+
+    assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Daily")
+
+    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "5"})
+    assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "off"})
+    assert is_nil(Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours)
+  end
+
+  test "hides the sandbox snapshot schedule without sandboxes", %{conn: conn, organization: organization} do
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> false end)
+
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        vcs_connection: [repository_full_handle: "acme/app"]
+      )
+
+    {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings")
+    refute has_element?(lv, "#sandbox-prebuilds-card-section")
+  end
+
   describe "project logo" do
     test "renders the logo upload card", %{
       conn: conn,

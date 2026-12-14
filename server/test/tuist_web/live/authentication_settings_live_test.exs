@@ -11,6 +11,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
   alias Tuist.Repo
@@ -18,6 +19,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   setup %{conn: conn} do
+    stub(Environment, :sandbox_ssh_host, fn -> "tuist.run" end)
     user = AccountsFixtures.user_fixture()
 
     %{account: account} =
@@ -235,6 +237,62 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     assert has_element?(view, "#two-factor-settings")
   end
 
+  test "personal settings add and remove SSH keys after a fresh sign-in", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8 me@laptop"
+
+    now = DateTime.utc_now()
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, -301) end)
+    stale = log_in_user(conn, user)
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    assert view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form") == []
+    assert has_element?(view, "#ssh-keys-settings a[href^='/users/reauthenticate?return_to=']")
+
+    fresh =
+      post(build_conn(), ~p"/users/log_in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
+
+    {:ok, view, _} = fresh |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+
+    # The form renders through Noora's modal portal, which LiveViewTest's element queries can't reach.
+    portal_form = fn ->
+      view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form")
+    end
+
+    assert [_] = portal_form.()
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => "nope", "name" => ""}})
+    assert portal_form.() |> Floki.text() |> String.contains?("is not a supported OpenSSH public key")
+    refute has_element?(view, "#ssh-key-list")
+
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => ""}})
+    assert_push_event(view, "close-modal", %{id: "add-ssh-key-modal"})
+    assert has_element?(view, "#ssh-key-list", "me@laptop")
+    assert has_element?(view, "#ssh-key-list", "SHA256:ZQDLkYQuR7Xa+KKfua/39yd37sg9W4H6R6HG5X0m67w")
+
+    [key] = UserSSHKey.list(user)
+    render_click(view, "remove_ssh_key", %{"id" => key.id})
+    refute has_element?(view, "#ssh-key-list")
+    assert UserSSHKey.list(user) == []
+  end
+
+  test "organization settings show no SSH keys", %{conn: conn, account: account} do
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
+  end
+
+  test "SSH keys stay hidden where the gateway does not run, and name its host where it does", %{conn: conn, user: user} do
+    user = Repo.preload(user, :account)
+    stub(Environment, :sandbox_ssh_host, fn -> nil end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
+
+    stub(Environment, :sandbox_ssh_host, fn -> "staging.tuist.run" end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    assert has_element?(view, "#ssh-keys-settings", "ssh staging.tuist.run")
+  end
+
   test "passkey action menus open their rename and removal dialogs" do
     user = AccountsFixtures.user_fixture(preload: [:account])
 
@@ -253,7 +311,19 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
       })
 
+    # A password alone can't change a passkey user's settings.
     {:ok, view, _html} = conn |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#passkey-actions-#{passkey.id}")
+    assert has_element?(view, "#passkeys-settings a[href^='/users/reauthenticate?return_to=']")
+
+    token =
+      Accounts.generate_user_session_token(user, %{
+        auth_method: :passkey,
+        mfa_verified_at: DateTime.truncate(DateTime.utc_now(), :second)
+      })
+
+    {:ok, view, _html} =
+      build_conn() |> init_test_session(%{user_token: token}) |> live(~p"/#{user.account.name}/settings/authentication")
 
     assert has_element?(view, "#passkey-actions-#{passkey.id}[aria-label='Actions']")
 
@@ -276,7 +346,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#passkey-add")
     assert has_element?(view, "#passkeys-settings", "Add passkey")
     assert has_element?(view, "#two-factor-settings", "Enable 2FA")
-    assert has_element?(view, "#two-factor-settings form[action^='/users/log_out?return_to=']")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']")
     refute has_element?(view, "#setup-authenticator-modal")
     refute UserMFA.get_pending_enrollment(user, Accounts.get_user_session(get_session(stale, :user_token)))
 
@@ -333,7 +403,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     {:ok, view, _html} = live(stale, ~p"/#{user.account.name}/settings/authentication")
 
-    assert has_element?(view, "#two-factor-settings button", "Manage 2FA")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']", "Manage 2FA")
     refute has_element?(view, "#two-factor-settings button", "Sign in again")
     refute has_element?(view, "#two-factor-settings", "Enable 2FA")
   end
@@ -624,6 +694,146 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     end
   end
 
+  describe "private_key_jwt client authentication" do
+    setup do
+      private_key_pem = 2048 |> X509.PrivateKey.new_rsa() |> X509.PrivateKey.to_pem()
+      stub(Environment, :sso_client_assertion_private_keys, fn -> private_key_pem end)
+      :ok
+    end
+
+    test "configures Entra ID with Tuist's public key instead of a client secret", %{
+      conn: conn,
+      account: account,
+      organization: organization
+    } do
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+
+      render_hook(lv, "toggle_sso")
+      render_hook(lv, "select_provider", %{"value" => ["entra"]})
+      html = render_hook(lv, "select_oauth2_client_authentication", %{"value" => ["private_key_jwt"]})
+
+      assert html =~ "/.well-known/sso-client-jwks.json"
+      assert html =~ "/.well-known/sso-client-certificates/"
+      assert html =~ "Certificates &amp; secrets"
+      refute has_element?(lv, ~s(input[name="sso[oauth2_client_secret]"]))
+
+      lv
+      |> form("#sso-form", %{
+        "sso" => %{
+          "entra_tenant_id" => "contoso.onmicrosoft.com",
+          "oauth2_client_id" => "test_client_id"
+        }
+      })
+      |> render_submit()
+
+      {:ok, organization} = Accounts.get_organization_by_id(organization.id)
+      assert organization.oauth2_client_authentication_method == :private_key_jwt
+      assert is_nil(organization.oauth2_encrypted_client_secret)
+      assert Accounts.entra_tenant(organization) == "contoso.onmicrosoft.com"
+    end
+
+    test "asks organizations that store a client secret to switch, and selects the public key for them", %{
+      conn: conn,
+      account: account,
+      organization: organization
+    } do
+      {:ok, _} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          sso_organization_id: "authsettings-company.okta.com",
+          oauth2_client_id: "test_client_id",
+          oauth2_client_secret: "test_client_secret"
+        })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+
+      assert has_element?(lv, "#sso-client-secret-banner")
+      refute has_element?(lv, ~s([data-testid="sso-client-public-key"]))
+
+      render_click(lv, "switch_to_private_key_jwt")
+
+      assert has_element?(lv, ~s([data-testid="sso-client-public-key"]))
+      assert has_element?(lv, "#sso-client-secret-pending-deletion")
+      refute has_element?(lv, ~s(input[name="sso[oauth2_client_secret]"]))
+
+      lv |> form("#sso-form", %{}) |> render_submit()
+
+      refute has_element?(lv, "#sso-client-secret-banner")
+      # The secret stays until the first sign-in with the key succeeds.
+      assert has_element?(lv, "#sso-client-secret-pending-deletion")
+      {:ok, organization} = Accounts.get_organization_by_id(organization.id)
+      assert organization.oauth2_client_authentication_method == :private_key_jwt
+      assert organization.oauth2_encrypted_client_secret == "test_client_secret"
+
+      Accounts.delete_oauth2_client_secret_after_key_sign_in(organization)
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+      assert has_element?(lv, ~s([data-testid="sso-client-public-key"]))
+      refute has_element?(lv, "#sso-client-secret-pending-deletion")
+    end
+
+    test "still renders for every organization when the signing keys are unusable", %{
+      conn: conn,
+      account: account,
+      organization: organization
+    } do
+      {:ok, _} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          sso_organization_id: "authsettings-company.okta.com",
+          oauth2_client_id: "test_client_id",
+          oauth2_client_secret: "test_client_secret"
+        })
+
+      stub(Environment, :sso_client_assertion_private_keys, fn -> "-----BEGIN RSA PRIVATE KEY-----\ntruncated" end)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+
+        refute has_element?(lv, "#sso-client-secret-banner")
+        refute has_element?(lv, "#sso-client-authentication-select")
+        assert has_element?(lv, ~s(input[name="sso[oauth2_client_secret]"]))
+      end)
+    end
+
+    test "hides the banner when the server has no signing keys", %{
+      conn: conn,
+      account: account,
+      organization: organization
+    } do
+      {:ok, _} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          sso_organization_id: "authsettings-company.okta.com",
+          oauth2_client_id: "test_client_id",
+          oauth2_client_secret: "test_client_secret"
+        })
+
+      stub(Environment, :sso_client_assertion_private_keys, fn -> nil end)
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+
+      refute has_element?(lv, "#sso-client-secret-banner")
+    end
+
+    test "keeps the method while other fields change and shows the secret field again when switched back", %{
+      conn: conn,
+      account: account
+    } do
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+
+      render_hook(lv, "toggle_sso")
+      render_hook(lv, "select_provider", %{"value" => ["okta"]})
+      render_hook(lv, "select_oauth2_client_authentication", %{"value" => ["private_key_jwt"]})
+
+      lv
+      |> form("#sso-form", %{"sso" => %{"okta_domain" => "authsettings-company.okta.com"}})
+      |> render_change()
+
+      assert has_element?(lv, ~s([data-testid="sso-client-public-key"]))
+
+      render_hook(lv, "select_oauth2_client_authentication", %{"value" => ["client_secret_basic"]})
+
+      refute has_element?(lv, ~s([data-testid="sso-client-public-key"]))
+      assert has_element?(lv, ~s(input[name="sso[oauth2_client_secret]"]))
+    end
+  end
+
   describe "Microsoft Entra ID SSO" do
     test "disables save button when the tenant is empty", %{conn: conn, account: account} do
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
@@ -873,7 +1083,8 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       Accounts.link_oauth_identity_to_user(user, %{
         provider: :oauth2,
         id_in_provider: "legacy-admin",
-        provider_organization_id: "https://login.authsettings-vendor.example"
+        provider_organization_id: "https://login.authsettings-vendor.example",
+        organization_id: organization.id
       })
 
       conn =

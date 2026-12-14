@@ -50,6 +50,12 @@ type RackNodeConfig struct {
 	// Kubelet is the exact kubelet release installed, never downgraded.
 	Kubelet RackNodeKubelet `json:"kubelet"`
 
+	// Tailscale, when set, is the exact Tailscale release the node runs,
+	// installed from the apt source the install's tailnet join added, upgraded
+	// or downgraded to it, and held. Unset leaves the package as it is.
+	// +optional
+	Tailscale *RackNodeTailscale `json:"tailscale,omitempty"`
+
 	// ClusterNodeSets are nftables sets the node agent keeps equal to the
 	// IPv4 InternalIPs and ExternalIPs of the cluster's Cilium nodes, every
 	// apply and whenever they change. The addresses are not in the configuration, so a
@@ -101,6 +107,13 @@ type RackNodeKubelet struct {
 	// Channel is the pkgs.k8s.io minor channel, such as v1.34.
 	Channel string `json:"channel"`
 	// Version is the release, without the `v`.
+	Version string `json:"version"`
+}
+
+// RackNodeTailscale is a Tailscale release from pkgs.tailscale.com.
+type RackNodeTailscale struct {
+	// Version is the release, such as 1.106.4.
+	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+$`
 	Version string `json:"version"`
 }
 

@@ -49,6 +49,40 @@ defmodule Tuist.Accounts.OIDCTrustPolicyTest do
     refute OIDCTrustPolicy.changeset(%{@attrs | audience: String.duplicate("a", 256)}).valid?
   end
 
+  test "workload authorization grant policies need no keys or claims and always name this instance" do
+    changeset =
+      OIDCTrustPolicy.changeset(%{
+        name: "Claude Managed Agents",
+        issuer: "https://identity.anthropic.com/issuers/iss_abc",
+        audience: "https://attacker.example",
+        grant_profile: "wag"
+      })
+
+    assert changeset.valid?
+    assert Ecto.Changeset.get_field(changeset, :audience) == Tuist.Environment.app_url(route_type: :app)
+    assert Ecto.Changeset.get_field(changeset, :claims) == %{}
+
+    refute OIDCTrustPolicy.changeset(%{name: "Agents", grant_profile: "wag"}).valid?
+
+    refute OIDCTrustPolicy.changeset(%{
+             name: "Agents",
+             issuer: "https://identity.anthropic.com/issuers/iss_abc",
+             grant_profile: "wag",
+             claims: %{"agent_ids" => ["a"]}
+           }).valid?
+
+    # Replay records store a grant's issuer in a 255-character column.
+    refute OIDCTrustPolicy.changeset(%{
+             name: "Agents",
+             issuer: "https://identity.anthropic.com/" <> String.duplicate("a", 230),
+             grant_profile: "wag"
+           }).valid?
+
+    # CI policies still require an explicit key URL and at least one claim.
+    refute OIDCTrustPolicy.changeset(Map.delete(@attrs, :jwks_url)).valid?
+    refute OIDCTrustPolicy.changeset(%{@attrs | claims: %{}}).valid?
+  end
+
   test "rejects insecure URLs, credentials, fragments and issuer queries" do
     for field <- [:issuer, :jwks_url],
         value <- ["http://example.com", "https://user:pass@example.com", "https://example.com/#fragment", "https:///path"] do
@@ -64,11 +98,32 @@ defmodule Tuist.Accounts.OIDCTrustPolicyTest do
           "https://token.actions.githubusercontent.com",
           "https://token.actions.githubusercontent.com/enterprise",
           "https://token.actions.githubusercontent.com/enterprise/extra",
-          "https://token.builds.bitrise.io",
           "https://oidc.circleci.com/org/tenant"
         ] do
       refute OIDCTrustPolicy.changeset(%{@attrs | issuer: issuer}).valid?
     end
+  end
+
+  test "Bitrise policies must name a workspace or app Bitrise assigned, not a repository any app can claim" do
+    bitrise = %{@attrs | issuer: "https://token.builds.bitrise.io"}
+
+    for claims <- [
+          %{"repository_owner" => "acme", "repository_slug" => "app"},
+          %{"repository_url" => "https://github.com/acme/app", "branch" => "main"}
+        ] do
+      assert %{claims: [_]} = errors_on(OIDCTrustPolicy.changeset(%{bitrise | claims: claims}))
+    end
+
+    for claims <- [
+          %{"workspace_slug" => "a1b2c3"},
+          %{"app_slug" => "d4e5f6", "branch" => "main"},
+          %{"sub" => "app:d4e5f6:workflow:primary"}
+        ] do
+      assert OIDCTrustPolicy.changeset(%{bitrise | claims: claims}).valid?
+    end
+
+    wag = %{name: "Bitrise agents", issuer: bitrise.issuer, grant_profile: :wag}
+    assert %{claims: [_]} = errors_on(OIDCTrustPolicy.changeset(wag))
   end
 
   test "creation, listing, deletion and unique names are account scoped", %{

@@ -13,11 +13,5 @@ docker build \
     -f "$REPO_ROOT/server/Dockerfile" \
     "$REPO_ROOT"
 
-echo "==> Building tuist-cache image..."
-docker build \
-    -t tuist-cache:latest \
-    -f "$REPO_ROOT/cache/Dockerfile" \
-    "$REPO_ROOT"
-
-echo "==> Done. Images built:"
-docker images --filter reference=tuist-server --filter reference=tuist-cache --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"
+echo "==> Done. Image built:"
+docker images --filter reference=tuist-server --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"

@@ -18,6 +18,9 @@ defmodule TuistWeb.Noora.Components do
   slot :inner_block, required: true
 
   def docs_shell(assigns) do
+    # The redesign markers are for the Tuist team only.
+    assigns = assign(assigns, :team_member, Pages.team_member?(assigns.current_user))
+
     ~H"""
     <div id="noora-docs" class="noora-docs">
       <header data-part="header">
@@ -111,6 +114,15 @@ defmodule TuistWeb.Noora.Components do
                 data-selected={page == @page}
                 aria-current={if page == @page, do: "page"}
               >
+                <%!-- No text inside, so the page search, which matches
+                items' text, ignores it. --%>
+                <span
+                  :if={@team_member and Pages.redesigned?(page)}
+                  data-part="redesigned-dot"
+                  role="img"
+                  aria-label="Redesigned"
+                  title="Redesigned"
+                ></span>
                 {page.nav_title()}
               </.link>
             </div>
@@ -258,23 +270,127 @@ defmodule TuistWeb.Noora.Components do
         }
       </script>
       <%!-- Examples render real components but the page keeps no state, so the
-      button groups in them are made live here: choosing an item selects it,
-      as an app would from its own state. --%>
+      button groups and dropdowns in them are made live here: choosing an item
+      selects it, as an app would from its own state. --%>
       <script :type={Phoenix.LiveView.ColocatedHook} name=".NooraDocsPreview">
+        const DROPDOWN = ".noora-dropdown, .noora-inline-dropdown"
+        const ITEM = ".noora-menu-item"
+        const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
         export default {
           mounted() {
+            // A checkbox dropdown's label lists its checked items, in full or
+            // by their first three letters ("Mon, Wed, Fri"); later choices
+            // keep the form the example started with.
+            this.shortLabels = new Map()
+            for (const dropdown of this.el.querySelectorAll(DROPDOWN)) {
+              const label = this.dropdownLabel(dropdown)
+              if (!label || !dropdown.querySelector(`${ITEM}[data-checkbox]`)) continue
+              const checked = this.checkedLabels(dropdown)
+              this.shortLabels.set(
+                dropdown,
+                label.textContent.trim() === checked.map((l) => l.slice(0, 3)).join(", "),
+              )
+            }
+
             this.el.addEventListener("click", (event) => {
               const item = event.target.closest(".noora-button-group-item")
-              if (!item || item.disabled || !this.el.contains(item)) return
-              const group = item.closest(".noora-button-group")
-              for (const sibling of group.querySelectorAll(":scope > .noora-button-group-item")) {
-                const selected = sibling === item
-                sibling.toggleAttribute("data-selected", selected)
-                if (sibling.hasAttribute("aria-pressed")) {
-                  sibling.setAttribute("aria-pressed", String(selected))
+              if (item && !item.disabled && this.el.contains(item)) {
+                const group = item.closest(".noora-button-group")
+                for (const sibling of group.querySelectorAll(":scope > .noora-button-group-item")) {
+                  const selected = sibling === item
+                  sibling.toggleAttribute("data-selected", selected)
+                  if (sibling.hasAttribute("aria-pressed")) {
+                    sibling.setAttribute("aria-pressed", String(selected))
+                  }
                 }
               }
+
+              const dropdownItem = event.target.closest(ITEM)
+              if (dropdownItem && this.el.contains(dropdownItem)) this.choose(dropdownItem)
+
+              // A button dropdown's copy action, from the main button or a
+              // copy item, confirms on the main button: its copy icon swaps
+              // into a check (Noora.Icon watching `data-state`), then back.
+              const mainButton = event.target.closest('[data-part="main-button"]')
+              const copyItem = dropdownItem?.querySelector(".icon-tabler-copy")
+              const copied = mainButton || (copyItem && dropdownItem.closest(".noora-button-dropdown"))
+              if (copied) this.flashCopied(copied.closest(".noora-button-dropdown, .noora-menu"))
             })
+
+            // The keyboard chooses the highlighted item without a click.
+            this.el.addEventListener(
+              "keydown",
+              (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return
+                if (event.target.matches("input")) return
+                const dropdown = event.target.closest(DROPDOWN)
+                const item = dropdown?.querySelector(`${ITEM}[data-highlighted]`)
+                if (item) this.choose(item)
+              },
+              true,
+            )
+          },
+
+          flashCopied(root) {
+            const button = root?.querySelector(':scope > [data-part="main-button"]')
+            if (!button?.querySelector('[data-active-state="copied"]')) return
+            clearTimeout(button.copiedTimer)
+            button.setAttribute("data-state", "copied")
+            button.copiedTimer = setTimeout(() => button.removeAttribute("data-state"), 2000)
+          },
+
+          dropdownLabel(dropdown) {
+            return dropdown.querySelector(':scope > [data-part="trigger"] [data-part="label"]')
+          },
+
+          checkedLabels(dropdown) {
+            return [...dropdown.querySelectorAll(`${ITEM}[data-checked="true"]`)].map(
+              (item) => item.dataset.label,
+            )
+          },
+
+          // Names the whole selection when every option is checked, as the
+          // product's day pickers do ("All days"), and lists it otherwise.
+          checkboxLabel(dropdown) {
+            const options = [...dropdown.querySelectorAll(`${ITEM}[data-checkbox]`)].map(
+              (item) => item.dataset.label,
+            )
+            const checked = this.checkedLabels(dropdown)
+            const days = options.every((option) => DAYS.includes(option))
+
+            if (checked.length === 0) return days ? "Select days" : "None"
+            if (checked.length === options.length) {
+              if (days && options.length === 7) return "All days"
+              if (days && options.join() === DAYS.slice(0, 5).join()) return "All weekdays"
+              return "All"
+            }
+            const short = this.shortLabels.get(dropdown)
+            return checked.map((l) => (short ? l.slice(0, 3) : l)).join(", ")
+          },
+
+          choose(item) {
+            // A button dropdown's label is its action, not a value.
+            const dropdown = item.closest(DROPDOWN)
+            if (!dropdown) return
+            const label = this.dropdownLabel(dropdown)
+            if (!label) return
+
+            if (item.hasAttribute("data-checkbox")) {
+              // The item toggles itself; read the result once it has.
+              requestAnimationFrame(() => {
+                label.textContent = this.checkboxLabel(dropdown)
+              })
+              return
+            }
+
+            // Only a label that shows the current value follows the choice;
+            // an action menu, such as Manage, keeps its label.
+            const items = [...dropdown.querySelectorAll(ITEM)]
+            if (!items.some((other) => other.dataset.label === label.textContent.trim())) return
+            label.textContent = item.dataset.label
+            const check = dropdown.querySelector(`${ITEM} > [data-part="check"]`)
+            if (check) item.append(check)
           },
         }
       </script>
@@ -370,6 +486,7 @@ defmodule TuistWeb.Noora.Components do
 
   attr :page, :atom, required: true
   attr :example, :map, required: true
+  attr :example_assigns, :map, default: nil
 
   def docs_example(assigns) do
     ~H"""
@@ -381,14 +498,39 @@ defmodule TuistWeb.Noora.Components do
         <.rich_text text={@example.description} />
       </p>
       <div data-part="frame">
+        <%!-- An example with assigns reacts to its events; Reset puts it
+        back as it started (NooraLive). --%>
+        <.ghost_button
+          :if={@example_assigns}
+          type="button"
+          variant="secondary"
+          size="small"
+          label="Reset"
+          data-part="reset"
+          phx-click="noora_docs_reset_example"
+          phx-value-example={@example.id}
+        >
+          <:icon_left><.reload /></:icon_left>
+        </.ghost_button>
         <div
-          :if={!@example.toast}
+          :if={!@example.toast && !@example.device}
           id={"#{@example.id}-preview"}
           data-part="preview"
           data-layout={@example.layout}
           phx-hook=".NooraDocsPreview"
         >
-          {apply(@page, @example.function, [%{__changed__: nil}])}
+          {apply(@page, @example.function, [Map.put(@example_assigns || %{}, :__changed__, nil)])}
+        </div>
+        <%!-- A device example renders on its own page (NooraLive's `example`
+        param) in a frame the device's width, where the components' media
+        queries pick their layout as they would on that device. --%>
+        <div :if={@example.device} data-part="preview" data-layout="row">
+          <iframe
+            src={"/noora/#{@page.slug()}?example=#{@example.id}"}
+            title={@example.title}
+            data-part="device-frame"
+            data-device={@example.device}
+          ></iframe>
         </div>
         <%!-- A toast example shows a trigger. Its rendered output waits in a
         template that the docs toaster (.NooraDocsToaster in docs_shell)
@@ -396,7 +538,7 @@ defmodule TuistWeb.Noora.Components do
         <div :if={@example.toast} data-part="preview" data-layout="row">
           <.button label="Show toast" variant="secondary" data-part="toast-trigger" />
           <template data-part="toast-template" data-preserve={@example.toast == :preserve}>
-            {apply(@page, @example.function, [%{__changed__: nil}])}
+            {apply(@page, @example.function, [Map.put(@example_assigns || %{}, :__changed__, nil)])}
           </template>
         </div>
         <%!-- The example's source: a code window whose bar holds the

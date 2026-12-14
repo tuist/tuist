@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Spin up a multi-node kind cluster and deploy a preview release (server + cache + Kura) onto the role=preview worker. Auto-seeds demo content wired to the preview KuraInstance."
+#MISE description="Spin up a multi-node kind cluster and deploy a preview release (server + Kura) onto the role=preview worker. Auto-seeds demo content wired to the preview KuraInstance."
 #USAGE flag "--cluster <name>" help="Kind cluster name" default="tuist-preview"
 #USAGE flag "--release <name>" help="Helm release name" default="pr-demo"
 #USAGE flag "--remote" help="Use pre-built images from ghcr.io instead of building locally"
@@ -59,12 +59,10 @@ echo "==> License source: $LICENSE_MODE"
 
 if [ "${usage_remote:-}" = "true" ]; then
     SERVER_REPO="ghcr.io/tuist/tuist"
-    CACHE_REPO="ghcr.io/tuist/cache"
     REGISTRY_REPO="ghcr.io/tuist/registry"
     IMAGE_TAG="${usage_version}"
     echo "==> Pulling remote images for ${PLATFORM}..."
     docker pull --platform "$PLATFORM" "${SERVER_REPO}:${IMAGE_TAG}"
-    docker pull --platform "$PLATFORM" "${CACHE_REPO}:${IMAGE_TAG}"
     docker pull --platform "$PLATFORM" "${REGISTRY_REPO}:${IMAGE_TAG}"
     KURA_CONTROLLER_REPO="ghcr.io/tuist/kura-controller"
     KURA_RUNTIME_REPO="ghcr.io/tuist/kura"
@@ -73,7 +71,6 @@ if [ "${usage_remote:-}" = "true" ]; then
     docker pull --platform "$PLATFORM" "${KURA_RUNTIME_REPO}:${KURA_IMAGE_TAG}"
 else
     SERVER_REPO="tuist-server"
-    CACHE_REPO="tuist-cache"
     IMAGE_TAG="latest"
     echo "==> Building images locally..."
     mise run helm:build
@@ -109,7 +106,7 @@ kubectl get nodes -L role
 kubectl get nodes -o json | jq -r '.items[] | select(.spec.taints) | "\(.metadata.name): \(.spec.taints[] | "\(.key)=\(.value):\(.effect)")"'
 
 echo "==> Loading images into kind..."
-kind load docker-image "${SERVER_REPO}:${IMAGE_TAG}" "${CACHE_REPO}:${IMAGE_TAG}" "${REGISTRY_REPO}:${IMAGE_TAG}" --name "$CLUSTER_NAME"
+kind load docker-image "${SERVER_REPO}:${IMAGE_TAG}" "${REGISTRY_REPO}:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 kind load docker-image \
     "${KURA_CONTROLLER_REPO}:${KURA_IMAGE_TAG}" \
     "${KURA_RUNTIME_REPO}:${KURA_IMAGE_TAG}" \
@@ -223,10 +220,7 @@ helm install "$RELEASE_NAME" "$REPO_ROOT/infra/helm/tuist" \
     "${HELM_VALUES_ARGS[@]}" \
     --set "server.image.repository=${SERVER_REPO}" \
     --set "server.image.tag=${IMAGE_TAG}" \
-    --set "cache.image.repository=${CACHE_REPO}" \
-    --set "cache.image.tag=${IMAGE_TAG}" \
     --set "server.appUrl=http://${RELEASE_NAME}.preview.local" \
-    --set "server.cacheEndpointUrl=http://${RELEASE_NAME}-cache.preview.local" \
     "${HELM_REGISTRY_ARGS[@]}" \
     "${HELM_LICENSE_ARGS[@]}" \
     "${HELM_KURA_ARGS[@]}" \

@@ -643,6 +643,43 @@ a rule in this document before:
   useless without `kustomization`. Query the bare metric: the error names every
   aggregated label.
 
+### Workload Cluster pinned against Flux
+
+**Not yet provisioned, for the same reason as the rule above:** it reads
+`kube_customresource_kustomization_spec_suspend`, so create it only once that
+series is confirmed in management's Pulse with its `kustomization`,
+`pinned_by` and `pinned_at` labels intact.
+
+`mise run k8s:cluster-variable` (`infra/k8s/clusters/README.md`, "Changing a
+variable without a deploy") reverts a workload Cluster's variable without a
+deploy by suspending its `cluster-<env>` Kustomization. While it is suspended,
+Flux applies nothing from main to that Cluster, pool resizes included, and
+nothing else says so. The tool stamps the Kustomization with who pinned it and
+when (`tuist.dev/pinned-by`, `tuist.dev/pinned-at`), and kube-state-metrics
+copies both onto the series as labels (`values-management.yaml`).
+
+```promql
+(
+  min_over_time(kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"}[24h])
+  * kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"} offset 24h
+) == 1
+```
+
+- Pending period: none (the query already waits 24 hours)
+- Summary: `Workload Cluster {{ $labels.kustomization }} has been pinned against Flux for over 24 hours (pinned by {{ $labels.pinned_by }} at {{ $labels.pinned_at }})`
+- Description: `Flux applies nothing from main to this Cluster until it is resumed. Run mise run k8s:cluster-variable <env> --status for the reason and changes, bring main to the pinned values, then --resume.`
+
+The `offset 24h` factor is what makes it wait a full day: a pin from the tool
+starts a new series (its labels change), and `min_over_time` alone would count
+that series' first hour as a day. A suspend made by hand has no stamps; its
+series flips from 0 to 1 and fires the same way, with empty labels. Resuming,
+even briefly, restarts the 24 hours. Only `cluster-*` Kustomizations count:
+suspending another one to fix git stays silent. promtool (3.16.0) checked: a
+stamped pin and a hand suspend fire at 24 hours and not at 23, a suspend
+resumed at 21 hours never fires, a non-workload Kustomization never fires, and
+a re-pin after a one-hour resume fires 24 hours after the re-pin. Check that
+Pulse plans `offset` before creating it.
+
 ### Cluster API admission webhook failing (fleet-wide write freeze)
 
 The management cluster serves the CAPI/CAPH admission webhooks with a
@@ -1713,7 +1750,7 @@ documented here, and update this rule's description. These documentation edits
 do not publish Grafana changes. During a mixed server rollout, `max` can report
 the new line while an old replica still refuses under the old one.
 
-The private runner-cache regions (`ber1-runners`, `larch-runners`) report
+The private runner-cache region (`ber1-runners`) reports
 the gauge too. Before they did, the plugin polled it over the same public-only
 region list as the lifecycle gauges, so a full runner-cache box had neither
 operand and the rule could not fire for it: on 2026-10-16 `scw-fr-par-runners`
@@ -1953,17 +1990,22 @@ container in production is `Error`. Never `OOMKilled`.
 ### Kura instance retention horizon under a day for three days
 
 ```promql
-histogram_quantile(0.5,
-  sum by (cluster, region, tenant_id, pod, le) (
-    increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
-    * on (cluster, pod) group_left(region, tenant_id)
-      max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+max by (cluster, region, tenant_id, instance_name) (
+  label_replace(
+    histogram_quantile(0.5,
+      sum by (cluster, pod, le) (
+        increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
+      )
+      * on (cluster, pod) group_left(region, tenant_id)
+        max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+    )
+    and on (cluster, pod) (
+      min by (cluster, pod) (
+        min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
+      ) >= 100
+    ),
+    "instance_name", "$1", "pod", "(.+)-[0-9]+"
   )
-)
-and on (cluster, pod) (
-  min by (cluster, pod) (
-    min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
-  ) >= 100
 )
 ```
 
@@ -1977,13 +2019,13 @@ and on (cluster, pod) (
   scope lives). Folder `Alerts`, group `Cache`, receiver
   `Slack #notifications 2`; **No Data: Normal**, **Error: Alerting**. Add
   `affected_service` for the cache component: this is customer-visible.
-- Summary: `Kura instance {{ $labels.pod }} ({{ $labels.tenant_id }}) in
+- Summary: `Kura instance {{ $labels.instance_name }} ({{ $labels.tenant_id }}) in
   {{ $labels.region }} has evicted artifacts after a median of
   {{ $values.A.Value | humanizeDuration }} for three days; claim sizing has
   not fixed it`
-- Description: `The instance's ring has been full for three days and the
-  median age of the youngest artifact in each segment it rotated out over
-  those three days is under a day. Overnight and weekend builds have been
+- Description: `Every replica of the instance whose ring has been full for
+  three days has a median age under a day for the youngest artifact in each
+  segment it rotated out over those three days. Overnight and weekend builds have been
   missing all that time. Tuist.Kura.ClaimSizing grows the claim on its own
   and a resize would have reopened the ring-fullness gate, so this means the
   loop did not act: the claim is clamped at the plan ceiling (64Gi air,
@@ -2008,14 +2050,32 @@ three days in both US regions while every other instance in the fleet sat
 above ten, and the region medians read as "about three days" purely because
 of it.
 
+**An instance, not a replica.** Replicas hold the same content on the same
+claim, so a ring that is too small for the account's writes is short on every
+one of them. The rule therefore reads each instance at its longest-retaining
+full replica (pod ordinal stripped into `instance_name`), and a replica that
+reads short on its own does not page. That case is a rebuilt volume: a
+replica moved to another host (as the 2026-11-30 spread of colocated replicas
+did) refills newest-first from its sibling, so its first segments hold the
+newest content and are the first it sheds, and it refills fast enough that
+the fullness gate never drops below 100. On 2026-11-30 that paged one
+account's rebuilt `us-west` replica at 13 to 21 hours while its sibling kept 3 to
+7 days and the account's rollups had shed 4 to 18 days old content every day
+for three weeks. `Tuist.Kura.ClaimSizing` pools both replicas' evictions and
+needs most of them under its threshold, so it already leaves that case
+alone. A replica whose ring was not full for the whole window drops out and
+its siblings decide.
+
 **Sizing is the actor, so this pages only once it has had its turn.**
 `Tuist.Kura.ClaimSizing` does not merely propose: `ClaimSizingWorker` applies
 its proposals unattended every ten minutes, within a fleet-wide budget of five
-applies an hour. Its own `retention_floor_days` is 3, so an instance whose
-retention falls under a day is deep inside the band sizing is working on. It
-confirms a sub-day reading over one to five days of the account's own
-rollups, sooner the more of the ring the account cycled, and passes over the
-days the account did not build rather than restarting the count. The step
+applies an hour. Its own `retention_floor_days` is 1.5 (growth lands at the
+floor plus a quarter, about 1.9 days), so an instance whose retention falls
+under a day is inside the band sizing is working on: its middle rungs read
+0.68 of the floor (24.5 hours), so a sub-day reading confirms over one to
+five days of the account's own rollups, sooner the more of the ring the
+account cycled, and passes over the days the account did not build rather
+than restarting the count. The step
 after a resize that landed below its own projection confirms on a single
 qualifying day of the resized ring instead, as long as that day shed at least
 a whole ring and falls within the matching rung's own window of the resize.
@@ -2041,11 +2101,13 @@ larger pin or left short.
 
 **Sizing also shrinks, and lands well clear of this rule.** Besides a ring
 that never fills, a claim shrinks when every region kept what it shed for
-three retention floors (nine days) on every day of a month. It lands where
-the shortest day would keep the floor plus the growth headroom, 3.75 days, one
-step at most halves it (leaving at least 4.5 days), and it never goes under
-the plan's starting claim, so a shrunk ring sits several times above this
-rule's one day and above the longest growth rung's three. Once a lowered
+three retention floors (4.5 days) on every day of a month. It lands where
+the shortest day would keep the floor plus the growth headroom, about 1.9
+days, one step at most halves it (leaving at least 2.25 days), and it never
+goes under the plan's starting claim, so a shrunk ring sits clear of this
+rule's one day and above the longest growth rung's 1.5. The faster
+correction (14 days, at most a quarter off) needs 1.5 floors (2.25 days) and
+lands at the same 1.9. Once a lowered
 claim's pods roll, the ring's first rotation evicts its oldest segments down to
 the new budget: that sheds content older than anything it keeps afterwards,
 and fullness (segments held against the smaller desired total) reads over 100
@@ -2053,8 +2115,8 @@ until it does, so the gate stays open without the rule firing.
 
 What pages sooner, and is actionable, is *sizing blocked*. A growth that
 capacity admission refuses is **Kura admission refusing instances**. A claim
-clamped at the plan ceiling has no rule of its own, because the server exports
-no claim-size or ceiling metric; until it does, this rule is what catches it.
+clamped at the plan ceiling is **Kura claim clamped at its plan ceiling**,
+which fires as soon as a growth rung confirms rather than three days later.
 
 **Only a ring that has been full for the whole window counts.** Fullness is
 the segment count against the ring's desired total, so it reads 100 in steady
@@ -2103,6 +2165,145 @@ whose growth was genuinely stuck in that period, because a weekend in the
 window lengthens one day's median past a day. Requiring evictions on each of
 the three days did not stop the 2026-09-25 page and dropped a real one (a
 rebuilt replica that never came back). The pooled median stays.
+
+### Kura instance probe loop
+
+```promql
+(
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  > 1e6
+)
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+)
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+)
+```
+
+- Threshold: `> 0`, as a separate threshold expression on `A`, so the alert
+  value is the instance's 24h `not_found` count
+- Pending period: 6 hours
+- Severity: warning
+- Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`. No
+  contact point on the rule: the policy tree sends it to `#notifications`, and
+  it never pages. **No Data: Normal**, **Error: Keep last state**: a failed
+  evaluation of an informational rule should not notify, but Error: Normal
+  restarted the 6h pending period on every brief Pulse failure (a datanode
+  out of scan memory or OOM-killed), so from 2026-12-04 the rule never
+  reached Firing while the loop it watches kept running.
+- Summary: `Kura instance {{ $labels.kura_instance }} answered {{ $values.A.Value | humanize }} reads with not_found in 24h and almost none from writes`
+- **Live** as
+  [`Kura - instance probe loop`](https://tuist.grafana.net/alerting/grafana/kura-probe-loop/view)
+  (UID `kura-probe-loop`, created 2026-11-27), recorded in
+  [`kura-probe-loop-alert-rules.json`](kura-probe-loop-alert-rules.json) and
+  tested by `test-kura-probe-loop-alert.py` with promtool. Grafana does not
+  import the JSON; publish rule changes separately.
+
+An instance flags when, over 24 hours, it answered more than a million reads
+with `not_found`, served under 1% of its reads, and stored fewer than one
+artifact per 100 reads. That is a client looking up keys it never writes, not a
+cache fault. On 2026-11-27 an Xcode CAS proxy from CLI 4.216.6 sent
+one customer instance about 290 GetActionResult/s around the clock:
+before #13802 (first in 4.218), the proxy's spool sweep re-queued every failed
+publication every 10 seconds forever, and each attempt starts with an
+existence probe. That one instance was about 60% of fleet `not_found` and
+moved the fleet hit rate from 89.8% to 78.1%. Kura answered every lookup in
+about a millisecond, so this is a signal for the account, not for the
+cache.
+
+**Per instance, not per pod.** A client holds one HTTP/2 connection, so its
+lookups land on one replica while its writes can land on the other, and a
+loop can also split across replicas. Grouping by the pod name without its
+ordinal sees both.
+
+**Written with `unless`, not ratios.** "Under 1% of reads" is "not
+`ok >= 0.01 * total`", so each gate removes the instances that clear it. An
+instance without an `ok` or write series has nothing to remove it, which
+keeps the no-hits case without the `or 0 * not_found` fallback the ratio form
+needed, and the query scans five 24h selectors instead of seven.
+
+**The write ratio tolerates the looping client's own CI.** That client's CI
+kept publishing while the loop ran, up to 28 writes per 10,000 reads on
+2026-11-25; a 1-per-10,000 threshold would have flapped with it. The
+threshold sits about 3.5 times above that and about 15 times below the lowest
+real low-hit writer on 2026-11-27 (a 31% hit rate with
+1,575 writes per 10,000 reads), which must stay in the fleet hit rate because
+its misses are a cache problem.
+
+**The daily cache check reports the fleet hit rate twice**, with and without
+the instances this rule selects. Pulse cannot store Grafana recording rules
+(see **Recording rules for Kura regions**), so the check runs this query and
+then the fleet rate with those pods excluded:
+
+```promql
+sum(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]))
+/ sum(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]))
+```
+
+Add `pod!~"kura-(<instance>|<instance>)-[0-9]+"` to both selectors for the
+second number.
+
+To find the client, read the instance's `<namespace>-<instance>-grpc` upstream
+in the regional `kura-<region>-ingress-nginx` logs: a probe loop is one IP and
+one user agent (`tonic/*` is the Xcode CAS proxy). Match the account's CLI
+versions in ClickHouse `command_events` against the proxy fix it lacks.
+
+### Kura claim clamped at its plan ceiling
+
+```promql
+sum by (cluster, plan, region) (
+  increase(tuist_kura_lifecycle_claim_clamped_at_ceiling_count{cluster="tuist-production"}[30m])
+)
+```
+
+- Threshold: `> 0`, as a separate threshold expression on `A`
+- Pending period: 30 minutes
+- Severity: warning
+- Live: rule `ag5klqf36zt34a`, titled `Kura - claim clamped at its plan
+  ceiling`, created 2026-11-27
+- Production only. Folder `Alerts`, group `Cache`, receiver
+  `Slack #notifications 2`; **No Data: Normal**, **Error: Alerting**.
+- Summary: `A {{ $labels.plan }} account's Kura ring in {{ $labels.region }}
+  needs more claim than the plan ceiling allows ({{ $labels.cluster }})`
+- Description: `Tuist.Kura.ClaimSizing confirmed a growth for an account
+  whose claim already sits at its plan's ceiling (64Gi air, 256Gi pro and
+  enterprise), so it wrote no proposal and nothing will grow on its own. The
+  instance keeps shedding content younger than the 1.5-day retention floor.
+  The server logs name the account and the claim its ring asked for:
+  "[Kura.ClaimSizing] <account> is clamped at its <plan> ceiling". Raising
+  the ceiling is a change to ClaimSizing's policy; check first that every
+  region the account runs in can place the larger claim, because a claim
+  applies all or nothing across them.`
+
+The other half of *sizing blocked*, beside the capacity refusals of **Kura
+admission refusing instances**. Without it a clamp is invisible: the verdict
+used to come back `:none`, so the sweep superseded any open proposal and wrote
+nothing, the ops page showed no proposal, and `capped_growth?` (which reads
+applied proposals only) never saw it. **Kura instance retention horizon under
+a day for three days** was the only rule that caught it, three days and a
+critical page later, and only for rings under one day rather than under the
+floor.
+
+`ClaimProposals.sweep/2` emits the counter on every ten-minute pass while the
+clamp lasts, and the rule resolves within 30 minutes of the account growing
+or its ring fitting again. Each pass runs on whichever server pod Oban hands
+it to, and a pod's first count starts a new series that `increase()` cannot
+see, so after a deploy the rule reads about one per 30 minutes rather than
+three until every pod has counted once; the threshold is `> 0`, so it fires
+either way. It counts confirmed growth verdicts only, with the same rungs
+and windows as a proposal, so a single busy day does not fire it. `region` is
+the region whose ring asked for the most; `plan` is the sizing plan
+(`AccountPolicies.sizing_plan/1`). Account is never a label: read it from the
+log line. `sum by` because the sweep runs on one web pod per pass, not always
+the same one.
+
+On 2026-11-27 this would have covered the eight pods that paged the
+retention rule: two accounts across four instances, all at 256Gi with
+three-day median shed ages of 13 to 14.5 hours, which project to roughly
+580Gi to 930Gi per replica.
 
 ### Kura instance not reconciled
 
@@ -2223,13 +2424,13 @@ way, and restore `RollingUpdate` one StatefulSet at a time
 (`infra/kura-controller/node-local-recovery.md`) before you resume.
 
 Instances that keep `OnDelete` by design do not cause this pause. The
-controller publishes `status.imageHold` for a positively fenced instance
-(`FencedImagePin`, `FencedReplacement`) and for a replica recovery's hold
-(`RecoveryRolloutHold`), and the rollout leaves those servers out of
-convergence, recording `server_held` in the rollout's trail and counting them
-in the waves table's Held column. They still need the operator procedure in
-`infra/kura-controller/serving-authority.md`. The canary wave pauses here when
-every canary server is held, because it then has no evidence about the target.
+controller publishes `status.imageHold` for a required spread the pool cannot
+place (`SpreadUnplaceable`) and for a storage move no host has room for
+(`ReplicaMoveHeld`), and the rollout leaves those servers out of convergence,
+recording `server_held` in the rollout's trail and counting them in the waves
+table's Held column. They wait on an operator to add a host or drop the
+spread. The canary wave pauses here when every canary server is held, because
+it then has no evidence about the target.
 
 **Why 15 minutes, and why warning.** The orchestrator itself decides when to
 pause, so there is no flapping to smooth over. The pending period only lets an
@@ -2350,7 +2551,7 @@ demoted.
 
 ### Kura thin pool rules
 
-Seven rules in folder `Alerts`, group **Kura thin pools**, recorded in
+Eight rules in folder `Alerts`, group **Kura thin pools**, recorded in
 [`kura-thin-pool-alert-rules.json`](kura-thin-pool-alert-rules.json). They read
 the `kura_volumes_thin_pool_*` gauges the Kura CSI node plugin serves on
 `:9809` on nodes with a thin pool (`infra/kura-volumes-csi/AGENTS.md`).
@@ -2360,8 +2561,8 @@ carries `cluster`, `node`, `vg` and `pool`. The gauges are on the
 non-production keep list in `values.yaml`, because thin pools are rehearsed on
 staging. Each environment's metrics now land in its own Pulse, and only
 `kura-thin-pool-metrics-missing` runs there for staging and canary (as `-stg`
-and `-can` copies). The four usage, health and degraded rules read production Pulse
-(`cg3i1jh2k1v5sb`) only, so staging and canary thin pools have no usage or
+and `-can` copies). The four usage, health and degraded rules and the unprepared-node rule read
+production Pulse (`cg3i1jh2k1v5sb`) only, so staging and canary thin pools have no usage or
 degraded alert until those rules get `-stg` and `-can` copies. **No Data:
 Normal**, **Error: Keep last state**. None sets `notification_settings`: the
 three critical rules page through the sibling routes in
@@ -2379,6 +2580,26 @@ the JSON; publish rule and policy changes separately.
 | Kura thin pool metadata almost full | `kura-thin-pool-metadata-full` | metadata used > 85% | 5m | critical | `Incidents` in production |
 | Kura thin pool read-only or out of data space | `kura-thin-pool-degraded` | mode gauge > 0 | 2m | critical, `affected_service: Cache` | `Incidents` in production |
 | Kura thin pool metrics missing | `kura-thin-pool-metrics-missing` | see below | 15m | warning | policy tree |
+| Kura node without a qualified thin pool | `kura-thin-pool-node-unprepared` | see below | 6h | warning | policy tree |
+
+#### Checking thin pool capacity
+
+For a capacity review, such as a scheduled health check, read these production
+signals and not data used over pool size:
+
+- `kura_volumes_thin_pool_healthy == 0` is the only sign that tenant writes
+  can exhaust a pool.
+- `kura_volumes_thin_pool_available_commitment_bytes` per node, summed by the
+  node's pool for a region, is what is left to place new or larger volumes.
+  This is the number that runs out first: the node then refuses new or larger
+  volumes while existing volumes keep writing.
+- The unprepared-node expression below lists Kura nodes whose disk no thin
+  instance can use.
+
+`data_used_bytes / data_size_bytes` only says how much of the backed ceilings
+caches have written. Nothing trims space Kura frees, so the ratio climbs
+towards `committed_bytes / data_size_bytes` and stays there; 97% on a healthy
+pool is normal.
 
 #### Kura thin pool cannot back its volumes
 
@@ -2456,8 +2677,31 @@ exports that label through `metricLabelsAllowlist`) that has no fresh pool
 observation: the plugin is down or unscraped, or its observations fail, which
 also withdraws the node's `tuist.dev/kura-disk` capacity. The usage rules are
 blind for the node meanwhile. Read the `driver` container's logs for the
-observation error, then the pod's scrape target. An unlabelled node whose pool
-disappears is not covered: label a node only once it is qualified.
+observation error, then the pod's scrape target. An unlabelled node is covered
+by the next rule instead: label a node only once it is qualified.
+
+#### Kura node without a qualified thin pool
+
+```promql
+max by (cluster, node, label_node_cluster_x_k8s_io_pool) (
+  kube_node_labels{label_node_cluster_x_k8s_io_pool=~"kura.*"}
+)
+unless on (cluster, node)
+(max by (cluster, node) (kube_node_labels{label_tuist_dev_kura_thin_ready="true"}))
+```
+
+Fires for a node in a Kura node pool that has not carried
+`tuist.dev/kura-thin-ready=true` for 6 hours. Every production region is in
+`kuraVolumesCSI.thinEnrolledRegions`, so every KuraInstance there selects the
+label, and an unlabelled node holds disk nothing can use while its region
+fills. Hosts usually join or come back from a reinstall without a thin pool:
+the host's CSI plugin then advertises thick `tuist.dev/kura-disk` and publishes no
+`kura_volumes_thin_pool_*` series. Two hosts that joined on 2026-11-26 stayed in
+this state for about half a day, holding 1.6 and 3.35 TiB. Prepare the pool, restart
+only that node's CSI pod, validate `/v1/node` and then label the node, as
+[`thin/interface.md`](../../kura-volumes-csi/thin/interface.md) describes.
+Never label unqualified capacity to silence this alert. If a production region
+is ever left out of thin enrollment, exclude its pool from the matcher.
 
 ### Kura receiving no REAPI requests
 
@@ -2857,6 +3101,15 @@ a queue that is completely stuck, which is the exact failure this rule
 exists to catch. The autoscaler still flattens it to 0 and fails closed,
 because there under-provisioning is the safe direction.
 
+**Two other account-side refusals are excluded the same way.** A free account
+whose allowance is spent (`Allowance.exhausted?/1`) is refused at every claim,
+and while Air accounts together hold their share of the platform
+(`AirShare.remaining_jobs/1` is 0 for the fleet's shape) every Air account is
+refused. Both wait on the account rather than the fleet, so the gauge leaves
+them out. Allowance refusals happen most nights (up to about 120 an hour
+between 01:00 and 09:00 UTC in early December 2026), so leaving them in would
+page on a quiet pool where a free account is the only one queued.
+
 Keep `tuist_runners_queue_length` and `tuist_runners_queue_oldest_age_seconds`
 on the dashboard: they still report the truth about what customers are
 waiting on.
@@ -3181,6 +3434,191 @@ Then work through:
 - **Re-queued jobs.** `tuist_runners_job_requeued_count` rising means GitHub
   ran other jobs on the runners claimed for these.
 
+### Runner 16 vCPU job waiting over 5 minutes
+
+A dispatchable job on a Linux 16 vCPU pool has waited more than 5 minutes
+for a runner. Rule `runner-16vcpu-queue-over-5m`, folder `Alerts`, group
+`Runners`, recorded in
+[`runner-16vcpu-queue-alert-rules.json`](runner-16vcpu-queue-alert-rules.json)
+and created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+max by (cluster, env, fleet) (
+  tuist_runners_queue_oldest_dispatchable_age_seconds{
+    env="production", fleet=~"tuist-tuist-runner-pool-linux-16vcpu-.*"
+  }
+) > 300
+```
+
+- Pending period 2 minutes, so a job has waited 7; severity warning; no
+  `affected_service`. `noDataState` OK: a pool with no queue has no series.
+- `test-runner-16vcpu-queue-alert.sh` checks the expression with promtool.
+
+These shapes run on 15 dedicated cores, 30 of a RISE-L's 31 allocatable
+CPUs, so a runner seats only on a host whose sandboxes request under one CPU.
+The fleet-wide 30-minute rule and the queue-time p90 rule both missed the
+first waits on 2026-12-01 (a 12-minute customer wait on `16vcpu-32gb`, then
+23 minutes on `16vcpu-64gb`): the first is too slow for one pool, and the
+second averages every Linux job. Over the 14 days to 2026-12-01 this
+condition held 13 times across the two pools, about once a day.
+
+Each pool keeps its `minWarmPoolFloor` warm runners out of sandbox reclaim
+(`protectFloorFromSandboxes`), and queued jobs past that floor get Pending
+Pods even when no host has a seat (the load tier is capped at empty-fleet
+seats, `PoolDemand.LoadSeats`), which starts a host reservation. When it
+fires:
+
+1. The pool's runner Pods: Pending ones and their scheduler reason
+   (`Insufficient cpu` means no host has 30 free CPUs). No Pod at all for a
+   queued job means the allocator granted nothing: check
+   `tuist_runners_autoscaler_allocated_replicas` and `_queued_jobs`.
+2. Whether a host is reserved for the pool (`tuist.dev/reserved-for`) and
+   whether hosts are out for `tuist.dev/disk-guard`.
+3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
+   Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
+   sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+   Hosts annotated `tuist.dev/sandbox-avoid-for=<pool>` take new sandbox
+   work only when no other host can and empty for the pool's unseated floor;
+   if they still hold sessions, the rest of the fleet is out of sandbox room
+   (usually the disk budget).
+
+### Runner pool stalled
+
+A pool's oldest dispatchable job has waited over 30 minutes and no runner in
+the pool has taken a job in that time. Rule `runner-pool-stalled`, folder
+`Alerts`, group `Runners`, recorded in
+[`runner-pool-stalled-alert-rules.json`](runner-pool-stalled-alert-rules.json)
+and created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+max by (cluster, env, fleet) (
+  tuist_runners_queue_oldest_dispatchable_age_seconds{env="production"}
+) unless on (fleet) (
+  sum by (fleet) (increase(
+    tuist_runners_dispatch_request_count{env="production", outcome="served"}[30m]
+  )) > 0
+) > 1800
+```
+
+- Pending period 10 minutes; severity critical; `affected_service: Runners`.
+- Pinned to the `Incidents` contact point (simplified routing), like the other
+  paging rules: it opens a Grafana IRM incident.
+- `noDataState` OK: a pool with no queue has no series. `execErrState` OK:
+  the provisioning tool cannot set KeepLast, and a query error must not page
+  (Pulse has its own critical availability rule).
+- `test-runner-pool-stalled-alert.sh` checks the expression with promtool.
+- Publish it only on a server that leaves spent free allowances and a full
+  Air share out of the dispatchable age (see
+  [Runner queue not draining](#runner-queue-not-draining)); before that, a
+  free account queued alone on a quiet pool pages.
+
+Every other runner queue rule is a warning or reaches only Slack through the
+policy tree. On 2026-12-10 Carousell's `linux-16vcpu-32gb` jobs started nothing
+from about 10:30 to 11:28 UTC, with waits up to 95 minutes. [Runner 16 vCPU job
+waiting over 5 minutes](#runner-16-vcpu-job-waiting-over-5-minutes) fired from
+09:38, [Runner queue not draining](#runner-queue-not-draining) from 11:08 and
+the queue-time p90 rule from 09:18, all into `#notifications` beside a day's
+worth of other queue warnings, and no incident opened. The customer reported
+it at 11:48. [Runner pool starved](#runner-pool-starved) is critical but did
+not fire: it requires zero Pods, and the pool had Pending ones.
+
+The served leg separates a stall from a slow pool. Waiting over 30 minutes
+alone held on macOS bundle pools during busy evenings while runners kept
+taking jobs; requiring no serve at all for 30 minutes leaves those out.
+Backtested over 2026-11-26 to 12-10 at one-minute steps, the condition held
+for 10 minutes or more in about nine episodes: `linux-16vcpu-32gb` on 12-10
+(it would have opened an incident around 11:14), `linux-16vcpu-64gb` for
+145 minutes on 12-03, `macos-ber1-bundle-26` for 57 minutes on 12-01,
+`macos-ber1-bundle-27` twice on 12-09, `macos-ber1-26-0-1` twice on 11-27 and
+`macos-ber1-26-5` for 23 hours from 11-26. Each was a pool starting nothing
+for a customer.
+
+When it fires, work through the causes under
+[Runner 16 vCPU job waiting over 5 minutes](#runner-16-vcpu-job-waiting-over-5-minutes)
+for Linux 16 vCPU pools and [Runner queue not draining](#runner-queue-not-draining)
+for the rest. Pods that run but never poll show as no `served` and no `empty`
+outcomes for the pool on `tuist_runners_dispatch_request_count`.
+
+### Linux sandboxes refused for room fleet-wide
+
+More than two Linux sandbox creates or archive restores in 15 minutes found
+no node with room. Rule `sandboxes-linux-refused-for-room`, folder `Alerts`,
+group `Sandboxes`, recorded in
+[`sandbox-refusal-alert-rules.json`](sandbox-refusal-alert-rules.json) and
+created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+sum by (cluster, env) (
+  increase(tuist_sandboxes_refusals_total{env="production", platform="linux"}[15m])
+) > 2
+```
+
+- Pending period 5 minutes; severity warning; no `affected_service`.
+  `noDataState` OK: the counter has no series until a server pod refuses.
+- The server counts a refusal once per create, after `capacity_wait_ms`, and
+  once per failed archive restore (`Tuist.Sandboxes.count_refusal/3`).
+- `test-sandbox-refusal-alert.sh` checks the expression with promtool.
+
+On 2026-12-02 every Linux node refused Amp Orb restores on its disk budget
+from about 09:50 to 12:00 UTC (12 on `disk_budget`, 3 on `cpu`), and the
+Orbs stayed unreachable without a page; an isolated refusal at 12:03 came
+after it, which this rule ignores. When it fires:
+
+1. The server's `reason=:no_capacity` log lines: their `refusals=` list
+   names each node's reason (`disk_budget`, `cpu`, `memory`,
+   `growth_failed`).
+2. Nodes out for `tuist.dev/disk-guard` or `tuist.dev/reserved-for`, and
+   whether a `sandboxd` rollout or node replacement just shrank the fleet.
+3. Errored rows on the refusing nodes whose jails the node still reports:
+   they hold disk until deleted.
+
+### Linux sandboxes stranded on a node without its daemon
+
+Linux agent sandboxes have sat for 30 minutes on a node whose sandboxd is
+not connected while its Kubernetes Node still exists. Rule
+`sandboxes-linux-stranded-without-daemon`, folder `Alerts`, group
+`Sandboxes`, recorded in
+[`sandbox-stranded-alert-rules.json`](sandbox-stranded-alert-rules.json) and
+created like the refusal rule above. Merging the file does not provision
+Grafana: change the live rule and the file together.
+
+```promql
+max by (cluster, env) (
+  max_over_time(tuist_sandboxes_stranded{env="production"}[5m])
+) > 0
+```
+
+- Pending period 30 minutes; severity warning. `noDataState` OK.
+- Every web pod publishes the same fleet-wide count each minute
+  (`Tuist.Sandboxes.stranded_sandboxes/0`): creating, resuming, running and
+  paused Linux agent rows on a node with no daemon connection whose Node the
+  API still returns. A Node the API cannot read is left out. `max` reads one
+  pod's count, and `max_over_time` bridges a server pod's restart.
+- A sandboxd upgrade replaces a Pod in a minute or two, well inside the
+  pending period. `test-sandbox-stranded-alert.sh` checks the expression with
+  promtool.
+
+On 2026-12-11 the cache-volumes agent tainted `…-xnmp9`
+`tuist.dev/disk-guard:NoSchedule` while a deploy replaced its sandboxd Pod.
+The DaemonSet did not tolerate the taint then, so no daemon ran there for
+about two hours. Five Orbs could neither pause nor resume, and nothing paged.
+The server never releases these rows itself (`release_removed_nodes/0` only
+does once the Node is gone): a paused row's only copy is on that node, and
+those Orbs came back when the daemon did. When it fires:
+
+1. Find the node: `bin/tuist rpc 'IO.inspect(Tuist.Sandboxes.stranded_sandboxes())'`
+   on a server pod, or the `tuist-tuist-sandboxd` DaemonSet's missing Pod (namespace `tuist-sandboxes`).
+2. Why the Pod is missing: a NoSchedule taint the DaemonSet does not
+   tolerate, DiskPressure evicting it, or a Pod Pending or crash looping.
+3. Bring the daemon back. Replace the box only after the sandbox drain step
+   in `infra/runners-controller/AGENTS.md`.
+
 ### Runner fleet out of macOS capacity
 
 Says the cause rather than the symptom: the Scaleway macOS fleet has
@@ -3261,6 +3699,55 @@ When it fires:
    accounts in a pool, so a backlog from our own CI wins every slot it
    frees while it has headroom.
 3. If the fleet is genuinely full of customer work, it needs hosts.
+
+### Rack image cache out of space
+
+The rule lives in
+[`rack-image-cache-alert-rules.json`](rack-image-cache-alert-rules.json)
+(group **Rack image cache**). It is provisioned in Grafana separately from Helm.
+
+It fires when zot, the rack's VM image cache, logs `no space left on device`
+for 5 minutes. When its claim is full, zot cannot fetch any image it does not
+already hold. Hosts then wait in `ImageCacheSyncing` until the mirror sync
+times out, and pull about 60 GB each from ghcr.io. On 2026-11-27 the 1 TiB
+claim filled at 12:39 UTC. Nothing reported it until a runner image release
+moved the rack pools at 14:54 and macOS jobs waited up to an hour.
+
+```sql
+SELECT count(*) AS value
+FROM opentelemetry_logs
+WHERE timestamp > now() - INTERVAL '15 minutes'
+  AND json_get_string(resource_attributes, 'cluster') = 'tuist-production'
+  AND json_get_string(resource_attributes, 'job') = 'tuist/zot'
+  AND body LIKE '%"level":"error"%'
+  AND body LIKE '%no space left on device%'
+```
+
+- Data source: `pulse-sql`. Pending period: 5 minutes. Severity: warning.
+- Threshold: more than 0. A cache with room never logs this error.
+- It reads zot's logs because Pulse has no zot metrics and no
+  `kubelet_volume_stats_*` series for the claim.
+- It does not count `failed to sync image`. zot also logs that when ghcr.io
+  resets an HTTP/2 stream (17:15 on 2026-11-27, with the new 4 TiB claim
+  nearly empty), and it retries those itself.
+
+Backtest (counts per 15-minute window): 0 at 09:00 on 2026-11-27, 198 at
+12:39 (the first window after the claim filled), 473 at 15:30, and 0 after the
+4 TiB claim replaced it at 16:48. From 12:00 on 2026-11-26 to 00:00 on 11-27
+it matched 866 errors, so the old claim was already full the day before the
+incident. Each evaluation runs in about 2 seconds.
+
+When it fires:
+1. Confirm the claim is full. `kubectl -n tuist get pvc | rg image-cache`
+   names the claim, and the query in the rule's description shows when the
+   errors started.
+2. Hold runner image releases. A release moves pools onto images the cache
+   cannot serve. The staging gate keeps holding a pool while fewer than three
+   quarters of its hosts hold the new image, but hosts still cold-pull for
+   new Pods.
+3. Raise `rackFleet.imageCache.sizeGi` so it fits every prewarm image plus a
+   release's overlap. A new size is a new claim, which zot fills again from
+   ghcr.io.
 
 ### macOS runner VM starting a job with under 100 GiB free
 
@@ -3504,17 +3991,28 @@ count(sum by (use) (count_over_time(
 #    result!~`unchanged|withheld|release_pending|cancelled`
 ```
 
-- Condition: `$A > 0.3 * $B && $B >= 20`. `$C = $A / $B` only feeds the
-  annotations: in an hour with no counted saves on a platform (all
-  `unchanged` at night) `$A / $B` is NaN, NaN survives `&&`, and Grafana
-  fires on a NaN condition. That paged at 0 saves on 2026-11-18 at 05:25 UTC.
+- Condition: one Pulse SQL query `A` counts both per platform in a single scan
+  of the hour and returns the failed share when at least 20 saves counted,
+  else 0; `D` is `$A > 0.3`. It replaced two queries (`A` failed and `B`
+  saves, condition `$A > 0.3 * $B && $B >= 20`) that each scanned the same
+  hour. With five Pulse SQL rules in the group evaluating together that doubled this
+  rule's load on Pulse, and from 2026-11-23 18:14 UTC, after a Pulse rollout,
+  every evaluation ran into Grafana's 60-second evaluation deadline (`context
+  deadline exceeded`) and paged as `DatasourceError` while saves were healthy.
+  The floor in SQL also keeps the NaN of an hour with no counted saves out of
+  the condition (that paged at 0 saves on 2026-11-18 at 05:25 UTC). The
+  annotations show the share, not the save count.
+- Error: Normal. An evaluation that fails or runs past the deadline does not
+  page; `pulse-sql-unavailable` pages when Pulse SQL is down. Until 2026-11-23
+  it was Error: Error, which paged as a `DatasourceError` incident on slow
+  scans.
 - Pending period: 10 minutes; keep firing for 30 minutes, so a quiet hour in
   the middle of a breakage (17:30 to 19:00 on 2026-10-21 had 4 and 12 saves)
   does not resolve and re-page
 - Severity: critical. Routed to `Incidents` with `notification_settings`, like
   the other paging rules: a save failure loses the job's cache for every later
   job until it is fixed, and on 2026-10-21 nobody noticed for hours
-- **No Data: Normal**, **Error: Error**
+- **No Data: Normal**, **Error: Normal**
 
 Backtest, one-hour window, hours named by their end (UTC):
 
@@ -3666,8 +4164,10 @@ so repeated lines, restarts and stream-label changes from one pod count once.
 Empty pod metadata is excluded from the distinct-pod count but still raises
 the single-failure warning. Both queries use `or vector(0)` and fixed
 production rule labels: a healthy window returns one zero-valued series,
-not a disappearing alert instance. No Data is OK; evaluation errors remain
-Error and notify Slack rather than on-call. This is not a log-ingestion heartbeat.
+not a disappearing alert instance. No Data is OK, and so is Error since
+2026-11-23: a slow or failed Pulse SQL query evaluates to Normal, and
+`pulse-sql-unavailable` pages when Pulse SQL is down. This is not a
+log-ingestion heartbeat.
 
 There is no pending period. The warning keeps firing for five minutes after
 its condition clears; the incident alert keeps firing for fifteen minutes.
@@ -3680,8 +4180,8 @@ notification policy in `server-vm-notification-route.json` selects `Incidents`
 only for this critical production alert in the Alerts folder. Neither rule
 pins a receiver: Grafana forwards `DatasourceError` to a rule's pinned contact
 point too, which would page through IRM's default route despite no pod failure.
-With exact alert-name matching, query errors retain Slack visibility without
-paging. Merge this policy into the current tree, preserving existing staging
+Exact alert-name matching keeps that route to this alert, not to the
+`DatasourceError` alerts the rules no longer raise. Merge this policy into the current tree, preserving existing staging
 exceptions and other rules; do not replace the tree with this single route.
 The additional IRM route
 `R9CC1Q6J55GXZ`, represented by `server-vm-incident-route.json`, matches only
@@ -4597,6 +5097,93 @@ absent_over_time(
 - Pending period: 0 minutes
 - Summary: `The public endpoint check stopped producing telemetry`
 
+### Symptoms backstops
+
+The [Symptoms](../../../symptoms/README.md) evaluator replaces alert rules,
+but its README ("Backstops and watching the watcher") keeps these outside it
+until its shadow precision covers them. They live in
+[`symptoms-backstop-alert-rules.json`](symptoms-backstop-alert-rules.json),
+group `Production availability`, read Grafana Cloud's own Prometheus
+(`grafanacloud-prom`, never Pulse), page through `Incidents`, and are tested by
+`test-symptoms-alerts.sh`. The remaining backstop, the oldest available job
+age on `process_xcresult`, already exists as **Remote processing queue has no
+consumer**, so it is not repeated here.
+
+Checked against the other rules in this directory and this page: none shares
+a uid, title, selector or probe job with these. Two overlap in signal, not in
+rule: **Ingress server-error response ratio** (warning, every ingress, 1% over
+5 minutes) also sees server and Kura ingress 5xx, and **Kura cache read
+faults** sees Kura pod 5xx. They stay: those warn early on any ingress, these
+page only on a sustained burn of the two availability targets. Retire the
+warnings for these two ingresses only if the pages prove to cover them.
+**Public endpoint unavailable from multiple locations** probes
+`https://tuist.dev`, not the registry or the Kura regions.
+
+#### Server ingress SLO fast burn
+
+```promql
+# A: 1-hour burn rate against a 99.9% availability target
+sum by (cluster) (rate(nginx_ingress_controller_requests{cluster="tuist-production", namespace="tuist", ingress="tuist-tuist-server", status=~"5.."}[1h]))
+/ sum by (cluster) (rate(nginx_ingress_controller_requests{cluster="tuist-production", namespace="tuist", ingress="tuist-tuist-server"}[1h]))
+/ 0.001
+# B: the same over 5m
+# C (math): $A > 14.4 && $B > 14.4
+```
+
+- Pending period: 2 minutes; severity critical; `affected_service: API`
+- 14.4 is the standard fast-burn factor: 2% of a 30-day budget in an hour. The
+  5-minute window makes it resolve as soon as the errors stop.
+- The 99.9% target is an assumption, not a published SLO. Backtest it against
+  the last 28 days before relying on the page.
+
+#### Cache ingress SLO fast burn
+
+The same burn rate per region over the regional Kura ingress controllers
+(`job="kura-ingress-nginx"`, by `kura_gateway`), with A kept only where the
+region served more than one request a second over the hour, so a handful of
+errors in an idle region cannot page. `affected_service: Cache`. 503 and 504
+include capacity shedding and draining; see **Kura shedding cache reads under
+capacity pressure** to tell them apart. Preview the selector's `status`
+values in Grafana when provisioning: the dedicated `kura-ingress-nginx` scrape
+is newer than the access-log rules.
+
+#### Registry unavailable from multiple locations
+
+Create a Grafana Synthetic Monitoring HTTP check for
+`https://registry.tuist.dev/up` with **Job** `tuist-registry-readiness`, every
+minute from at least three public probes. The rule pages when fewer than two
+probes succeeded in the last three minutes, like **Public endpoint unavailable
+from multiple locations**:
+
+```promql
+sum(max by (probe) (max_over_time(probe_success{job="tuist-registry-readiness"}[3m]))) < 2
+```
+
+`affected_service: Registry`: add that option to the IRM label field first if
+it does not exist.
+
+#### Registry probe telemetry missing
+
+`absent_over_time(probe_success{job="tuist-registry-readiness"}[3m])`, warning,
+policy routing.
+
+#### Kura region unavailable from multiple locations
+
+One Synthetic Monitoring HTTP check per Kura region's public endpoint, all with
+**Job** `kura-region-readiness` and the region as the check's instance:
+
+```promql
+sum by (instance) (max by (instance, probe) (max_over_time(probe_success{job="kura-region-readiness"}[3m]))) < 2
+```
+
+`affected_service: Cache`.
+
+#### Kura region probe telemetry missing
+
+`absent_over_time(probe_success{job="kura-region-readiness"}[3m])`, warning,
+policy routing. It only notices every check disappearing; removing one
+region's check silently drops that region.
+
 ### Rack Mac mini under heavy thermal pressure
 
 ```promql
@@ -5356,6 +5943,51 @@ limit in the summary, which is what the on-call needs to pick the lever:
 sum by (pod, kind) (rate(kura_capacity_sheds_total_total[5m]))
 ```
 
+### Kura trickling cache write sheds
+
+Live as [rule `efx228hqspvk0b`](https://tuist.grafana.net/alerting/grafana/efx228hqspvk0b/view).
+
+```promql
+sum by (cluster, region, pod, kind) (
+  sum by (cluster, pod, kind) (increase(kura_capacity_sheds_total_total{kind!~"response_stream|reapi_materialization|reapi_request_budget|reapi_write_decode"}[1h]))
+  * on (cluster, pod) group_left(region) sgn(topk by (cluster, pod) (1, timestamp((max by (cluster, pod, region) (kura_node_geo_info{cluster="tuist-production"})))))
+)
+```
+
+- Data source: Tuist Pulse Metrics (`cg3i1jh2k1v5sb`), instant query
+- Threshold: `> 1000`, as a separate threshold expression on `A`, so the alert
+  value is the number of writes refused in the last hour
+- Pending period: 10 minutes (group `Cache` evaluates every 5 minutes)
+- Severity: warning
+- Production only, with the region join inlined from `kura_node_geo_info` (see
+  [Pulse storage with Grafana Cloud](pulse-grafana.md) for why the `kura:*`
+  recordings are inlined). Folder `Alerts`, group `Cache`; **No Data: Normal**,
+  **Error: Normal** (it had Keep last state until the filter fix, which
+  Atlas's rule tool cannot set; the provisioning API route in
+  [pulse-grafana.md](pulse-grafana.md#error-states) can).
+- Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} shed
+  {{ $values.A.Value | printf "%.0f" }} writes at the {{ $labels.kind }} limit
+  in the last hour ({{ $labels.cluster }})`
+- Description: `The pod refused more than a thousand uploads at the named limit
+  in the last hour, below the per-second bar of "Kura shedding cache writes by
+  kind" but a thousand artifacts lost all the same, since uploads are never
+  retried. Same kinds and levers as that rule.`
+
+The hourly companion of **Kura shedding cache writes by kind**, with the same
+kind filter. It dates from when that rule fired on a per-second rate; since it
+became a `> 0` count over 15 minutes, this rule only fires for a pod that rule
+already reported, and adds the hourly total.
+
+Until 2026-11-24 the filter was `kind!="response_stream"`, so the three
+remote-execution kinds counted as lost uploads. A burst of BatchReadBlobs
+refused at the `reapi_materialization` pool fired it as about 15,000 "writes"
+on one pod, while no upload was refused: those reads answer
+`RESOURCE_EXHAUSTED`, which clients retry, and alert in **Kura shedding
+remote-execution reads**. Remote-execution write sheds (`reapi_write_decode`)
+are retried too and alert in **Kura shedding remote-execution writes**;
+`reapi_request_budget` is not a capacity signal. In the week before the fix,
+every production shed this rule counted was one of those three kinds.
+
 
 ### Kura disk-pressure reclamation
 
@@ -5486,6 +6118,54 @@ matching rise in that counter come from the other read sites, which stay
 try-only: they are reached holding admission from another path, so waiting
 there would be hold-and-wait on the pool they are waiting for.
 
+### Kura remote-execution read shed burst
+
+Live as [rule `kura-reapi-shed-burst`](https://tuist.grafana.net/alerting/grafana/kura-reapi-shed-burst/view) since 2026-12-01.
+
+```promql
+max by (cluster, region, pod) (
+  increase(kura_capacity_sheds_total_total{kind="reapi_materialization"}[1h])
+  * on (cluster, pod) group_left(region) sgn(topk by (cluster, pod) (1, timestamp((max by (cluster, pod, region) (kura_node_geo_info{cluster="tuist-production"})))))
+)
+```
+
+- Threshold: `> 1000`, as a separate threshold expression on `A`; the alert
+  value is the pod's sheds in the last hour
+- Pending period: none (group `Cache` evaluates every 5 minutes)
+- Severity: warning
+- Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`.
+  No contact point on the rule: the policy tree sends it to Slack, and it
+  never pages. **No Data: Normal**, **Error: Error** (a failed evaluation
+  raises a `DatasourceError` alert; the Grafana API used to create it does not
+  accept Keep Last State).
+- Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} refused
+  {{ $values.A.Value | printf "%.0f" }} remote-execution reads at the
+  materialization limit in the last hour ({{ $labels.cluster }})`
+- Recorded in
+  [`kura-materialization-shed-burst-alert-rules.json`](kura-materialization-shed-burst-alert-rules.json)
+  (UID `kura-reapi-shed-burst`) and tested by
+  `test-kura-materialization-shed-burst-alert.py` with promtool. Grafana does
+  not import the JSON; publish rule changes separately.
+
+The kura-controller's learned memory floor (`memory_autosize.go`) responds
+only to `reapi_materialization` sheds. It raises an instance's floor one band
+once a pod sheds at least 10 in a six-hour window, up to the plan's
+`spec.memoryFloorMaxMib` (Enterprise 4096 MiB, Pro 2048 MiB, Air none), and
+each raise rolls the pods. This rule therefore also signals that a floor is
+about to grow. After it fires, read the instance's `status.memoryAutosize`:
+`floorMib` above `spec.memoryFloorMib` means the floor grew, and
+`scheduleCapMib` means the scheduler could not place the larger floor. If an
+instance at its max keeps firing, it needs a plan or profile decision, not
+more autosizing.
+
+**Kura shedding remote-execution reads** fires at more than 10 sheds in
+15 minutes, which is pool saturation of any size. This rule picks out the
+bursts that slow a build. The threshold comes from the 30 days to 2026-12-01.
+Pinterest's us-east pod 1 had five bursts between 2026-11-20 and 11-26, of
+1,251 to about 24,000 sheds in an hour. Every other pod stayed at or below
+217 in any hour: Pinterest's pod 0 reached 217 on 11-17, and n26's us-east
+pod 1 reached 58 on 11-24 (57 that day). The rule fires on each Pinterest burst and on nothing else.
+
 ### Kura shedding remote-execution writes
 
 Live as [rule `cg1z5gl5b2tc0e`](https://tuist.grafana.net/alerting/grafana/cg1z5gl5b2tc0e/view) since 2026-10-22.
@@ -5534,17 +6214,20 @@ The transient budget on the remote-execution surface: decoding a write's
 messages, staging a ByteStream upload, decoding a compressed `BatchUpdateBlobs`
 item, or a write whose reply the floor cannot cover, each refused before it
 stores anything. The counter is the only place it shows. ByteStream staging
-refusals (`bytestream_staging_admission_rejected`) and decode refusals
-(`grpc_write_decode_admission_rejected`) both file under this kind; the memory
+refusals (`bytestream_staging_admission_rejected`), decode refusals
+(`grpc_write_decode_admission_rejected`) and reply refusals
+(`grpc_write_reply_admission_rejected`) all file under this kind; the memory
 action separates them.
 
 Write decoding and staging borrow the ceiling headroom above the
 floor-derived budget while pressure is normal, so a shed means the pod spent
 its floor *and* that headroom, or it was above normal pressure and the borrow
-was closed. The one exception is a write's reply, which never borrows: it is
-refused when the floor cannot cover it, which happens only after that write's
-own decode borrowed, so `transient_ceiling_headroom_borrowed` in
-`kura_memory_actions_total_total` rises in the same window. A shed burst with
+was closed. The one exception is a write's reply, which never borrows: it draws
+on a 1 MiB slice of the floor set aside for replies (outside
+`kura_memory_transient_capacity_bytes`), so reads queued on a full floor cannot
+refuse it. Reply refusals mean that slice and the shared floor were both spent;
+older pods without the slice refused every write behind a queued read, filed
+as decode refusals. A shed burst with
 no borrows at normal pressure is a pod predating compressed items borrowing,
 which refused them on a full floor with the headroom idle. Read
 `kura_memory_elastic_transient_reserved_bytes` against
@@ -6211,9 +6894,9 @@ GiB to 1161 and stayed there, and the rule projected -1289 GiB for three days.
 It also read a new box as a reversal of the burn, which hid eu-west's queued
 claim growth taking about 440 GiB of its fifth box within a day of it joining
 on 2026-10-15. Reserved disk does not move when a box joins, leaves, or is
-evacuated, so its slope is the burn alone. The private runner-cache regions
-(`ber1-runners`, `larch-runners`) report headroom but no reserved series,
-so they fall through the `or` to the headroom trend.
+evacuated, so its slope is the burn alone. The private runner-cache region
+(`ber1-runners`) reports headroom but no reserved series,
+so it falls through the `or` to the headroom trend.
 
 Backtested over 2026-09-03 to 2026-09-17, it fired for us-west from
 2026-09-11 14:33 and eu-west from 2026-09-11 12:03, four and five days before
@@ -6281,8 +6964,9 @@ redundant with it: a claim growth or a return at a grown claim needs more than
 32 GiB, so a region can refuse those while the headroom rule is quiet, and
 `capacity_unknown` refuses everything whatever the headroom. This is also the
 "sizing blocked" rule **Kura instance retention horizon under a day for three days** says is
-missing, for the half of it that is a capacity refusal; a claim clamped at the
-plan ceiling is still uncovered.
+missing, for the half of it that is a capacity refusal; the other half, a
+claim clamped at the plan ceiling, is **Kura claim clamped at its plan
+ceiling**.
 
 A claim is account-wide, and `Kura.apply_claim_proposal/2` admits it region by
 region in alphabetical order and stops at the first refusal, so the region on
@@ -9207,8 +9891,8 @@ sum_over_time(clamp_min(
 
 ### Remote execution rules
 
-Four rules in folder `Alerts`, group `Remote execution`, each running as one
-copy per Pulse metrics source (12 in all), recorded in
+Five rules in folder `Alerts`, group `Remote execution`, each running as one
+copy per Pulse metrics source (15 in all), recorded in
 [`remote-execution-alert-rules.json`](remote-execution-alert-rules.json).
 Create them through `POST /api/v1/provisioning/alert-rules` with
 `X-Disable-Provenance: true` when remote execution is first enabled for an
@@ -9256,6 +9940,35 @@ the rule.
 When it fires, split by `path` and `code`. Server-path `Unavailable` follows
 scheduler restarts and VM preparation failures. Lease-path errors point at the
 worker nodes' direct exec endpoint (`DIRECT_EXEC_ADDR`).
+
+#### Remote execution actions stuck until their deadline
+
+```promql
+sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))
+# C: A > 0, no pending period
+```
+
+The copies are `remote-execution-action-deadlines` on production Pulse plus
+`-stg` and `-can`. Unlike the rest of the group they use Error: Error, not
+Keep last state. The guest executor gives an action a 12-minute session.
+When the session runs out while the action is still reading inputs or writing
+outputs, the executor answers `DEADLINE_EXCEEDED` with no result. The
+operation itself completes, so the rule above counts the Execute call as `OK`.
+A command that runs too long is different: it is killed at its own timeout
+(at most 10 minutes) and returns a result with exit 124. That makes this
+counter a count of remote execution stuck on its own I/O, never of slow build
+steps, and any increase is worth a look. Bazel does not retry the action, so
+the build fails about 12 minutes in, which is why the rule has no pending
+period.
+
+Find the action in ClickHouse: `remote_execution_actions` rows with
+`status_code = 4` and `exit_code = 0`. An empty `worker_start_at` means the VM
+never reported a start. Then read the gateway and `sandboxd` logs from that
+time before the pods roll, since `tuist-sandboxes` logs are not kept anywhere
+else. Known causes: a CAS connection that died silently (the guest pings its
+connection and should fail such reads within about 25 s as `Unavailable`,
+which Bazel retries), a Kura read that stalls without failing, or a VM that
+stopped answering.
 
 #### Remote execution scheduler refusing actions
 
@@ -9378,6 +10091,267 @@ The paired rule for the one above. The `pulse-datanode` job is the dedicated
 scrape in `values.yaml`, and it reaches the datanodes through the Pulse
 chart's `pulse-datanode-metrics` NetworkPolicy. If either breaks, the
 rejection rule goes quiet instead of firing.
+
+### Symptoms evaluator rules
+
+Watching the watcher: the [Symptoms](../../../symptoms/README.md) evaluator
+runs in `symptoms-production` and exports its heartbeat and coverage, which
+alloy-metrics scrapes to Grafana Cloud. These rules read Grafana Cloud's own
+Prometheus (`grafanacloud-prom`), outside the cluster being watched, so they
+keep working when the cluster or Pulse does not. They live in
+[`symptoms-alert-rules.json`](symptoms-alert-rules.json), group `Symptoms`,
+production only, severity warning with policy routing while production paging
+is off. Pin the two heartbeat rules to `Incidents` when
+`decision.pagingEnabled` turns on in `infra/helm/symptoms/values-production.yaml`.
+Provision them after the evaluator's first production deploy, or the missing
+heartbeat fires at once. `test-symptoms-alerts.sh` tests the PromQL rules.
+
+| Rule | uid | Query (A) | Fires when |
+| --- | --- | --- | --- |
+| Symptoms evaluator has no successful window | `symptoms-heartbeat-stale` | `time() - max by (cluster) (symptoms_pipeline_last_success_timestamp_seconds{cluster="tuist-production", window_seconds="60"})` | A > 600 for 1 minute |
+| Symptoms evaluator heartbeat missing | `symptoms-heartbeat-missing` | `absent_over_time(symptoms_pipeline_last_success_timestamp_seconds{cluster="tuist-production", window_seconds="60"}[10m])` | A > 0 |
+| Symptoms evaluator database unreachable | `symptoms-down` | `min by (cluster) (symptoms_up{cluster="tuist-production"})` | A < 1 for 5 minutes |
+| Symptoms evidence coverage low | `symptoms-coverage-low` | `min by (cluster) (symptoms_coverage_ratio{cluster="tuist-production"})` | A < 0.9 for 15 minutes |
+| Symptoms evaluator watches nothing | `symptoms-nothing-watched` | `min by (cluster) (clamp_max(symptoms_sources_configured{cluster="tuist-production"}, 1) * clamp_max(symptoms_entities_expected{cluster="tuist-production"}, 1))` | A < 1 for 15 minutes |
+| Symptoms input stale | `symptoms-source-stale` | `max by (cluster, source) (symptoms_source_freshness_seconds{cluster="tuist-production"})` | A > 900 for 5 minutes |
+| Symptoms streams disabled | `symptoms-streams-disabled` | `max by (cluster) (symptoms_streams_disabled{cluster="tuist-production"})` | A > 0 for 30 minutes |
+| Symptoms sees Pulse lagging | `symptoms-pipeline-lag` | `max by (cluster) (symptoms_pipeline_lag_seconds{cluster="tuist-production", window_seconds="60"})` | A > 300 for 10 minutes |
+
+The thresholds are starting points chosen before the evaluator ran; re-derive
+them from a week of its metrics.
+
+#### Symptoms evaluator has no successful window
+
+The heartbeat is the 1-minute pipeline (`window_seconds="60"`). The process is
+up and exporting, but no window completes: nothing reaches the board or pages. Read the evaluator's logs and Oban jobs, then the coverage and
+freshness rules for which input stopped.
+
+#### Symptoms evaluator heartbeat missing
+
+No heartbeat sample reached Grafana Cloud: the evaluator is down, its database
+is unreachable (the pipeline series need it; see the next rule), its scrape
+broke (the pod's `prometheus.io/*` annotations, or the chart's NetworkPolicy
+ingress from `observability`), or the cluster's collectors are down.
+
+#### Symptoms evaluator database unreachable
+
+`symptoms_up` is 0: the evaluator serves `/metrics` but its CNPG PostgreSQL
+(`symptoms-pg`) does not answer, so no window runs.
+
+#### Symptoms evidence coverage low
+
+Entities with evidence over entities expected. Entities without evidence read
+as unknown, never quiet, so a failure there goes undetected.
+
+#### Symptoms evaluator watches nothing
+
+No source is configured (`symptoms_sources_configured` is 0: `config
+:symptoms, :sources` empty or every source in `disabled_sources`), or no
+entity is expected (`symptoms_entities_expected` is 0: no source reported one
+in 24 hours). Coverage reads 1 when nothing is expected, so the coverage rule
+stays quiet; this rule is what notices. Check the release's source
+configuration and the evaluator's logs for collect errors.
+
+#### Symptoms input stale
+
+The age of the newest input per `source`. Every entity fed only by that source
+reads unknown.
+
+#### Symptoms streams disabled
+
+`symptoms_streams_disabled` counts sources whose `symptoms_source_up` is 0
+(disabled, or their last collect failed); their entities contribute no
+evidence. `symptoms_source_up` says which; its logs and audit log say why.
+
+#### Symptoms sees Pulse lagging
+
+How far the end of the latest finished 1-minute window is behind now. Only the
+1-minute pipeline is checked: a 5-minute window normally ends up to 10 minutes
+back.
+
+#### Pulse log lines behind Grafana Cloud
+
+Uid `symptoms-pulse-log-lines-behind`. The collectors send every log line to
+both Grafana Cloud and Pulse, so their counts for the same stream and window
+should match. The rule compares the server's stream over the 15 minutes ending
+10 minutes ago (the gap absorbs ingestion and Flow lag):
+
+```sql
+-- A: Tuist Pulse SQL (pulse-sql)
+SELECT sum(line_count) AS value FROM symptoms_log_totals_1m
+WHERE service = 'tuist'
+  AND time_window >= now() - INTERVAL '25 minutes'
+  AND time_window < now() - INTERVAL '10 minutes'
+```
+
+```logql
+# B: Grafana Cloud Loki (grafanacloud-logs)
+sum(count_over_time({cluster="tuist-production", service_name="tuist"} [15m] offset 10m))
+# C (math): $A / $B
+# D (math): $C < 0.9 && $B >= 1000
+```
+
+Pending 15 minutes, warning. A query error means Grafana cannot reach Pulse
+through PDC (Error: Error). Before relying on it, preview A and B side by side:
+they assume Pulse's `service` and Loki's `service_name` are both `tuist` for
+the server's lines.
+
+#### Pulse error spans behind Grafana Cloud
+
+Uid `symptoms-pulse-error-spans-behind`, **paused**. Grafana Cloud's tail
+sampler keeps every trace with an error span, so error spans are the one span
+count both pipelines should agree on (all other spans are sampled to 5%). A is
+`sum(error_count)` from `symptoms_trace_counts_1m` over the same window; B is
+`sum(increase(traces_spanmetrics_calls_total{status_code="STATUS_CODE_ERROR", deployment_environment="production"}[15m] offset 10m))`
+from Tempo's metrics generator; D is `$A / $B < 0.9 && $B >= 50`. Unpause only
+after previewing B: the span-metrics series and their environment label were
+not verified, and an empty B reads as healthy.
+
+### Threat indicator rules
+
+Three rules in folder `Alerts`, group **Threat indicators**, watch for the
+fingerprints of the ARTEX autonomous pentest platform from Bitrise's incident
+report (<https://bitrise.io/artex-incident-report>, Nov 19, 2026). They are
+recorded in
+[`threat-indicator-alert-rules.json`](threat-indicator-alert-rules.json) and
+checked by `test-threat-indicator-alerts.py`. They are not provisioned yet:
+create them through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true` once approved, and change the live rule and the
+file together afterwards. All three are production only, read Pulse SQL
+(`pulse-sql`), fire with no pending period, and route through the policy tree
+(`#notifications`).
+
+| Rule | UID |
+| --- | --- |
+| Threat indicator observed | `threat-indicator-observed` |
+| Attack-tool fingerprint at ingress | `threat-indicator-ingress-fingerprint` |
+| Sign-in attempts across many usernames | `threat-indicator-sign-in-username-spray` |
+
+#### Threat indicator observed
+
+The server detector is data-driven: `:tuist, :threat_indicator_rules` in
+`server/config/config.exs` supplies ordered `{label, matcher}` pairs for
+`user_agent`, `path`, `address`, `name` and `email`. Matchers are compiled
+regexes or lists of lowercase exact values (exact matching ignores case).
+Use 1–64 lowercase letters and underscores in labels to preserve the Pulse
+`field:label` extraction contract. Requests emit every matching rule; names
+and emails use the first match in configuration order. An empty field list
+disables detection for that field. ARTEX is the initial rule set, not a
+special case in the matcher.
+
+The detector reads the application configuration on each call and validates
+each changed configuration snapshot before matching. Invalid fields, labels,
+matcher types, exact-value lists or regexes are skipped; valid sibling rules
+continue matching. Invalid configuration emits a warning with only a rejected
+entry count, never the configuration values. Duplicate fields are rejected
+after the first occurrence. A wholly invalid configuration disables detection
+rather than failing requests. Regex syntax is validated, but operators must
+still review the cost of valid expressions before deployment.
+
+Validated snapshots are cached locally per node to avoid repeated validation,
+regex compilation and diagnostic logging on requests. Concurrent first reads
+can emit more than one diagnostic; this cache does not distribute configuration
+or delay reading an updated value. Updating defaults
+uses the normal deployment; runtime overrides must converge on every replica
+and be persisted in deployment configuration to survive restarts. There is no
+customer-facing rule API or automatic rule download. The generic server alert
+already handles new labels without SQL changes. Edge challenges and the ingress
+fallback are deliberately separate, reviewed rules; extending server detection
+does not silently expand Cloudflare enforcement.
+
+Detection runs before static-file handling, with a request ID, so successful
+asset responses are covered as well as routed requests and 404s.
+
+`Tuist.ThreatIndicators` logs `threat indicator observed` with a bounded
+`threat_indicator` kind when a request carries a self-labelled pentest user
+agent (`user_agent:pentest_label`), the `norma/0.4` agent-SDK fetcher
+(`user_agent:norma`), a task-numbered canary path (`path:canary`) or a
+published actor address (`address:actor`), and when a user, organization or
+project is created with an intent-id or probe-style name (`name:intent_id`,
+`name:probe`, `name:actor`, `email:probe`, `email:actor`). The rule fires per
+kind on any line in the last 15 minutes.
+
+Find the lines in Pulse with `body LIKE '%] threat indicator observed'`. Request
+lines carry `client_address`, `method` and `request_path`; creation lines carry
+`threat_subject` (`account:<id>` or `project:<id>`). `user_agent:norma` alone
+is weak: other agents built on the same SDK send it. A pentest label, canary
+path or actor address is the tool introducing itself; check what the source
+did around it and whether the Cloudflare rule `artex-fingerprints`
+(`infra/flux/cloudflare-config/artex-fingerprints.yaml`) should move from
+`read_only` to `active`. A probe-named account or project is not proof alone;
+look at the account's sign-up source and activity before suspending it.
+
+`request_id` and `request_path` print before the other metadata and carry
+client-chosen text (Plug accepts any 20–200 byte `x-request-id`), so both
+server queries take the last `client_address=`, `auth_principal=` and
+`threat_indicator=` in the line and match the message at its end;
+`test-threat-indicator-alerts.py` replays injected lines in the metadata order
+of `server/config/config.exs`. Client attribution uses `RemoteIp`'s trusted
+Cloudflare/private-proxy handling, falling back to the socket peer rather
+than trusting arbitrary forwarded headers. The detector additionally requires
+the attributed value to parse as an IP before logging it.
+
+#### Attack-tool fingerprint at ingress
+
+The same user-agent and canary-path patterns over ingress-nginx access lines,
+so requests that never reach the server's endpoint (or fail before it logs)
+are still seen. Access lines carry no host, so the `zzq-random-nonexist` host
+probe is covered only at Cloudflare. The line's first field is a Cloudflare
+edge address; take the client from the server line with the same request ID or
+from Cloudflare Security Events.
+
+#### Sign-in attempts across many usernames
+
+Bitrise's high-confidence behavioural indicator: one source making a single
+sign-in attempt against each of several usernames. Browser sign-in and
+`POST /api/auth` log `authentication attempt` with `auth_outcome`,
+`client_address` and `auth_principal`, an HMAC pseudonym of the email tried
+(keyed with a key derived from the server secret, so emails are never
+logged). The rule counts, per `client_address`, the principals with at most two
+failed attempts in the last hour and fires at four or more. A username tried
+more often (someone retrying a forgotten password) is left out without hiding
+the ones tried once.
+
+Shared egress addresses (offices, VPNs, CI providers) can trip it. Check how
+many principals and attempts the address made and whether any later succeeded;
+the Cloudflare `leaked-credentials-challenge` rule and the sign-in rate limit
+already slow the attempts themselves.
+
+### nginx worker process crashed
+
+One rule (`nginx-worker-process-crashed`) in folder `Alerts`, group **nginx
+workers**, recorded in
+[`ingress-nginx-worker-crash-alert-rules.json`](ingress-nginx-worker-crash-alert-rules.json)
+and checked by `test-ingress-nginx-worker-crash-alert.py`. It is not
+provisioned yet: create it through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`, then change the live rule and the file together.
+Production only, Pulse SQL (`pulse-sql`), no pending period, routed through the
+policy tree.
+
+When an nginx worker dies on a signal, the master logs
+`[alert] <pid>#<tid>: worker process <pid> exited on signal <n>` and starts a
+new worker. The pod stays Ready and records no container restart, so nothing
+else notices. Only the connections that worker held are reset, and an
+attacker who keeps triggering a crash (CVE-2026-141128 on an unpatched
+ingress-nginx, for example) can keep a controller degraded without tripping
+the ingress SLO rules. The rule counts these lines in the last 15 minutes per
+`service_name` and signal, for every nginx whose stderr Pulse collects: the
+main and Kura regional ingress controllers, the RustFS gateway and the Kura
+peer demux.
+
+The pattern is anchored to the error-log prefix
+(`YYYY/MM/DD HH:MM:SS [alert] N#N: `). Access lines start with the client
+address and carry client-chosen paths and user agents, so that text cannot
+fire the rule. The anchor assumes Pulse stores the nginx line as the record
+body without a runtime prefix, as the ingress access-line rule above does.
+Before relying on the rule, preview query A against a time with a known worker
+exit. If the body has a prefix, A returns nothing, and that reads as healthy.
+
+Signals 11 (SIGSEGV) and 6 (SIGABRT) are crashes. Correlate them with the
+access lines of the same pod just before the exit, and check that the running
+controller image includes the patches in `infra/ingress-nginx-image/patches/`.
+Signal 9 is usually the kernel OOM killer: check the pod's memory against its
+limit.
 
 ## Useful investigation queries
 

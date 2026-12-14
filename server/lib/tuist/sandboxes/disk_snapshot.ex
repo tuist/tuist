@@ -23,6 +23,12 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   wrote, measured as `disk_bytes`; they are archived and copied like Linux
   ones, but only onto hosts running the image they were saved from.
 
+  A user snapshot is one an account took of its own sandbox through the API
+  (`Tuist.Sandboxes.snapshot/3`): it has an `expires_at`, which neither Amp's
+  nor Claude Code's have, an optional `name`, the source's `guest_grant`, which
+  a sandbox created from it inherits, and its creator. Nothing supersedes it,
+  and it is deleted at its expiry or by its account, not after a spell unused.
+
   Once ready, a Linux copy is also uploaded to object storage (the `archive_*`
   fields, like a sandbox archive's) so any node can create a sandbox from
   it. An archived snapshot whose node copy is gone keeps its row with a
@@ -33,6 +39,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
 
@@ -45,6 +52,11 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :node_name, :string
     field :template, :string
     field :template_tag, :string
+    # What the rootfs was built from apart from the tools drive's binaries,
+    # as the node reported for `template_tag` (sandboxd's TemplateInfo).
+    # A template of another tag with the same source boots the snapshot
+    # with its own guest binaries.
+    field :rootfs_source, :string
     field :workspace_gb, :integer
     field :state, Ecto.Enum, values: @states, default: :saving
     field :last_used_at, :utc_datetime
@@ -53,16 +65,27 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :archive_upload_id, :string
     field :archive_bytes, :integer
     field :archive_sha256, :string
+    # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
+    field :archive_seal, :map
     field :archived_at, :utc_datetime
     field :archive_attempted_at, :utc_datetime
     field :repository, :string
     field :setup_sha256, :string
     field :platform, Ecto.Enum, values: [:linux, :darwin], default: :linux
     field :disk_bytes, :integer
+    # The commit of the repository's default branch a macOS repository
+    # snapshot's build cloned, as GitHub reported it when the build began.
+    field :commit_sha, :string
+    # User snapshots (`Tuist.Sandboxes.snapshot/3`).
+    field :expires_at, :utc_datetime
+    field :name, :string
+    field :guest_grant, :map
+    field :created_by_account_token_id, Ecto.UUID
 
     belongs_to :account, Account
     belongs_to :source_sandbox, Sandbox, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    belongs_to :created_by_user, User
 
     timestamps(type: :utc_datetime)
   end
@@ -77,26 +100,39 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :node_name,
       :template,
       :template_tag,
+      :rootfs_source,
       :workspace_gb,
       :last_used_at,
       :agent_environment_id,
       :repository,
       :setup_sha256,
-      :platform
+      :platform,
+      :commit_sha,
+      :expires_at,
+      :name,
+      :guest_grant,
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
     |> validate_required([:account_id, :node_name, :template, :workspace_gb, :last_used_at])
     |> validate_key()
   end
 
   # Amp names its snapshots; a Claude Code snapshot is named by its
-  # environment, repository and setup script instead.
+  # environment, repository and setup script instead, and a user snapshot by
+  # its id alone.
   defp validate_key(changeset) do
-    if get_field(changeset, :agent_environment_id) do
-      validate_required(changeset, [:repository, :setup_sha256])
-    else
-      changeset
-      |> validate_required([:amp_snapshot_id])
-      |> validate_length(:amp_snapshot_id, min: 1, max: 255)
+    cond do
+      get_field(changeset, :expires_at) ->
+        validate_length(changeset, :name, max: 255)
+
+      get_field(changeset, :agent_environment_id) ->
+        validate_required(changeset, [:repository, :setup_sha256])
+
+      true ->
+        changeset
+        |> validate_required([:amp_snapshot_id])
+        |> validate_length(:amp_snapshot_id, min: 1, max: 255)
     end
   end
 
@@ -137,6 +173,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :archive_upload_id,
       :archive_bytes,
       :archive_sha256,
+      :archive_seal,
       :archived_at,
       :archive_attempted_at
     ])

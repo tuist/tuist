@@ -4,6 +4,8 @@ defmodule Atlas.Slack.ConversationAgentTest do
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.ServiceLevel
   alias Atlas.Accounts.ServiceLevelExtractionCheck
+  alias Atlas.Authorization.Roles
+  alias Atlas.Automations.Interfaces
   alias Atlas.Documents.Document
   alias Atlas.GTM
   alias Atlas.GTM.SocialPostRevision
@@ -503,6 +505,58 @@ defmodule Atlas.Slack.ConversationAgentTest do
     assert prompt =~ "Finance requests should be answered by the main Slack agent"
     assert prompt =~ "production-system and infrastructure"
     refute prompt =~ "get_finance_month_summary"
+  end
+
+  test "the systems sub-agent offers scope-gated tools only when the person writing holds the scope" do
+    suffix = System.unique_integer([:positive])
+
+    {:ok, all_scopes} =
+      Roles.create_role(%{name: "All #{suffix}", slug: "all-#{suffix}", scopes: Atlas.Authorization.all_scopes()})
+
+    {:ok, data} = Roles.create_role(%{name: "Data #{suffix}", slug: "data-#{suffix}", scopes: ["tuist_data:read"]})
+
+    user! = fn email, roles ->
+      user = %User{} |> User.changeset(%{email: email, name: email}) |> Repo.insert!()
+      Roles.set_user_roles(user, Enum.map(roles, & &1.id))
+      user
+    end
+
+    mcp_user = user!.("slack-agent-#{suffix}@example.com", [all_scopes])
+    roleless = user!.("roleless-#{suffix}@example.com", [])
+    data_reader = user!.("data-#{suffix}@example.com", [data])
+    channel = %Channel{slack_app: :company, channel_id: "C_INTERNAL", channel_name: "eng"}
+
+    systems_tool_names = fn opts ->
+      :company
+      |> ConversationAgent.slack_session_options(channel, [mcp_user_email: mcp_user.email] ++ opts)
+      |> Keyword.fetch!(:subagents)
+      |> Keyword.fetch!(:systems_investigator)
+      |> Keyword.fetch!(:tools)
+      |> Enum.map(&Tool.name/1)
+    end
+
+    for opts <- [[], [requester_atlas_user: roleless]] do
+      names = systems_tool_names.(opts)
+      assert "list_accounts" in names
+      refute "query_tuist_postgres" in names
+      refute "create_mcp_server" in names
+    end
+
+    names = systems_tool_names.(requester_atlas_user: data_reader)
+    assert "query_tuist_postgres" in names
+    assert "query_tuist_clickhouse" in names
+    refute "create_mcp_server" in names
+
+    # A speaker holding every scope gets the admin tools, but never tools whose
+    # domain code authorizes the shared operator instead of the speaker.
+    names = systems_tool_names.(requester_atlas_user: user!.("admin-#{suffix}@example.com", [all_scopes]))
+    assert "create_mcp_server" in names
+    assert "query_tuist_postgres" in names
+
+    automation_tools =
+      Enum.map(Interfaces.tools(:read) ++ Interfaces.tools(:write), & &1.name())
+
+    for name <- ["send_nudge", "claim_nudge", "review_holiday" | automation_tools], do: refute(name in names, name)
   end
 
   test "executes Atlas MCP tools without a persistent MCP client pid" do

@@ -225,8 +225,18 @@ k8s-monitoring:
                         labelsFromPath:
                           type: ["type"]
                         valueFrom: ["status"]
+                  # pinned_by and pinned_at come from the stamps
+                  # `mise run k8s:cluster-variable` writes when it pins a
+                  # workload Cluster (empty for a suspend made by hand), so
+                  # "Workload Cluster pinned against Flux" can name who to ask.
+                  # Both stay fixed until the pin is lifted, so they never
+                  # restart the alert's 24-hour window. Metric-level, because
+                  # a gauge's own labelsFromPath is relative to its path.
                   - name: kustomization_spec_suspend
                     help: 1 when the Kustomization is suspended and not reconciling.
+                    labelsFromPath:
+                      pinned_by: [metadata, annotations, "tuist.dev/pinned-by"]
+                      pinned_at: [metadata, annotations, "tuist.dev/pinned-at"]
                     each:
                       type: Gauge
                       gauge:

@@ -385,6 +385,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
              "account:pulse:write",
              "account:registry:read",
              "account:registry:write",
+             "account:remote_builds:write",
              "account:runners:read",
              "account:runners:write",
              "account:sandboxes:write",
@@ -470,7 +471,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     assert html =~ "Revoke old-ci? This action cannot be undone."
     refute html =~ "data-confirm"
     document = Floki.parse_fragment!(html)
-    assert length(Floki.find(document, "#revoke-account-token-modal-portal .noora-line-divider")) == 1
+    assert length(Floki.find(document, "#revoke-account-token-modal-portal .noora-content-divider")) == 1
     assert Floki.find(document, ~s([data-part="revoke-account-token-modal-content"])) != []
 
     assert {:error, {:live_redirect, %{to: redirect_to}}} =

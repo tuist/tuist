@@ -61,18 +61,6 @@ func (in *KuraInstanceList) DeepCopyObject() runtime.Object {
 
 func (in *KuraInstanceSpec) DeepCopyInto(out *KuraInstanceSpec) {
 	*out = *in
-	if in.PlannedHandover != nil {
-		out.PlannedHandover = new(PlannedHandoverRequest)
-		*out.PlannedHandover = *in.PlannedHandover
-	}
-	if in.PrimaryPromotion != nil {
-		out.PrimaryPromotion = new(PrimaryPromotionRequest)
-		*out.PrimaryPromotion = *in.PrimaryPromotion
-	}
-	if in.ReplicaRecovery != nil {
-		out.ReplicaRecovery = new(ReplicaRecoveryRequest)
-		*out.ReplicaRecovery = *in.ReplicaRecovery
-	}
 	if in.ClientHostAliases != nil {
 		out.ClientHostAliases = append([]string{}, in.ClientHostAliases...)
 	}
@@ -101,6 +89,12 @@ func (in *KuraInstanceSpec) DeepCopyInto(out *KuraInstanceSpec) {
 	if in.ClientCIDRs != nil {
 		out.ClientCIDRs = make([]string, len(in.ClientCIDRs))
 		copy(out.ClientCIDRs, in.ClientCIDRs)
+	}
+	if in.GatewayEntrances != nil {
+		out.GatewayEntrances = make([]GatewayEntrance, len(in.GatewayEntrances))
+		for i := range in.GatewayEntrances {
+			in.GatewayEntrances[i].DeepCopyInto(&out.GatewayEntrances[i])
+		}
 	}
 	if in.PodAnnotations != nil {
 		out.PodAnnotations = make(map[string]string, len(in.PodAnnotations))
@@ -134,16 +128,18 @@ func (in *KuraInstanceSpec) DeepCopy() *KuraInstanceSpec {
 
 func (in *KuraInstanceStatus) DeepCopyInto(out *KuraInstanceStatus) {
 	*out = *in
-	if in.ReplicaRecovery != nil {
-		out.ReplicaRecovery = new(ReplicaRecoveryStatus)
-		*out.ReplicaRecovery = *in.ReplicaRecovery
-	}
 	if in.StableEndpoint != nil {
 		out.StableEndpoint = new(StableEndpointStatus)
 		*out.StableEndpoint = *in.StableEndpoint
 	}
 	if in.EndpointLastCheckedAt != nil {
 		out.EndpointLastCheckedAt = in.EndpointLastCheckedAt.DeepCopy()
+	}
+	if in.GatewayEntrances != nil {
+		out.GatewayEntrances = make([]GatewayEntranceStatus, len(in.GatewayEntrances))
+		for i := range in.GatewayEntrances {
+			in.GatewayEntrances[i].DeepCopyInto(&out.GatewayEntrances[i])
+		}
 	}
 	if in.LastReconciledAt != nil {
 		out.LastReconciledAt = in.LastReconciledAt.DeepCopy()
@@ -158,6 +154,9 @@ func (in *KuraInstanceStatus) DeepCopyInto(out *KuraInstanceStatus) {
 	}
 	if in.CPUAutosize != nil {
 		out.CPUAutosize = in.CPUAutosize.DeepCopy()
+	}
+	if in.MemoryAutosize != nil {
+		out.MemoryAutosize = in.MemoryAutosize.DeepCopy()
 	}
 }
 
@@ -196,6 +195,33 @@ func (in *KuraInstanceCPUAutosize) DeepCopy() *KuraInstanceCPUAutosize {
 		return nil
 	}
 	out := new(KuraInstanceCPUAutosize)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *KuraInstanceMemoryAutosize) DeepCopyInto(out *KuraInstanceMemoryAutosize) {
+	*out = *in
+	if in.BucketStartedAt != nil {
+		out.BucketStartedAt = in.BucketStartedAt.DeepCopy()
+	}
+	if in.BucketFloorsMib != nil {
+		out.BucketFloorsMib = make([]int32, len(in.BucketFloorsMib))
+		copy(out.BucketFloorsMib, in.BucketFloorsMib)
+	}
+	if in.PodTimeouts != nil {
+		out.PodTimeouts = make([]KuraInstanceMemoryPodCounter, len(in.PodTimeouts))
+		copy(out.PodTimeouts, in.PodTimeouts)
+	}
+	if in.ScheduleCapSetAt != nil {
+		out.ScheduleCapSetAt = in.ScheduleCapSetAt.DeepCopy()
+	}
+}
+
+func (in *KuraInstanceMemoryAutosize) DeepCopy() *KuraInstanceMemoryAutosize {
+	if in == nil {
+		return nil
+	}
+	out := new(KuraInstanceMemoryAutosize)
 	in.DeepCopyInto(out)
 	return out
 }
@@ -242,6 +268,45 @@ func (in *NodeLocalNetwork) DeepCopy() *NodeLocalNetwork {
 		return nil
 	}
 	out := new(NodeLocalNetwork)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *GatewayEntrance) DeepCopyInto(out *GatewayEntrance) {
+	*out = *in
+	if in.ClientCIDRs != nil {
+		out.ClientCIDRs = make([]string, len(in.ClientCIDRs))
+		copy(out.ClientCIDRs, in.ClientCIDRs)
+	}
+	if in.NodeSelector != nil {
+		out.NodeSelector = make(map[string]string, len(in.NodeSelector))
+		for key, value := range in.NodeSelector {
+			out.NodeSelector[key] = value
+		}
+	}
+}
+
+func (in *GatewayEntrance) DeepCopy() *GatewayEntrance {
+	if in == nil {
+		return nil
+	}
+	out := new(GatewayEntrance)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *GatewayEntranceStatus) DeepCopyInto(out *GatewayEntranceStatus) {
+	*out = *in
+	if in.LastCheckedAt != nil {
+		out.LastCheckedAt = in.LastCheckedAt.DeepCopy()
+	}
+}
+
+func (in *GatewayEntranceStatus) DeepCopy() *GatewayEntranceStatus {
+	if in == nil {
+		return nil
+	}
+	out := new(GatewayEntranceStatus)
 	in.DeepCopyInto(out)
 	return out
 }

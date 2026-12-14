@@ -15,7 +15,7 @@ import TuistSupport
 import XcodeGraph
 
 /// `TrackableCommandInfo` contains the information to report the execution of a command
-public struct TrackableCommandInfo {
+public struct TrackableCommandInfo: Codable {
     let runId: String
     let name: String
     let subcommand: String?
@@ -153,17 +153,6 @@ public class TrackableCommand {
         ranAt: Date
     ) async {
         do {
-            if ServerAuthenticationConfig.current.optionalAuthentication {
-                let token = try? await serverAuthenticationController.authenticationToken(
-                    serverURL: serverURL,
-                    refreshIfNeeded: false
-                )
-                if token == nil {
-                    Logger.current.debug("Skipping run metadata upload: no authentication credentials available.")
-                    return
-                }
-            }
-
             let durationInSeconds = timer.stop()
             let durationInMs = Int(durationInSeconds * 1000)
             let configuration = type(of: command).configuration
@@ -192,65 +181,12 @@ public class TrackableCommand {
                 cacheEndpoint: runMetadataStorage.cacheEndpoint,
                 moduleCacheOutputs: runMetadataStorage.moduleCacheOutputs
             )
-            let commandEvent = try await commandEventFactory.make(
-                from: info,
-                path: path
-            )
-            let buildRunURL = await runMetadataStorage.buildRunURL
             let isAnalyticsRequired = (command as? TrackableParsableCommand)?.analyticsRequired == true
-            if isAnalyticsRequired || Environment.current.isCI {
-                Logger.current.info("Uploading run metadata...")
-                let serverCommandEvent = try await uploadCommandEvent(
-                    commandEvent,
-                    fullHandle: fullHandle,
-                    serverURL: serverURL,
-                    isAnalyticsRequired: isAnalyticsRequired
-                )
-                if let testRunURL = serverCommandEvent.testRunURL {
-                    Logger.current
-                        .info(
-                            "You can view a detailed test report at: \(testRunURL.absoluteString)"
-                        )
-                } else if let buildRunURL {
-                    Logger.current
-                        .info(
-                            "Build uploaded for processing. You can view the build report at: \(buildRunURL.absoluteString)"
-                        )
-                } else {
-                    Logger.current
-                        .info(
-                            "You can view a detailed run report at: \(serverCommandEvent.url.absoluteString)"
-                        )
-                }
-
-                let testRunReports = await runMetadataStorage.testRunReports
-                let buildRunReports = await runMetadataStorage.buildRunReports
-                await gitHubActionsJobSummaryService.writeJobSummary(
-                    testRunReports: testRunReports,
-                    buildRunReports: buildRunReports,
-                    runURL: buildRunURL ?? serverCommandEvent.url
-                )
-
-                // Unlike the job summary, this is written even when there's nothing to tabulate:
-                // the URLs are the payload consumers are after.
-                if let runReportPath = (command as? RunReportingCommand)?.runReportPath {
-                    await runReportService.writeRunReport(
-                        RunReport(
-                            runId: runId,
-                            status: status,
-                            runURL: serverCommandEvent.url,
-                            testRunURL: serverCommandEvent.testRunURL,
-                            buildRunURL: buildRunURL,
-                            testRunReports: testRunReports,
-                            buildRunReports: buildRunReports
-                        ),
-                        to: runReportPath
-                    )
-                }
-            } else {
+            let isCacheSetup = configuration._superCommandName == "setup" && configuration.commandName == "cache"
+            if !isAnalyticsRequired, !Environment.current.isCI || isCacheSetup {
                 let tempDirectory = try await fileSystem.makeTemporaryDirectory(prefix: "analytics")
                 let commandEventPath = tempDirectory.appending(component: "command-event.json")
-                try await fileSystem.writeAsJSON(commandEvent, at: commandEventPath)
+                try await fileSystem.writeAsJSON(info, at: commandEventPath)
                 try backgroundProcessRunner.runInBackground(
                     [Environment.current.currentExecutablePath()?.pathString ?? "tuist"] + [
                         "analytics-upload",
@@ -260,8 +196,74 @@ public class TrackableCommand {
                         sessionDirectory.pathString,
                         "--project-path",
                         path.pathString,
+                        "--prepare-event",
                     ],
                     environment: ProcessInfo.processInfo.environment
+                )
+                return
+            }
+
+            if ServerAuthenticationConfig.current.optionalAuthentication {
+                let token = try? await serverAuthenticationController.authenticationToken(
+                    serverURL: serverURL,
+                    refreshIfNeeded: true
+                )
+                if token == nil {
+                    Logger.current.debug("Skipping run metadata upload: no authentication credentials available.")
+                    return
+                }
+            }
+            let commandEvent = try await commandEventFactory.make(
+                from: info,
+                path: path
+            )
+            let buildRunURL = await runMetadataStorage.buildRunURL
+            Logger.current.info("Uploading run metadata...")
+            let serverCommandEvent = try await uploadCommandEvent(
+                commandEvent,
+                fullHandle: fullHandle,
+                serverURL: serverURL,
+                isAnalyticsRequired: isAnalyticsRequired
+            )
+            if let testRunURL = serverCommandEvent.testRunURL {
+                Logger.current
+                    .info(
+                        "You can view a detailed test report at: \(testRunURL.absoluteString)"
+                    )
+            } else if let buildRunURL {
+                Logger.current
+                    .info(
+                        "Build uploaded for processing. You can view the build report at: \(buildRunURL.absoluteString)"
+                    )
+            } else {
+                Logger.current
+                    .info(
+                        "You can view a detailed run report at: \(serverCommandEvent.url.absoluteString)"
+                    )
+            }
+
+            let testRunReports = await runMetadataStorage.testRunReports
+            let buildRunReports = await runMetadataStorage.buildRunReports
+            await gitHubActionsJobSummaryService.writeJobSummary(
+                testRunReports: testRunReports,
+                buildRunReports: buildRunReports,
+                runURL: buildRunURL ?? serverCommandEvent.url
+            )
+
+            // Unlike the job summary, this is written even when there's nothing to tabulate:
+            // the URLs are the payload consumers are after.
+            if let runReportPath = (command as? RunReportingCommand)?.runReportPath {
+                await runReportService.writeRunReport(
+                    RunReport(
+                        runId: runId,
+                        status: status,
+                        runURL: serverCommandEvent.url,
+                        testRunURL: serverCommandEvent.testRunURL,
+                        buildRunURL: buildRunURL,
+                        testRunReports: testRunReports,
+                        buildRunReports: buildRunReports
+                    ),
+                    to: runReportPath
                 )
             }
         } catch let error as ClientError {

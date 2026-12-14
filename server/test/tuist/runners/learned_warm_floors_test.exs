@@ -43,6 +43,20 @@ defmodule Tuist.Runners.LearnedWarmFloorsTest do
     assert LearnedWarmFloors.for_fleet(fleet) == 3
   end
 
+  test "counts a candidate pool's jobs toward its line's pool, so the candidate learns nothing" do
+    line = unique_fleet()
+    candidate = line <> "-candidate"
+
+    # The line's own jobs arrive one at a time; the candidate's in a fan-out
+    # of four that, counted with the line's, makes most jobs part of a burst.
+    job!(line, ago(3 * 3600))
+    job!(line, ago(2 * 3600))
+    burst!(candidate, ago(3600), 4)
+
+    assert LearnedWarmFloors.for_fleet(line) == 4
+    assert LearnedWarmFloors.for_fleet(candidate) == 0
+  end
+
   test "is zero for a pool with no job in the last day" do
     fleet = unique_fleet()
 

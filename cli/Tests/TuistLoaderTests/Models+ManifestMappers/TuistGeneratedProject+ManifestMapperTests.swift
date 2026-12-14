@@ -6,8 +6,10 @@ import Testing
 import TuistConfig
 import TuistCore
 
+import TestCoverageAttribution
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct TuistGeneratedProjectManifestMapperTests {
     private let fileSystem = FileSystem()
 

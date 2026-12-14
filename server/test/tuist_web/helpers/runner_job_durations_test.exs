@@ -10,8 +10,10 @@ defmodule TuistWeb.Helpers.RunnerJobDurationsTest do
       %{
         status: "queued",
         conclusion: nil,
+        github_created_at: nil,
         enqueued_at: nil,
         claimed_at: nil,
+        executor_claimed_at: nil,
         started_at: nil,
         completed_at: nil
       },
@@ -37,6 +39,49 @@ defmodule TuistWeb.Helpers.RunnerJobDurationsTest do
 
         assert RunnerJobDurations.queued_ms(job) == 42_000
       end
+    end
+
+    test "measures to the start of the runner that ran the job, not a late claim" do
+      job =
+        job(
+          status: "completed",
+          enqueued_at: ~U[2026-12-10 17:08:00Z],
+          claimed_at: ~U[2026-12-10 17:13:00Z],
+          executor_claimed_at: ~U[2026-12-10 17:08:05Z]
+        )
+
+      assert RunnerJobDurations.queued_ms(job) == 5_000
+    end
+
+    test "starts when GitHub created the job, not when its webhook reached us" do
+      job =
+        job(
+          status: "completed",
+          github_created_at: ~U[2026-12-10 17:07:30Z],
+          enqueued_at: ~U[2026-12-10 17:08:00Z],
+          claimed_at: ~U[2026-12-10 17:13:00Z],
+          executor_claimed_at: ~U[2026-12-10 17:08:05Z]
+        )
+
+      assert RunnerJobDurations.queued_ms(job) == 35_000
+    end
+
+    test "counts live from when GitHub created a job that is still queued" do
+      job = job(status: "queued", github_created_at: days_ago(3), enqueued_at: DateTime.utc_now())
+
+      assert RunnerJobDurations.queued_ms(job) >= @three_days_ms
+    end
+
+    test "is 0 when the job ran on a runner that started before it was enqueued" do
+      job =
+        job(
+          status: "completed",
+          enqueued_at: ~U[2026-12-10 17:08:00Z],
+          claimed_at: ~U[2026-12-10 17:13:00Z],
+          executor_claimed_at: ~U[2026-12-10 17:02:00Z]
+        )
+
+      assert RunnerJobDurations.queued_ms(job) == 0
     end
 
     test "is 0 for a completed job that was never claimed" do

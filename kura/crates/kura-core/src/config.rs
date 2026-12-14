@@ -45,6 +45,8 @@ const KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT: &str =
 const KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES: &str = "KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES";
 const KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED: &str =
     "KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED";
+const KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED: &str =
+    "KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED";
 
 const DEFAULT_HTTPS_PORT: u16 = 4443;
 const KURA_FILE_DESCRIPTOR_POOL_SIZE: &str = "KURA_FILE_DESCRIPTOR_POOL_SIZE";
@@ -148,6 +150,8 @@ const KURA_OTEL_SERVICE_NAME: &str = "KURA_OTEL_SERVICE_NAME";
 const KURA_OTEL_DEPLOYMENT_ENVIRONMENT: &str = "KURA_OTEL_DEPLOYMENT_ENVIRONMENT";
 const KURA_SENTRY_DSN: &str = "KURA_SENTRY_DSN";
 const KURA_SENTRY_PULSE_DSN: &str = "KURA_SENTRY_PULSE_DSN";
+const KURA_SENTRY_PULSE_CA_CERT_PEM: &str = "KURA_SENTRY_PULSE_CA_CERT_PEM";
+const KURA_SENTRY_PULSE_TLS_OVERRIDE: &str = "KURA_SENTRY_PULSE_TLS_OVERRIDE";
 const KURA_REQUEST_LOG_SAMPLE_RATE: &str = "KURA_REQUEST_LOG_SAMPLE_RATE";
 const KURA_SLOW_REQUEST_THRESHOLD_MS: &str = "KURA_SLOW_REQUEST_THRESHOLD_MS";
 const KURA_WARNING_LOG_INTERVAL_MS: &str = "KURA_WARNING_LOG_INTERVAL_MS";
@@ -172,7 +176,6 @@ const CGROUP_V1_UNLIMITED_THRESHOLD_BYTES: u64 = 1 << 53;
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub serving_authority: Option<crate::serving_authority::AuthorityConfig>,
     /// Plaintext port for the co-hosted HTTP cache API + h2c REAPI gRPC service,
     /// dispatching each request to the right subsystem by path. When `public_tls`
     /// is set the same surface is also served over TLS on `https_port`.
@@ -192,6 +195,9 @@ pub struct Config {
     pub peers: Vec<String>,
     pub discovery_dns_name: Option<String>,
     pub global_discovery_dns_name: Option<String>,
+    /// Where a managed pod may open peer connections (`KURA_PEER_DIAL_POLICY`,
+    /// set by kura-controller). Unset on self-hosted nodes.
+    pub peer_dial_policy: Option<crate::peer_dial::PeerDialPolicy>,
     pub peer_tls: Option<PeerTlsConfig>,
     pub public_tls: Option<PublicTlsConfig>,
     /// TLS port for the co-hosted HTTP+gRPC surface, active when `public_tls` is set.
@@ -207,6 +213,11 @@ pub struct Config {
     /// being complete (an incomplete reverse map must not drive deletes). The
     /// serve-side presence gates stay on regardless as the backstop.
     pub action_cache_eviction_cascade_enabled: bool,
+    /// When true, an action-cache entry whose output blobs left this node is
+    /// kept on a module-cache lookup and backfilled on demand in the
+    /// background from another region instead of deleted, and the eviction cascade leaves entries written in another
+    /// region to that read-time gate. Off restores delete-on-miss.
+    pub action_cache_on_demand_backfill_enabled: bool,
     pub file_descriptor_pool_size: usize,
     pub file_descriptor_acquire_timeout_ms: u64,
     pub drain_completion_timeout_ms: u64,
@@ -296,6 +307,11 @@ pub struct Config {
     /// `sentry_dsn`; an unparseable value is reported and ignored rather than
     /// failing startup, so this copy can never stop Kura.
     pub sentry_pulse_dsn: Option<String>,
+    /// The CA, as PEM, that Pulse's TLS certificate is verified against
+    /// instead of the native trust store. When set, an `http://` Pulse DSN
+    /// moves to `https://` on the same port. `KURA_SENTRY_PULSE_TLS_OVERRIDE`
+    /// `off` leaves it unset, so a restart sends the copy back to plaintext.
+    pub sentry_pulse_ca_pem: Option<String>,
     pub request_log_sample_rate: f64,
     pub slow_request_threshold_ms: u64,
     pub warning_log_interval_ms: u64,
@@ -802,6 +818,28 @@ impl Config {
         let global_discovery_dns_name = lookup(KURA_GLOBAL_DISCOVERY_DNS_NAME)
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let peer_dial_policy = optional_parsed_value(
+            &mut lookup,
+            "KURA_PEER_DIAL_POLICY",
+            &mut invalid,
+            crate::peer_dial::PeerDialMode::parse,
+        )
+        .map(|mode| {
+            let private_url = peer_topology
+                .as_ref()
+                .and_then(|topology| topology.private_url.as_deref());
+            crate::peer_dial::PeerDialPolicy::new(
+                mode,
+                node_url
+                    .as_deref()
+                    .into_iter()
+                    .chain(peer_gateway_url.as_deref())
+                    .chain(private_url)
+                    .chain(discovery_dns_name.as_deref())
+                    .chain(global_discovery_dns_name.as_deref())
+                    .chain(peers.iter().map(String::as_str)),
+            )
+        });
         let accelerated_file_serving_enabled = optional_parsed_value(
             &mut lookup,
             KURA_ACCELERATED_FILE_SERVING_ENABLED,
@@ -814,7 +852,7 @@ impl Config {
         )
         .unwrap_or(true);
         let accelerated_file_serving_mode =
-            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "splice".to_owned());
+            lookup(KURA_ACCELERATED_FILE_SERVING_MODE).unwrap_or_else(|| "sendfile".to_owned());
         let accelerated_file_serving_mode = match accelerated_file_serving_mode.as_str() {
             "sendfile" => Some(AcceleratedFileServingMode::Sendfile),
             "splice" => Some(AcceleratedFileServingMode::Splice),
@@ -871,6 +909,17 @@ impl Config {
             |value| {
                 value.parse::<bool>().map_err(|_| {
                     format!("{KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED} must be a valid bool")
+                })
+            },
+        )
+        .unwrap_or(true);
+        let action_cache_on_demand_backfill_enabled = optional_parsed_value(
+            &mut lookup,
+            KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED,
+            &mut invalid,
+            |value| {
+                value.parse::<bool>().map_err(|_| {
+                    format!("{KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED} must be a valid bool")
                 })
             },
         )
@@ -1840,6 +1889,18 @@ impl Config {
         let sentry_pulse_dsn = lookup(KURA_SENTRY_PULSE_DSN)
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let sentry_pulse_tls_off =
+            lookup(KURA_SENTRY_PULSE_TLS_OVERRIDE).is_some_and(|value| value.trim() == "off");
+        let sentry_pulse_ca_pem = lookup(KURA_SENTRY_PULSE_CA_CERT_PEM)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty() && !sentry_pulse_tls_off);
+        let sentry_pulse_dsn = match (sentry_pulse_dsn, &sentry_pulse_ca_pem) {
+            (Some(dsn), Some(_)) => Some(match dsn.strip_prefix("http://") {
+                Some(rest) => format!("https://{rest}"),
+                None => dsn,
+            }),
+            (dsn, _) => dsn,
+        };
         let request_log_sample_rate = optional_parsed_value(
             &mut lookup,
             KURA_REQUEST_LOG_SAMPLE_RATE,
@@ -2039,7 +2100,6 @@ impl Config {
         }
 
         Ok(Self {
-            serving_authority: crate::serving_authority::AuthorityConfig::from_env()?,
             port: port.expect("port should be present when configuration is valid"),
             internal_port: internal_port
                 .expect("internal_port should be present when configuration is valid"),
@@ -2052,6 +2112,7 @@ impl Config {
             node_url: node_url.expect("node_url should be present when configuration is valid"),
             peer_gateway_url,
             peer_topology,
+            peer_dial_policy,
             peers,
             discovery_dns_name,
             global_discovery_dns_name,
@@ -2062,6 +2123,7 @@ impl Config {
             accelerated_file_serving: accelerated_file_serving
                 .expect("accelerated_file_serving should be present when configuration is valid"),
             action_cache_eviction_cascade_enabled,
+            action_cache_on_demand_backfill_enabled,
             file_descriptor_pool_size,
             file_descriptor_acquire_timeout_ms,
             drain_completion_timeout_ms,
@@ -2109,6 +2171,7 @@ impl Config {
             ),
             sentry_dsn,
             sentry_pulse_dsn,
+            sentry_pulse_ca_pem,
             request_log_sample_rate,
             slow_request_threshold_ms,
             warning_log_interval_ms,
@@ -2957,7 +3020,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: true,
-                mode: AcceleratedFileServingMode::Splice,
+                mode: AcceleratedFileServingMode::Sendfile,
                 max_concurrent: 32,
                 chunk_bytes: 1024 * 1024,
             }
@@ -3120,7 +3183,7 @@ mod tests {
             (KURA_METADATA_STORE_MAX_OPEN_FILES, "1024"),
             (KURA_METADATA_STORE_MAX_BACKGROUND_JOBS, "4"),
             (KURA_ACCELERATED_FILE_SERVING_ENABLED, "false"),
-            (KURA_ACCELERATED_FILE_SERVING_MODE, "sendfile"),
+            (KURA_ACCELERATED_FILE_SERVING_MODE, "splice"),
             (KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT, "16"),
             (KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES, "2097152"),
             (
@@ -3178,7 +3241,7 @@ mod tests {
             config.accelerated_file_serving,
             AcceleratedFileServingConfig {
                 enabled: false,
-                mode: AcceleratedFileServingMode::Sendfile,
+                mode: AcceleratedFileServingMode::Splice,
                 max_concurrent: 16,
                 chunk_bytes: 2 * 1024 * 1024,
             }
@@ -3648,6 +3711,43 @@ mod tests {
         let config = config_from(&[(KURA_SENTRY_PULSE_DSN, "not-a-sentry-dsn")])
             .expect("an invalid sentry pulse dsn must not fail configuration");
         assert_eq!(config.sentry_pulse_dsn.as_deref(), Some("not-a-sentry-dsn"));
+    }
+
+    #[test]
+    fn from_lookup_moves_the_sentry_pulse_dsn_to_tls_with_its_ca_unless_overridden() {
+        let dsn = (
+            KURA_SENTRY_PULSE_DSN,
+            "http://sentry:secret@pulse.observability:4000/v1/sentry/kura/1",
+        );
+        let ca = (
+            KURA_SENTRY_PULSE_CA_CERT_PEM,
+            " -----BEGIN CERTIFICATE-----\n",
+        );
+
+        let config = config_from(&[dsn, ca]).expect("a pulse CA must be accepted");
+        assert_eq!(
+            config.sentry_pulse_dsn.as_deref(),
+            Some("https://sentry:secret@pulse.observability:4000/v1/sentry/kura/1")
+        );
+        assert_eq!(
+            config.sentry_pulse_ca_pem.as_deref(),
+            Some("-----BEGIN CERTIFICATE-----")
+        );
+
+        for value in ["off", " off\n"] {
+            let config = config_from(&[dsn, ca, (KURA_SENTRY_PULSE_TLS_OVERRIDE, value)])
+                .expect("the override must be accepted");
+            assert_eq!(config.sentry_pulse_dsn.as_deref(), Some(dsn.1));
+            assert_eq!(config.sentry_pulse_ca_pem, None);
+        }
+
+        let config = config_from(&[dsn, ca, (KURA_SENTRY_PULSE_TLS_OVERRIDE, "")])
+            .expect("an empty override must be accepted");
+        assert!(config.sentry_pulse_dsn.unwrap().starts_with("https://"));
+
+        let config = config_from(&[dsn]).expect("no CA keeps the dsn");
+        assert_eq!(config.sentry_pulse_dsn.as_deref(), Some(dsn.1));
+        assert_eq!(config.sentry_pulse_ca_pem, None);
     }
 
     #[test]

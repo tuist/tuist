@@ -23,8 +23,6 @@ defmodule Tuist.Snapshots.Image do
   """
   use Ecto.Schema
 
-  import Ecto.Changeset
-
   @primary_key {:id, UUIDv7, autogenerate: true}
   @foreign_key_type UUIDv7
 
@@ -51,17 +49,5 @@ defmodule Tuist.Snapshots.Image do
     belongs_to :build, Tuist.Snapshots.Build
 
     timestamps(type: :utc_datetime)
-  end
-
-  def comparison_changeset(image, attrs) do
-    cast(image, attrs, [
-      :status,
-      :baseline_content_hash,
-      :baseline_width,
-      :baseline_height,
-      :diff_ratio,
-      :diff_key,
-      :renamed_from
-    ])
   end
 end

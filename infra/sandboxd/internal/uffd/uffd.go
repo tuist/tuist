@@ -3,12 +3,15 @@
 package uffd
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -23,7 +26,9 @@ const (
 	ioctlCopy      = 0xC028AA03
 	ioctlZeropage  = 0xC020AA04
 	ioctlWake      = 0x8010AA02
+	ioctlUnreg     = 0x8010AA01
 	eventPagefault = 0x12
+	eventRemove    = 0x15
 	msgSize        = 32
 
 	chunkMissing   = 0
@@ -32,6 +37,12 @@ const (
 
 	handshakeTimeout = 30 * time.Second
 	fetchAttempts    = 3
+
+	// prefetchWindow is how many Prefetch chunks are read ahead at once.
+	prefetchWindow = 512
+	// maxWorkingSetBytes bounds a WorkingSet: a resume faults on about
+	// 150 MiB at the median and 600 MiB at p90 (2026-12-10).
+	maxWorkingSetBytes = 1 << 30
 )
 
 // fetchBackoff is a variable so tests do not wait it out.
@@ -47,12 +58,25 @@ type Server struct {
 	regions []Region
 	fd      int
 	state   []atomic.Uint32
+	// removed marks, by image page, the pages Firecracker discarded
+	// (UFFD_EVENT_REMOVE: a balloon inflation or a free page report), so a
+	// chunk installed after the discard leaves them zero instead of handing
+	// the guest back memory it gave up.
+	removed []atomic.Uint64
 	faultQ  chan int
 	next    atomic.Int64
 	loaded  sync.Once
+	// release ends Serve once Options.Release unregistered the memory.
+	release  context.CancelCauseFunc
+	released atomic.Bool
 
 	chunks, installed, faulted, filled atomic.Int64
 	zero, faults, bytes                atomic.Int64
+	prefetched, prefetchNext           atomic.Int64
+	// faultedAt holds, by chunk, when the guest first faulted on it before
+	// it was installed (Unix ns), whoever was fetching it.
+	faultedAt                                      []atomic.Int64
+	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -83,6 +107,8 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	s.src, s.opts = src, opts
 	chunks := int((src.Size() + src.ChunkSize() - 1) / src.ChunkSize())
 	s.state = make([]atomic.Uint32, chunks)
+	s.faultedAt = make([]atomic.Int64, chunks)
+	s.removed = make([]atomic.Uint64, (src.Size()/pageSize+63)/64)
 	s.chunks.Store(int64(chunks))
 	s.faultQ = make(chan int, chunks)
 
@@ -98,6 +124,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	s.release = cancel
 	var wg sync.WaitGroup
 	for range opts.FaultWorkers {
 		wg.Go(func() {
@@ -114,8 +141,53 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			}
 		})
 	}
+	if len(opts.Prefetch) > 0 {
+		ra, _ := src.(Readaheader)
+		if ra != nil {
+			ra.Readahead(opts.Prefetch[:min(prefetchWindow, len(opts.Prefetch))])
+		}
+		for range opts.PrefetchWorkers {
+			wg.Go(func() {
+				for ctx.Err() == nil {
+					select {
+					case i := <-s.faultQ:
+						if err := s.fetch(ctx, i, &s.faulted); err != nil {
+							cancel(err)
+							return
+						}
+						continue
+					default:
+					}
+					n := int(s.prefetchNext.Add(1) - 1)
+					if n >= len(opts.Prefetch) {
+						return
+					}
+					// Keep the next window read ahead of the one being
+					// installed: two windows of page cache at most.
+					if ra != nil && n%prefetchWindow == 0 && n+prefetchWindow < len(opts.Prefetch) {
+						ra.Readahead(opts.Prefetch[n+prefetchWindow : min(n+2*prefetchWindow, len(opts.Prefetch))])
+					}
+					i := opts.Prefetch[n]
+					if i < 0 || i >= chunks || !s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
+						continue
+					}
+					if err := s.fetch(ctx, i, &s.prefetched); err != nil {
+						cancel(err)
+						return
+					}
+				}
+			})
+		}
+	}
 	for range opts.FillWorkers {
 		wg.Go(func() {
+			if opts.FillAfter != nil {
+				select {
+				case <-opts.FillAfter:
+				case <-ctx.Done():
+					return
+				}
+			}
 			for ctx.Err() == nil {
 				// A chunk the guest waits on goes ahead of the fill: a
 				// restored guest touches most of its memory while it boots,
@@ -146,17 +218,73 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	err := s.events(ctx)
 	cancel(err)
 	wg.Wait()
+	if s.released.Load() {
+		return nil
+	}
 	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) && cause != nil {
 		return cause
 	}
 	return err
 }
 
+// Touched reports, by chunk, whether the guest faulted on it before it was
+// installed. Chunks a prefetch or the fill installed first are not
+// touched, since the guest never faulted on them.
+func (s *Server) Touched(i int) bool {
+	return i >= 0 && i < len(s.faultedAt) && s.faultedAt[i].Load() != 0
+}
+
+// TouchedCount is how many chunks the guest faulted on before they were
+// installed.
+func (s *Server) TouchedCount() int {
+	n := 0
+	for i := range s.faultedAt {
+		if s.faultedAt[i].Load() != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// WorkingSet answers the Prefetch for the guest's next resume, called once
+// its restore answered: the chunks the guest faulted on so far, in the
+// order it first touched them. Chunks an earlier prefetch installed before
+// the guest reached them are not carried over: carrying them grew the set
+// by about 650 chunks a resume in production (2026-12-11), and each resume
+// then read several times the chunks it faulted on.
+func (s *Server) WorkingSet() []int {
+	if s.faultedAt == nil {
+		return nil
+	}
+	type touch struct {
+		chunk int
+		at    int64
+	}
+	var faulted []touch
+	for i := range s.faultedAt {
+		if at := s.faultedAt[i].Load(); at != 0 {
+			faulted = append(faulted, touch{i, at})
+		}
+	}
+	slices.SortFunc(faulted, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
+	set := make([]int, 0, min(len(faulted), int(maxWorkingSetBytes/s.src.ChunkSize())))
+	for _, t := range faulted[:cap(set)] {
+		set = append(set, t.chunk)
+	}
+	return set
+}
+
 // Stats is a snapshot of what Serve installed so far.
 func (s *Server) Stats() Stats {
 	return Stats{
 		Chunks: int(s.chunks.Load()), Faulted: int(s.faulted.Load()), Filled: int(s.filled.Load()),
-		Zero: int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
+		Prefetched: int(s.prefetched.Load()),
+		Zero:       int(s.zero.Load()), Faults: s.faults.Load(), Bytes: s.bytes.Load(),
+		Released:     s.released.Load(),
+		FaultWait:    time.Duration(s.faultWait.Load()),
+		FaultQueue:   time.Duration(s.faultQueue.Load()),
+		FaultRead:    time.Duration(s.faultRead.Load()),
+		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
 	}
 }
 
@@ -215,6 +343,8 @@ func (s *Server) handshake() error {
 // events reads the guest's faults until ctx ends. A fault in a missing
 // chunk queues it; one in an installed chunk can only follow a madvise
 // that dropped the page (Firecracker's balloon), which reads back as zeros.
+// That madvise also sends a remove event, which marks the pages so a chunk
+// not installed yet leaves them zero.
 func (s *Server) events(ctx context.Context) error {
 	wake, err := eventfd()
 	if err != nil {
@@ -244,6 +374,10 @@ func (s *Server) events(ctx context.Context) error {
 		}
 		for off := 0; off+msgSize <= n; off += msgSize {
 			msg := buf[off : off+msgSize]
+			if msg[0] == eventRemove {
+				s.remove(*(*uint64)(unsafe.Pointer(&msg[8])), *(*uint64)(unsafe.Pointer(&msg[16])))
+				continue
+			}
 			if msg[0] != eventPagefault {
 				continue
 			}
@@ -254,6 +388,9 @@ func (s *Server) events(ctx context.Context) error {
 				continue
 			}
 			i := int(offset / uint64(s.src.ChunkSize()))
+			if s.state[i].Load() != chunkInstalled {
+				s.faultedAt[i].CompareAndSwap(0, time.Now().UnixNano())
+			}
 			if s.state[i].CompareAndSwap(chunkMissing, chunkClaimed) {
 				s.faultQ <- i
 			} else if s.state[i].Load() == chunkInstalled {
@@ -263,6 +400,22 @@ func (s *Server) events(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// remove marks the image pages of the host range [start, end) removed.
+func (s *Server) remove(start, end uint64) {
+	for _, r := range s.regions {
+		lo, hi := max(start, r.Base), min(end, r.Base+r.Size)
+		for addr := lo &^ (pageSize - 1); addr < hi; addr += pageSize {
+			page := (r.Offset + addr - r.Base) / pageSize
+			s.removed[page/64].Or(1 << (page % 64))
+		}
+	}
+}
+
+func (s *Server) isRemoved(offset uint64) bool {
+	page := offset / pageSize
+	return s.removed[page/64].Load()&(1<<(page%64)) != 0
 }
 
 func (s *Server) offsetOf(addr uint64) (uint64, bool) {
@@ -277,6 +430,7 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
 	var data []byte
 	var err error
+	readStart := time.Now()
 	for attempt := 1; ; attempt++ {
 		data, err = s.src.Chunk(ctx, i)
 		if err == nil || ctx.Err() != nil || attempt == fetchAttempts {
@@ -293,24 +447,76 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		}
 		return fmt.Errorf("fetching memory chunk %d: %w", i, err)
 	}
+	readEnd := time.Now()
 	if err := s.install(i, data); err != nil {
 		return err
 	}
 	s.state[i].Store(chunkInstalled)
+	if at := s.faultedAt[i].Load(); at != 0 {
+		// A prefetch or fill may have started reading before the guest
+		// touched the chunk; it then waited only on the rest of the read.
+		faulted := time.Unix(0, at)
+		wait := time.Since(faulted)
+		read := readStart
+		if faulted.After(read) {
+			read = faulted
+		}
+		s.faultWait.Add(int64(wait))
+		s.faultQueue.Add(int64(read.Sub(faulted)))
+		s.faultRead.Add(int64(max(readEnd.Sub(read), 0)))
+		for {
+			longest := s.faultWaitMax.Load()
+			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {
+				break
+			}
+		}
+	}
 	counter.Add(1)
 	if data == nil {
 		s.zero.Add(1)
 	} else {
 		s.bytes.Add(int64(len(data)))
 	}
-	if s.installed.Add(1) == s.chunks.Load() && s.opts.OnLoaded != nil {
-		s.loaded.Do(func() { s.opts.OnLoaded(s.Stats()) })
+	if s.installed.Add(1) == s.chunks.Load() {
+		s.loaded.Do(func() {
+			if s.opts.Release {
+				// A failed unregister keeps serving: the process still
+				// needs the zero pages after a balloon drop.
+				if s.unregister() == nil {
+					s.released.Store(true)
+					s.release(errReleased)
+				}
+			}
+			if s.opts.OnLoaded != nil {
+				s.opts.OnLoaded(s.Stats())
+			}
+		})
+	}
+	return nil
+}
+
+var errReleased = errors.New("memory released")
+
+// unregister drops the guest's regions from the userfaultfd, waking any
+// thread still waiting on them: from then on the kernel serves its faults as
+// for any anonymous memory. Registration belongs to the memory, not to a
+// descriptor, so Firecracker's own copy of the descriptor no longer matters.
+func (s *Server) unregister() error {
+	for _, r := range s.regions {
+		arg := struct{ start, len uint64 }{r.Base, r.Size}
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s.fd), ioctlUnreg, uintptr(unsafe.Pointer(&arg))); errno != 0 {
+			return fmt.Errorf("unregistering guest memory: %w", errno)
+		}
 	}
 	return nil
 }
 
 // install maps chunk i into every region it overlaps and wakes the
-// threads waiting on it.
+// threads waiting on it. Pages that are all zeros, or that Firecracker
+// discarded meanwhile, get the kernel's shared zero page instead of a copy,
+// so they hold no memory until the guest writes them: a chunk of a guest
+// that freed scattered pages (a burst its balloon took back) would
+// otherwise cost its full size.
 func (s *Server) install(i int, data []byte) error {
 	start := uint64(i) * uint64(s.src.ChunkSize())
 	end := min(start+uint64(s.src.ChunkSize()), uint64(s.src.Size()))
@@ -323,17 +529,38 @@ func (s *Server) install(i int, data []byte) error {
 			continue
 		}
 		dst := r.Base + lo - r.Offset
-		var err error
 		if data == nil {
-			err = s.fill(dst, hi-lo, nil)
-		} else {
-			err = s.fill(dst, hi-lo, data[lo-start:hi-start])
+			if err := s.fill(dst, hi-lo, nil); err != nil {
+				return fmt.Errorf("installing memory chunk %d: %w", i, err)
+			}
+			continue
 		}
-		if err != nil {
-			return fmt.Errorf("installing memory chunk %d: %w", i, err)
+		// Runs of pages to copy, and of pages to leave zero, alternate.
+		for run := lo; run < hi; {
+			zero := s.zeroAt(run, data[run-start:])
+			next := run + pageSize
+			for next < hi && s.zeroAt(next, data[next-start:]) == zero {
+				next += pageSize
+			}
+			var src []byte
+			if !zero {
+				src = data[run-start : next-start]
+			}
+			if err := s.fill(dst+run-lo, next-run, src); err != nil {
+				return fmt.Errorf("installing memory chunk %d: %w", i, err)
+			}
+			run = next
 		}
 	}
 	return nil
+}
+
+var zeros [pageSize]byte
+
+// zeroAt reports whether the image page at offset, whose bytes start data,
+// installs as a zero page.
+func (s *Server) zeroAt(offset uint64, data []byte) bool {
+	return s.isRemoved(offset) || bytes.Equal(data[:pageSize], zeros[:])
 }
 
 // fill copies src (or zeros, when src is nil) to [dst, dst+length),

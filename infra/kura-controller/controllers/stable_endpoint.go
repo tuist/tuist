@@ -93,6 +93,7 @@ func stableDNSEndpoint(instance *kurav1alpha1.KuraInstance) *unstructured.Unstru
 
 func (r *KuraInstanceReconciler) saveStableEndpoint(ctx context.Context, instance *kurav1alpha1.KuraInstance) error {
 	state := instance.Status.StableEndpoint
+	defer timeCall(ctx, statusWriteTiming, time.Now())
 	err := r.Status().Update(ctx, instance)
 	if err == nil {
 		instance.Status.StableEndpoint = state
@@ -100,7 +101,7 @@ func (r *KuraInstanceReconciler) saveStableEndpoint(ctx context.Context, instanc
 	return err
 }
 
-func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, instance *kurav1alpha1.KuraInstance, primary string, pods []corev1.Pod, samples map[string]runtimeStatus) (reconcileErr error) {
+func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, instance *kurav1alpha1.KuraInstance, primary string, pods []corev1.Pod, samples map[string]runtimeStatus, early *stableProbe) (reconcileErr error) {
 	if !stableAdvertising(instance) {
 		return nil
 	}
@@ -136,27 +137,20 @@ func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, in
 		defer statusCancel()
 		reconcileErr = errors.Join(reconcileErr, r.saveStableEndpoint(statusCtx, instance))
 	}()
-	target, err := r.instanceNodeIP(ctx, instance, primary)
+	target, probeable, err := r.stableProbeTarget(ctx, instance, primary, pods, samples)
 	if err != nil {
 		return err
 	}
-	ready := false
-	for i := range pods {
-		if pods[i].Name == primary {
-			ready = podReady(&pods[i])
-		}
-	}
-	sample, sampled := samples[primary]
-	if !ready || !sampled || !runtimeStatusServing(sample) || net.ParseIP(target).To4() == nil {
+	if !probeable {
 		return nil
 	}
-	prober := r.StableProbe
-	if prober == nil {
-		prober = httpsStableHostProber{}
+	waited := time.Now()
+	probed, err := early.result(ctx, state.Host, target)
+	timeCall(ctx, stableProbeWaitTiming, waited)
+	if !probed {
+		err = r.probeStableHost(ctx, state.Host, target)
 	}
-	// Direct box connection with real SNI and certificate verification proves
-	// nginx has loaded the host. No DNS dependency before initial advertising.
-	if err := prober.Probe(ctx, state.Host, target); err != nil {
+	if err != nil {
 		return nil
 	}
 	if state.Target != target || state.HealthCheckID == "" {
@@ -192,7 +186,9 @@ func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, in
 	if err != nil {
 		return err
 	}
+	read := time.Now()
 	record, err := r.StableDNS.Record(ctx, state.Host, state.SetIdentifier)
+	timeCall(ctx, route53ReadTiming, read)
 	if err != nil {
 		return err
 	}
@@ -226,7 +222,9 @@ func (r *KuraInstanceReconciler) withdrawStableEndpoint(ctx context.Context, ins
 	if err := r.Delete(ctx, stableDNSEndpoint(instance)); err != nil && !apierrors.IsNotFound(err) {
 		return false, err
 	}
+	read := time.Now()
 	record, err := r.StableDNS.Record(ctx, state.Host, state.SetIdentifier)
+	timeCall(ctx, route53ReadTiming, read)
 	if err != nil {
 		return false, err
 	}
@@ -256,4 +254,82 @@ func (r *KuraInstanceReconciler) withdrawStableEndpoint(ctx context.Context, ins
 func validStableHost(host string) bool {
 	label, ok := strings.CutSuffix(host, ".cache.tuist.dev")
 	return ok && label != "" && !strings.Contains(label, ".") && len(label) <= 63
+}
+
+// stableProbeTarget is the primary's box address when the primary is ready and
+// serving, the only time its stable host is probed.
+func (r *KuraInstanceReconciler) stableProbeTarget(ctx context.Context, instance *kurav1alpha1.KuraInstance, primary string, pods []corev1.Pod, samples map[string]runtimeStatus) (string, bool, error) {
+	target, err := r.instanceNodeIP(ctx, instance, primary)
+	if err != nil {
+		return "", false, err
+	}
+	ready := false
+	for i := range pods {
+		if pods[i].Name == primary {
+			ready = podReady(&pods[i])
+		}
+	}
+	sample, sampled := samples[primary]
+	return target, ready && sampled && runtimeStatusServing(sample) && net.ParseIP(target).To4() != nil, nil
+}
+
+// probeStableHost connects directly to the box with the real SNI and verifies
+// the certificate, which proves nginx has loaded the host. It has no DNS
+// dependency before initial advertising.
+func (r *KuraInstanceReconciler) probeStableHost(ctx context.Context, host, target string) error {
+	prober := r.StableProbe
+	if prober == nil {
+		prober = httpsStableHostProber{}
+	}
+	defer timeCall(ctx, stableProbeTiming, time.Now())
+	return prober.Probe(ctx, host, target)
+}
+
+// stableProbe is a stable host probe the pass starts as soon as the primary is
+// chosen, so its round trips to the box overlap the pass's other work.
+type stableProbe struct {
+	host, target string
+	done         chan struct{}
+	err          error
+	cancel       context.CancelFunc
+}
+
+// startStableProbe starts the probe reconcileStableEndpoint would make, from
+// the same inputs. It returns nil when that pass would not probe. Callers
+// stop it with stop once the pass ends.
+func (r *KuraInstanceReconciler) startStableProbe(ctx context.Context, instance *kurav1alpha1.KuraInstance, primary string, pods []corev1.Pod, samples map[string]runtimeStatus) *stableProbe {
+	if !stableAdvertising(instance) || !validStableHost(instance.Spec.StableHost) || r.StableDNS == nil {
+		return nil
+	}
+	target, probeable, err := r.stableProbeTarget(ctx, instance, primary, pods, samples)
+	if err != nil || !probeable {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probe := &stableProbe{host: instance.Spec.StableHost, target: target, done: make(chan struct{}), cancel: cancel}
+	go func() {
+		defer close(probe.done)
+		probe.err = r.probeStableHost(ctx, probe.host, probe.target)
+	}()
+	return probe
+}
+
+// result waits for the early probe when it probed host at target. It reports
+// false when there is no such probe, so the caller probes itself.
+func (p *stableProbe) result(ctx context.Context, host, target string) (bool, error) {
+	if p == nil || p.host != host || p.target != target {
+		return false, nil
+	}
+	select {
+	case <-p.done:
+		return true, p.err
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
+}
+
+func (p *stableProbe) stop() {
+	if p != nil {
+		p.cancel()
+	}
 }

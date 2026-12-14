@@ -6,6 +6,7 @@ baseline="${1:?baseline OCI archive required}"
 cache="${2:?exported BuildKit cache directory required}"
 build_args=()
 if [[ -n "${3:-}" ]]; then build_args+=(--build-arg "RUNNER_VERSION=$3"); fi
+if [[ -n "${4:-}" ]]; then build_args+=(--build-arg "RUNNER_SHA256=$4"); fi
 source_dir="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 builder="linux-layer-check-$$-$RANDOM"

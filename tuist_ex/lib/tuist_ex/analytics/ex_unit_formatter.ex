@@ -24,6 +24,7 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
   alias TuistEx.Analytics.Contract
   alias TuistEx.Analytics.Coverage
   alias TuistEx.Analytics.Env
+  alias TuistEx.Analytics.Evidence
   alias TuistEx.Analytics.HTTP
   alias TuistEx.Analytics.Isolated
   alias TuistEx.Analytics.Metadata
@@ -39,11 +40,16 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
     # ExUnit starts its formatters once the test helper has run and before
     # any test does, which is when a run of an instrumented build gets ready.
     if Keyword.get(merged, :coverage_native, false), do: prepare_native(merged)
+    # After Mimic's swap, so its copies are among what counts.
+    evidence? = Keyword.get(merged, :coverage_evidence, false) and start_evidence(merged)
     quarantine = Keyword.get(merged, :quarantine)
 
     {:ok,
      %{
        tests: [],
+       evidence?: evidence?,
+       identities: %{},
+       test_files: %{},
        quarantine: quarantine,
        excluded_names: Quarantine.excluded_names(quarantine),
        also_excluded: [],
@@ -121,10 +127,19 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
         do: [identity | state.skipped_but_ran],
         else: state.skipped_but_ran
 
+    {identities, test_files} =
+      if state.evidence?,
+        do:
+          {Map.put(state.identities, {test.module, test.name}, identity),
+           put_test_file(state.test_files, test)},
+        else: {state.identities, state.test_files}
+
     {:noreply,
      %{
        state
        | tests: [record | state.tests],
+         identities: identities,
+         test_files: test_files,
          skipped_but_ran: skipped_but_ran,
          failures: merge_failures(state.failures, failure_kind(test.state))
      }}
@@ -163,7 +178,8 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
           payload =
             tests
             |> build_payload(duration_ms, state.ran_at, state.opts)
-            |> put_coverage_snapshot(state.opts)
+            |> put_coverage_snapshot(state)
+            |> put_evidence(state)
             |> put_left_out(tests, state)
             |> put_coverage_lines(state.opts)
             |> put_timed_out(state.failures)
@@ -217,6 +233,44 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
     |> Enum.map_join("\n", &("  " <> Quarantine.describe(&1)))
   end
 
+  defp start_evidence(opts) do
+    Evidence.start(Coverage.native_modules())
+  rescue
+    exception ->
+      Keyword.get(opts, :shell, &Report.debug/1).(
+        "tuist analytics: could not collect coverage evidence: #{Exception.message(exception)}"
+      )
+
+      false
+  end
+
+  # The file of what each test ran, with the identity each test is reported
+  # by and each counting module's source, for the owner to turn into the
+  # run's `coverage_evidence` once it knows the repository's root.
+  defp put_evidence(payload, %{evidence?: true} = state) do
+    case Evidence.collect() do
+      nil ->
+        payload
+
+      collected ->
+        Map.put(payload, :evidence_snapshot, %{
+          collected: collected,
+          identities: state.identities,
+          test_files: state.test_files,
+          sources: Coverage.sources(collected.modules)
+        })
+    end
+  rescue
+    exception ->
+      state.shell.(
+        "tuist analytics: could not read coverage evidence: #{Exception.message(exception)}"
+      )
+
+      payload
+  end
+
+  defp put_evidence(payload, _state), do: payload
+
   defp prepare_native(opts) do
     Coverage.prepare_native()
   rescue
@@ -230,14 +284,34 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
   # Mix turns them into its own report, and an umbrella restarts `cover` for
   # its next application, only after the formatters are done. The owner turns
   # the snapshot into the run's coverage before sending it.
-  defp put_coverage_snapshot(payload, opts) do
-    with true <- Keyword.get(opts, :coverage, false),
+  #
+  # A test file isn't compiled with counters, so it's added as test code
+  # without lines: what its tests' evidence names (`Evidence.write/6`), so a
+  # change to it selects them.
+  defp put_coverage_snapshot(payload, state) do
+    with true <- Keyword.get(state.opts, :coverage, false),
          snapshot when is_list(snapshot) <- Coverage.snapshot() do
-      Map.put(payload, :coverage_snapshot, snapshot)
+      Map.put(payload, :coverage_snapshot, with_test_files(snapshot, state.test_files))
     else
       _ -> payload
     end
   end
+
+  defp with_test_files(snapshot, test_files) do
+    known = MapSet.new(snapshot, & &1.path)
+
+    added =
+      for file <- test_files |> Map.values() |> Enum.uniq() |> Enum.sort(),
+          not MapSet.member?(known, file),
+          do: %{path: file, app: nil, test?: true, lines: %{}, functions: []}
+
+    snapshot ++ added
+  end
+
+  defp put_test_file(test_files, %{tags: %{file: file}} = test) when is_binary(file),
+    do: Map.put(test_files, {test.module, test.name}, Path.expand(file))
+
+  defp put_test_file(test_files, _test), do: test_files
 
   # What a run with coverage left out, as the other build systems report it,
   # so the commit's coverage says which tests it is missing: a run its own
@@ -605,7 +679,12 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
       ci_host: Env.ci_host(environment),
       shard_plan_id: Keyword.get(opts, :shard_plan_id),
       shard_index: Keyword.get(opts, :shard_index),
+      test_impact_run_id: Keyword.get(opts, :test_impact_run_id),
       scheme: Keyword.get(opts, :scheme),
+      # Whether the run was set up to collect coverage, even when selection
+      # left every test out and nothing was measured: what tells such a run
+      # apart from one without `--cover` on the same commit.
+      coverage_enabled: Keyword.get(opts, :coverage, false) == true,
       custom_metadata: Metadata.collect(opts),
       test_modules: modules
     }

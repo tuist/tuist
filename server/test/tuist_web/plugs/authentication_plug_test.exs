@@ -165,10 +165,8 @@ defmodule TuistWeb.AuthenticationPlugTest do
           scopes: ["project:cache:read"]
         })
 
-      expect(Bcrypt, :verify_pass, 1, fn _secret, stored_hash ->
-        assert stored_hash == token.encrypted_token_hash
-        true
-      end)
+      # Checked against the token's digest, never bcrypt.
+      reject(&Bcrypt.verify_pass/2)
 
       conn =
         :get
@@ -220,7 +218,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         Mimic.call_original(Tuist.Authentication, :authenticated_subject_snapshot, [token])
       end)
 
-      expect(Bcrypt, :verify_pass, length(credentials), fn _secret, _stored_hash -> true end)
+      # Account tokens are checked against their digest, so only the project
+      # tokens reach bcrypt.
+      expect(Bcrypt, :verify_pass, 10, fn _secret, _stored_hash -> true end)
       opts = AuthenticationPlug.init(:load_authenticated_subject)
 
       for _ <- 1..20, {value, expected_subject} <- credentials do
@@ -340,7 +340,10 @@ defmodule TuistWeb.AuthenticationPlugTest do
         token_id: token_id
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
+
       expect(Accounts, :claimed_agent_registration_user, fn ^token_id -> user end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
@@ -362,7 +365,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         token_id: UUIDv7.generate()
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :get |> conn("/api/projects") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -378,7 +383,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
       token = "oauth-access-token"
       authenticated_account = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], issued_by: user}
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -394,7 +401,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
       token = "oauth-access-token"
       authenticated_account = %AuthenticatedAccount{account: user.account, scopes: ["mcp"], issued_by: user}
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :get |> conn("/api/projects") |> put_req_header("authorization", "Bearer " <> token)
 
@@ -414,7 +423,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         issued_by: user
       }
 
-      expect(Tuist.Authentication, :authenticated_subject, fn ^token -> authenticated_account end)
+      expect(Tuist.Authentication, :authenticated_subject_snapshot, fn ^token ->
+        %{subject: authenticated_account, expires_at: nil}
+      end)
 
       conn = :post |> conn("/mcp") |> put_req_header("authorization", "Bearer " <> token)
 

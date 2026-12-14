@@ -130,6 +130,26 @@ defmodule Tuist.Kura.AdmissionTest do
     assert {:error, :capacity_unplaceable} = Admission.admit?(region, candidate(account, region.id))
   end
 
+  # A new instance has nothing on a node for the reading to be missing about,
+  # so a missing reading is a failed one, and admitting on it leaves a Pending
+  # instance holding its reservation for good. A move target's source can sit
+  # on a cordoned box, which is the reading's own reason to say nothing.
+  test "refuses a new instance while the per-node reading is unavailable, but not a move" do
+    account = account()
+    {:ok, region} = Regions.fetch("us-east")
+    region_id = region.id
+
+    stub(Capacity, :pressure_line_gib, fn ^region_id -> 1000 end)
+    stub(Capacity, :reserved_gib_by_instance, fn ^region_id -> %{} end)
+    stub(Capacity, :resident_gib, fn ^region, _server -> 16 end)
+    stub(Capacity, :placeable?, fn ^region, _server -> nil end)
+
+    candidate = candidate(account, region.id)
+
+    assert {:error, :capacity_unknown} = Admission.admit?(region, candidate)
+    assert :ok = Admission.admit?(region, %{candidate | move_phase: :moving_in})
+  end
+
   test "reports a region over its line as exhausted rather than unplaceable" do
     account = account()
     {:ok, region} = Regions.fetch("us-east")
@@ -224,6 +244,7 @@ defmodule Tuist.Kura.AdmissionTest do
       stub(Capacity, :pressure_line_gib, fn ^region_id -> 47 end)
       stub(Capacity, :reserved_gib_by_instance, fn ^region_id -> %{"kura-orphan-us-east-1" => 16} end)
       stub(Capacity, :resident_gib, fn ^region, _server -> 16 end)
+      stub(Capacity, :placeable?, fn ^region, _server -> true end)
 
       assert :ok = Admission.admit?(region, candidate(first, region_id))
       pending_server(first, region_id)

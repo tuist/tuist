@@ -1376,6 +1376,11 @@ pub struct PathState {
     // Objects served through OP_FETCH_OBJECT because a demand load outran the
     // background materializer (or a prune removed a node under a served Hit).
     pub stats_demand_fetched: AtomicU64,
+    // Bytes of the blobs those demand loads pulled from the remote, including
+    // what a root repair batch-read for them. Background materialization is
+    // not in it, which is what tells it apart from the instance's
+    // `batch_download_bytes`.
+    pub stats_demand_fetched_bytes: AtomicU64,
     pub stats_blobs_fetched: AtomicU64,
     // Blobs that arrived inlined in the GetActionResult response instead of
     // through a separate BatchReadBlobs round-trip (kura's
@@ -1722,6 +1727,7 @@ impl PathState {
             stats_reopen_misses: AtomicU64::new(0),
             stats_snapshot_hits: AtomicU64::new(0),
             stats_demand_fetched: AtomicU64::new(0),
+            stats_demand_fetched_bytes: AtomicU64::new(0),
             stats_blobs_fetched: AtomicU64::new(0),
             stats_blobs_inlined: AtomicU64::new(0),
             stats_incomplete_closures: AtomicU64::new(0),
@@ -2563,6 +2569,9 @@ pub struct Proxy {
     // and surfaced in the stats line. A whole benchmark ran cache-less for a
     // day because this path had no visibility.
     unprimed: AtomicU64,
+    // Requests whose declared instance is not an `account/project` handle; see
+    // `accept_declared_instance`. Logged like `unprimed`.
+    malformed_instances: AtomicU64,
     // Background materializer for demand-path resolves: a RESOLVE from a
     // compiler answers with the value digest right after the action lookup
     // and this pool fetches + stores the graph. Kept OFF the wavefront path —
@@ -2670,6 +2679,7 @@ impl Proxy {
             busy_logged_at: Mutex::new(None),
             store_bound_checked: Mutex::new(HashMap::new()),
             unprimed: AtomicU64::new(0),
+            malformed_instances: AtomicU64::new(0),
             view_refresh: Mutex::new(VecDeque::new()),
             view_refreshed: Mutex::new(HashSet::new()),
             stale_snapshot_logged: Mutex::new(HashSet::new()),
@@ -3815,6 +3825,9 @@ impl Proxy {
             let Some(bytes) = contents.get(&blob.hash) else {
                 continue;
             };
+            state
+                .stats_demand_fetched_bytes
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
             pending
                 .entry(child)
                 .and_modify(|instruction| instruction.contents = Some(bytes.clone()))
@@ -4038,7 +4051,12 @@ impl Proxy {
                 };
                 let remote = self.remote_for(&instance);
                 match self.demand_fetch(&instance, &remote, &blob)? {
-                    Some(bytes) => bytes,
+                    Some(bytes) => {
+                        state
+                            .stats_demand_fetched_bytes
+                            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                        bytes
+                    }
                     None => {
                         if !remote.declining_reads() {
                             self.distrust_snapshots_advertising(&confirmed_evicted(
@@ -6152,7 +6170,7 @@ impl Proxy {
         let mut parts = Vec::new();
         for (path, state) in paths.iter() {
             parts.push(format!(
-                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
+                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} demand_fetched_bytes={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
                 path,
                 state.stats_resolves.load(Ordering::Relaxed),
                 state.stats_remote_hits.load(Ordering::Relaxed),
@@ -6160,6 +6178,7 @@ impl Proxy {
                 state.stats_misses.load(Ordering::Relaxed),
                 state.stats_reopen_misses.load(Ordering::Relaxed),
                 state.stats_demand_fetched.load(Ordering::Relaxed),
+                state.stats_demand_fetched_bytes.load(Ordering::Relaxed),
                 state.pending_objects.lock().unwrap().len(),
                 state.stats_blobs_fetched.load(Ordering::Relaxed),
                 state.stats_blobs_inlined.load(Ordering::Relaxed),
@@ -6338,7 +6357,28 @@ impl Proxy {
         self.dispatch(request, stream)
     }
 
+    /// Any client on the socket names the instance its request routes to, and
+    /// that name becomes an argument of `tuist cache config` and a registry
+    /// line. One that is not an `account/project` handle is treated as
+    /// undeclared, so the request routes as an Xcode build that declares none.
+    fn accept_declared_instance(&self, mut request: Request) -> Request {
+        if request.instance.is_empty() || crate::token::is_full_handle(&request.instance) {
+            return request;
+        }
+        let count = self.malformed_instances.fetch_add(1, Ordering::Relaxed) + 1;
+        if count == 1 || count.is_multiple_of(1000) {
+            crate::log_line(&format!(
+                "request #{count} declared instance {:?}, which is not an account/project \
+                 handle; routing it as undeclared",
+                request.instance
+            ));
+        }
+        request.instance.clear();
+        request
+    }
+
     fn dispatch(&'static self, request: Request, mut stream: UnixStream) -> std::io::Result<()> {
+        let request = self.accept_declared_instance(request);
         // v1 has the same frame layout but cannot self-heal demand loads. Its
         // resolve path below materializes the closure before answering a hit.
         if !(1..=crate::proxy_proto::PROTOCOL_VERSION).contains(&request.version) {
@@ -6588,7 +6628,10 @@ fn load_registry(path: &Path) -> (HashMap<String, String>, HashMap<String, BTree
     let mut known: HashMap<String, BTreeSet<String>> = HashMap::new();
     if let Ok(body) = std::fs::read_to_string(path) {
         for line in body.lines() {
-            if let Some((cas_path, instance)) = line.split_once('\t') {
+            if let Some((cas_path, instance)) = line
+                .split_once('\t')
+                .filter(|(_, instance)| crate::token::is_full_handle(instance))
+            {
                 routing.insert(cas_path.to_string(), instance.to_string());
                 known
                     .entry(cas_path.to_string())
@@ -6772,6 +6815,46 @@ fn reclaimed_bytes(path: &str, before: &HashMap<String, u64>) -> u64 {
         .filter(|(name, _)| !after.contains_key(*name))
         .map(|(_, size)| size)
         .sum()
+}
+
+/// Refuses a path that is not a compilation-cache store, so `--drain` and
+/// `--prune` cannot answer 0 for a path they did nothing to. A store holds
+/// `v1.N` generation directories, or our publication spool before its first
+/// generation; the directory Xcode is given as COMPILATION_CACHE_CAS_PATH holds
+/// one store per lane (`plugin`, `builtin`, ...), which the error names.
+pub fn check_store_path(cas_path: &str) -> Result<(), String> {
+    let is_store = |path: &Path| {
+        path.join("tuist-spool").is_dir()
+            || std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().to_string_lossy().starts_with("v1.")
+                        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                })
+            })
+    };
+    let path = Path::new(cas_path);
+    if is_store(path) {
+        return Ok(());
+    }
+    let mut stores: Vec<String> = std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|child| child.is_dir() && is_store(child))
+                .map(|child| child.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    stores.sort();
+    Err(if stores.is_empty() {
+        format!("{cas_path} is not a compilation-cache store: it holds no v1.N generation and no tuist-spool")
+    } else {
+        format!(
+            "{cas_path} is not a compilation-cache store but holds the stores {}; pass each one",
+            stores.join(", ")
+        )
+    })
 }
 
 /// What `prune_store` did to a store.
@@ -10467,6 +10550,46 @@ mod tests {
             restarted.resolve_instance(&store, "").as_deref(),
             Some("tuist/app"),
             "an Xcode build that declares no instance routes after a restart"
+        );
+    }
+
+    /// A client on the socket names the instance, and a registry line names one
+    /// for later builds. A value that is not an `account/project` handle is
+    /// neither routed nor saved, so it never becomes a `tuist` argument.
+    #[test]
+    fn an_instance_that_is_not_a_full_handle_is_neither_routed_nor_saved() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let dir = TempCasDir::new("registry-malformed-instance");
+        let registry = dir.0.join("registry");
+        let saved = store_in(&dir, "saved");
+        let store = store_in(&dir, "store");
+        std::fs::write(&registry, format!("{saved}\t--url=http://127.0.0.1:9/x\n")).unwrap();
+        let proxy = registry_proxy(&registry);
+        assert_eq!(proxy.resolve_instance(&saved, ""), None);
+
+        let (mut client, server) = UnixStream::pair().unwrap();
+        proxy
+            .dispatch(
+                Request {
+                    version: crate::proxy_proto::PROTOCOL_VERSION,
+                    op: OP_RESOLVE,
+                    cas_path: store.clone(),
+                    instance: "--url=http://127.0.0.1:9/x".into(),
+                    payload: b"key".to_vec(),
+                },
+                server,
+            )
+            .unwrap();
+
+        let (status, _) = crate::proxy_proto::read_response(&mut client).unwrap();
+        assert_eq!(status, STATUS_MISS);
+        assert!(proxy.remotes.lock().unwrap().is_empty());
+        assert_eq!(proxy.resolve_instance(&store, ""), None);
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            format!("{saved}\t--url=http://127.0.0.1:9/x\n")
         );
     }
 

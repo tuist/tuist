@@ -43,6 +43,10 @@ import org.junit.platform.launcher.TestPlan;
  */
 public final class TuistCoverageListener implements TestExecutionListener {
     static final String DIRECTORY_PROPERTY = "tuist.coverage.evidence.dir";
+    /** Set by the Gradle plugin when the Gradle that runs the tests takes TestKit builds with an agent. */
+    static final String TEST_KIT_SUPPORTED_PROPERTY = "tuist.coverage.testkit.supported";
+    /** A test task sets it to {@code false} to leave its tests' TestKit builds out. */
+    static final String TEST_KIT_PROPERTY = "tuist.coverage.testkit";
 
     private final Recorder recorder = Recorder.create();
     private volatile TestPlan plan;
@@ -77,7 +81,7 @@ public final class TuistCoverageListener implements TestExecutionListener {
 
     @Override
     public void testPlanExecutionFinished(TestPlan testPlan) {
-        if (recorder != null) recorder.flush();
+        if (recorder != null) recorder.finish();
     }
 
     // The test's class, as Gradle names it in the test's descriptor: its method's class, or the
@@ -110,6 +114,7 @@ public final class TuistCoverageListener implements TestExecutionListener {
         private final Method executionData;
         private final File execFile;
         private final File output;
+        private final TestKitDaemons daemons;
         private DataOutputStream stream;
         private boolean broken;
 
@@ -117,18 +122,20 @@ public final class TuistCoverageListener implements TestExecutionListener {
         private final Map<String, String> suites = new LinkedHashMap<String, String>();
         private boolean suitesOverlapped;
 
-        private Recorder(Object agent, Method executionData, File execFile, File output) {
+        private Recorder(Object agent, Method executionData, File execFile, File output, TestKitDaemons daemons) {
             this.agent = agent;
             this.executionData = executionData;
             this.execFile = execFile;
             this.output = output;
+            this.daemons = daemons;
         }
 
         static Recorder create() {
             String directory = System.getProperty(DIRECTORY_PROPERTY);
             if (directory == null || directory.isEmpty()) return null;
             try {
-                File execFile = jacocoExecFile(ManagementFactory.getRuntimeMXBean().getInputArguments());
+                List<String> arguments = ManagementFactory.getRuntimeMXBean().getInputArguments();
+                File execFile = jacocoExecFile(arguments);
                 if (execFile == null) return null;
                 Object agent = Class.forName("org.jacoco.agent.rt.RT").getMethod("getAgent").invoke(null);
                 Method executionData = Class.forName("org.jacoco.agent.rt.IAgent")
@@ -136,7 +143,8 @@ public final class TuistCoverageListener implements TestExecutionListener {
                 // As the agent does at startup: never reset probes that could not be appended back.
                 new FileOutputStream(execFile, true).close();
                 File output = new File(directory, UUID.randomUUID() + ".evidence");
-                return new Recorder(agent, executionData, execFile, output);
+                boolean testKit = Boolean.getBoolean(TEST_KIT_SUPPORTED_PROPERTY) && !"false".equalsIgnoreCase(System.getProperty(TEST_KIT_PROPERTY));
+                return new Recorder(agent, executionData, execFile, output, testKit ? TestKitDaemons.start(arguments) : null);
             } catch (Throwable error) {
                 return null;
             }
@@ -204,7 +212,10 @@ public final class TuistCoverageListener implements TestExecutionListener {
             if (suites.isEmpty()) suitesOverlapped = false;
         }
 
-        synchronized void flush() {
+        synchronized void finish() {
+            // What the TestKit daemons ran after the last boundary, which their agents would
+            // otherwise send to a closed connection once this JVM exits.
+            if (daemons != null && daemons.connected() && tests.isEmpty()) boundary(outside());
             if (stream == null) return;
             try {
                 stream.flush();
@@ -224,6 +235,7 @@ public final class TuistCoverageListener implements TestExecutionListener {
             byte[] data;
             try {
                 data = (byte[]) executionData.invoke(agent, true);
+                if (daemons != null) data = concatenate(data, daemons.collect());
             } catch (Throwable error) {
                 broken = true;
                 return;
@@ -233,6 +245,14 @@ public final class TuistCoverageListener implements TestExecutionListener {
                 return;
             }
             if (scope != null) record(SEGMENT, scope[0], scope[1], scope[2], data);
+        }
+
+        private static byte[] concatenate(byte[] first, byte[] second) {
+            if (second.length == 0) return first;
+            byte[] result = new byte[first.length + second.length];
+            System.arraycopy(first, 0, result, 0, first.length);
+            System.arraycopy(second, 0, result, first.length, second.length);
+            return result;
         }
 
         // Appended under a lock, as the JaCoCo agent appends its own dumps, so the other test JVMs of

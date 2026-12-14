@@ -73,30 +73,60 @@
         <:icon :if={@selected_project.default_previews_visibility == :public}>
           <.icon name="world" />
         </:icon>
-        <.dropdown_item
+        <.menu_item
           value="private"
           label={dgettext("dashboard_projects", "Only organization members")}
           phx-click="update_preview_access"
           phx-value-visibility="private"
-          data-selected={@selected_project.default_previews_visibility == :private}
+          selected={@selected_project.default_previews_visibility == :private}
         >
-          <:left_icon><.icon name="lock" /></:left_icon>
-          <:right_icon :if={@selected_project.default_previews_visibility == :private}>
-            <.icon name="check" />
-          </:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.icon name="lock" /></:icon>
+        </.menu_item>
+        <.menu_item
           value="public"
           label={dgettext("dashboard_projects", "Anyone with the link")}
           phx-click="update_preview_access"
           phx-value-visibility="public"
-          data-selected={@selected_project.default_previews_visibility == :public}
+          selected={@selected_project.default_previews_visibility == :public}
         >
-          <:left_icon><.icon name="world" /></:left_icon>
-          <:right_icon :if={@selected_project.default_previews_visibility == :public}>
-            <.icon name="check" />
-          </:right_icon>
-        </.dropdown_item>
+          <:icon><.icon name="world" /></:icon>
+        </.menu_item>
+      </.dropdown>
+    </div>
+  </.card_section>
+  <.card_section
+    :if={@sandbox_repository}
+    data-part="sandbox-prebuilds-card-section"
+    id="sandbox-prebuilds-card-section"
+  >
+    <div data-part="header">
+      <span data-part="title">
+        {dgettext("dashboard_projects", "Sandbox prebuilds")}
+      </span>
+      <span data-part="subtitle">
+        {dgettext(
+          "dashboard_projects",
+          "How often Tuist runs a new prebuild of %{repository} on its own, once the default branch has moved. Each prebuild runs on a Mac for a few minutes and is billed as macOS sandbox minutes. A changed prebuild script always runs a new one.",
+          repository: @sandbox_repository
+        )}
+      </span>
+    </div>
+    <div data-part="content">
+      <label data-part="dropdown-label">
+        {dgettext("dashboard_projects", "Prebuild schedule")}
+      </label>
+      <.dropdown
+        id="sandbox-prebuild-schedule-dropdown"
+        label={sandbox_prebuild_label(@selected_project.sandbox_prebuild_interval_hours)}
+      >
+        <.menu_item
+          :for={hours <- [nil | Tuist.Projects.Project.sandbox_prebuild_intervals()]}
+          value={to_string(hours || "off")}
+          label={sandbox_prebuild_label(hours)}
+          phx-click="update_sandbox_prebuild_schedule"
+          phx-value-interval={to_string(hours || "off")}
+          selected={@selected_project.sandbox_prebuild_interval_hours == hours}
+        />
       </.dropdown>
     </div>
   </.card_section>
@@ -136,14 +166,14 @@
               <.icon name="pencil" />
             </.button>
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <.text_input
             label={dgettext("dashboard_projects", "Branch name")}
             field={@default_branch_form[:default_branch]}
             type="basic"
             placeholder="main"
           />
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -282,7 +312,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <.alert
             status="error"
             type="secondary"
@@ -294,7 +324,7 @@
             type="basic"
             placeholder={dgettext("dashboard_projects", "Project name")}
           />
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -348,7 +378,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <.alert
             status="warning"
             type="secondary"
@@ -366,7 +396,7 @@
             type="basic"
             placeholder={dgettext("dashboard_projects", "Project name")}
           />
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>

@@ -522,32 +522,33 @@
           }
           secondary_text={dgettext("dashboard_cache", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="path"
             label={dgettext("dashboard_cache", "Path")}
             patch={file_breakdown_dropdown_item_patch_sort("path", @uri)}
-            data-selected={@file_breakdown_sort_by == "path"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@file_breakdown_sort_by == "path"}
+          />
+          <.menu_item
             value="size"
             label={dgettext("dashboard_cache", "Size")}
             patch={file_breakdown_dropdown_item_patch_sort("size", @uri)}
-            data-selected={@file_breakdown_sort_by == "size"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@file_breakdown_sort_by == "size"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="file-breakdown-filter-dropdown"
           label={dgettext("dashboard_cache", "Filter")}
+          all_used_label={dgettext("dashboard_cache", "All filters in use")}
           available_filters={@file_breakdown_available_filters}
           active_filters={@file_breakdown_active_filters}
         />
       </div>
       <div :if={Enum.any?(@file_breakdown_active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @file_breakdown_active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@file_breakdown_active_filters}
+          label={dgettext("dashboard_cache", "Clear filters")}
+        />
       </div>
       <.table id="file-breakdown-table" rows={@file_breakdown_current_page_artifacts}>
         <:col
@@ -652,22 +653,18 @@
           }
           secondary_text={dgettext("dashboard_cache", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="name"
             label={dgettext("dashboard_cache", "Name")}
             patch={module_breakdown_dropdown_item_patch_sort("name", @uri)}
-            data-selected={@module_breakdown_sort_by == "name"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@module_breakdown_sort_by == "name"}
+          />
+          <.menu_item
             value="size"
             label={dgettext("dashboard_cache", "Size")}
             patch={module_breakdown_dropdown_item_patch_sort("size", @uri)}
-            data-selected={@module_breakdown_sort_by == "size"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@module_breakdown_sort_by == "size"}
+          />
         </.dropdown>
       </div>
       <.table id="module-breakdown-table" rows={@module_breakdown_current_page_artifacts}>

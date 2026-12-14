@@ -37,7 +37,8 @@ struct AccountTokensCreateCommandService {
         name: String,
         expires: String?,
         projects: [String]?,
-        path: String?
+        path: String?,
+        json: Bool = false
     ) async throws {
         let path = try await Environment.current.pathRelativeToWorkingDirectory(path)
         let config = try await configLoader.loadConfig(path: path)
@@ -58,6 +59,11 @@ struct AccountTokensCreateCommandService {
             projectHandles: projects,
             serverURL: serverURL
         )
+
+        if json {
+            try Noora.current.json(result)
+            return
+        }
 
         Noora.current.info(.init(stringLiteral: result.token))
     }

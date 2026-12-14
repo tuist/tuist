@@ -19,8 +19,9 @@ defmodule Condukt.Session.Parking do
   #     {:done, call_id}            a woken call returned a result
   #     :end_turn                   the turn ended; its keys close
   #
-  # A woken wait keeps its event until the call parks again or is done, so a
-  # restart after the wake calls `wake/3` again with the same event and state.
+  # A woken wait keeps its event until the call parks again or is done.
+  # Durable recovery uses the wake's intent and replay safety to decide
+  # whether to call `wake/3` again with that event and state.
   # `running` (woken calls the worker took), `blocked` (the worker waits for a
   # wake), `timer`, and `published` are process state: a restarted turn
   # rebuilds them from its records and the clock.

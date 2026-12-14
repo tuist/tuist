@@ -6,16 +6,21 @@ defmodule Noora.Dropdown do
 
   ```elixir
   <.dropdown id="menu" label="Options">
-    <.dropdown_item label="Edit" navigate="/edit" />
-    <.dropdown_item label="Delete" on_click="delete" />
+    <.menu_item value="edit" label="Edit" navigate="/edit" />
+    <.menu_item value="delete" label="Delete" on_click="delete" />
   </.dropdown>
   ```
+
+  `dropdown/1` and `inline_dropdown/1` are built on `Noora.Menu`: their list
+  is the menu's panel, their items are `Noora.Menu.menu_item/1` and
+  `Noora.Menu.menu_separator/1`, and they open, close, and turn their chevron
+  with the menu's animations. Checkbox items toggle in place and keep the
+  menu open.
   """
   use Phoenix.Component
 
-  import Noora.CheckboxControl
+  import Noora.Button
   import Noora.Icon
-  import Noora.LineDivider
   import Noora.Utils
 
   attr(:id, :string, required: true, doc: "Unique identifier for the dropdown component")
@@ -95,10 +100,11 @@ defmodule Noora.Dropdown do
     </.portal>
     <div
       id={@id}
-      class="noora-dropdown"
+      class="noora-dropdown noora-menu"
       phx-hook="NooraDropdown"
       phx-update="ignore"
       data-size={@size}
+      data-disabled={@disabled}
       data-loop-focus
       data-typeahead
       data-close-on-select={to_string(@close_on_select)}
@@ -122,21 +128,31 @@ defmodule Noora.Dropdown do
           <span data-part="label"><span id={@id <> "-label-target"}></span></span>
         </div>
         <div data-part="indicator">
-          <div data-part="indicator-down">
-            <.chevron_down />
-          </div>
-          <div data-part="indicator-up">
-            <.chevron_up />
+          <div>
+            <.icon
+              id={@id <> "-indicator"}
+              name="chevron_down"
+              active_name="chevron_up"
+              transition="crossfade_rotate"
+              active_state="open"
+            />
           </div>
         </div>
       </button>
-      <button :if={@icon_only} data-part="trigger" data-icon-only disabled={@disabled} type="button">
-        <div data-part="icon">
-          {render_slot(@icon)}
-        </div>
-      </button>
+      <.button
+        :if={@icon_only}
+        data-part="trigger"
+        variant="secondary"
+        size="large"
+        icon_only
+        disabled={@disabled}
+        type="button"
+        aria-label={@label}
+      >
+        {render_slot(@icon)}
+      </.button>
       <div data-part="positioner">
-        <div class="noora-dropdown-content" data-part="content">
+        <div class="noora-dropdown-content noora-menu-panel" data-part="content">
           <div :if={has_slot_content?(@search, assigns)} data-part="search">
             {render_slot(@search)}
           </div>
@@ -195,9 +211,10 @@ defmodule Noora.Dropdown do
     ~H"""
     <div
       id={@id}
-      class="noora-inline-dropdown"
+      class="noora-inline-dropdown noora-menu"
       phx-hook="NooraDropdown"
       data-size={@size}
+      data-disabled={@disabled}
       data-loop-focus
       data-close-on-select
       data-typeahead
@@ -216,150 +233,23 @@ defmodule Noora.Dropdown do
         </div>
         <span data-part="label">{@label}</span>
         <div data-part="indicator">
-          <div data-part="indicator-down">
-            <.chevron_down />
-          </div>
-          <div data-part="indicator-up">
-            <.chevron_up />
+          <div>
+            <.icon
+              id={@id <> "-indicator"}
+              name="chevron_down"
+              active_name="chevron_up"
+              transition="crossfade_rotate"
+              active_state="open"
+            />
           </div>
         </div>
       </button>
       <div data-part="positioner">
-        <div class="noora-dropdown-content" data-part="content">
-          {render_slot(@inner_block)}
+        <div class="noora-dropdown-content noora-menu-panel" data-part="content">
+          <div data-part="items">{render_slot(@inner_block)}</div>
         </div>
       </div>
     </div>
-    """
-  end
-
-  attr(:value, :string, required: false, doc: "Value associated with the dropdown item")
-
-  attr(:on_click, :string,
-    default: nil,
-    doc: "Event handler for when the dropdown item is clicked"
-  )
-
-  attr(:patch, :string, default: nil, doc: "Phoenix LiveView patch navigation path")
-  attr(:navigate, :string, default: nil, doc: "Phoenix LiveView navigation path")
-  attr(:href, :string, default: nil, doc: "Standard URL for navigation")
-  attr(:size, :string, values: ~w(small large), default: "small", doc: "Size of the dropdown item")
-  attr(:label, :string, default: nil, doc: "Text displayed as the main content of the item")
-
-  attr(:secondary_text, :string,
-    default: nil,
-    doc: "Secondary text displayed in parentheses after the label"
-  )
-
-  attr(:description, :string,
-    default: nil,
-    doc: "Additional description text (only visible when size is 'large')"
-  )
-
-  attr(:checked, :boolean,
-    default: nil,
-    doc:
-      "When set to true or false, renders a checkbox in the checked or unchecked state. When nil (default), no checkbox is rendered."
-  )
-
-  slot(:right_icon,
-    required: false,
-    doc: "Optional slot for rendering an icon on the right side of the item"
-  )
-
-  attr(:rest, :global, include: ~w(target rel), doc: "Additional HTML attributes")
-
-  slot(:left_icon,
-    required: false,
-    doc: "Optional slot for rendering an icon on the left side of the item"
-  )
-
-  def dropdown_item(assigns) do
-    ~H"""
-    <%= if is_nil(@patch) and is_nil(@navigate) and is_nil(@href) do %>
-      <span
-        class="noora-dropdown-item"
-        data-part="item"
-        data-value={@value || @label}
-        data-label={@label || @value}
-        phx-click={@on_click}
-        phx-value-data={@value}
-        data-size={@size}
-        data-checkbox={not is_nil(@checked)}
-        phx-hook={if not is_nil(@checked), do: "NooraDropdownCheckbox"}
-        id={if not is_nil(@checked), do: (@value || @label) <> "-checkbox-item"}
-        {@rest}
-      >
-        <div :if={not is_nil(@checked)} data-part="checkbox">
-          <.checkbox_control checked={@checked} />
-        </div>
-        <div :if={has_slot_content?(@left_icon, assigns) and is_nil(@checked)} data-part="left-icon">
-          {render_slot(@left_icon)}
-        </div>
-        <div data-part="content">
-          <div data-part="body">
-            <span :if={!@label} data-part="label">
-              {render_slot(@inner_block)}
-            </span>
-            <span :if={@label} data-part="label">{@label}</span>
-            <span :if={@secondary_text} data-part="secondary-text">
-              ({@secondary_text})
-            </span>
-            <div :if={@size == "large"}>
-              <span data-part="description">
-                {@description}
-              </span>
-            </div>
-          </div>
-        </div>
-        <div :if={has_slot_content?(@right_icon, assigns)} data-part="right-icon">
-          {render_slot(@right_icon)}
-        </div>
-      </span>
-    <% else %>
-      <.link
-        class="noora-dropdown-item"
-        data-part="item"
-        data-value={@value || @label}
-        data-label={@label || @value}
-        phx-click={@on_click}
-        phx-value-data={@value}
-        patch={@patch}
-        navigate={@navigate}
-        href={@href}
-        data-size={@size}
-        {@rest}
-      >
-        <div :if={has_slot_content?(@left_icon, assigns)} data-part="left-icon">
-          {render_slot(@left_icon)}
-        </div>
-        <div data-part="content">
-          <div data-part="body">
-            <span :if={!@label} data-part="label">
-              {render_slot(@inner_block)}
-            </span>
-            <span :if={@label} data-part="label">{@label}</span>
-            <span :if={@secondary_text} data-part="secondary-text">
-              ({@secondary_text})
-            </span>
-            <div :if={@size == "large"}>
-              <span data-part="description">
-                {@description}
-              </span>
-            </div>
-          </div>
-        </div>
-        <div :if={has_slot_content?(@right_icon, assigns)} data-part="right-icon">
-          {render_slot(@right_icon)}
-        </div>
-      </.link>
-    <% end %>
-    """
-  end
-
-  def dropdown_separator(assigns) do
-    ~H"""
-    <.line_divider data-part="separator" />
     """
   end
 end

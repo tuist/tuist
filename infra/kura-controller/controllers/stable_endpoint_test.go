@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kurav1alpha1 "github.com/tuist/tuist/infra/kura-controller/api/v1alpha1"
 )
@@ -29,7 +32,7 @@ type fakeStableDNS struct {
 func TestStableWithdrawalFailureStillRepairsWorkload(t *testing.T) {
 	ctx := context.Background()
 	r, instance, pods, samples, dns, _ := stableFixture(t)
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	instance.Spec.StableAdvertise = false
@@ -61,7 +64,7 @@ func TestStableWithdrawalBeforePublicationNeedsNoProviderOrDrain(t *testing.T) {
 	ctx := context.Background()
 	r, instance, pods, samples, _, probe := stableFixture(t)
 	probe.err = errors.New("certificate not ready")
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	if instance.Status.StableEndpoint == nil || instance.Status.StableEndpoint.Target != "" {
@@ -100,7 +103,7 @@ func TestStableReadinessPublishesCompletedObservations(t *testing.T) {
 	ctx := context.Background()
 	r, instance, pods, samples, dns, probe := stableFixture(t)
 	dns.record = &StableDNSRecord{Target: "203.0.113.20", AWSRegion: "eu-west-3", HealthCheckID: "health-box"}
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	checkedAt := instance.Status.StableEndpoint.LastCheckedAt
@@ -113,12 +116,12 @@ func TestStableReadinessPublishesCompletedObservations(t *testing.T) {
 			t.Fatal("published an incomplete readiness observation while probing a serving endpoint")
 		}
 	}
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	checkedAt = instance.Status.StableEndpoint.LastCheckedAt
 	probe.err = errors.New("gateway unavailable")
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	observed := &kurav1alpha1.KuraInstance{}
@@ -129,11 +132,11 @@ func TestStableReadinessPublishesCompletedObservations(t *testing.T) {
 		t.Fatal("completed gateway failure did not clear readiness")
 	}
 	probe.during, probe.err = nil, nil
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	dns.err = context.DeadlineExceeded
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); !errors.Is(err, context.DeadlineExceeded) {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("lost provider error: %v", err)
 	}
 	if err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, observed); err != nil {
@@ -169,7 +172,7 @@ func TestStableAdvertisingWaitsForGatewayAndProvider(t *testing.T) {
 	probe.err = errors.New("certificate not ready")
 	reconcile := func() {
 		t.Helper()
-		if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+		if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -221,7 +224,7 @@ func TestStableAdvertisingWaitsForGatewayAndProvider(t *testing.T) {
 func TestStableWithdrawalRetainsRenderingThroughStallAndDrain(t *testing.T) {
 	ctx := context.Background()
 	r, instance, pods, samples, dns, _ := stableFixture(t)
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	dns.record = &StableDNSRecord{Target: "203.0.113.20"}
@@ -284,14 +287,14 @@ func TestStablePrivateAndUnreadyInstancesNeverAdvertise(t *testing.T) {
 	ctx := context.Background()
 	r, instance, pods, samples, dns, _ := stableFixture(t)
 	instance.Spec.Private = true
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	if instance.Status.StableEndpoint != nil || dns.ensures != 0 {
 		t.Fatal("private instance acquired stable DNS")
 	}
 	instance.Spec.Private = false
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, nil); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if dns.ensures != 0 {
@@ -306,7 +309,7 @@ func TestStableFinalizerCannotRemoveAdvertisedInstance(t *testing.T) {
 	if err := r.Update(ctx, instance); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, pods[0].Name, pods, samples, nil); err != nil {
 		t.Fatal(err)
 	}
 	dns.record = &StableDNSRecord{Target: "203.0.113.20"}
@@ -379,5 +382,50 @@ func TestStableTLSKeepsRegionalWildcardWhileIssuanceIsPending(t *testing.T) {
 		if !slices.Contains(names, host) {
 			t.Fatalf("certificate must cover regional, alias, and stable names: %v", names)
 		}
+	}
+}
+
+type servingRuntimeStatusClient struct{}
+
+func (servingRuntimeStatusClient) Status(context.Context, corev1.Pod) (runtimeStatus, error) {
+	return runtimeStatus{Ready: true, State: "serving", WriterLockOwned: true}, nil
+}
+
+// The stable probe is a TLS handshake with the primary's box, which costs
+// several round trips to a distant region. Its inputs are settled once the
+// primary is chosen, so it runs while the pass reconciles the instance's
+// Services and Ingresses instead of after them.
+func TestStableProbeRunsWhileThePassReconcilesServices(t *testing.T) {
+	r, instance, _, _, _, probe := stableFixture(t)
+	probeStarted := make(chan struct{})
+	var once sync.Once
+	probe.during = func() { once.Do(func() { close(probeStarted) }) }
+	serviceWaitedForProbe := false
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Service); ok && obj.GetName() == instance.Name {
+				select {
+				case <-probeStarted:
+				case <-time.After(2 * time.Second):
+					serviceWaitedForProbe = true
+				}
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	r.RuntimeStatusClient = servingRuntimeStatusClient{}
+	ctx := context.Background()
+	if err := r.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: sharedSecretsName, Namespace: instance.Namespace}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)}); err != nil {
+		t.Fatal(err)
+	}
+	if probe.target != "203.0.113.20" || probe.host != instance.Spec.StableHost {
+		t.Fatalf("expected the pass to probe the stable host on the primary's box, probed %q at %q", probe.host, probe.target)
+	}
+	if serviceWaitedForProbe {
+		t.Fatal("the stable probe had not started when the pass wrote the instance's Service")
 	}
 }

@@ -21,4 +21,9 @@ spec:
     - name: erlang-dist
       port: {{ .Values.server.cluster.distributionPort }}
       targetPort: erlang-dist
+    {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+    - name: erlang-dist-tls
+      port: {{ .Values.server.cluster.tls.port }}
+      targetPort: erlang-dist-tls
+    {{- end }}
 {{- end }}

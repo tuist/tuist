@@ -81,6 +81,7 @@ defmodule TuistWeb.SnapshotHistoryLive do
             <img
               src={SnapshotBuildLive.image_src(@selected_account, @selected_project, @latest, :head)}
               alt={@title}
+              style={SnapshotBuildLive.screen_corners(@latest)}
             />
           </div>
           <div data-part="metadata-grid">

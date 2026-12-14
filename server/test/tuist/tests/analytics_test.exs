@@ -993,6 +993,33 @@ defmodule Tuist.Tests.AnalyticsTest do
       assert Enum.all?(got.p99_values, &(&1 == 0))
     end
 
+    test "returns zero for days whose case durations are all untimed" do
+      # Given
+      project = ProjectsFixtures.project_fixture()
+
+      {:ok, _} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          build_system: "cargo",
+          scheme: "cargo test",
+          test_modules: [
+            %{
+              name: "app",
+              status: "success",
+              duration: 100,
+              test_cases: [%{name: "adds", suite_name: "tests", status: "success", duration: 0}]
+            }
+          ]
+        )
+
+      # When
+      got = Analytics.test_case_run_duration_analytics(project.id)
+
+      # Then
+      assert got.total_average_duration == 0
+      assert Enum.all?(got.values ++ got.p50_values ++ got.p90_values ++ got.p99_values, &(&1 == 0))
+    end
+
     test "filters by is_ci when specified" do
       # Given
       stub(DateTime, :utc_now, fn -> ~U[2024-04-30 10:20:30Z] end)

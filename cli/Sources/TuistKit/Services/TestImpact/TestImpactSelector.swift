@@ -12,13 +12,15 @@ enum TestImpactOutcome: Equatable {
     /// Coverage selected tests. `skippedModules` are the modules none of whose tests was selected,
     /// pruned from the generated project so they aren't built.
     case selected(TestImpactSelection, skippedModules: [String])
-    /// The server recorded a fallback, so the run uploads with `runID`.
-    case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?)
+    /// The server recorded a fallback, so the run uploads with `runID`. `dirtyPaths` are the tracked
+    /// files the checkout changed, which the server doesn't echo back, so a `dirty_checkout` fallback
+    /// can name what made the checkout dirty.
+    case fallback(runID: String, reason: TestImpactFallbackReason?, matchedPath: String?, dirtyPaths: [String] = [])
 
     var runID: String {
         switch self {
         case let .selected(selection, _): selection.runID
-        case let .fallback(runID, _, _): runID
+        case let .fallback(runID, _, _, _): runID
         }
     }
 
@@ -39,8 +41,13 @@ enum TestImpactOutcome: Equatable {
 /// `TestImpactGraphMapper` while the project is generated, so that modules with no selected test are
 /// pruned before anything is built.
 ///
-/// Before it asks for a baseline it publishes the run's Git history, so the server's graph has the
-/// checkout's commit when it places it.
+/// Before it asks anything it uploads the run's Git history and, with coverage, the checked-out
+/// commit's files (`GitHistoryService.sync`), so the server's graph has the checkout's commit. A server
+/// that stores the commit's files then resolves the baseline and diffs them itself
+/// (`resolve_baseline`); when this run's files couldn't be stored, the request says why
+/// (`commit_files_pending`, `commit_files_unavailable`), which a server that can't diff records as a
+/// fallback. Only a server without commit files (404) gets the baseline request and the client's own
+/// diff.
 ///
 /// It never fails the run: a request that fails or times out leaves default selective testing, with a
 /// warning.
@@ -62,6 +69,10 @@ actor TestImpactSelector {
         /// Whether the run uploads coverage (`UploadResultBundleService.uploadsCoverage`), as the run's
         /// report tells `GitHistoryService`.
         let coverage: Bool
+        /// `Tuist.swift`'s tracked-file patterns, absolute, a `!` in front of an exclusion.
+        var trackedFiles: [String] = []
+        /// `Tuist.swift`'s coverage paths, absolute, a `!` in front of an exclusion.
+        var coveragePaths: [String] = []
     }
 
     /// How many of the checkout's ancestors the server accepts.
@@ -106,12 +117,15 @@ actor TestImpactSelector {
     ///   - modules: The test modules left to decide; empty when every target's hash matched.
     ///   - skippedModules: The test modules hashing skipped.
     ///   - platform: The platform the tests run on, which the baseline must match.
-    ///   - affectedModules: The test modules a changed file, by absolute path, can affect: empty when
-    ///     no target owns it, nil when it can't be classified.
+    ///   - packageDirectories: The local Swift packages the graph builds, which the coverage paths add
+    ///     when they have an include (`CoveragePaths`).
+    ///   - affectedModules: The test modules whose test code a changed file, by absolute path, is:
+    ///     empty when it's none's.
     func decide(
         modules: [String],
         skippedModules: [String],
         platform: String?,
+        packageDirectories: [AbsolutePath] = [],
         affectedModules: @Sendable (AbsolutePath) -> [String]?
     ) async -> Set<String> {
         guard outcome == nil, !modules.isEmpty || !skippedModules.isEmpty,
@@ -131,8 +145,137 @@ actor TestImpactSelector {
             return []
         }
 
-        await publishGitHistory(gitInfo: gitInfo, repository: repository)
+        let withCredentials = await !reportsWithoutCredentials(invocation.serverURL)
+        if withCredentials { await syncGitHistory(gitInfo: gitInfo, repository: repository) }
+        let uncommittedFiles = await uncommittedFiles(repository: repository)
 
+        // The history upload stored the commit's files when it could; otherwise they go up now, once per
+        // commit, so the server can diff them. A run that reports without credentials uploads nothing,
+        // so it diffs from the baseline itself, as against a server without commit files.
+        let filesStatus: CommitFilesStatus = withCredentials
+            ? await gitHistoryService.storeCommitFiles(
+                sha: checkout.sha,
+                parentSHAs: checkout.parentSHAs,
+                repositoryURL: gitInfo.remoteURLOrigin,
+                workingDirectory: repository,
+                fullHandle: invocation.fullHandle,
+                serverURL: invocation.serverURL
+            )
+            : .unsupported
+
+        var ancestorSHAs: [String] = []
+        let basis: TestImpactRunRequest.Basis
+        switch filesStatus {
+        case .stored:
+            basis = .serverResolved(fallbackReason: nil, dirty: !uncommittedFiles.isEmpty)
+        case .pending:
+            basis = .serverResolved(fallbackReason: .commitFilesPending, dirty: !uncommittedFiles.isEmpty)
+        case let .failed(problem):
+            Logger.current.debug("Coverage-based test selection could not store the commit's files: \(problem)")
+            basis = .serverResolved(fallbackReason: .commitFilesUnavailable, dirty: !uncommittedFiles.isEmpty)
+        case .unsupported:
+            guard let clientDiffed = await clientDiffedBasis(
+                modules: modules,
+                repository: repository,
+                gitInfo: gitInfo,
+                checkout: checkout,
+                platform: platform,
+                affectedModules: affectedModules
+            ) else { return [] }
+            (basis, ancestorSHAs) = clientDiffed
+        }
+
+        let request = TestImpactRunRequest(
+            headSHA: gitInfo.sha ?? checkout.sha,
+            commitSHA: checkout.sha == gitInfo.sha ? nil : checkout.sha,
+            parentSHAs: checkout.parentSHAs,
+            ancestorSHAs: ancestorSHAs,
+            basis: basis,
+            modules: modules,
+            skippedModules: skippedModules,
+            platform: platform,
+            gitBranch: gitInfo.branch,
+            scheme: invocation.scheme,
+            testPlan: invocation.testPlan,
+            destination: invocation.destination,
+            trackedFiles: Self.repositoryRelative(invocation.trackedFiles, repository: repository),
+            paths: CoveragePaths(
+                configured: invocation.coveragePaths,
+                packageDirectories: packageDirectories,
+                repository: repository
+            ).patterns,
+            uncommittedFiles: uncommittedFiles
+        )
+        let result = await createRunService.createTestImpactRun(
+            fullHandle: invocation.fullHandle,
+            serverURL: invocation.serverURL,
+            request: request
+        )
+        switch result {
+        case let .selected(selection):
+            let unselectedModules = Set(TestImpactSkipList(selection.skippedTests).modules).intersection(modules)
+            outcome = .selected(selection, skippedModules: unselectedModules.sorted())
+            return unselectedModules
+        case let .fallback(runID, reason, matchedPath):
+            var dirtyPaths = uncommittedFiles.map(\.path)
+            if case let .baseline(_, changedFiles, _) = basis {
+                dirtyPaths += (changedFiles ?? []).filter(\.dirty).map(\.path)
+            }
+            outcome = .fallback(
+                runID: runID,
+                reason: reason,
+                matchedPath: matchedPath,
+                dirtyPaths: Array(Set(dirtyPaths)).sorted()
+            )
+            return []
+        case .notEnabled:
+            return []
+        case let .failed(message):
+            warn(message)
+            return []
+        }
+    }
+
+    // swiftlint:enable function_body_length
+
+    /// Uploads the commits and branch heads the server's graph lacks, with the checked-out commit's files
+    /// on a server that stores them, so the server finds the checkout's commit, the merge commit on a
+    /// pull request's merge checkout, in the graph with its parents: the history `GitHistoryService`
+    /// collects is the commit `gitInfo` reports. The collection and the upload are kept per process
+    /// under the repository's top level, the directory the report reads the history from too, so the
+    /// report sends nothing again. A failed upload only warns, as the report's does, and is retried
+    /// when the run is reported.
+    private func syncGitHistory(gitInfo: GitInfo, repository: AbsolutePath) async {
+        _ = await gitHistoryService.sync(
+            gitInfo: gitInfo,
+            workingDirectory: repository,
+            fullHandle: invocation.fullHandle,
+            serverURL: invocation.serverURL,
+            coverage: invocation.coverage
+        )
+    }
+
+    /// A dirty checkout's every uncommitted change to a tracked file, with its working-tree and HEAD
+    /// blobs, sent whatever the basis, fallbacks included, so the run can serve as a baseline. Untracked
+    /// files don't make the checkout dirty, as they don't make a coverage run dirty
+    /// (`GitHistoryService.isDirtyCheckout`).
+    private func uncommittedFiles(repository: AbsolutePath) async -> [TestImpactUncommittedFile] {
+        guard let dirty = try? await gitController.uncommittedTrackedFiles(workingDirectory: repository), !dirty.isEmpty,
+              let files = try? await gitController.uncommittedFiles(workingDirectory: repository)
+        else { return [] }
+        return files.map { TestImpactUncommittedFile(path: $0.path, status: $0.status, blob: $0.blobId, headBlob: $0.headBlobId) }
+    }
+
+    /// Against a server without commit files: the baseline request, then the client's own diff from
+    /// it. Nil when selection is off for the project or the request failed.
+    private func clientDiffedBasis(
+        modules: [String],
+        repository: AbsolutePath,
+        gitInfo: GitInfo,
+        checkout: GitCheckedOutCommit,
+        platform: String?,
+        affectedModules: @Sendable (AbsolutePath) -> [String]?
+    ) async -> (TestImpactRunRequest.Basis, [String])? {
         let refs = Self.deepeningRefs(gitInfo: gitInfo)
         var ancestorSHAs: [String] = []
         var baseline = await resolveBaseline(checkout: checkout, ancestorSHAs: ancestorSHAs, platform: platform)
@@ -148,78 +291,29 @@ actor TestImpactSelector {
             baseline = await resolveBaseline(checkout: checkout, ancestorSHAs: ancestorSHAs, platform: platform)
         }
 
-        let basis: TestImpactRunRequest.Basis
         switch baseline {
         case .notEnabled:
-            return []
+            return nil
         case let .failed(message):
             warn(message)
-            return []
+            return nil
         case let .unavailable(reason):
-            basis = .fallback(reason)
+            return (.fallback(reason), ancestorSHAs)
         case let .baseline(sha, _) where modules.isEmpty:
             // Nothing is left to decide, so there's nothing to diff.
-            basis = .baseline(sha: sha, changedFiles: nil, dirty: false)
+            return (.baseline(sha: sha, changedFiles: nil, dirty: false), ancestorSHAs)
         case let .baseline(sha, diffCached):
-            basis = await diffBasis(
-                baselineSHA: sha,
-                diffCached: diffCached,
-                repository: repository,
-                deepening: deepeningRefs,
-                affectedModules: affectedModules
+            return (
+                await diffBasis(
+                    baselineSHA: sha,
+                    diffCached: diffCached,
+                    repository: repository,
+                    deepening: deepeningRefs,
+                    affectedModules: affectedModules
+                ),
+                ancestorSHAs
             )
         }
-
-        let request = TestImpactRunRequest(
-            headSHA: gitInfo.sha ?? checkout.sha,
-            commitSHA: checkout.sha == gitInfo.sha ? nil : checkout.sha,
-            parentSHAs: checkout.parentSHAs,
-            ancestorSHAs: ancestorSHAs,
-            basis: basis,
-            modules: modules,
-            skippedModules: skippedModules,
-            platform: platform,
-            gitBranch: gitInfo.branch,
-            scheme: invocation.scheme,
-            testPlan: invocation.testPlan,
-            destination: invocation.destination
-        )
-        let result = await createRunService.createTestImpactRun(
-            fullHandle: invocation.fullHandle,
-            serverURL: invocation.serverURL,
-            request: request
-        )
-        switch result {
-        case let .selected(selection):
-            let unselectedModules = Set(TestImpactSkipList(selection.skippedTests).modules).intersection(modules)
-            outcome = .selected(selection, skippedModules: unselectedModules.sorted())
-            return unselectedModules
-        case let .fallback(runID, reason, matchedPath):
-            outcome = .fallback(runID: runID, reason: reason, matchedPath: matchedPath)
-            return []
-        case let .failed(message):
-            warn(message)
-            return []
-        }
-    }
-
-    // swiftlint:enable function_body_length
-
-    /// Uploads the commits and branch heads the server's graph lacks, so the baseline request finds the
-    /// checkout's commit, the merge commit on a pull request's merge checkout, in the graph with its
-    /// parents: the history `GitHistoryService` collects is the commit `gitInfo` reports.
-    /// The collection and the upload are kept per process under the repository's top level, the
-    /// directory the report reads the history from too, so the report sends nothing again. A failed
-    /// upload only warns, as the report's does, and is retried when the run is reported.
-    private func publishGitHistory(gitInfo: GitInfo, repository: AbsolutePath) async {
-        guard await !reportsWithoutCredentials(invocation.serverURL) else { return }
-        _ = await gitHistoryService.publish(
-            gitInfo: gitInfo,
-            workingDirectory: repository,
-            fullHandle: invocation.fullHandle,
-            serverURL: invocation.serverURL,
-            coverage: invocation.coverage
-        )
     }
 
     private func resolveBaseline(
@@ -259,8 +353,9 @@ actor TestImpactSelector {
         deepening refs: [String],
         affectedModules: (AbsolutePath) -> [String]?
     ) async -> TestImpactRunRequest.Basis {
-        // A dirty checkout's diff is its own, so the server never has it.
-        let dirty = (try? await gitController.hasUncommittedChanges(workingDirectory: repository)) ?? true
+        // A dirty checkout's diff is its own, so the server never has it. Untracked files don't make
+        // it dirty, as they don't make a coverage run dirty (`GitHistoryService.isDirtyCheckout`).
+        let dirty = (try? await gitController.uncommittedTrackedFiles(workingDirectory: repository)).map { !$0.isEmpty } ?? true
         if diffCached, !dirty {
             return .baseline(sha: baselineSHA, changedFiles: nil, dirty: false)
         }
@@ -284,7 +379,8 @@ actor TestImpactSelector {
                             blob: $0.blobId,
                             affectedModules: (try? RelativePath(validating: $0.path)).flatMap {
                                 affectedModules(repository.appending($0))
-                            }
+                            },
+                            dirty: $0.dirty
                         )
                     },
                     dirty: changes.dirty
@@ -294,6 +390,23 @@ actor TestImpactSelector {
             Logger.current.debug("Coverage-based test selection couldn't diff the checkout: \(error.localizedDescription)")
             return .fallback(.historyUnavailable)
         }
+    }
+
+    /// The tracked-file or coverage patterns relative to the repository, as the server matches them. A
+    /// pattern outside the repository can't match a changed file, so it's dropped.
+    static func repositoryRelative(_ patterns: [String], repository: AbsolutePath) -> [String] {
+        let root = withoutPrivate(repository.pathString) + "/"
+        return patterns.compactMap { pattern in
+            let excluded = pattern.hasPrefix("!")
+            let path = withoutPrivate(excluded ? String(pattern.dropFirst()) : pattern)
+            guard path.hasPrefix(root) else { return nil }
+            return (excluded ? "!" : "") + path.dropFirst(root.count)
+        }
+    }
+
+    /// The path without macOS's `/private` prefix, which Git reports and the manifest loader may not.
+    private static func withoutPrivate(_ path: String) -> String {
+        path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
     }
 
     private func warn(_ message: String) {

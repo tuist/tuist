@@ -191,12 +191,17 @@ defmodule Tuist.Kura.Placement do
 
   # Origins are mapped here rather than at write time, so a corrected mapping
   # table re-reads the history it was wrong about.
+  #
+  # Only onto a permitted region in the origin's own area. Under a residency
+  # that excludes it, traffic from across an ocean is no nearer to one
+  # permitted region than another, and crediting it to whichever the table
+  # lists first opened eu-west for an EU account on its US CI traffic.
   defp by_region_and_date(context, count) do
     permitted = context.permitted
 
     context.rollups
     |> Enum.flat_map(fn rollup ->
-      case OriginMap.preferred(rollup.origin, permitted) do
+      case OriginMap.preferred_nearby(rollup.origin, permitted) do
         nil -> []
         region -> [{region, rollup.date, Map.get(rollup, count, 0)}]
       end

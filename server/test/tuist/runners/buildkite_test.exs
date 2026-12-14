@@ -4,7 +4,7 @@ defmodule Tuist.Runners.BuildkiteTest do
   import Ecto.Query
   import Mimic
 
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Buildkite
@@ -25,7 +25,6 @@ defmodule Tuist.Runners.BuildkiteTest do
 
   setup do
     stub(Catalog, :default_xcode_version, fn -> nil end)
-    stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
     stub(Allowance, :exhausted?, fn _account -> false end)
 
     %{account: account} =
@@ -128,7 +127,7 @@ defmodule Tuist.Runners.BuildkiteTest do
       assert mapping.workflow_job_id >= 1_000_000_000_000_000
     end
 
-    test "leaves a queue whose shape exceeds the account's whole limit unreserved", %{
+    test "reserves a queue whose shape exceeds the account's whole limit, to wait until the limit admits it", %{
       installation: installation,
       account: account,
       queue_key: queue_key
@@ -146,10 +145,10 @@ defmodule Tuist.Runners.BuildkiteTest do
         {:ok, %{jobs: [scheduled_job(%{queue_key: queue_key})], dispatch_paused: false}}
       end)
 
-      reject(&Client.reserve/4)
+      stub(Client, :reserve, fn _installation, _stack, uuids, _expiry -> {:ok, uuids} end)
 
-      assert {:ok, 0} = Buildkite.poll(installation)
-      assert Repo.aggregate(WorkflowJob, :count) == 0
+      assert {:ok, 1} = Buildkite.poll(installation)
+      assert Repo.one!(WorkflowJob).status == "queued"
     end
 
     test "leaves a paused queue alone", %{installation: installation, queue_key: queue_key} do
@@ -389,6 +388,56 @@ defmodule Tuist.Runners.BuildkiteTest do
       assert DateTime.compare(lifecycle.enqueued_at, millisecond_precision) == :eq
     end
 
+    test "counts a dependent step's queue time from when it could run, not from the build", %{
+      installation: installation,
+      queue_key: queue_key
+    } do
+      # Buildkite stamps `scheduled_at` once per build, so a step that
+      # depends on another keeps the build's time until it is listed.
+      installation =
+        installation
+        |> Ecto.Changeset.change(last_polled_at: ~U[2026-12-09 22:16:00Z])
+        |> Repo.update!()
+
+      dependent = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:01:11.000000Z]})
+      independent = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:16:03.500000Z]})
+
+      stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
+        {:ok, %{jobs: [dependent, independent], dispatch_paused: false}}
+      end)
+
+      stub(Client, :reserve, fn _installation, _stack, uuids, _expiry -> {:ok, uuids} end)
+
+      assert {:ok, 2} = Buildkite.poll(installation)
+
+      enqueued_at = fn job ->
+        mapping = Repo.one(from(j in Job, where: j.job_uuid == ^job.job_uuid))
+        Repo.get(WorkflowJob, mapping.workflow_job_id).enqueued_at
+      end
+
+      assert DateTime.compare(enqueued_at.(dependent), ~U[2026-12-09 22:16:00Z]) == :eq
+      assert DateTime.compare(enqueued_at.(independent), independent.scheduled_at) == :eq
+    end
+
+    test "keeps the build's timestamp when the previous pass failed", %{
+      installation: installation,
+      queue_key: queue_key
+    } do
+      {:ok, installation} = Buildkite.record_poll_result(installation, {:error, :unauthorized})
+      job = scheduled_job(%{queue_key: queue_key, scheduled_at: ~U[2026-12-09 22:01:11.000000Z]})
+
+      stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
+        {:ok, %{jobs: [job], dispatch_paused: false}}
+      end)
+
+      stub(Client, :reserve, fn _installation, _stack, uuids, _expiry -> {:ok, uuids} end)
+
+      assert {:ok, 1} = Buildkite.poll(installation)
+
+      mapping = Repo.one(from(j in Job, where: j.job_uuid == ^job.job_uuid))
+      assert DateTime.compare(Repo.get(WorkflowJob, mapping.workflow_job_id).enqueued_at, job.scheduled_at) == :eq
+    end
+
     test "stops the pass when the agent token is rejected", %{installation: installation} do
       stub(Client, :list_scheduled_jobs, fn _installation, _stack, _queue, _limit ->
         {:error, :unauthorized}
@@ -405,7 +454,7 @@ defmodule Tuist.Runners.BuildkiteTest do
     end
 
     test "is a no-op when runners are disabled for the account", %{installation: installation} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
       reject(&Client.list_scheduled_jobs/4)
 
       assert {:error, :runners_disabled} = Buildkite.poll(installation)

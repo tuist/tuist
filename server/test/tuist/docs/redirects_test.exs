@@ -44,6 +44,12 @@ defmodule Tuist.Docs.RedirectsTest do
     test "redirects legacy guide paths to current feature docs" do
       assert Redirects.resolve("/en/docs/guide/project/dependencies") ==
                {:ok, "/en/docs/guides/features/projects/dependencies"}
+
+      assert Redirects.resolve("/en/docs/manifests/project") ==
+               {:ok, "/en/docs/guides/features/projects/manifests"}
+
+      assert Redirects.resolve("/en/docs/usage/get-started") ==
+               {:ok, "/en/docs/tutorials/xcode/create-a-generated-project"}
     end
 
     test "resolves chained VitePress redirects to the live destination" do

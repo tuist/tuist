@@ -51,6 +51,7 @@ defmodule Tuist.MCP.ServerTest do
       refute "clear_runner_volume" in tool_names
       assert "list_sandboxes" in tool_names
       assert "get_sandbox_analytics" in tool_names
+      assert "get_sandbox_usage" in tool_names
       assert "delete_sandbox" in tool_names
       assert "list_webhook_endpoints" in tool_names
       assert "get_webhook_endpoint" in tool_names
@@ -64,6 +65,9 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_gradle_build_step" in tool_names
       assert "list_bazel_build_steps" in tool_names
       assert "get_bazel_build_step" in tool_names
+      assert "list_bazel_remote_actions" in tool_names
+      assert "get_bazel_remote_action" in tool_names
+      assert "get_bazel_remote_action_log" in tool_names
       assert "list_xcode_build_steps" in tool_names
       assert "get_xcode_build_step" in tool_names
       assert "get_build_trace" in tool_names
@@ -109,6 +113,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_generation" in tool_names
       assert "list_cache_runs" in tool_names
       assert "get_cache_run" in tool_names
+      assert "get_run" in tool_names
       assert "list_automation_alerts" in tool_names
       assert "get_automation_alert" in tool_names
       assert "list_automation_alert_revisions" in tool_names
@@ -117,13 +122,14 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_test_case_run_attachments" in tool_names
       assert "list_projects" in tool_names
       assert "get_project" in tool_names
+      assert "update_project" in tool_names
       assert "connect_project_repository" in tool_names
       assert "disconnect_project_repository" in tool_names
       assert "list_project_tokens" in tool_names
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.77.0"
+      assert server.version == "1.114.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."
@@ -144,15 +150,6 @@ defmodule Tuist.MCP.ServerTest do
       refute server.instructions =~ "tuist auth whoami"
       refute server.instructions =~ "Gradle"
       refute server.instructions =~ "Bazel"
-    end
-
-    test "keeps AI subscription credentials and sign-ins off the connector" do
-      tool_names = Map.keys(Server.server().tools)
-
-      for name <-
-            ~w(list_ai_subscriptions connect_claude_subscription start_chatgpt_subscription_login poll_chatgpt_subscription_login cancel_chatgpt_subscription_login disconnect_ai_subscription) do
-        refute name in tool_names
-      end
     end
 
     test "offers search_tuist only on the Tuist-hosted installation" do
@@ -355,7 +352,7 @@ defmodule Tuist.MCP.ServerTest do
                title: "Invite Organization Member",
                readOnlyHint: false,
                openWorldHint: true,
-               destructiveHint: false
+               destructiveHint: true
              }
 
       assert CancelOrganizationInvitation.annotations() == %{

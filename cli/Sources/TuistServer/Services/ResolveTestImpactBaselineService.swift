@@ -49,21 +49,51 @@ public struct ResolveTestImpactBaselineService: ResolveTestImpactBaselineServici
         testPlan: String?,
         destination: String?
     ) async -> TestImpactBaselineResolution {
+        await resolve(fullHandle: fullHandle, serverURL: serverURL, body: .init(
+            ancestor_shas: ancestorSHAs.isEmpty ? nil : ancestorSHAs,
+            build_system: "xcode",
+            commit_sha: commitSHA,
+            parent_shas: parentSHAs.isEmpty ? nil : parentSHAs,
+            platform: platform,
+            xcode: scheme == nil && testPlan == nil && destination == nil
+                ? nil
+                : .init(destination: destination, scheme: scheme, test_plan: testPlan)
+        ))
+    }
+
+    /// The baseline request of a build system without a block of its own, scoped by the generic `scope`: the
+    /// `scheme` its test reports carry.
+    public func resolveTestImpactBaseline(
+        fullHandle: String,
+        serverURL: URL,
+        buildSystem: String,
+        scope: String?,
+        commitSHA: String,
+        parentSHAs: [String],
+        ancestorSHAs: [String],
+        platform: String?
+    ) async -> TestImpactBaselineResolution {
+        await resolve(fullHandle: fullHandle, serverURL: serverURL, body: .init(
+            ancestor_shas: ancestorSHAs.isEmpty ? nil : ancestorSHAs,
+            build_system: buildSystem,
+            commit_sha: commitSHA,
+            parent_shas: parentSHAs.isEmpty ? nil : parentSHAs,
+            platform: platform,
+            scope: scope
+        ))
+    }
+
+    private func resolve(
+        fullHandle: String,
+        serverURL: URL,
+        body: Operations.resolveTestImpactBaseline.Input.Body.jsonPayload
+    ) async -> TestImpactBaselineResolution {
         do {
             let handles = try fullHandleService.parse(fullHandle)
             let client = Client.authenticated(serverURL: serverURL)
             let input = Operations.resolveTestImpactBaseline.Input(
                 path: .init(account_handle: handles.accountHandle, project_handle: handles.projectHandle),
-                body: .json(.init(
-                    ancestor_shas: ancestorSHAs.isEmpty ? nil : ancestorSHAs,
-                    build_system: "xcode",
-                    commit_sha: commitSHA,
-                    parent_shas: parentSHAs.isEmpty ? nil : parentSHAs,
-                    platform: platform,
-                    xcode: scheme == nil && testPlan == nil && destination == nil
-                        ? nil
-                        : .init(destination: destination, scheme: scheme, test_plan: testPlan)
-                ))
+                body: .json(body)
             )
             guard let response = try await withTestImpactTimeout(timeout, { try await client.resolveTestImpactBaseline(input) })
             else {

@@ -66,6 +66,21 @@ defmodule Tuist.Docs.Redirects do
     {:exact, "/tutorials/tuist/enterprise-environment", "/guides/server/self-host/server"},
     {:exact, "/tutorials/tuist/enterprise-deployment", "/guides/server/self-host/server"},
 
+    # Tuist 1-3 docs.tuist.io and tuist.io/docs pages, still linked from third-party tutorials
+    {:exact, "/usage/get-started", "/tutorials/xcode/create-a-generated-project"},
+    {:exact, "/tutorial/get-started", "/tutorials/xcode/create-a-generated-project"},
+    {:exact, "/usage/helpers", "/guides/features/projects/code-sharing"},
+    {:exact, "/manifests/project", "/guides/features/projects/manifests"},
+    {:exact, "/manifests/config", "/guides/features/projects/manifests"},
+    {:exact, "/commands/generate", "/cli/generate"},
+    {:exact, "/plugins/using-plugins", "/guides/features/projects/plugins"},
+    {:exact, "/plugins/creating-plugins", "/guides/features/projects/plugins"},
+    {:exact, "/guides/dependencies", "/guides/features/projects/dependencies"},
+    {:exact, "/guides/third-party-dependencies", "/guides/features/projects/dependencies"},
+    {:exact, "/guides/adopting-tuist", "/guides/features/projects/adoption/migrate/xcode-project"},
+    {:exact, "/building-at-scale/microfeatures", "/guides/features/projects/tma-architecture"},
+    {:exact, "/building-at-scale/caching", "/guides/features/cache"},
+
     # Legacy guide structure
     {:exact, "/contributors/get-started", "/contributors/code"},
     {:exact, "/guide/scale/ufeatures-architecture.html", "/guides/features/projects/tma-architecture"},
@@ -146,6 +161,10 @@ defmodule Tuist.Docs.Redirects do
     {:exact, "/guides/features/runners/gitlab-ci", "/guides/features/runners/ci-providers/gitlab-ci"},
     {:exact, "/guides/features/selective-testing/generated-projects",
      "/guides/features/selective-testing/generated-xcode-project"},
+    # Translations outlived these English pages; Xcode projects without generation lost selective testing.
+    {:exact, "/guides/features/selective-testing/generated-project",
+     "/guides/features/selective-testing/generated-xcode-project"},
+    {:exact, "/guides/features/selective-testing/xcode-project", "/guides/features/selective-testing"},
     {:exact, "/guides/features/test-sharding/generated-projects",
      "/guides/features/test-sharding/generated-xcode-project"},
     {:exact, "/guides/features/build-insights/generated-projects",

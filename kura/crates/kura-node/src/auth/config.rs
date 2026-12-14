@@ -151,7 +151,7 @@ fn jwt_verifier_from_env() -> Result<Option<JwtVerifier>, String> {
                     "{JWT_ALGORITHM} is ES256, which reads a key from {JWT_PUBLIC_KEY} rather than {JWT_SECRET}"
                 ));
             }
-            (JwtVerifier::secret_keys(secret), algorithm)
+            (JwtVerifier::secret_keys(secret)?, algorithm)
         }
         (None, Some(public_key)) => {
             let algorithm = algorithm_from_env(DEFAULT_PUBLIC_KEY_ALGORITHM)?;

@@ -26,6 +26,122 @@
 {{- if and (eq .Values.topology "cluster") (or (lt (int .Values.cluster.frontend.replicas) 2) (lt (int .Values.cluster.datanode.replicas) 3)) }}
 {{- fail "cluster topology needs at least 2 frontends and 3 datanodes" }}
 {{- end }}
+{{- $tlsMode := include "pulse.tlsMode" . }}
+{{- if not (has $tlsMode (list "off" "serve" "only")) }}
+{{- fail (printf "tls.mode.%s must be off, serve or only, got %q" .Values.environment $tlsMode) }}
+{{- end }}
+{{- if and (ne $tlsMode "off") (ne .Values.topology "cluster") }}
+{{- fail "tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- /* One step per deploy: a jump would cut off clients still on the old step. */}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "pulse-frontend" }}
+{{- if and $live (not .Values.tls.allowModeJump) }}
+{{- $liveMode := get ($live.metadata.annotations | default dict) "tuist.dev/tls-mode" | default "off" }}
+{{- if and (eq $liveMode "off") (eq $tlsMode "only") }}
+{{- fail "tls.mode moves from off to only, which would refuse every plaintext client at once. Deploy serve first and move the clients." }}
+{{- end }}
+{{- if and (eq $liveMode "only") (eq $tlsMode "off") }}
+{{- fail "tls.mode moves from only to off, which would refuse every client already on https://. Deploy serve first and move the clients back." }}
+{{- end }}
+{{- end }}
+{{- $kafkaMode := include "pulse.kafkaTlsOverlay" . }}
+{{- if not (has $kafkaMode (list "off" "serve" "use")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve or use, got %q" .Values.environment $kafkaMode) }}
+{{- end }}
+{{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
+{{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- $cap := include "pulse.kafkaTlsCap" . }}
+{{- if not (has $cap (list "" "off" "serve")) }}
+{{- fail (printf "PULSE_KAFKA_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off or serve, got %q" $cap) }}
+{{- end }}
+{{- /* One step per deploy, compared with what the brokers run (the
+annotation, which the cap script also lowers): off to use would restart the
+clients onto a listener the brokers may not have yet. */}}
+{{- $kafka := lookup "apps/v1" "StatefulSet" .Release.Namespace "pulse-kafka" }}
+{{- if $kafka }}
+{{- $liveKafka := get ($kafka.metadata.annotations | default dict) "tuist.dev/kafka-tls-mode" | default "off" }}
+{{- $nextKafka := include "pulse.kafkaTlsMode" . }}
+{{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
+{{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first (or cap it: mise run k8s:pulse-kafka-tls-cap <env> serve)." }}
+{{- end }}
+{{- if and (eq $liveKafka "use") (eq $nextKafka "off") }}
+{{- fail "cluster.kafka.tls.mode moves from use to off, which would stop the brokers' SSL listener while the WAL clients may still use it. Deploy serve first." }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* This environment's TLS mode on the frontends: off, serve or only. */}}
+{{- define "pulse.tlsMode" -}}
+{{- get (.Values.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/*
+The `mode` Pulse's TlsOption takes for this environment's tls.mode. It reaches
+the frontends as env from ConfigMap `pulse-frontend-tls`, not from
+config.toml: Pulse ranks its config file above env, and a value in the file
+could not be overridden by `pulse-tls-override`, the ConfigMap an operator
+creates to revert a step without a deploy.
+*/}}
+{{- define "pulse.tlsModeOption" -}}
+{{- ternary "require" "prefer" (eq (include "pulse.tlsMode" .) "only") -}}
+{{- end }}
+
+{{/* The rest of Pulse's TlsOption for the frontends; `mode` comes from env. */}}
+{{- define "pulse.tlsOption" -}}
+cert_path = "/etc/pulse/tls/tls.crt"
+key_path = "/etc/pulse/tls/tls.key"
+watch = true
+{{- end }}
+
+{{/* This environment's Kafka TLS mode in the values: off, serve or use. */}}
+{{- define "pulse.kafkaTlsOverlay" -}}
+{{- get (.Values.cluster.kafka.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/* The operator's runtime cap on the Kafka TLS mode (off, serve, or empty),
+from ConfigMap `pulse-kafka-tls-override`, which the chart never renders. The
+pods read the same key through envFrom when they start, so a cap applies
+without a deploy (mise run k8s:pulse-kafka-tls-cap) and every later deploy
+keeps it. Empty under `helm template`, which has no cluster. */}}
+{{- define "pulse.kafkaTlsCap" -}}
+{{- $override := lookup "v1" "ConfigMap" .Release.Namespace "pulse-kafka-tls-override" -}}
+{{- if $override }}{{ get ($override.data | default dict) "PULSE_KAFKA_TLS_CAP" }}{{ end -}}
+{{- end }}
+
+{{/* The Kafka TLS mode this deploy renders: the values' mode, lowered to the cap. */}}
+{{- define "pulse.kafkaTlsMode" -}}
+{{- $mode := include "pulse.kafkaTlsOverlay" . -}}
+{{- $cap := include "pulse.kafkaTlsCap" . -}}
+{{- if eq $cap "off" }}off
+{{- else if and (eq $cap "serve") (eq $mode "use") }}serve
+{{- else }}{{ $mode }}
+{{- end -}}
+{{- end }}
+
+{{/* Where the WAL clients find the CA; only `ca.crt` of Secret pulse-tls-ca is mounted. */}}
+{{- define "pulse.kafkaCaPath" -}}
+/etc/pulse/kafka-ca/ca.crt
+{{- end }}
+
+{{- define "pulse.kafkaCaVolume" -}}
+- name: kafka-ca
+  secret:
+    secretName: pulse-tls-ca
+    # Only the CA certificate, never its key.
+    items: [{key: ca.crt, path: ca.crt}]
+    defaultMode: 0444
+    optional: false
+{{- end }}
+
+{{/* A WAL client's config.toml moved to the SSL listener (cluster.kafka.tls
+mode use). The plaintext file stays beside it as config.toml; a pod starts
+on it instead when PULSE_KAFKA_TLS_CAP is set. TOML lets [wal.tls] follow
+the other tables. */}}
+{{- define "pulse.kafkaTlsClientConfig" -}}
+{{ replace ".pulse-kafka.observability.svc.cluster.local:9092\"" ".pulse-kafka.observability.svc.cluster.local:9094\"" . }}
+[wal.tls]
+server_ca_cert_path = "{{ include "pulse.kafkaCaPath" nil }}"
 {{- end }}
 
 {{/* Management shares production's bucket under its own root, which its
@@ -97,6 +213,20 @@ affinity:
           matchLabels:
             app.kubernetes.io/instance: pulse
             app.kubernetes.io/component: {{ . }}
+  {{- if eq . "datanode" }}
+    # Server pods burst to their 3-CPU limit. A datanode beside one gets only
+    # its request's share when the node saturates, and every log read runs on
+    # the datanode leading opentelemetry_logs' one region.
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          namespaces: [tuist]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: tuist
+              app.kubernetes.io/component: server
+  {{- end }}
 {{- end }}
 
 {{/* Combines the pilot and scoped dashboard identities into one passwd file. */}}
@@ -176,10 +306,22 @@ affinity:
     - {port: 4003, protocol: TCP}
     {{- end }}
 {{- if ne .Values.environment "management" }}
-# Kura posts its copy of each error to /v1/sentry/ (the tuist chart's
-# sentryPulse). The server's web pods already have the rule above; no other
-# producer is admitted. hostNetwork Kura pods carry a node's identity and come
-# in through pulse-host-ingress.
+# Kura, the server's processor and registry sync pods, and the registry post
+# their copy of each error to /v1/sentry/ (the tuist chart's sentryPulse).
+# The server's web pods already have the rule above; no other producer is
+# admitted. hostNetwork Kura pods carry a node's identity and come in through
+# pulse-host-ingress.
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ include "pulse.readerNamespace" . }}
+      podSelector:
+        matchExpressions:
+          - key: app.kubernetes.io/component
+            operator: In
+            values: [processor, swift-registry-sync, registry]
+  ports:
+    - {port: 4000, protocol: TCP}
 - from:
     - namespaceSelector:
         matchLabels:
@@ -187,6 +329,19 @@ affinity:
       podSelector:
         matchLabels:
           app.kubernetes.io/name: kura
+  ports:
+    - {port: 4000, protocol: TCP}
+# The symptoms evaluator (infra/helm/symptoms) reads evidence from the HTTP
+# API as its own read-only `symptoms` user (symptomsReader), from its own
+# namespace.
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: symptoms-{{ .Values.environment }}
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: symptoms
+          app.kubernetes.io/component: evaluator
   ports:
     - {port: 4000, protocol: TCP}
 {{- end }}

@@ -53,6 +53,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--home-preview" => {
+                workspace::home::run_preview(args.next().unwrap_or_else(|| "ready".into()));
+                return Ok(());
+            }
             "--list-routes" => {
                 for route in tuist_app_core::navigation::ROUTES {
                     println!("{route}");
@@ -67,11 +71,12 @@ fn main() -> anyhow::Result<()> {
             _ => urls.push(arg),
         }
     }
-    let Some(instance) = Instance::start(&tuist_credentials::Directories::from_env().state, urls)?
-    else {
+    let directories =
+        tuist_credentials::Directories::from_env().ok_or(tuist_session::Error::NoHomeDirectory)?;
+    let Some(instance) = Instance::start(&directories.state, urls)? else {
         return Ok(());
     };
-    let accounts = Accounts::new(tuist_credentials::Directories::from_env());
+    let accounts = Accounts::new(directories);
     let session = Arc::new(accounts.session_from_env()?);
     // Startup reads happen before the UI event loop. Later session work runs
     // on the background executor so a peer's refresh lock cannot freeze input.
@@ -99,6 +104,9 @@ fn main() -> anyhow::Result<()> {
             name: "Luft".into(),
             disabled: false,
             items: vec![
+                MenuItem::action("Command Menu…", root::ToggleCommandPalette),
+                MenuItem::action("Settings…", root::ShowSettings),
+                MenuItem::separator(),
                 MenuItem::action("Check for updates…", updates::CheckForUpdates),
                 MenuItem::action("Quit Luft", Quit),
             ],
@@ -119,7 +127,7 @@ fn main() -> anyhow::Result<()> {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Luft".into()),
                         appears_transparent: true,
-                        traffic_light_position: Some(point(px(12.), px(12.))),
+                        traffic_light_position: Some(point(px(12.), px(10.))),
                     }),
                     app_id: Some("dev.tuist.guild".into()),
                     ..Default::default()
@@ -133,8 +141,8 @@ fn main() -> anyhow::Result<()> {
                 while let Ok(urls) = links.recv().await {
                     if window
                         .update(cx, |root, window, cx| {
-                            root.receive_urls(urls, cx);
                             window.activate_window();
+                            root.receive_urls(urls, window, cx);
                             cx.activate(true);
                         })
                         .is_err()

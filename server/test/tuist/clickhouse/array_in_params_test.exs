@@ -91,4 +91,83 @@ defmodule Tuist.ClickHouse.ArrayInParamsTest do
     # Then
     assert ids == []
   end
+
+  describe "behind a proxy that limits the request line like Envoy" do
+    defmodule ClickHouseProxy do
+      @moduledoc false
+      @behaviour Plug
+
+      @impl true
+      def init(upstream), do: upstream
+
+      @impl true
+      def call(conn, upstream) do
+        {:ok, body, conn} = Plug.Conn.read_body(conn, length: 64_000_000)
+        headers = Enum.reject(conn.req_headers, fn {name, _} -> name in ["host", "content-length"] end)
+
+        response =
+          Req.post!("#{upstream}#{conn.request_path}?#{conn.query_string}",
+            headers: headers,
+            body: body,
+            retry: false,
+            decode_body: false,
+            compressed: false
+          )
+
+        response.headers
+        |> Enum.reject(fn {name, _} -> name in ["transfer-encoding", "content-length", "connection"] end)
+        |> Enum.reduce(conn, fn {name, values}, conn -> Plug.Conn.put_resp_header(conn, name, Enum.join(values, ",")) end)
+        |> Plug.Conn.send_resp(response.status, response.body)
+      end
+    end
+
+    setup do
+      config = Application.fetch_env!(:tuist, ClickHouseRepo)
+
+      # Envoy's default `max_request_headers_kb`, which counts the request line.
+      proxy =
+        start_supervised!(
+          {Bandit,
+           plug: {ClickHouseProxy, "http://#{config[:hostname]}:#{config[:port]}"},
+           ip: :loopback,
+           port: 0,
+           http_1_options: [max_request_line_length: 60 * 1024]}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(proxy)
+      # One FileChanges chunk: 900 paths, about 90 KB.
+      paths = for i <- 1..900, do: "app/src/main/kotlin/com/example/feature#{i}/#{String.duplicate("x", 50)}/File#{i}.kt"
+      %{port: port, paths: paths}
+    end
+
+    test "filters by a list larger than the request line allows", %{port: port, paths: paths} do
+      # Given
+      repo = start_supervised!({ClickHouseRepo, name: nil, port: port, pool_size: 1})
+      ClickHouseRepo.put_dynamic_repo(repo)
+
+      # When
+      names = ClickHouseRepo.all(from(e in Event, where: e.name in ^paths, select: e.name))
+
+      # Then
+      assert names == []
+    end
+
+    test "inserts the result of a select over a list larger than the request line allows", %{port: port, paths: paths} do
+      # Given
+      repo =
+        start_supervised!({Tuist.IngestRepo, name: nil, port: port, pool: DBConnection.ConnectionPool, pool_size: 1})
+
+      Tuist.IngestRepo.put_dynamic_repo(repo)
+
+      # When
+      result =
+        Tuist.IngestRepo.query!(
+          "INSERT INTO FUNCTION null('path String') SELECT arrayJoin({paths:Array(String)})",
+          %{"paths" => paths}
+        )
+
+      # Then
+      assert result.num_rows == 900
+    end
+  end
 end

@@ -10,6 +10,7 @@ defmodule Tuist.Automations do
   alias Tuist.Automations.Alerts.Event, as: AlertEvent
   alias Tuist.Automations.Alerts.Revision
   alias Tuist.Automations.Monitors.FlakyTestsMonitor
+  alias Tuist.Automations.Monitors.TestDurationMonitor
   alias Tuist.Automations.Workers.AlertEvaluationWorker
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
@@ -155,6 +156,12 @@ defmodule Tuist.Automations do
     |> Repo.transaction()
     |> unwrap_create_alert_transaction()
   end
+
+  @doc """
+  The template a grouped Slack message uses for each test's line when a
+  send_slack action has no `digest_message`.
+  """
+  defdelegate default_digest_message, to: Tuist.Automations.Actions.SendSlackAction
 
   @doc """
   Returns the default alert attrs seeded on every new project so flaky
@@ -701,6 +708,9 @@ defmodule Tuist.Automations do
 
         "reliability_rate" ->
           FlakyTestsMonitor.evaluate_by_reliability_rate(alert, test_case_ids)
+
+        "test_duration" ->
+          TestDurationMonitor.evaluate(alert, test_case_ids)
 
         "test_updated" ->
           %{triggered: []}
@@ -1252,7 +1262,7 @@ defmodule Tuist.Automations do
       try do
         test_case
         |> subscribed_alerts(key)
-        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id) end)
+        |> Enum.each(fn alert -> run_event_actions(alert, test_case.id, key) end)
 
         :ok
       after
@@ -1331,10 +1341,11 @@ defmodule Tuist.Automations do
     is_list(events) and subscription_key in events
   end
 
-  defp run_event_actions(alert, test_case_id) do
-    entity = %{type: :test_case, id: test_case_id}
+  defp run_event_actions(alert, test_case_id, subscription_key) do
+    # The event lets a grouped Slack message say what happened to the test.
+    entity = %{type: :test_case, id: test_case_id, event: subscription_key}
 
-    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity) do
+    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
       :ok ->
         create_alert_event(%{
           alert_id: alert.id,

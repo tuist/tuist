@@ -130,6 +130,16 @@ spec:
             - name: KEY_SERVICE_PUBLIC_KEY
               value: {{ . | quote }}
             {{- end }}
+          # KEY_TRANSPORT and KEY_TRANSPORT_PERCENT (infra/kura-volumes-csi/
+          # AGENTS.md "Key fetch") come only from this ConfigMap, which no
+          # chart renders: an operator creates or patches it with kubectl and
+          # restarts the DaemonSet, and a deploy never resets it. Without it
+          # the plugin keeps v2. Never set either name under env above: an
+          # explicit env entry beats envFrom.
+          envFrom:
+            - configMapRef:
+                name: kura-volumes-csi-key-transport
+                optional: true
           securityContext:
             # Loop devices, dm-crypt and mounts that propagate back to kubelet.
             privileged: true

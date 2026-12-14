@@ -56,6 +56,26 @@ Keep the hostname spelling consistent. For example, a login stored for `localhos
 
 For automated runners, follow the <.localized_link href="/guides/server/authentication#continuous-integration">continuous integration authentication guide</.localized_link> to configure authentication for your environment.
 
+On GitHub Actions and CircleCI, and on Bitrise with a <.localized_link href="/guides/server/authentication#bitrise">trust policy</.localized_link> and `TUIST_OIDC_ACCOUNT`, the plugin authenticates with the CI provider's <.localized_link href="/guides/server/authentication#oidc-tokens">OpenID Connect token</.localized_link> on its own, so CI needs neither a `TUIST_TOKEN` secret nor the Tuist CLI. On GitHub Actions and CircleCI, connect the repository to your Tuist project and give the job an identity token. On GitHub Actions that is `permissions: id-token: write`:
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: ./gradlew build
+```
+
+When neither `TUIST_TOKEN` nor a login from `tuist auth login` is present, the plugin exchanges the identity token on its first request to Tuist and keeps the resulting session in memory for the build. It never writes that session to disk. A workload identity from another provider can be passed through `TUIST_OIDC_TOKEN`, together with `TUIST_OIDC_ACCOUNT`, as described in <.localized_link href="/guides/server/authentication#workload-identity-trust-policies">workload identity trust policies</.localized_link>.
+
 ## Configuration cache and Isolated Projects {#configuration-cache-and-isolated-projects}
 
 The plugin supports Gradle's configuration cache and [Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html). Keep the plugin in `settings.gradle.kts`; you do not need to apply it separately to each subproject.
@@ -89,6 +109,7 @@ The following options are available in the `tuist` extension block in `settings.
 | `url` | `String?` | `null` | The base URL of the Tuist server. If not set, it defaults to `"https://tuist.dev"` or the value defined in `tuist.toml`. |
 | `uploadInBackground` | `Boolean?` | `null` | Whether to upload build and test insights in the background. When `null` (default), uploads run in the background for local builds and in the foreground on continuous integration runners. |
 | `stressNewTests.mode` | `String?` | `null` | `"report"` or `"enforce"`. Reruns the test cases a build adds and flags any that prove flaky; see <.localized_link href="/guides/features/test-insights/flaky-tests/gradle#stress-testing-new-tests">stress-testing new tests</.localized_link>. Off when unset. |
+| `coverage.enabled` | `Boolean?` | `null` | Measures test coverage with JaCoCo and uploads it with each test run. Off when unset. The `TUIST_TEST_COVERAGE` environment variable overrides it; see <.localized_link href="/guides/features/test-code-coverage/gradle">Gradle code coverage</.localized_link>. |
 
 For a local server that uses an `http://` URL, allow the insecure protocol only in that local configuration:
 
@@ -124,3 +145,4 @@ Once the plugin is installed and configured, you can enable:
 - <.localized_link href="/guides/features/build-insights/gradle">Build insights</.localized_link> to track task timings and cache behavior in the Tuist dashboard.
 - <.localized_link href="/guides/features/test-insights/gradle">Test insights</.localized_link> to track test performance and detect flaky tests.
 - <.localized_link href="/guides/features/test-insights/flaky-tests">Flaky tests</.localized_link> to automatically detect, track, and quarantine flaky tests.
+- <.localized_link href="/guides/features/test-code-coverage/gradle">Code coverage</.localized_link> to follow the coverage of your tests per commit, project, and file.

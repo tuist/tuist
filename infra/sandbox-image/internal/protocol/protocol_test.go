@@ -79,7 +79,7 @@ func TestWriterFramesAreNewlineDelimitedJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Type != TypePong || got.UptimeS != 12.5 || got.AgentVersion != "v1" {
+	if got.Type != TypePong || got.UptimeS != 12.5 || got.AgentVersion != "v1" || got.ProtocolVersion != ProtocolVersion {
 		t.Fatalf("unexpected pong: %+v", got)
 	}
 	if _, err := ReadResponse(r); err != nil {

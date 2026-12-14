@@ -104,10 +104,11 @@ defmodule TuistEx.Analytics.Env do
     end
   end
 
-  # The variables CI providers name the branch in, in the CLI's order. A pull
-  # request on GitHub Actions is a detached checkout of its merge commit, where
-  # git can only answer "HEAD".
-  @branch_variables ~w(GIT_BRANCH GITHUB_HEAD_REF CI_COMMIT_REF_NAME BITRISE_GIT_BRANCH
+  # The variables CI providers name the branch in, in the CLI's order, after
+  # `TUIST_GIT_BRANCH`, which the user sets on CI systems Tuist doesn't detect.
+  # A pull request on GitHub Actions, or any checkout of a bare commit, is
+  # detached, where git can only answer "HEAD", which is no branch.
+  @branch_variables ~w(TUIST_GIT_BRANCH GIT_BRANCH GITHUB_HEAD_REF CI_COMMIT_REF_NAME BITRISE_GIT_BRANCH
                        CIRCLE_BRANCH BUILDKITE_BRANCH CM_BRANCH AC_GIT_BRANCH CI_BRANCH
                        teamcity.build.branch BUILD_SOURCEBRANCHNAME)
 
@@ -188,19 +189,31 @@ defmodule TuistEx.Analytics.Env do
 
   # A remote can carry a token (`https://user:token@host/repo.git`), which
   # identifies nothing about the repository and must not leave the machine.
+  # Git also takes `<transport>::<address>` (`https::https://user:token@host/repo`),
+  # which `URI.parse/1` reads as a scheme with no authority, so the address of
+  # an http(s) or ftp(s) one is stripped on its own, as the server and the
+  # Gradle plugin do. Other helpers' userinfo names no secret
+  # (`codecommit::us-east-1://profile@repo`) and stays.
   @doc false
   def without_credentials(remote) when is_binary(remote) do
+    case Regex.run(~r/^([a-z][a-z0-9+.-]*::)((?:https?|ftps?):\/\/.+)$/is, remote) do
+      [_, helper, address] -> helper <> without_url_credentials(address)
+      nil -> without_url_credentials(remote)
+    end
+  end
+
+  def without_credentials(remote), do: remote
+
+  defp without_url_credentials(remote) do
     case URI.parse(remote) do
       %URI{scheme: scheme, userinfo: userinfo, host: host} = uri
-      when scheme in ["http", "https"] and is_binary(userinfo) and is_binary(host) ->
+      when scheme in ["http", "https", "ftp", "ftps"] and is_binary(userinfo) and is_binary(host) ->
         URI.to_string(%{uri | userinfo: nil, authority: nil})
 
       _ ->
         remote
     end
   end
-
-  def without_credentials(remote), do: remote
 
   defp joined_handle(environment, owner_variable, name_variable) do
     owner = environment.(owner_variable)

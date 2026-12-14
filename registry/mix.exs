@@ -29,13 +29,17 @@ defmodule TuistRegistry.MixProject do
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:sentry, "~> 11.0.4"},
-      {:hackney, "~> 1.8"},
-      {:bandit, git: "https://github.com/tuist/bandit", branch: "detect-client-disconnect-on-timeout", override: true},
+      # Upstream Bandit >= 1.14.1 carries the client-disconnect detection this
+      # project forked for (merged upstream as mtrudel/bandit#564 and #566, first
+      # released in 1.10.2/1.10.3) and the fixes for the HTTP/1 and HTTP/2
+      # advisories open against the fork (EEF-CVE-2026-39803/39805/111101/113436
+      # and the rest, fixed by 1.14.1), so the fork is no longer needed.
+      {:bandit, "~> 1.14", override: true},
       {:cachex, "~> 3.6"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:configparser_ex, "~> 5.0"},
-      {:ex_aws, "~> 2.0"},
-      {:ex_aws_s3, "~> 2.0"},
+      {:ex_aws, "~> 2.8"},
+      {:ex_aws_s3, "~> 2.6"},
       {:ex_aws_sts, "~> 2.2"},
       {:mimic, "~> 1.7", only: :test},
       {:phoenix, "~> 1.7.12"},
@@ -46,6 +50,12 @@ defmodule TuistRegistry.MixProject do
       {:plug_cowboy, "~> 2.7"},
       {:prom_ex, git: "https://github.com/pepicrft/prom_ex", branch: "finch"},
       {:req, "~> 0.5"},
+      # The ch and ecto_ch forks keep ecto at 3.13, which asks for decimal 2.
+      # decimal 3 fixes EEF-CVE-2026-32686 and runs with them, as it does in server.
+      {:decimal, "~> 3.1", override: true},
+      # The ch fork asks for db_connection ~> 2.9.0. 2.10.3 fixes
+      # EEF-CVE-2026-133555 and runs with it, as it does in server.
+      {:db_connection, "~> 2.10.3", override: true},
       {:req_fuse, "~> 0.3.2"},
       {:styler, "~> 1.0", only: [:dev, :test], runtime: false},
       {:sweet_xml, "~> 0.7"},
@@ -56,7 +66,11 @@ defmodule TuistRegistry.MixProject do
       {:opentelemetry, "~> 1.5"},
       {:opentelemetry_exporter, "~> 1.8"},
       {:opentelemetry_phoenix, "~> 2.0"},
-      {:opentelemetry_finch, "~> 0.2"},
+      # The hex package (bancolombia/opentelemetry_finch 0.2.0) is unmaintained and crashes its
+      # [:finch, :request, :stop] handler on Req 0.7's streamed {request, acc} results, which
+      # permanently detaches it. The contrib version tolerates them (the server uses it too).
+      {:opentelemetry_finch,
+       github: "open-telemetry/opentelemetry-erlang-contrib", sparse: "instrumentation/opentelemetry_finch"},
       {:opentelemetry_logger_metadata, "~> 0.1"},
       {:opentelemetry_bandit, "~> 0.3"},
       {:loki_logger_handler, "~> 0.2"}

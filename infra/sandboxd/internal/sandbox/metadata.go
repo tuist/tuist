@@ -10,25 +10,28 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 const MetadataFile = "metadata.json"
 
 // Metadata is the on-disk record of one sandbox, kept in its jail root.
 type Metadata struct {
-	ID          string `json:"id"`
-	Template    string `json:"template"`
-	Tag         string `json:"tag"`
-	VCPUs       int    `json:"vcpus"`
-	MemoryMB    int    `json:"memory_mb"`
-	WorkspaceGB int    `json:"workspace_gb"`
-	Hostname    string `json:"hostname"`
-	State       string `json:"state"`
-	Slot        int    `json:"slot"`
-	Generation  int    `json:"generation"`
-	ColdBoot    bool   `json:"cold_boot,omitempty"`
+	ID       string `json:"id"`
+	Template string `json:"template"`
+	Tag      string `json:"tag"`
+	VCPUs    int    `json:"vcpus"`
+	MemoryMB int    `json:"memory_mb"`
+	// MemoryRequestMB is protocol.CreateArgs.MemoryRequestMB; zero, as in
+	// metadata from before bursting, means MemoryMB.
+	MemoryRequestMB int    `json:"memory_request_mb,omitempty"`
+	WorkspaceGB     int    `json:"workspace_gb"`
+	Hostname        string `json:"hostname"`
+	State           string `json:"state"`
+	Slot            int    `json:"slot"`
+	Generation      int    `json:"generation"`
+	ColdBoot        bool   `json:"cold_boot,omitempty"`
 	// CPUGuaranteeMilli weighs the VM's cgroup; zero, as in metadata from
 	// before guarantees, is protocol.DefaultCPUGuaranteeMilli.
 	CPUGuaranteeMilli uint64 `json:"cpu_guarantee_milli,omitempty"`
@@ -53,17 +56,63 @@ type Metadata struct {
 	// clone is never archived, so a memory image that has it mounted must
 	// not travel either. Empty for no cache or the template's placeholder.
 	CacheImage string `json:"cache_image,omitempty"`
+
+	// MemoryTracked records that the running VM was restored from this
+	// jail's mem with KVM dirty-page tracking, so a pause writes only the
+	// pages it changed on top of a clone of that file (Config.DiffSnapshots).
+	MemoryTracked bool `json:"memory_tracked,omitempty"`
+
+	// MemoryAnonymous records that the running VM's guest memory is
+	// anonymous (a cold boot, or a restore through userfaultfd), not a
+	// private mapping of a memory file: Firecracker then discards what the
+	// balloon takes with madvise, which adds no mappings, so its balloon
+	// re-inflates without reinflateBudgetMiB.
+	MemoryAnonymous bool `json:"memory_anonymous,omitempty"`
+
+	// Handover names the Firecracker process a daemon left running in the
+	// vmm container for the next daemon to attach (step 2b), with State
+	// still running. Without it, or when vmm no longer holds exactly that
+	// process, a running sandbox lost its VM.
+	Handover *Handover `json:"handover,omitempty"`
+
+	// FinishedWorkID is the work item of the last worker that exited, so
+	// the server can end its residency from a hello or report when it missed
+	// the worker_exited event, as for a worker a shutdown or handover stops
+	// after the server connection closed. Cleared when a worker starts.
+	FinishedWorkID string `json:"finished_work_id,omitempty"`
+}
+
+// Handover is a process by pid and start time, which together name one
+// process: a reused pid starts later.
+type Handover struct {
+	PID   int    `json:"pid"`
+	Start uint64 `json:"start"`
 }
 
 func (m Metadata) Shape() template.Shape {
 	return template.Shape{VCPUs: m.VCPUs, MemoryMB: m.MemoryMB}
 }
 
+// RequestMB is the memory the sandbox is guaranteed: its request when it
+// bursts, otherwise its whole guest.
+func (m Metadata) RequestMB() int {
+	if m.MemoryRequestMB > 0 && m.MemoryRequestMB < m.MemoryMB {
+		return m.MemoryRequestMB
+	}
+	return m.MemoryMB
+}
+
+// BalloonTargetMiB is what the guest's balloon holds so its page cache and
+// idle memory stay within the request: the guest above it, zero without a
+// burst.
+func (m Metadata) BalloonTargetMiB() int { return m.MemoryMB - m.RequestMB() }
+
 func (m Metadata) Info(workerRunning bool) protocol.SandboxInfo {
 	info := protocol.SandboxInfo{
 		ID: m.ID, State: m.State, Template: m.Template, TemplateTag: m.Tag,
 		VCPUs: m.VCPUs, MemoryMB: m.MemoryMB, WorkspaceGB: m.WorkspaceGB, Hostname: m.Hostname,
-		WorkerRunning: workerRunning, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
+		MemoryRequestMB: m.MemoryRequestMB,
+		WorkerRunning:   workerRunning, FinishedWorkID: m.FinishedWorkID, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
 	}
 	if m.State == protocol.StatePaused {
 		info.CPUMs = m.PausedCPUMs

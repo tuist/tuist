@@ -21,6 +21,22 @@ class GitInfoProviderTest {
     }
 
     @Test
+    fun `branch prefers TUIST_GIT_BRANCH over git and CI environment variables`() {
+        val provider = ProcessGitInfoProvider(
+            environmentProvider = { key ->
+                when (key) {
+                    "TUIST_GIT_BRANCH" -> "main"
+                    "CI_COMMIT_REF_NAME" -> "gitlab-branch"
+                    else -> null
+                }
+            },
+            gitCommandRunner = { "feature/checked-out" }
+        )
+
+        assertEquals("main", provider.branch())
+    }
+
+    @Test
     fun `branch returns git command result when not HEAD`() {
         val provider = ProcessGitInfoProvider(
             environmentProvider = { null },
@@ -187,6 +203,29 @@ class GitInfoProviderTest {
         )
 
         assertEquals("https://github.com/tuist/tuist.git", provider.remoteUrlOrigin())
+    }
+
+    @Test
+    fun `remoteUrlOrigin drops credentials from an HTTP remote and keeps other remotes as they are`() {
+        val remotes = mapOf(
+            "https://ci-user:s3cr3t-deploy-token@example.invalid/acme/widgets.git" to
+                "https://example.invalid/acme/widgets.git",
+            "HTTP://x-access-token:ghs_abc@github.com:8443/org/repo" to "HTTP://github.com:8443/org/repo",
+            "https://oauth2:p@ss@gitlab.example.com/group/repo.git" to "https://gitlab.example.com/group/repo.git",
+            "https://token@dev.azure.com/org/project/_git/repo" to "https://dev.azure.com/org/project/_git/repo",
+            "https::https://u:tok@github.com/org/repo.git" to "https::https://github.com/org/repo.git",
+            "ftps://u:tok@example.com/repo.git" to "ftps://example.com/repo.git",
+            "https://u:tok@[::1]:8443/org/repo.git" to "https://[::1]:8443/org/repo.git",
+            "https://github.com/tuist/tuist.git" to "https://github.com/tuist/tuist.git",
+            "https://github.com/user@example.com/repo.git" to "https://github.com/user@example.com/repo.git",
+            "git@github.com:tuist/tuist.git" to "git@github.com:tuist/tuist.git",
+            "ssh://git@github.com/tuist/tuist.git" to "ssh://git@github.com/tuist/tuist.git",
+        )
+
+        remotes.forEach { (remote, expected) ->
+            val provider = ProcessGitInfoProvider(environmentProvider = { null }, gitCommandRunner = { remote })
+            assertEquals(expected, provider.remoteUrlOrigin(), remote)
+        }
     }
 
     @Test

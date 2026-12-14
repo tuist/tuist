@@ -45,15 +45,14 @@ defmodule TuistWeb.Oauth.TokenController do
 
   def oauth_module, do: Application.get_env(:tuist, :oauth_module, Boruta.Oauth)
 
-  def token(%Plug.Conn{} = conn, %{"grant_type" => @jwt_bearer_grant, "assertion" => assertion} = params) do
-    case Accounts.exchange_protocol_agent_assertion(
-           assertion,
-           Environment.app_url(route_type: :app),
-           Map.get(params, "resource")
-         ) do
-      {:ok, response} -> oauth_json(conn, response)
-      {:error, :invalid_target} -> oauth_error(conn, "invalid_target", "The requested resource is not supported.")
-      {:error, _reason} -> oauth_error(conn, "invalid_grant", "The identity assertion is invalid or expired.")
+  # A Workload Authorization Grant, marked by its `typ` header, comes from an
+  # agent platform an account trusts. Errors say who has to act (WAG section 7).
+  def token(%Plug.Conn{} = conn, %{"grant_type" => @jwt_bearer_grant, "assertion" => assertion} = params)
+      when is_binary(assertion) do
+    if Accounts.workload_authorization_grant?(assertion) do
+      workload_authorization_grant(conn, assertion, params)
+    else
+      protocol_agent_assertion(conn, assertion, params)
     end
   end
 
@@ -140,6 +139,83 @@ defmodule TuistWeb.Oauth.TokenController do
     )
   end
 
+  defp protocol_agent_assertion(conn, assertion, params) do
+    case Accounts.exchange_protocol_agent_assertion(
+           assertion,
+           Environment.app_url(route_type: :app),
+           Map.get(params, "resource")
+         ) do
+      {:ok, response} -> oauth_json(conn, response)
+      {:error, :invalid_target} -> oauth_error(conn, "invalid_target", "The requested resource is not supported.")
+      {:error, _reason} -> oauth_error(conn, "invalid_grant", "The identity assertion is invalid or expired.")
+    end
+  end
+
+  defp workload_authorization_grant(conn, assertion, params) do
+    tenant = Accounts.workload_authorization_grant_tenant(assertion)
+    rate_limit_workload_authorization_grant!(conn, tenant)
+
+    case Accounts.exchange_workload_authorization_grant(assertion, params["resource"], params["scope"]) do
+      {:ok, response} ->
+        oauth_json(conn, response)
+
+      {:error, :invalid_target} ->
+        oauth_error(
+          conn,
+          "invalid_target",
+          "Workload authorization grants are only accepted for the MCP server at resource=#{Accounts.workload_authorization_grant_mcp_resource()}."
+        )
+
+      {:error, :invalid_scope} ->
+        oauth_error(conn, "invalid_scope", "Workload authorization grants can only receive the mcp scope.")
+
+      {:error, reason} when reason in [:untrusted_issuer, :missing_tenant, :no_matching_policy] ->
+        oauth_error(conn, "invalid_grant", workload_policy_error(reason, tenant), workload_policy_error_uri())
+
+      {:error, :replay_detected} ->
+        oauth_error(conn, "invalid_grant", "This grant was already exchanged. The agent platform must sign a new grant.")
+
+      {:error, _reason} ->
+        oauth_error(conn, "invalid_grant", "The grant is invalid or expired. The agent platform must sign a valid grant.")
+    end
+  end
+
+  # The exchange is unauthenticated and verifying a grant can query the
+  # database and fetch keys, so it is limited per caller address and named
+  # account. Keying by account too keeps agents of different accounts on a
+  # platform's shared egress addresses from exhausting each other's budget, and
+  # keeps this limit apart from the endpoint's other grants.
+  defp rate_limit_workload_authorization_grant!(conn, tenant) do
+    key = "oauth2:wag:#{TuistWeb.RemoteIp.get(conn)}:#{tenant}"
+
+    if Environment.tuist_hosted?() and
+         match?(
+           {:deny, _limit},
+           TuistWeb.RateLimit.hit(key, limit: 300, window: to_timeout(minute: 1), failure_policy: :local)
+         ) do
+      raise TuistWeb.Errors.TooManyRequestsError,
+        message: "Too many workload authorization grants. Please try again later."
+    end
+  end
+
+  defp workload_policy_error(:untrusted_issuer, tenant),
+    do:
+      "The Tuist account #{tenant} has no AI agent platform trust policy for this issuer. " <>
+        "Check that aud_tenant on the agent platform's credential is the account handle, " <>
+        "or ask an administrator of that account to add a trust policy for the issuer."
+
+  defp workload_policy_error(:missing_tenant, _tenant),
+    do:
+      "The grant has no valid aud_tenant. Set aud_tenant on the agent platform's credential to the Tuist account handle."
+
+  defp workload_policy_error(:no_matching_policy, tenant),
+    do:
+      "No trust policy of the Tuist account #{tenant} admits this agent. " <>
+        "An administrator of that account must update its trust policies."
+
+  defp workload_policy_error_uri,
+    do: "https://tuist.dev/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants"
+
   # Protocol agent credentials are public-client tokens with no client secret to
   # present, so they are revoked directly. Anything else is an authorization
   # server token backed by Boruta, which runs its own client checks.
@@ -199,11 +275,13 @@ defmodule TuistWeb.Oauth.TokenController do
     |> json(response)
   end
 
-  defp oauth_error(conn, error, description) do
+  defp oauth_error(conn, error, description, error_uri \\ nil) do
+    body = %{error: error, error_description: description}
+
     conn
     |> put_resp_header("pragma", "no-cache")
     |> put_resp_header("cache-control", "no-store")
     |> put_status(:bad_request)
-    |> json(%{error: error, error_description: description})
+    |> json(if(error_uri, do: Map.put(body, :error_uri, error_uri), else: body))
   end
 end

@@ -2,11 +2,14 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
+import TuistAlert
 import TuistProcess
 import TuistTestSupport
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoCoverageTests {
     @Test(arguments: [
         (["test"], false),
@@ -42,6 +45,55 @@ struct CargoCoverageTests {
         #expect(CargoCoverage.partial(["nextest", "run"], failed: true))
         #expect(!CargoCoverage.partial(["nextest", "run", "--max-fail", "all"], failed: true))
         #expect(CargoCoverage.partial(["test", "--no-fail-fast", "cart"], failed: false))
+    }
+
+    /// Coverage-based selection can leave every test of the run's binaries filtered out or ignored: the runner only
+    /// lists them, no test process runs, and no profile is written, which instrumentation doesn't explain.
+    @Test(.inTemporaryDirectory) func warnsAboutMissingProfilesOnlyWhenATestRan() async throws {
+        let directory = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)
+        let processes = directory.appendingPathComponent("processes")
+        try FileManager.default.createDirectory(at: processes, withIntermediateDirectories: true)
+        let binary = directory.appendingPathComponent("store-0a1b2c").path
+        func record(_ name: String, _ arguments: [String]) throws {
+            try Data((arguments.joined(separator: "\0") + "\0").utf8).write(to: processes.appendingPathComponent(name))
+        }
+        let coverage = CargoCoverage(
+            directory: directory, profdata: "/nonexistent/llvm-profdata", cov: "/nonexistent/llvm-cov",
+            toolVersion: "", platform: "x86_64-unknown-linux-gnu", attributes: true
+        )
+        func warnings(executed: Bool) async -> Int {
+            let alertController = AlertController()
+            let result = await AlertController.$current.withValue(alertController) {
+                await coverage.collect(
+                    binaries: [binary: "store"], tests: [("store", "", "slow")], packages: [],
+                    workspaceRoot: directory.path, repositoryRoot: directory.path, workingDirectory: directory.path,
+                    partial: true, executed: executed
+                )
+            }
+            #expect(result == nil)
+            return alertController.warnings().count
+        }
+
+        try record("1", [binary, "--list", "--format", "terse"])
+        // The report says a test ran (a doctest, say), but no process of the recorded binaries did.
+        #expect(await warnings(executed: true) == 0)
+
+        try record("2", [binary, "--exact", "slow"])
+        // A test process ran and wrote nothing: its binary wasn't instrumented.
+        #expect(await warnings(executed: false) == 1)
+    }
+
+    /// A selection that left every reported test unexecuted sends an empty partial result, so the server folds the
+    /// commit with the skipped tests carried; a run that executed a test, or reported none, sends nothing.
+    @Test func reportsEmptyPartialCoverageOnlyWhenTheSelectionRanNothing() throws {
+        let result = try #require(CargoCoverage.unexecuted(selectionSkipped: true, tests: 7, ran: 0, paths: ["crates/**"]))
+        #expect(result.files.isEmpty)
+        #expect(result.partial)
+        #expect(result.evidence == nil)
+        #expect(result.paths == ["crates/**"])
+        #expect(CargoCoverage.unexecuted(selectionSkipped: true, tests: 7, ran: 1, paths: []) == nil)
+        #expect(CargoCoverage.unexecuted(selectionSkipped: false, tests: 7, ran: 0, paths: []) == nil)
+        #expect(CargoCoverage.unexecuted(selectionSkipped: true, tests: 0, ran: 0, paths: []) == nil)
     }
 
     @Test func instrumentationKeepsTheProjectsFlags() {
@@ -234,6 +286,12 @@ struct CargoCoverageTests {
             "cov_fixture::apply"
         ),
         (
+            // A closure in a closure: their empty names are `0` and `0`, not `00`.
+            "_RNCNCNvMNtCseUI5hNHE9vl_16tuist_cas_plugin8endpointNtB6_16ResolvedEndpoint5lists00B8_",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}"
+        ),
+        (
             "_RNvNtNtCshnd9XvarvH6_11cov_fixture6shapes5testss_4area",
             "cov_fixture::shapes::tests::area",
             "cov_fixture::shapes::tests::area"
@@ -388,6 +446,41 @@ struct CargoCoverageTests {
         #expect(found.map(\.profiles.count) == [2, 1])
     }
 
+    @Test(.inTemporaryDirectory) func executablesAreTheFilesInTheProfileDirectory() throws {
+        let profile = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)
+            .appendingPathComponent("target/debug")
+        func executable(_ path: String) throws {
+            let url = profile.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        // Cargo 1.100's layout: the package's build directory is named like its binary.
+        try executable("build/foo/1111/out/cli-1111")
+        try executable("foo")
+        let packages = [CargoCoverage.Package(name: "foo", directory: "/workspace", testSources: [], executables: ["foo"])]
+
+        let found = CargoCoverage.executables(
+            beside: [profile.appendingPathComponent("build/foo/1111/out/cli-1111").path], packages: packages
+        )
+
+        #expect(found == [profile.appendingPathComponent("foo").path])
+    }
+
+    @Test func executablesAreBuiltOnlyForPackagesWithIntegrationTestsOrBenchmarks() {
+        let built = CargoCoverage.builtPackages([
+            "/t/deps/cli-1": "app::cli",
+            "/t/deps/bench-2": "perf::bench/speed",
+            "/t/deps/core-3": "core",
+            "/t/deps/tool-4": "tools::bin/tool",
+            "/t/deps/demo-5": "docs::example/demo",
+        ])
+
+        // Cargo builds `bin` targets for integration tests and benchmarks (`CARGO_BIN_EXE_<name>`), never for a
+        // library's, a binary's or an example's own tests, which leave an earlier build's executable in place.
+        #expect(built == ["app", "perf"])
+    }
+
     @Test func storedDeflateBlocksSpanLargeInputs() throws {
         let data = Data((0 ..< 150_000).map { UInt8($0 % 251) })
         let deflated = CargoCoverage.deflate(data)
@@ -442,10 +535,12 @@ struct CargoCoverageTests {
             serverURL: URL(string: "https://tuist.dev")!
         )
         let packages = [CargoCoverage.Package(
-            name: "cov-fixture", directory: directory.pathString, testSources: [root.appendingPathComponent("tests/api.rs").path]
+            name: "cov-fixture", directory: directory.pathString,
+            testSources: [root.appendingPathComponent("tests/api.rs").path, root.appendingPathComponent("tests/cli.rs").path],
+            executables: ["tool", "cov-fixture"]
         )]
 
-        // Plain `cargo test`: a binary's tests share its process, so each binary gets target evidence only.
+        // Plain `cargo test` without Tuist's test runner: a binary's tests share its process, so none gets evidence.
         let session = root.appendingPathComponent("session")
         let prepared = await CargoCoverage.prepare(
             invocation: CargoInvocation(["test"]), environment: environment, directory: directory, root: session,
@@ -459,7 +554,7 @@ struct CargoCoverageTests {
             reporting: reporting
         )) { result = $0 }
         let report = try #require(result?.report)
-        #expect(Set(report.binaries.values) == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api"])
+        #expect(Set(report.binaries.values) == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api", "cov-fixture::cli"])
         let collected = try #require(await coverage.collect(
             binaries: report.binaries,
             tests: [("cov-fixture::api", "", "grows"), ("cov-fixture::api", "", "applies"), ("cov-fixture", "tests", "adds")],
@@ -480,27 +575,45 @@ struct CargoCoverageTests {
         #expect(files["tests/api.rs"]?["is_test"] as? Bool == true)
         #expect(files["tests/common/mod.rs"]?["is_test"] as? Bool == true)
         #expect(files["src/shapes.rs"]?["targets"] as? [String] == ["cov-fixture"])
+        // A test ran the binary named like its package. Since Cargo 1.100 a walk up from the test binaries passes
+        // `target/debug/build/cov-fixture`, a directory, which `llvm-cov` can't read: only the file counts.
+        let main = try #require(files["src/main.rs"])
+        #expect(Dictionary(uniqueKeysWithValues: zip(main["line_numbers"] as! [Int], main["execution_counts"] as! [Int]))[2] == 1)
 
         let evidence = try #require(collected.evidence)
         #expect(evidence["status"] as? String == "collected")
-        let paths = evidence["paths"] as! [String]
-        let scopes = evidence["scopes"] as! [[String: Any]]
-        #expect(Set(scopes.map { $0["kind"] as! String }) == ["target"])
-        func lines(of module: String, kind: String = "target", name: String = "", in file: String) -> Set<Int>? {
-            guard let scope = scopes.first(where: {
-                $0["module"] as? String == module && $0["kind"] as? String == kind && $0["name"] as? String == name
-            }), let index = paths.firstIndex(of: file),
-            let position = (scope["files"] as! [Int]).firstIndex(of: index)
-            else { return nil }
-            let ranges = (scope["lines"] as! [[Int]])[position]
-            return Set(stride(from: 0, to: ranges.count, by: 2).flatMap { ranges[$0] ... ranges[$0 + 1] })
-        }
-        // Only the integration tests grow a square.
-        #expect(lines(of: "cov-fixture::api", in: "src/shapes.rs")?.contains(9) == true)
-        #expect(lines(of: "cov-fixture", in: "src/shapes.rs")?.contains(9) == false)
-        #expect(lines(of: "cov-fixture::bin/tool", in: "src/shapes.rs") == nil)
+        // A binary's tests share its process, so no test has evidence of its own and no scope is sent.
+        #expect((evidence["scopes"] as! [[String: Any]]).isEmpty)
         let overlapped = (evidence["overlapped_tests"] as? [[String: Any]] ?? []).map { $0["name"] as! String }
         #expect(Set(overlapped) == ["grows", "applies", "adds"])
+
+        // A run that skipped every test of the integration test binaries, as a coverage-based selection does, records
+        // no process for them. Its files keep the full run's executable lines, the code only those binaries reached
+        // with no executions, so a skipped binary never takes lines out of an unchanged file.
+        let processes = coverage.directory.appendingPathComponent("processes")
+        for record in try FileManager.default.contentsOfDirectory(atPath: processes.path) where !record.contains("-") {
+            let binary = try String(contentsOf: processes.appendingPathComponent(record), encoding: .utf8)
+                .split(separator: "\0").first.map { URL(fileURLWithPath: String($0)).lastPathComponent } ?? ""
+            guard binary.hasPrefix("api-") || binary.hasPrefix("cli-") else { continue }
+            for entry in try FileManager.default.contentsOfDirectory(atPath: processes.path)
+                where entry == record || entry.hasPrefix(record + "-")
+            {
+                try FileManager.default.removeItem(at: processes.appendingPathComponent(entry))
+            }
+        }
+        let selective = try #require(await coverage.collect(
+            binaries: report.binaries, tests: [("cov-fixture", "tests", "adds")], packages: packages,
+            workspaceRoot: directory.pathString, repositoryRoot: canonical, workingDirectory: directory.pathString,
+            partial: true
+        ))
+        func layout(_ files: [[String: Any]]) -> [String: [Int]] {
+            Dictionary(uniqueKeysWithValues: files.filter { $0["is_test"] as? Bool == false }
+                .map { ($0["path"] as! String, $0["line_numbers"] as! [Int]) })
+        }
+        #expect(layout(selective.files) == layout(collected.files))
+        let selectiveFiles = Dictionary(uniqueKeysWithValues: selective.files.map { ($0["path"] as! String, $0) })
+        let selectiveMain = try #require(selectiveFiles["src/main.rs"])
+        #expect((selectiveMain["execution_counts"] as! [Int]).allSatisfy { $0 == 0 })
 
         // Nextest: each test runs in its own process, so each test gets evidence of its own.
         guard (try? await process.capture(
@@ -529,7 +642,7 @@ struct CargoCoverageTests {
         )
         let inventory = try #require(run.inventory)
         let nextestCollected = try #require(await nextestCoverage.collect(
-            binaries: inventory.binaries, tests: [], packages: packages,
+            binaries: inventory.binaries, executables: inventory.executables, tests: [], packages: packages,
             workspaceRoot: directory.pathString, repositoryRoot: canonical, workingDirectory: directory.pathString,
             partial: false
         ))
@@ -551,8 +664,11 @@ struct CargoCoverageTests {
         #expect(testLines("applies", module: "cov-fixture::api", in: "src/lib.rs")?.contains(22) == true)
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(13) == true)
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(15) == false)
+        // The test runs the package's executable, whose code only that binary's coverage map holds.
+        #expect(testLines("runs_tool", module: "cov-fixture::cli", in: "src/bin/tool.rs")?.contains(2) == true)
+        #expect(testLines("runs_main", module: "cov-fixture::cli", in: "src/main.rs")?.contains(2) == true)
+        #expect(testLines("runs_main", module: "cov-fixture::cli", in: "src/bin/tool.rs") == nil)
         #expect(nextestEvidence["overlapped_tests"] == nil)
-        #expect(Set(nextestScopes.filter { $0["kind"] as? String == "target" }.map { $0["module"] as! String })
-            == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api"])
+        #expect(Set(nextestScopes.map { $0["kind"] as! String }) == ["test"])
     }
 }

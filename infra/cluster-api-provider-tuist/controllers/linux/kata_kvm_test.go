@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -29,6 +30,29 @@ func (h *kataHarness) reconcileKVM(t *testing.T) (bool, error) {
 func TestKataKVMKernelMatchesKataVersion(t *testing.T) {
 	if !strings.HasPrefix(kataKVMKernelRelease, kataVersion+"-") {
 		t.Fatalf("kata-kvm-kernel@%s is built for another Kata release than kataVersion %s; rebuild it from that release's packaging", kataKVMKernelRelease, kataVersion)
+	}
+}
+
+// The kernel workflow checks KATA_SHA256 against the archive it downloads, so
+// tying the provider's digest to release.env catches a Kata bump that forgot
+// the digest here instead of on a bootstrapping host. release.env is bumped and
+// merged first, so the digests are compared once both name the same release.
+func TestKataStaticSHA256MatchesKataKVMKernelRelease(t *testing.T) {
+	data, err := os.ReadFile("../../../kata-kvm-kernel/release.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(line, "#") {
+			env[key] = value
+		}
+	}
+	if env["KATA_VERSION"] == "" || env["KATA_SHA256"] == "" {
+		t.Fatalf("release.env must set KATA_VERSION and KATA_SHA256, got %v", env)
+	}
+	if env["KATA_VERSION"] == kataVersion && env["KATA_SHA256"] != kataStaticSHA256 {
+		t.Fatalf("release.env pins Kata %s with digest %q, the provider installs it with digest %q", kataVersion, env["KATA_SHA256"], kataStaticSHA256)
 	}
 }
 
@@ -76,7 +100,7 @@ func TestKataKVMWaitsForTheVerifiedRuntime(t *testing.T) {
 
 func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode()), true); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil), true); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -90,7 +114,7 @@ func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 
 func TestKataKVMUnavailableHostIsNotRetried(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode())+":unavailable", false); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil)+":unavailable", false); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -150,5 +174,21 @@ func TestKataKVMLabelRemovedWhenKataIsOff(t *testing.T) {
 	}
 	if h.liveNode().Labels[kataKVMNodeLabel] != "" {
 		t.Fatal("KVM label kept on a machine that no longer runs Kata")
+	}
+}
+
+func TestKataKVMExtraAnnotations(t *testing.T) {
+	base := renderKataKVMRepairScript(linuxCloudInitOptions{BootstrapUser: "ubuntu"})
+	extra := renderKataKVMRepairScript(linuxCloudInitOptions{BootstrapUser: "ubuntu", KataExtraEnableAnnotations: []string{"default_memory", "reclaim_guest_freed_memory"}})
+	if strings.Contains(base, "default_memory") {
+		t.Fatal("default drop-in admits default_memory")
+	}
+	want := `enable_annotations = ["enable_iommu", "kernel_params", "kernel_verity_params", "kernel", "default_memory", "reclaim_guest_freed_memory"]`
+	if !strings.Contains(extra, want) {
+		t.Fatalf("drop-in lacks the extra annotations:\n%s", extra)
+	}
+	node := &corev1.Node{Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{BootID: "b"}}}
+	if kataKVMRevision(node, nil) == kataKVMRevision(node, []string{"default_memory"}) {
+		t.Fatal("changing the extra annotations does not re-run the repair")
 	}
 }

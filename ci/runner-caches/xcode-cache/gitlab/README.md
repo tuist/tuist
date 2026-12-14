@@ -40,6 +40,19 @@ cache, keeping its contents, from its next job. A smaller one applies after the
 cache is next cleared or expires. Runner images without size support keep the
 current size and warn.
 
+Jobs of one project share one cache. Set `TUIST_XCODE_CACHE_KEY` to give jobs
+that build different apps their own, such as `rider`, up to 64 letters, digits,
+`.`, `_` or `-`. Each key is a separate volume with its own size, saves and
+retention:
+
+```yaml
+build-rider:
+  variables:
+    TUIST_XCODE_CACHE_KEY: rider
+```
+
+Runner images without key support warn and use the shared cache.
+
 Successful push, schedule and web pipelines of your project save their changes,
 on any branch. Tag pipelines and merge request pipelines use the cache but don't
 save, unless the GitLab connection has an API access token and the merge

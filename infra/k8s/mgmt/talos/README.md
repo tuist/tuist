@@ -115,7 +115,7 @@ HCLOUD_TOKEN=op://tuist-k8s-mgmt-hetzner/hetzner-tuist-mgmt/credential \
 
 The Talos preview runs the same dry-run Job CI does (creating the
 `mgmt-talos` namespace, ServiceAccount and patch ConfigMap if missing), so it
-needs the mgmt kubeconfig (`kubeconfig: tuist-mgmt` in the `tuist-k8s-mgmt` vault):
+needs the mgmt kubeconfig (`kubeconfig: tuist-mgmt` in the `tuist-k8s-mgmt-admin` vault):
 
 ```bash
 KUBECONFIG=~/.kube/tuist-mgmt.yaml CI=1 mise exec -- infra/mise/tasks/mgmt/reconcile-talos.sh

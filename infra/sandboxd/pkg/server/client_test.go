@@ -310,3 +310,79 @@ type atomicLimit struct {
 func (a *atomicLimit) set(v uint64) { a.mu.Lock(); a.value = v; a.mu.Unlock() }
 
 func (a *atomicLimit) get() uint64 { a.mu.Lock(); defer a.mu.Unlock(); return a.value }
+
+// A server that is shutting down asks the node to reconnect: the command it
+// carried keeps running and answers on the new connection, while a dropped
+// connection still cancels its commands.
+func TestClientHandsOverCommandsToANewConnection(t *testing.T) {
+	fs := &fakeServer{sessions: make(chan *session, 4)}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("tok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	cancelled := make(chan string, 2)
+	c := New(Config{
+		URL: srv.URL, NodeName: "node-a", TokenPath: tokenPath,
+		Hello: func() protocol.Hello { return protocol.Hello{} },
+		Handler: func(ctx context.Context, cmd protocol.Command, _ func(protocol.Stream)) protocol.Result {
+			select {
+			case <-release:
+				return protocol.OKResult(cmd.ID, nil)
+			case <-ctx.Done():
+				cancelled <- cmd.ID
+				return protocol.ErrorResult(cmd.ID, ctx.Err())
+			}
+		},
+		ReportInterval: time.Hour, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Run(ctx)
+
+	s1 := <-fs.sessions
+	if hello, ok := s1.next(t).(*protocol.Hello); !ok || !hello.Handover {
+		t.Fatalf("hello %+v does not offer handover", hello)
+	}
+	s1.send(t, protocol.Command{Type: protocol.FrameCommand, ID: "a-c1", Op: "archive", Args: json.RawMessage(`{}`)})
+	s1.send(t, protocol.Reconnect{Type: protocol.FrameReconnect})
+
+	s2 := <-fs.sessions
+	if _, ok := s2.next(t).(*protocol.Hello); !ok {
+		t.Fatal("expected hello on the new connection")
+	}
+	// The old connection stays open until the server closes it.
+	select {
+	case _, ok := <-s1.frames:
+		if !ok {
+			t.Fatal("the handed-over connection closed before the server closed it")
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	result, ok := s2.next(t).(*protocol.Result)
+	if !ok || result.ID != "a-c1" || !result.OK {
+		t.Fatalf("result on the new connection %+v", result)
+	}
+	select {
+	case id := <-cancelled:
+		t.Fatalf("handover cancelled %s", id)
+	default:
+	}
+	s1.conn.Close(websocket.StatusNormalClosure, "handed over")
+
+	release = make(chan struct{})
+	s2.send(t, protocol.Command{Type: protocol.FrameCommand, ID: "b-c1", Op: "archive", Args: json.RawMessage(`{}`)})
+	time.Sleep(50 * time.Millisecond)
+	s2.conn.Close(websocket.StatusGoingAway, "bye")
+	select {
+	case id := <-cancelled:
+		if id != "b-c1" {
+			t.Fatalf("cancelled %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a dropped connection did not cancel its command")
+	}
+}

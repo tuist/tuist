@@ -11,7 +11,8 @@ and `gitlab/`. The GitHub actions live in `../../.github/actions/<cache>/`.
   An optional size (`BUILDKITE_PLUGIN_<CACHE>_CACHE_SIZE` from the plugin's
   `size`, GitLab `TUIST_<CACHE>_CACHE_SIZE`) is passed as `--size` only when
   `tuist-runner-cache -h` lists `--size`; otherwise they warn and activate
-  without it.
+  without it. An optional key (`BUILDKITE_PLUGIN_<CACHE>_CACHE_KEY`, GitLab
+  `TUIST_<CACHE>_CACHE_KEY`) is passed as `--key` the same way.
 - Gradle entry points call `tuist-cache-volume` with key `tuist-gradle` for
   `$GRADLE_USER_HOME/{caches,wrapper}` and install the same cleanup init script
   as `.github/actions/gradle-cache/setup.sh`; the test compares them byte for byte.
@@ -19,6 +20,9 @@ and `gitlab/`. The GitHub actions live in `../../.github/actions/<cache>/`.
   An optional size (`BUILDKITE_PLUGIN_GRADLE_CACHE_SIZE` from the plugin's
   `size`, GitLab `TUIST_GRADLE_CACHE_SIZE`) is passed as `--size` only when
   `tuist-cache-volume -h` lists `-size`; otherwise they warn and attach without it.
+  An optional key (`BUILDKITE_PLUGIN_GRADLE_CACHE_KEY`, GitLab
+  `TUIST_GRADLE_CACHE_KEY`) attaches `tuist-gradle-<key>`; an invalid one warns
+  and keeps `tuist-gradle`. They write the same once-per-job cleanup marker.
 - Both providers keep exports only if the entry point runs in the build's shell:
   Buildkite sources the plugin hook, GitLab runs `before_script` and `script`
   in one shell. So never `exit`, never enable errexit, and never fail the job
@@ -31,5 +35,6 @@ and `gitlab/`. The GitHub actions live in `../../.github/actions/<cache>/`.
   `prepare-release.sh` packages them, recovering an incomplete release from its
   original `SOURCE_COMMIT` first, and `ci/cache-volume/publish.sh` pushes each
   with an immutable `vX.Y.Z` tag and a moving major tag. Each repository needs a
-  `main` branch and write access for `TUIST_RELEASE_GITHUB_TOKEN`. Run
+  `main` branch and the Tuist Automation GitHub App installed with contents
+  write; the release job mints a token for exactly these repositories. Run
   `prepare-release_test.sh` and `release_check_test.sh` here when changing this.

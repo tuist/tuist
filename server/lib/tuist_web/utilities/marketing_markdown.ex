@@ -16,6 +16,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdown do
   alias Tuist.Marketing.Customers
   alias Tuist.Marketing.MDExConverter
   alias Tuist.Marketing.Newsletter
+  alias TuistWeb.Marketing.MarketingHTML
 
   @catalog_limit 20
 
@@ -172,6 +173,9 @@ defmodule TuistWeb.Utilities.MarketingMarkdown do
       {:ok, markdown} ->
         markdown = markdown <> catalog(path)
 
+        markdown =
+          if path == "/pricing", do: String.replace(markdown, "{{pricing_tables}}", pricing_tables()), else: markdown
+
         render(markdown)
 
       :error ->
@@ -180,6 +184,57 @@ defmodule TuistWeb.Utilities.MarketingMarkdown do
   end
 
   def source(path), do: render(Map.get(@policies, path))
+
+  defp pricing_tables do
+    Gettext.with_locale(TuistWeb.Gettext, "en", fn ->
+      features = MarketingHTML.pricing_metered_features()
+
+      feature_rows =
+        Enum.map_join(features, "\n", fn feature ->
+          cells = Enum.map_join(feature.values, " | ", &pricing_value/1)
+          "| #{feature.name} | #{cells} |"
+        end)
+
+      notes =
+        features
+        |> Enum.filter(&Map.has_key?(&1, :hint_text))
+        |> Enum.map_join("\n", &"- **#{&1.name}**: #{&1.description} #{&1.hint_text}")
+
+      compute_rows =
+        Enum.map_join(MarketingHTML.pricing_compute_platforms(), "\n", fn platform ->
+          Enum.map_join(platform.machines, "\n", fn machine ->
+            "| #{platform.name} (#{platform.description}) | #{machine.vcpus} | #{machine.memory_gb} GB | #{machine.price} |"
+          end)
+        end)
+
+      terms = Enum.map_join(MarketingHTML.pricing_runner_terms(), "\n", &"- **#{&1.title}**: #{&1.description}")
+
+      """
+      ### Feature usage
+
+      Allowances are shared across the account's caches each billing period. M means million. Pro prices below apply above the included allowance; Enterprise pricing is custom.
+
+      | Feature | Air allowance | Pro allowance and overage | Enterprise |
+      | --- | --- | --- | --- |
+      #{feature_rows}
+
+      #{notes}
+
+      ### Compute rates (USD per minute)
+
+      Linux runners and remote execution share these rates for equivalent CPU and memory. macOS rates apply to runners only.
+
+      | Platform | vCPU | Memory | USD per minute |
+      | --- | --- | --- | --- |
+      #{compute_rows}
+
+      #{terms}
+      """
+    end)
+  end
+
+  defp pricing_value(%{value: value, description: description}), do: "#{value}; #{description}"
+  defp pricing_value(value) when is_binary(value), do: value
 
   defp render(nil), do: nil
 

@@ -41,7 +41,7 @@ defmodule Tuist.MCP.WebMCPTest do
     pulse_tools =
       ~w(query_pulse get_pulse_analytics get_pulse_error_issue query_pulse_metrics list_pulse_labels search_pulse_logs search_pulse_traces get_pulse_trace)
 
-    for path <- ~w(metrics logs traces errors errors/issues/abc) do
+    for path <- ["", "metrics", "logs", "traces", "errors", "errors/issues/abc"] do
       assert WebMCP.dashboard_page("/acme/pulse/#{path}", organization, nil) == "pulse"
     end
 
@@ -66,10 +66,19 @@ defmodule Tuist.MCP.WebMCPTest do
 
     # Notification rules span every account the user belongs to, so no account page offers them.
     account_spanning = ~w(list_notification_events list_notification_condition_options list_notification_rules)
-    # Amp workspace connections, Claude environments and organization AI
-    # configuration need account `:update` even to read, so browser agents never get them.
-    admin_only = ~w(list_amp_workspace_connections list_claude_environments get_organization_ai_configuration)
-    not_offered = account_spanning ++ admin_only
+    # Amp workspace connections, Claude environments, organization AI
+    # configuration and account images need account `:update` even to read, so
+    # browser agents never get them.
+    admin_only =
+      ~w(list_amp_workspace_connections list_claude_environments get_organization_ai_configuration list_account_images get_account_image)
+
+    # The device and command tools run commands in the guest or read what they
+    # printed, and resume a paused sandbox,
+    # so browser agents, which get these tools without asking, never get them.
+    guest_commands =
+      ~w(list_sandbox_devices get_sandbox_device_ui get_sandbox_screenshot list_sandbox_commands get_simulator_logs list_simulator_crashes get_simulator_crash)
+
+    not_offered = account_spanning ++ admin_only ++ guest_commands
 
     assert read_only -- (not_offered ++ List.flatten(page_tools)) == []
     assert not_offered -- List.flatten(page_tools) == not_offered

@@ -148,8 +148,10 @@
     /* Wider than a plain menu: account and project names are long, and they
        middle-truncate past the panel's maximum width. */
     min-width: 300px;
+    /* It opens over the page header, so it takes the heavier shadow. */
+    box-shadow: var(--noora-border-large);
     opacity: 0;
-    transform: translateY(-0.25rem);
+    transform: var(--noora-menu-panel-enter);
     transition:
       opacity 150ms var(--ease-out-cubic),
       transform 150ms var(--ease-out-cubic);
@@ -160,14 +162,14 @@
     + [data-part="positioner"]
     > [data-part="content"] {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
     transition:
       opacity 200ms var(--ease-out-cubic),
       transform 200ms var(--ease-out-cubic);
 
     @starting-style {
       opacity: 0;
-      transform: translateY(-0.25rem);
+      transform: var(--noora-menu-panel-enter);
     }
   }
 

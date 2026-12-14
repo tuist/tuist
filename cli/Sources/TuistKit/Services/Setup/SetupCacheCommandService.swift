@@ -629,20 +629,16 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
             // it. A CI machine is ephemeral and the job bounds it.
             environmentVariables["TUIST_CAS_LOG"] = Environment.current.casLogPath().pathString
         }
-        // Trunk ingestion pays for itself only where the machine can warm the CAS
-        // BEFORE a build: it pulls the trunk closure in the background so the next
-        // build finds it local. CI has no such window. The proxy and the build
-        // start together, so ingestion would race the build it is meant to help
-        // and compete for the bandwidth that build's own demand fetches need. Our
-        // runners have less use for it still: their CAS arrives warm on an
-        // attached volume, which is the mechanism there.
-        //
-        // `keys` and not `0`: the key cache is one round trip and orders of
-        // magnitude lighter than the bytes, and it is what gives a cold CI
-        // machine its breadth. Turning it off too would make every resolve a
-        // per-key round trip.
+        // Fetch artifact bytes while Xcode plans the build, so a fresh CI runner
+        // does not pay for demand reads on each cache hit.
         if Environment.current.isCI {
-            environmentVariables["TUIST_CAS_PREFETCH"] = "keys"
+            environmentVariables["TUIST_CAS_PREFETCH"] = "full"
+        }
+
+        // Keeps the post-quantum key share out of the proxy's TLS handshake with
+        // the cache, for networks whose middleboxes drop the larger ClientHello.
+        if let classicalKeyExchange = Environment.current.variables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] {
+            environmentVariables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] = classicalKeyExchange
         }
 
         for key in ["TUIST_CAS_PLUGIN_PATH", "TUIST_CAS_PROXY_PATH", "TUIST_CAS_UPSTREAM_PLUGIN"] {

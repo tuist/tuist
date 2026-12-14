@@ -31,6 +31,7 @@ function fixture(t) {
     printf '%s\\0' "$@" > "$CAPTURE_ARGS"
     pwd -P > "$CAPTURE_CWD"
     env > "$CAPTURE_ENV"
+    printf '%b' "\${FAKE_INSTALL_OUTPUT:-}" >&2
     exit "\${FAKE_INSTALL_EXIT:-0}"
   fi`);
   const env = {
@@ -327,4 +328,36 @@ test('a volume-backed install bounds the dependency cache by the volume capacity
   assert.match(fs.readFileSync(f.env.CAPTURE_ENV, 'utf8'), /^TUIST_DEPENDENCIES_CACHE_MAX_BYTES=123$/m);
   success(f.install({ ...outputs, backend: 'github' }));
   assert.doesNotMatch(fs.readFileSync(f.env.CAPTURE_ENV, 'utf8'), /^TUIST_DEPENDENCIES_CACHE_MAX_BYTES=/m);
+});
+
+test('a volume that runs out of space says how to raise its size', t => {
+  const f = fixture(t);
+  const pkg = f.pkg();
+  const volume = path.join(f.root, 'volume');
+  fs.mkdirSync(volume);
+  fs.symlinkSync(volume, path.join(pkg, '.build'));
+  const outputs = success(f.prepare());
+  const df = kib => fs.writeFileSync(path.join(f.bin, 'df'),
+    `#!/bin/bash\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho "/dev/disk5s1 ${kib} 0 0 100% /v"\n`, { mode: 0o755 });
+  const diskFull = { FAKE_INSTALL_EXIT: '1', FAKE_INSTALL_OUTPUT: 'libFoo.a:  write error (disk full?).  Continue?\\n' };
+
+  // 19,790,245,888 bytes, a 20gb volume as it attaches.
+  df(19326412);
+  const full = f.install(outputs, diskFull);
+  assert.equal(full.status, 1);
+  assert.match(full.stdout, /write error \(disk full\?\)/);
+  assert.match(full.stderr, /^::error::The Tuist volume for .*\.build ran out of space at its 19\.8 GB capacity\. Raise the `size` input of tuist\/install, for example `size: 40gb`\.$/m);
+  const enospc = f.install(outputs, { ...diskFull, FAKE_INSTALL_OUTPUT: 'error: No space left on device\\n' });
+  assert.match(enospc.stderr, /`size: 40gb`/);
+
+  df(97656250);
+  assert.match(f.install(outputs, diskFull).stderr,
+    /^::error::The Tuist volume for .*\.build ran out of space at its 100\.0 GB capacity, the largest `size` tuist\/install allows\. Clear the volume from the Tuist dashboard to start it fresh\.$/m);
+
+  // Other failures, and archive-backed installs, whose disk the action does not size, get no hint.
+  df(19326412);
+  const other = f.install(outputs, { FAKE_INSTALL_EXIT: '1', FAKE_INSTALL_OUTPUT: 'resolution failed\\n' });
+  assert.equal(other.status, 1);
+  assert.doesNotMatch(other.stderr + other.stdout, /::error::/);
+  assert.doesNotMatch(f.install({ ...outputs, backend: 'github' }, diskFull).stderr, /::error::/);
 });

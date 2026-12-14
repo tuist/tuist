@@ -64,6 +64,8 @@ struct CargoTestReport {
     struct Test {
         let name: String
         let status: String
+        /// Milliseconds, when the line says (`<0.012s>`, as Tuist's test runner and libtest's `--report-time` print it).
+        var duration = 0
     }
 
     struct Section {
@@ -113,13 +115,15 @@ struct CargoTestReport {
             duration += elapsed
             let cases: [[String: Any]] = tests.map { test in
                 let identity = heading.isDoctest ? (suite: "doctests", name: test.name) : NextestReport.identity(test.name)
-                return ["name": identity.name, "test_suite_name": identity.suite, "status": test.status, "duration": 0]
+                return [
+                    "name": identity.name, "test_suite_name": identity.suite, "status": test.status, "duration": test.duration,
+                ]
             }
             let suites: [[String: Any]] = Dictionary(grouping: cases, by: { $0["test_suite_name"] as? String ?? "" })
                 .sorted { $0.key < $1.key }.map { name, cases in
                     [
                         "name": name,
-                        "duration": 0,
+                        "duration": min(Int(Int32.max), cases.reduce(0) { $0 + ($1["duration"] as? Int ?? 0) }),
                         "status": cases.contains { $0["status"] as? String == "failure" } ? "failure" : "success",
                     ]
                 }
@@ -135,12 +139,19 @@ struct CargoTestReport {
         return Self(modules: modules, duration: duration, binaries: Dictionary(binaries, uniquingKeysWith: { first, _ in first }))
     }
 
+    /// The report of a run whose binaries ran at once for `seconds` of wall time, which is its duration, as Gradle's
+    /// is: the sum of the binaries' own times counts every overlap again.
+    func ran(for seconds: TimeInterval) -> Self {
+        Self(modules: modules, duration: CargoCommandService.milliseconds(seconds), binaries: binaries)
+    }
+
     private static func clean(_ string: String) -> String {
         string.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
     }
 
     private static let runningPattern = try? NSRegularExpression(pattern: #"^running ([0-9]+) tests?$"#)
-    private static let testPattern = try? NSRegularExpression(pattern: #"^test (.+) \.\.\. (ok|FAILED|ignored(?:, .*)?)$"#)
+    private static let testPattern =
+        try? NSRegularExpression(pattern: #"^test (.+) \.\.\. (ok|FAILED|ignored(?:, .*)?)(?: <([0-9]+(?:\.[0-9]+)?)s>)?$"#)
     private static let headingPattern = try? NSRegularExpression(pattern: #"^Running (?:unittests )?(.+) \((.+)\)$"#)
     private static let summaryPattern = try? NSRegularExpression(
         pattern: #"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; 0 measured; [0-9]+ filtered out; finished in ([0-9]+(?:\.[0-9]+)?)s$"#
@@ -211,8 +222,29 @@ struct CargoTestReport {
         var expected: Int?
         var tests: [Test] = []
         var total = 0
+        // Libtest runs that started inside the open section and have not printed their summary yet.
+        var nested = 0
         for line in lines {
-            if let values = captures(runningPattern, line) {
+            // Once a binary has listed all its tests, libtest prints only the captured output of its failures and its
+            // summary. That output can hold a whole libtest run of its own, from a test that runs its binary again as a
+            // child, so such lines are the output's until the summary that matches the binary's tests.
+            let listed = expected.map { tests.count == $0 } ?? false
+            let running = captures(runningPattern, line)
+            if listed, running != nil || captures(testPattern, line) != nil { continue }
+            // A child whose output the test doesn't capture prints its run while the binary is still listing. Its
+            // test lines can be cut short (libtest flushes `test <name> ... ` only with the result), so the run ends
+            // at the next summary, and none of its lines count for the binary: when they were the binary's, its own
+            // summary doesn't match what remains and the report is dropped.
+            if expected != nil, nested > 0 || running != nil {
+                if running != nil {
+                    guard nested < 16 else { return nil }
+                    nested += 1
+                } else if captures(summaryPattern, line) != nil {
+                    nested -= 1
+                }
+                continue
+            }
+            if let values = running {
                 guard expected == nil, let count = Int(values[0]), count <= 100_000 else { return nil }
                 expected = count
                 tests = []
@@ -223,23 +255,24 @@ struct CargoTestReport {
                     with: "",
                     options: .regularExpression
                 )
+                let seconds = values.count > 2 ? Double(values[2]) : nil
                 tests.append(Test(
                     name: name,
-                    status: values[1] == "ok" ? "success" : values[1] == "FAILED" ? "failure" : "skipped"
+                    status: values[1] == "ok" ? "success" : values[1] == "FAILED" ? "failure" : "skipped",
+                    // At least 1: 0 is how the server tells the tests nothing timed.
+                    duration: seconds.map { min(Int(Int32.max), max(1, CargoCommandService.milliseconds($0))) } ?? 0
                 ))
             } else if let values = captures(summaryPattern, line) {
                 var counts: [String: Int] = [:]
                 for test in tests {
                     counts[test.status, default: 0] += 1
                 }
-                guard let count = expected, tests.count == count,
-                      let passed = Int(values[1], radix: 10),
-                      let failed = Int(values[2], radix: 10),
-                      let ignored = Int(values[3], radix: 10),
-                      passed == counts["success", default: 0],
-                      failed == counts["failure", default: 0],
-                      ignored == counts["skipped", default: 0],
-                      (values[0] == "FAILED") == (counts["failure", default: 0] > 0),
+                let matches = Int(values[1], radix: 10) == counts["success", default: 0]
+                    && Int(values[2], radix: 10) == counts["failure", default: 0]
+                    && Int(values[3], radix: 10) == counts["skipped", default: 0]
+                    && (values[0] == "FAILED") == (counts["failure", default: 0] > 0)
+                if listed, !matches, counts["failure", default: 0] > 0 { continue }
+                guard let count = expected, tests.count == count, matches,
                       let seconds = Double(values[4]), seconds.isFinite, seconds <= Double(Int32.max) / 1000,
                       total + tests.count <= 100_000, sections.count < 1000 else { return nil }
                 total += tests.count
@@ -289,5 +322,12 @@ struct CargoTestReport {
         let attributions = Set(complete.map { $0.map { sections[$0].flatMap(\.tests).map(\.name) } })
         guard attributions.count == 1, let path = complete.first else { return nil }
         return path.map { Array(sections[$0]) }
+    }
+}
+
+extension CargoTestReport {
+    /// The scheme plain `cargo test` runs report, which their coverage-based selection is scoped to.
+    static func scheme(label: String?) -> String {
+        label.flatMap { $0.isEmpty ? nil : "cargo test · \($0)" } ?? "cargo test"
     }
 }

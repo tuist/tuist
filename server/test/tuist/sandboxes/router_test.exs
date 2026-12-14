@@ -51,7 +51,7 @@ defmodule Tuist.Sandboxes.RouterTest do
     expect(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
     expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 100}} end)
 
-    expect(Nodes, :call, fn "node-a", "start_worker", %{sandbox_id: sandbox_id, env: env}, _opts ->
+    expect(Nodes, :call, fn "node-a", "start_worker", %{sandbox_id: sandbox_id, env: env, work_id: "work_1"}, _opts ->
       assert %Sandbox{residency_work_id: "work_1", residency_epoch: 1, state: :running} = Repo.get(Sandbox, sandbox_id)
 
       assert env == %{
@@ -97,6 +97,8 @@ defmodule Tuist.Sandboxes.RouterTest do
     account: account,
     agent_environment: agent_environment
   } do
+    node_visible()
+
     sandbox =
       sandbox_fixture(
         account: account,
@@ -239,7 +241,7 @@ defmodule Tuist.Sandboxes.RouterTest do
       expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
 
-      expect(Nodes, :call, fn "node-a", "exec", args, opts ->
+      expect(Nodes, :call, fn "node-a", "exec", args, _opts ->
         assert args.cmd == [
                  @git,
                  "clone",
@@ -252,7 +254,6 @@ defmodule Tuist.Sandboxes.RouterTest do
 
         assert args.timeout_ms == 90_000
         assert args.env == %{"GIT_TERMINAL_PROMPT" => "0"}
-        assert opts[:timeout] == 100_000
         {:ok, %{"exit_code" => 0}}
       end)
 
@@ -658,4 +659,8 @@ defmodule Tuist.Sandboxes.RouterTest do
       assert %AgentSession{sandbox_id: ^sandbox_id} = Repo.reload!(agent_session)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

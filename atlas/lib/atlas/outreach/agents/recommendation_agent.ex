@@ -115,6 +115,9 @@ defmodule Atlas.Outreach.Agents.RecommendationAgent do
       "looking forward to learning". Never claim familiarity that the timeline
       does not establish. Do not stack the person's title, company, and market
       into generic praise.
+    - Never mention that the recipient viewed the sender's profile, Tuist's
+      company page, or Tuist's content. Recipients find it intrusive. Such a
+      view may explain why to reach out, but never appears in the draft.
     - Never use "Connecting", "Connecting with", "Quick question", "Let's
       connect", the recipient's name, or their job title as an InMail subject.
       Describe why the message is relevant to them, not the sender's action.
@@ -268,6 +271,9 @@ defmodule Atlas.Outreach.Agents.RecommendationAgent do
   defp build_prompt(context) do
     """
     Recommend the single best next step for this outreach contact.
+    #{rejected_context(Map.get(context, :rejected))}
+    Sender:
+    #{sender_context(context)}
 
     Contact and account:
     #{contact_context(context.contact)}
@@ -281,6 +287,32 @@ defmodule Atlas.Outreach.Agents.RecommendationAgent do
     Account and contact timeline, newest first:
     #{events_context(context.events)}
     """
+  end
+
+  defp rejected_context(nil), do: ""
+
+  defp rejected_context(%{suggestion: suggestion, reason: reason}) do
+    """
+
+    Your previous suggestion was rejected: #{reason}. This is a hard rule, and
+    a suggestion that repeats the problem is discarded. Rewrite it so the
+    problem is gone, or choose a different action.
+    Rejected suggestion:
+    #{JSON.encode!(suggestion)}
+    """
+  end
+
+  # Drafts go out from the sender's own account, so they are written as that person.
+  defp sender_context(context) do
+    channel = if Map.get(context, :channel) == "x", do: "X (a direct message, at most 280 characters)", else: "LinkedIn"
+
+    case Map.get(context, :sender) do
+      %{name: name} when is_binary(name) and name != "" ->
+        "- #{name} sends this personally from their own #{channel} account. Write the draft in the first person as #{name}, not as the company."
+
+      _ ->
+        "- A Tuist teammate sends this personally from their own #{channel} account. Write the draft in the first person."
+    end
   end
 
   defp contact_context(contact) do

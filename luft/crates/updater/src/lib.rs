@@ -188,6 +188,8 @@ pub fn check() -> Result<Option<Update>> {
 }
 
 fn client(timeout: Duration) -> Result<reqwest::blocking::Client> {
+    // reqwest's TLS takes the process-wide provider; see `rustls` in the workspace manifest.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     Ok(reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)

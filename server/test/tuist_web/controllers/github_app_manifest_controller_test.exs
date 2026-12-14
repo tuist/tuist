@@ -155,6 +155,25 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       assert is_nil(installation.installation_id)
     end
 
+    test "rejects a conversion response without the App's client ID", %{conn: conn} do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      ghes_url = "https://github.example.com"
+      state_token = VCS.generate_github_state_token(account.id, ghes_url)
+
+      stub(SSRFGuard, :pin, fn _url -> {:ok, "https://198.51.100.10/path", "github.example.com"} end)
+      stub(SSRFGuard, :connect_options, fn _ -> [] end)
+
+      stub(Req, :post, fn _opts ->
+        {:ok, %Req.Response{status: 201, body: %{"id" => 1, "slug" => "t", "pem" => "x", "webhook_secret" => "s"}}}
+      end)
+
+      assert_raise BadRequestError, ~r/did not include all of the new app's credentials/, fn ->
+        get(conn, ~p"/integrations/github/manifest/callback", %{"code" => "tmpcode", "state" => state_token})
+      end
+
+      assert {:error, :not_found} = VCS.get_github_app_installation_for_account(account.id)
+    end
+
     test "rejects an invalid state token", %{conn: conn} do
       assert_raise BadRequestError, fn ->
         get(conn, ~p"/integrations/github/manifest/callback", %{"code" => "x", "state" => "garbage"})

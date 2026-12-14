@@ -75,3 +75,45 @@
     }
   }
 }
+
+/* Both endpoint modals (create on the Webhooks page, edit on an endpoint's
+   page) can list more events than fit on screen. Keep a margin around the
+   dialog and scroll only the form between the header and footer dividers. */
+:is(#webhook-endpoint-modal, #webhook-edit-endpoint-modal) > [data-part="positioner"] > [data-part="content"] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+
+  & > [data-part="header"],
+  & > [id$="-footer"] {
+    flex-shrink: 0;
+  }
+
+  & > [data-part="body"] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+
+    /* LiveView wraps the portaled content in its own div. */
+    & > div {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    & [data-part="modal-content-wrapper"] {
+      flex: 1 1 auto;
+      min-height: 0;
+
+      & > [data-part="modal-body"] {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+    }
+  }
+}

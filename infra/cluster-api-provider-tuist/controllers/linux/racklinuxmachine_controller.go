@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -61,7 +63,7 @@ var controlPlaneVersionPattern = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)`)
 type RunRackScript func(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error)
 
 func runRackScriptOverSSH(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error) {
-	return runOverSSH(ctx, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
+	return runOverSSH(ctx, dialRackSSH, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
 }
 
 // RackLinuxMachineReconciler makes the RackLinuxHost a machine is named after
@@ -85,11 +87,24 @@ type RackLinuxMachineReconciler struct {
 	APIServerURL string
 
 	// KubernetesMinor is the minor the kubelet configuration is rendered for;
-	// a control plane on another minor holds converges.
+	// a control plane on another minor holds converges of kubelets on a third
+	// minor (see convergeOptions).
 	KubernetesMinor string
 
 	// ControlPlaneVersion returns the API server's gitVersion.
 	ControlPlaneVersion func(ctx context.Context) (string, error)
+
+	// TailscaleVersion is the Tailscale release every rack node runs; empty
+	// leaves each node on the one its install put there. A machine annotated
+	// TailscaleVersionAnnotation runs that release instead, when it is the
+	// fleet's or one of AllowedTailscaleVersions.
+	TailscaleVersion string
+
+	// AllowedTailscaleVersions are the releases a TailscaleVersionAnnotation
+	// may pin besides the fleet's. The write tier can set the annotation, and
+	// the node agent installs a pin with --allow-downgrades, so an open pin
+	// would let it roll a node back to any release Tailscale ever published.
+	AllowedTailscaleVersions []string
 
 	EgressNamespace  string
 	EgressProxyGroup string
@@ -100,6 +115,10 @@ type RackLinuxMachineReconciler struct {
 	// AMTProducts are the hardware models, by SMBIOS vendor and product, whose
 	// boot NIC is shared with Intel AMT (--rack-linux-amt-products).
 	AMTProducts []string
+
+	// EdgeNetdevBudgetSites are the sites whose edges run the doubled softirq
+	// budget (--rack-edge-netdev-budget-site, rackEdgeFiles).
+	EdgeNetdevBudgetSites []string
 
 	ConvergeInterval time.Duration
 
@@ -208,7 +227,7 @@ func (r *RackLinuxMachineReconciler) reconcileNormal(ctx context.Context, machin
 		return ctrl.Result{}, err
 	}
 
-	opts, holdReason, err := r.convergeOptions(ctx, host)
+	opts, holdReason, err := r.convergeOptions(ctx, host, node)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -217,7 +236,19 @@ func (r *RackLinuxMachineReconciler) reconcileNormal(ctx context.Context, machin
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
 	}
 
+	opts.TailscaleVersion = r.tailscaleVersion(machine)
 	cfg := rackNodeConfig(opts)
+	if host.Spec.Role == "edge" && machine.Status.NodeConfig != nil && machine.Status.NodeConfig.Hash != cfg.Hash {
+		reason, err := r.siteEdgeRollingOut(ctx, machine, host)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if reason != "" {
+			conditions.MarkFalse(machine, HostConvergedCondition, "WaitingForSiteEdge", clusterv1.ConditionSeverityInfo,
+				"a new configuration waits for the site's other edge: %s", reason)
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+	}
 	if machine.Status.NodeConfig == nil || machine.Status.NodeConfig.Hash != cfg.Hash {
 		published := metav1.Now()
 		machine.Status.NodeConfig, machine.Status.NodeConfigTime = &cfg, &published
@@ -348,6 +379,39 @@ func (r *RackLinuxMachineReconciler) convergeDue(machine *infrav1.RackLinuxMachi
 	return false, interval - since
 }
 
+// TailscaleVersionAnnotation pins one rack node's Tailscale over the fleet's
+// (--rack-linux-tailscale-version). It is how a new release reaches one node
+// before the rest, and how one node is rolled back.
+const TailscaleVersionAnnotation = "tuist.dev/tailscale-version"
+
+var tailscaleVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// ValidTailscaleVersion reports whether v is a Tailscale release, such as
+// 1.106.4, the only form a node configuration accepts.
+func ValidTailscaleVersion(v string) bool { return tailscaleVersionPattern.MatchString(v) }
+
+// tailscaleVersion is the Tailscale release a machine's node runs: its
+// annotation's, else the fleet's. A pin that is not a version is ignored with
+// a warning, since the API refuses a configuration that carries one, and so is
+// one the fleet does not allow.
+func (r *RackLinuxMachineReconciler) tailscaleVersion(machine *infrav1.RackLinuxMachine) string {
+	pinned := machine.Annotations[TailscaleVersionAnnotation]
+	if pinned == "" {
+		return r.TailscaleVersion
+	}
+	if !ValidTailscaleVersion(pinned) {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionInvalid",
+			"%s=%q is not a Tailscale version; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
+		return r.TailscaleVersion
+	}
+	if pinned != r.TailscaleVersion && !slices.Contains(r.AllowedTailscaleVersions, pinned) {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionNotAllowed",
+			"%s=%q is not in rackLinuxFleet.tailscale.allowedVersions; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
+		return r.TailscaleVersion
+	}
+	return pinned
+}
+
 func convergeBackoff(failures int32) time.Duration {
 	backoff := time.Minute
 	for i := int32(1); i < failures && backoff < 30*time.Minute; i++ {
@@ -361,7 +425,7 @@ func convergeBackoff(failures int32) time.Duration {
 
 // convergeOptions renders the desired configuration. A non-empty reason means
 // converging has to wait for the cluster rather than the host.
-func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *infrav1.RackLinuxHost) (rackConvergeOptions, string, error) {
+func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *infrav1.RackLinuxHost, node *corev1.Node) (rackConvergeOptions, string, error) {
 	cpVersion, err := r.ControlPlaneVersion(ctx)
 	if err != nil {
 		return rackConvergeOptions{}, "", fmt.Errorf("read the control plane version: %w", err)
@@ -370,9 +434,21 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 	if !ok {
 		return rackConvergeOptions{}, fmt.Sprintf("cannot parse the control plane version %q", cpVersion), nil
 	}
-	if minor != r.KubernetesMinor {
-		return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
-			cpVersion, r.KubernetesMinor, minor), nil
+	// Only a running kubelet waits for the operator's minor: moving it to the
+	// control plane's is an upgrade. A host with no Node yet joins at the
+	// control plane's version, like the cluster's other fresh joins. A kubelet
+	// already on the operator's minor stays at its own version and keeps
+	// converging the rest of its configuration (within the kubelet's version
+	// skew); only one on a third minor holds.
+	if minor != r.KubernetesMinor && node != nil {
+		switch nodeKubelet, nodeMinor, _ := parseControlPlaneVersion(node.Status.NodeInfo.KubeletVersion); nodeMinor {
+		case minor:
+		case r.KubernetesMinor:
+			kubeletVersion, minor = nodeKubelet, nodeMinor
+		default:
+			return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
+				cpVersion, r.KubernetesMinor, minor), nil
+		}
 	}
 	clusterDNS := discoverClusterDNS(ctx, r.APIReader)
 	if clusterDNS == "" {
@@ -395,6 +471,19 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 			return rackConvergeOptions{}, "", err
 		}
 	}
+	// An edge whose install gave it the WAN keeps it while no other edge of
+	// its site serves, its only way to the cluster until its rack-edge pod
+	// runs. An edge installed through another never takes it.
+	var firstEdgeWAN *infrav1.RackLinuxHostEdgeWAN
+	if host.Spec.Role == "edge" && host.Spec.Edge != nil && host.Spec.Edge.WAN != nil && host.Status.WANInInstall {
+		edges, err := servingEdges(ctx, r.Client, host)
+		if err != nil {
+			return rackConvergeOptions{}, "", err
+		}
+		if len(edges) == 0 {
+			firstEdgeWAN = host.Spec.Edge.WAN
+		}
+	}
 	managementMAC := ""
 	if sharesBootNICWithAMT(host, r.AMTProducts) {
 		managementMAC = host.Status.BootMAC
@@ -403,6 +492,8 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		NodeName:       host.Spec.Hostname,
 		Role:           host.Spec.Role,
 		Edge:           host.Spec.Edge,
+		FirstEdgeWAN:   firstEdgeWAN,
+		NetdevBudget:   slices.Contains(r.EdgeNetdevBudgetSites, host.Spec.Location.Site),
 		NodeIP:         nodeIP,
 		ClusterNetwork: host.Spec.ClusterNetwork,
 		Forwards:       forwards,
@@ -421,6 +512,71 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 		// on the node lose the API.
 		KubernetesServiceIP: discoverKubernetesService(ctx, r.APIReader),
 	}, "", nil
+}
+
+// rackEdgeRolloutSettle is how long an edge runs a new configuration before
+// the other edge of its site may take one.
+const rackEdgeRolloutSettle = time.Minute
+
+// siteEdgeRollingOut says why another edge of host's site is still taking a
+// new configuration, or is empty when none is. Applying a changed
+// configuration restarts networkd, resolved, containerd and the kubelet on an
+// edge, so a site's edges take one in turn: an edge publishes a new
+// configuration only once every other edge of its site has applied its own
+// without an error, a minute ago or more, and its Node is Ready. An edge
+// whose change broke it so holds the other on the configuration it has. The
+// edge's first configuration is never held, and it reads the others past the
+// cache, so the edge that published a moment ago is seen; machines reconcile
+// one at a time, so two edges never publish together.
+func (r *RackLinuxMachineReconciler) siteEdgeRollingOut(ctx context.Context, machine *infrav1.RackLinuxMachine, host *infrav1.RackLinuxHost) (string, error) {
+	hosts := &infrav1.RackLinuxHostList{}
+	if err := r.APIReader.List(ctx, hosts, client.InNamespace(host.Namespace)); err != nil {
+		return "", err
+	}
+	edges := map[string]*infrav1.RackLinuxHost{}
+	for i := range hosts.Items {
+		h := &hosts.Items[i]
+		if h.Name != host.Name && h.Spec.Role == "edge" && h.Spec.Location.Site == host.Spec.Location.Site {
+			edges[h.Name] = h
+		}
+	}
+	machines := &infrav1.RackLinuxMachineList{}
+	if err := r.APIReader.List(ctx, machines, client.InNamespace(machine.Namespace)); err != nil {
+		return "", err
+	}
+	now := time.Now()
+	for i := range machines.Items {
+		m := &machines.Items[i]
+		edge := edges[m.Spec.Host]
+		if edge == nil || m.Name == machine.Name || m.Status.NodeConfig == nil {
+			continue
+		}
+		name := edge.Spec.Hostname
+		applied, at := m.Status.HostConfigHash, m.Status.LastConvergeTime
+		if a := m.Status.Agent; a != nil && a.AppliedHash != "" {
+			if a.Error != "" {
+				return fmt.Sprintf("%s's node agent failed its last apply: %s", name, a.Error), nil
+			}
+			applied, at = a.AppliedHash, a.AppliedAt
+		}
+		if applied != m.Status.NodeConfig.Hash {
+			return fmt.Sprintf("%s has not applied its new configuration yet", name), nil
+		}
+		if at == nil || now.Sub(at.Time) < rackEdgeRolloutSettle {
+			return fmt.Sprintf("%s applied its configuration less than %s ago", name, rackEdgeRolloutSettle), nil
+		}
+		node := &corev1.Node{}
+		if err := r.APIReader.Get(ctx, types.NamespacedName{Name: name}, node); err != nil {
+			if apierrors.IsNotFound(err) {
+				return fmt.Sprintf("%s has no Node", name), nil
+			}
+			return "", err
+		}
+		if !nodeReady(node) {
+			return fmt.Sprintf("%s's Node is not Ready", name), nil
+		}
+	}
+	return "", nil
 }
 
 // discoverKubernetesService is the kubernetes Service's ClusterIP, or empty
@@ -755,6 +911,9 @@ func (r *RackLinuxMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(rackLinuxMachineForCAPIMachine)).
 		Watches(&infrav1.RackLinuxHost{}, handler.EnqueueRequestsFromMapFunc(r.machinesForHost)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.machineForKubeletProxy)).
+		// One at a time: a site's edges take a new configuration in turn
+		// (siteEdgeRollingOut), which two concurrent reconciles could both pass.
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		Complete(r)
 }
 

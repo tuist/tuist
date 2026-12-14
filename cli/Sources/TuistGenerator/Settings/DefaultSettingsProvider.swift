@@ -208,6 +208,8 @@ public struct DefaultSettingsProvider: DefaultSettingsProviding {
         settingsHelper.extend(buildSettings: &settings, with: targetDefaultAll)
         settingsHelper.extend(buildSettings: &settings, with: additionalTargetDefaults)
         settingsHelper.extend(buildSettings: &settings, with: targetDefaultVariant)
+        // After the variant defaults, which repeat the platform and product runpath search paths.
+        settingsHelper.extend(buildSettings: &settings, with: loginItemRunpathSettings(for: target))
         settingsHelper.extend(buildSettings: &settings, with: mergeableSettings)
         settingsHelper.extend(
             buildSettings: &settings,
@@ -291,9 +293,26 @@ public struct DefaultSettingsProvider: DefaultSettingsProviding {
                 "ONLY_ACTIVE_ARCH": "YES",
                 "SKIP_INSTALL": "YES",
             ]
+        } else if target.product == .loginItem {
+            return [
+                "SKIP_INSTALL": "YES",
+            ]
         } else {
             return [:]
         }
+    }
+
+    /// A login item loads the frameworks that its host application embeds. From
+    /// `<Host>.app/Contents/Library/LoginItems/<Item>.app/Contents/MacOS`, they are five levels up, in
+    /// `<Host>.app/Contents/Frameworks`.
+    private func loginItemRunpathSettings(for target: Target) -> SettingsDictionary {
+        guard target.product == .loginItem else { return [:] }
+        return [
+            "LD_RUNPATH_SEARCH_PATHS": [
+                "$(inherited)",
+                "@executable_path/../../../../../Frameworks",
+            ],
+        ]
     }
 
     private func testBundleTargetDerivedSettings(

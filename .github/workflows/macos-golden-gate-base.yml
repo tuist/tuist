@@ -1,0 +1,139 @@
+name: macOS Golden Gate Base Image
+
+# Build our own macOS 27 (Golden Gate) base from Apple's restore image and
+# publish it as ghcr.io/tuist/macos-golden-gate-base:<version dashes> and
+# :latest, which macos-xcode-image.yml builds Golden Gate images on.
+#
+# Cirrus Labs publishes only :latest of ghcr.io/cirruslabs/macos-golden-gate-base
+# and rebuilds it when they get to a new macOS. That left our images a point
+# release behind (27.2 while Apple shipped 27.2.1), so we run their templates
+# ourselves: infra/macos-golden-gate-base. The three stages match their
+# vanilla.yml and base.yml: install the IPSW with Tart's provisioning options
+# (auto-login admin, SSH), disable SIP from recovery, then the base tooling.
+#
+# Runs on the builder that builds the Golden Gate bundle and keeps the image
+# in its Tart cache, so the bundle build that follows clones it from disk.
+# Publishing a base changes nothing for customers until the bundle is rebuilt
+# on it and released. Runbook in infra/macos-xcode-image/AGENTS.md (Golden Gate base).
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_version:
+        description: "The macOS the IPSW installs, as `sw_vers -productVersion` prints it (e.g. 27.2.1). Drives the tag (dots → dashes) and the build fails if the guest reports another."
+        required: true
+        default: "27.2.1"
+      ipsw_url:
+        description: "Apple's restore image for that version (UniversalMac_*_Restore.ipsw)."
+        required: true
+        default: "https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw"
+      ipsw_sha256:
+        description: "SHA-256 of the restore image."
+        required: true
+        default: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"
+
+concurrency:
+  group: macos-golden-gate-base
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ["self-hosted", "macos", "bare-metal", "macos-27", "runner-image-builder-2"]
+    # Installing macOS takes about 15 minutes, the scripted first-boot setup
+    # about 6, Homebrew and the rubies about 40, and the push of a ~30 GB
+    # image up to 40.
+    timeout-minutes: 240
+    env:
+      VM_NAME: golden-gate-base-${{ github.run_id }}-${{ github.run_attempt }}
+      REPOSITORY: ghcr.io/tuist/macos-golden-gate-base
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs
+        id: inputs
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version }}
+          IPSW_URL: ${{ inputs.ipsw_url }}
+          IPSW_SHA256: ${{ inputs.ipsw_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$MACOS_VERSION" =~ ^27\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::macos_version must look like 27.2.1, not ${MACOS_VERSION}"; exit 1; }
+          [[ "$IPSW_URL" =~ ^https://updates\.cdn-apple\.com/.+\.ipsw$ ]] || { echo "::error::ipsw_url must be an updates.cdn-apple.com .ipsw"; exit 1; }
+          [[ "$IPSW_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::ipsw_sha256 must be 64 hex characters"; exit 1; }
+          echo "tag=${MACOS_VERSION//./-}" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/reclaim-tart-disk
+        with:
+          # The restore image (about 26 GB), the new VM (about 30 GB used of
+          # its 50 GB ASIF disk) and its cached copy after the push.
+          free-floor-gb: "130"
+
+      # Keep the restore image across runs: a rerun after a setup failure
+      # then skips the 26 GB download. Only the image named by this run's
+      # checksum is kept.
+      - name: Download the restore image
+        id: ipsw
+        env:
+          IPSW_URL: ${{ inputs.ipsw_url }}
+          IPSW_SHA256: ${{ inputs.ipsw_sha256 }}
+        run: |
+          set -euo pipefail
+          dir="$HOME/.cache/tuist-ipsw"
+          path="$dir/${IPSW_SHA256}.ipsw"
+          mkdir -p "$dir"
+          find "$dir" -type f ! -name "${IPSW_SHA256}.ipsw" -delete
+          if [ -f "$path" ] && echo "${IPSW_SHA256}  ${path}" | shasum -a 256 -c - >/dev/null 2>&1; then
+            echo "Reusing $path"
+          else
+            curl --fail --location --retry 5 --retry-all-errors --continue-at - -o "$path.part" "$IPSW_URL"
+            echo "${IPSW_SHA256}  ${path}.part" | shasum -a 256 -c -
+            mv "$path.part" "$path"
+          fi
+          echo "path=${path}" >> "$GITHUB_OUTPUT"
+
+      - name: Tool versions
+        run: |
+          tart --version
+          packer --version
+
+      - name: Install macOS
+        working-directory: infra/macos-golden-gate-base
+        run: |
+          packer init vanilla.pkr.hcl
+          packer build -var "vm_name=${VM_NAME}" -var "ipsw=${{ steps.ipsw.outputs.path }}" vanilla.pkr.hcl
+
+      - name: Disable SIP
+        working-directory: infra/macos-golden-gate-base
+        run: |
+          packer init disable-sip.pkr.hcl
+          packer build -var "vm_name=${VM_NAME}" disable-sip.pkr.hcl
+
+      - name: Build the base
+        working-directory: infra/macos-golden-gate-base
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version }}
+        run: |
+          packer init base.pkr.hcl
+          env -u GITHUB_TOKEN packer build -var "vm_name=${VM_NAME}" -var "expected_macos=${MACOS_VERSION}" base.pkr.hcl
+
+      - name: Push image to GHCR
+        timeout-minutes: 60
+        env:
+          TART_REGISTRY_HOSTNAME: ghcr.io
+          TART_REGISTRY_USERNAME: tuist-bot
+          TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: ${{ env.VM_NAME }}
+          remote-names: |
+            ${{ env.REPOSITORY }}:${{ steps.inputs.outputs.tag }}
+            ${{ env.REPOSITORY }}:latest
+          populate-cache: "true"
+
+      - name: Cleanup
+        if: always()
+        run: tart delete "${VM_NAME}" 2>/dev/null || true

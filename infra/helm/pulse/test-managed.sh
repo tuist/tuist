@@ -12,9 +12,15 @@ jq -e '
   def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
   all(.[]; .kind != "Secret" and .kind != "Ingress" and .kind != "ClusterRole") and
   ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment") | .metadata.name] | sort ==
-    ["pulse-datanode","pulse-etcd","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
+    ["pulse-datanode","pulse-etcd","pulse-flownode","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
   (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0] |
     .image == "ghcr.io/tuist/pulse:1.44.0-canary.4" and .resources.requests == {cpu:"250m",memory:"768Mi"}) and
+  # Query spill goes to the data volume, never the 64Mi /tmp, and a restart
+  # deletes what a killed datanode left there.
+  (one("ConfigMap"; "pulse-datanode-config").data["config.toml"] |
+    contains("experimental_spill_mode = \"custom\"\nexperimental_spill_path = \"/data/pulse/spill\"\n")) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].args[0] |
+    startswith("rm -rf /data/pulse/spill\nexec pulse datanode start")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "10Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms512m -Xmx512m")) and
   (one("Service"; "pulse").spec.selector == {"app.kubernetes.io/instance":"pulse","app.kubernetes.io/component":"frontend"}) and
@@ -49,9 +55,11 @@ for environment in staging canary; do
     (one("ExternalSecret"; "pulse-dashboard-auth") |
       .spec.data[0].remoteRef.key == "PULSE_TOKEN/password" and
       (.spec.target.template.data.passwd | contains("dashboard:ro=", "tuist:wo=")) and
-      # values.yaml opts every managed environment into the Sentry writer.
-      (.spec.data | length) == 2 and
+      # values.yaml opts every managed environment into the Sentry writer and
+      # the Symptoms reader.
+      (.spec.data | length) == 3 and
       (.spec.target.template.data.passwd | contains("sentry")) and
+      (.spec.target.template.data.passwd | contains("\nsymptoms:ro=")) and
       .spec.target.template.data["ingest-username"] == "tuist" and
       (.spec.target.template.data["ingest-password"] | contains(".token"))) and
     # Grafana reads every workload Pulse over PostgreSQL through the PDC agent,
@@ -67,15 +75,23 @@ for environment in staging canary; do
         podSelector:{matchLabels:{"app.kubernetes.io/name":"tuist","app.kubernetes.io/instance":"tuist","app.kubernetes.io/component":"pdc-agent"}}}] and
       .ingress[2].ports == [{port:4000,protocol:"TCP"},{port:4003,protocol:"TCP"}] and
       .ingress[3] == {ports:[{port:4000,protocol:"TCP"}], from:[
+        {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":$ns}},
+         podSelector:{matchExpressions:[{key:"app.kubernetes.io/component",operator:"In",
+           values:["processor","swift-registry-sync","registry"]}]}}]} and
+      .ingress[4] == {ports:[{port:4000,protocol:"TCP"}], from:[
         {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":"kura"}},
          podSelector:{matchLabels:{"app.kubernetes.io/name":"kura"}}}]} and
-      (.ingress | length) == 4)
+      .ingress[5] == {ports:[{port:4000,protocol:"TCP"}], from:[
+        {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":("symptoms-" + ($ns | ltrimstr("tuist-")))}},
+         podSelector:{matchLabels:{"app.kubernetes.io/name":"symptoms","app.kubernetes.io/component":"evaluator"}}}]} and
+      (.ingress | length) == 6)
   ' | grep -qx true
 done
 # The Sentry writer exists only in the environments listed, so a vault without
 # PULSE_SENTRY_WRITER never blocks a deploy.
 for environment in staging canary; do
   helm template pulse "$chart" -n observability --set-json 'sentryWriter.environments=["staging"]' \
+    --set-json 'symptomsReader.environments=[]' \
     --set "environment=$environment,storage.bucket=tuist-pulso-$environment,dashboard.enabled=true" |
     yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
     jq -e --arg environment "$environment" '
@@ -87,6 +103,22 @@ for environment in staging canary; do
         (.spec.data | length) == 1 and (.spec.target.template.data.passwd | contains("sentry") | not)
       end' > /dev/null || { echo "FAIL: Sentry writer opt-in for $environment" >&2; exit 1; }
 done
+# The evaluator's read-only identity exists only where listed, with its own
+# item, and never as a writer.
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=["staging"]' \
+  --set "environment=staging,storage.bucket=tuist-pulso-staging,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '
+    (.spec.target.template.data.passwd | contains("\nsymptoms:ro={{ .symptomsReader | trim }}\n")) and
+    (.spec.target.template.data.passwd | contains("symptoms:wo") | not) and
+    any(.spec.data[]; . == {secretKey:"symptomsReader",remoteRef:{key:"PULSE_SYMPTOMS_READER/password"}})' > /dev/null ||
+  { echo "FAIL: Symptoms reader opt-in" >&2; exit 1; }
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=[]' \
+  --set "environment=canary,storage.bucket=tuist-pulso-canary,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '(.spec.target.template.data.passwd | contains("symptoms") | not) and
+    all(.spec.data[]; .remoteRef.key != "PULSE_SYMPTOMS_READER/password")' > /dev/null ||
+  { echo "FAIL: Symptoms reader rendered without opt-in" >&2; exit 1; }
 # Moving an installed standalone backend: both run side by side, the standalone
 # pod keeps serving Service `pulse` until it moves to the frontends, and no
 # cluster workload changes between phases.
@@ -160,7 +192,7 @@ jq -e '
   def spread(component): .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
     [{topologyKey:"kubernetes.io/hostname",labelSelector:{matchLabels:{"app.kubernetes.io/instance":"pulse","app.kubernetes.io/component":component}}}];
   all(.[]; .kind != "Secret" and .kind != "Ingress" and .kind != "ClusterRole") and
-  ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment")] | length == 5 and all(.[];
+  ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment")] | length == 6 and all(.[];
     .spec.template.spec.nodeSelector == {"node.cluster.x-k8s.io/pool":"general"} and
     .spec.template.spec.automountServiceAccountToken == false)) and
   ([.[] | select(.kind == "StatefulSet")] | all(.[]; .spec.persistentVolumeClaimRetentionPolicy == {whenDeleted:"Retain",whenScaled:"Retain"})) and
@@ -172,7 +204,7 @@ jq -e '
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
     (.spec.template.spec.initContainers[0].args[0] | contains("pulse_wal_topic_", "-ge 3"))) and
   # Production keeps its own sizing whatever the staging/canary defaults are.
-  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1",memory:"4Gi"},limits:{memory:"8Gi"}}) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1500m",memory:"8Gi"},limits:{memory:"10Gi"}}) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "20Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms1g -Xmx1g")) and
   (one("StatefulSet"; "pulse-datanode") | .spec.replicas == 3 and spread("datanode") and
@@ -192,7 +224,15 @@ jq -e '
     "replication_factor = 3", "enable_region_failover = true", "allow_region_failover_on_local_wal = false")) and
   (config("pulse-datanode-config") | contains("provider = \"kafka\"", "overwrite_entry_start_id = false",
     "bucket = \"tuist-pulso-production\"", "root = \"pulse/distributed/\"") and (contains("raft_engine") | not)) and
-  (config("pulse-frontend-config") | contains("user_provider = \"static_user_provider:file:")) and
+  (config("pulse-frontend-config") | contains("user_provider = \"static_user_provider:file:", "[internal_grpc]\nbind_addr = \"0.0.0.0:4010\"")) and
+  # One flownode runs the error_issues flow; it reaches the frontends on their
+  # internal port, which no policy opens outside Pulse.
+  (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].args | contains(["--internal-grpc-server-addr", "$(POD_IP):4010"])) and
+  (one("Deployment"; "pulse-flownode") | .spec.replicas == 1 and .spec.strategy == {type:"Recreate"} and
+    .spec.template.spec.containers[0].args[0:2] == ["flownode","start"]) and
+  (config("pulse-flownode-config") | contains("node_id = 0", "metasrv_addrs = [\"pulse-metasrv.observability.svc.cluster.local:3002\"]")) and
+  ([.[] | select(.kind == "NetworkPolicy" or .kind == "CiliumNetworkPolicy") | .. | objects | select(has("port")) | .port | tostring] |
+    all(. == "4000" or . == "4003")) and
   (one("NetworkPolicy"; "pulse-internal").spec.ingress == [{from:[{podSelector:{matchLabels:{"app.kubernetes.io/instance":"pulse"}}}]}]) and
   # Only the metrics collector reaches the datanodes from outside Pulse.
   (one("NetworkPolicy"; "pulse-datanode-metrics").spec ==
@@ -216,12 +256,13 @@ cp -R "$chart" "$tmp/edited"
 sed -e 's/^min.insync.replicas=2$/min.insync.replicas=3/' -e 's/^num_topics = 16$/num_topics = 32/' \
   "$chart/templates/_cluster-config.tpl" > "$tmp/edited/templates/_cluster-config.tpl"
 jq -e -n --argjson before "$baseline" --argjson after "$(checksums "$tmp/edited")" '
-  ([$before["pulse-kafka", "pulse-metasrv", "pulse-datanode", "pulse-frontend"]] | all(length == 16)) and
-  ($after | to_entries | length == 5) and
+  ([$before["pulse-kafka", "pulse-metasrv", "pulse-datanode", "pulse-flownode", "pulse-frontend"]] | all(length == 16)) and
+  ($after | to_entries | length == 6) and
   ($before["pulse-kafka"] != $after["pulse-kafka"]) and
   ($before["pulse-metasrv"] != $after["pulse-metasrv"]) and
   ($before["pulse-datanode"] == $after["pulse-datanode"]) and
-  ($before["pulse-frontend"] == $after["pulse-frontend"])' > /dev/null
+  ($before["pulse-frontend"] == $after["pulse-frontend"]) and
+  ($before["pulse-flownode"] == $after["pulse-flownode"])' > /dev/null
 jq -e -n --argjson before "$baseline" --argjson after "$(checksums "$chart" --set cluster.frontend.replicas=3)" \
   '$before == $after' > /dev/null
 # Every workload cluster runs GC in both metasrv and datanodes.
@@ -269,4 +310,83 @@ for refused in topology=cluster migration.standalone=serving persistence.hostPat
   fi
 done
 if helm template pulse "$chart" -n observability --set environment=management,storage.bucket=tuist-pulso-management > /dev/null 2>&1; then exit 1; fi
+# TLS: off renders none; serve and only mount the certificate and key, never
+# the CA key; only requires TLS and probes over HTTPS.
+helm template pulse "$chart" -n observability --set tls.mode.staging=off > "$tmp/tls-off.yaml"
+if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/tls-off.yaml" | grep -q tls; then
+  echo "FAIL: TLS rendered while tls.mode is off" >&2
+  exit 1
+fi
+for mode in serve only; do
+  helm template pulse "$chart" -n observability --set tls.mode.staging=$mode > "$tmp/tls-$mode.yaml"
+  yq ea -o=json -I=0 '.' "$tmp/tls-$mode.yaml" | jq -s 'map(select(. != null))' | jq -e --arg mode $mode '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | .[0];
+    # The mode comes from env, the chart'"'"'s ConfigMap first and the operator'"'"'s
+    # override last, never from config.toml, which Pulse ranks above env.
+    (one("ConfigMap"; "pulse-frontend-config").data."config.toml" |
+      contains("[http.tls]\ncert_path") and (contains("mode =") | not)) and
+    (one("ConfigMap"; "pulse-frontend-tls").data ==
+      {PULSE_FRONTEND__HTTP__TLS__MODE: (if $mode == "only" then "require" else "prefer" end),
+       PULSE_FRONTEND__POSTGRES__TLS__MODE: (if $mode == "only" then "require" else "prefer" end)}) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
+      [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec |
+      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and ([.volumes[] | select(.name == "tls").secret.secretName] == ["pulse-frontend-cert"]) and
+      ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
+    (one("Certificate"; "pulse-tls") | .spec.secretName == "pulse-frontend-cert" and .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
+    (one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    all(.[]; .kind != "Secret")
+  ' | grep -qx true
+done
+# Kafka WAL TLS: off renders exactly what the chart rendered before it existed
+# (no listener, annotation or override); serve rolls only the brokers; use
+# moves the clients to 9094 behind a plaintext fallback the cap selects.
+for environment in staging canary production; do
+  values="$chart/values.yaml"
+  [[ "$environment" == production ]] && values="$chart/values-production.yaml"
+  for mode in off serve use; do
+    helm template pulse "$chart" -n observability -f "$values" \
+      --set "environment=$environment,storage.bucket=tuist-pulso-$environment,cluster.kafka.tls.mode.$environment=$mode" |
+      yq ea -o=json -I=0 '.' | jq -s 'map(select(. != null))' > "$tmp/kafka-$environment-$mode.json"
+  done
+  jq -e -n --slurpfile off "$tmp/kafka-$environment-off.json" --slurpfile serve "$tmp/kafka-$environment-serve.json" \
+    --slurpfile use "$tmp/kafka-$environment-use.json" '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
+    def kafka: one("StatefulSet"; "pulse-kafka");
+    def clients: [one("Deployment"; "pulse-metasrv"), one("StatefulSet"; "pulse-datanode")];
+    $off[0] as $off | $serve[0] as $serve | $use[0] as $use |
+    ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
+    ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
+      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-tls-override", optional: true}}] and
+        any(.ports[]; .containerPort == 9094)) and
+      [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
+        ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["ssl.properties"] |
+      contains("listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL") and
+      contains("ssl.keystore.type=PEM")) and
+    ($serve | one("ConfigMap"; "pulse-kafka-config").data["server.properties"] | contains("inter.broker.listener.name=PLAINTEXT")) and
+    ($serve | one("Certificate"; "pulse-kafka-tls").spec | .privateKey.encoding == "PKCS8" and .issuerRef.name == "pulse-ca" and
+      (.dnsNames | index("pulse-kafka-2.pulse-kafka.observability.svc.cluster.local"))) and
+    ($serve | one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    # serve leaves the clients as off renders them; use leaves the brokers as serve does.
+    ([$serve | clients[] | .spec.template] == [$off | clients[] | .spec.template]) and
+    (($use | kafka.spec.template) == ($serve | kafka.spec.template)) and
+    all($use | clients[]; .spec.template.spec |
+      any(.volumes[]; .name == "kafka-ca" and .secret.secretName == "pulse-tls-ca" and .secret.items == [{key: "ca.crt", path: "ca.crt"}]) and
+      all(.containers[0], (.initContainers // [])[];
+        any(.envFrom[]?; .configMapRef.name == "pulse-kafka-tls-override" and .configMapRef.optional) and
+        (.args[0] | contains("PULSE_KAFKA_TLS_CAP")))) and
+    all(["pulse-metasrv-config", "pulse-datanode-config"][]; . as $name |
+      ($use | one("ConfigMap"; $name).data) as $data |
+      $data["config.toml"] == ($off | one("ConfigMap"; $name).data["config.toml"]) and
+      ($data["config-kafka-tls.toml"] | contains(":9094\"") and (contains(":9092") | not) and
+        endswith("[wal.tls]\nserver_ca_cert_path = \"/etc/pulse/kafka-ca/ca.crt\"\n"))) and
+    all($use[], $serve[]; .kind != "Secret")
+  ' > /dev/null || { echo "FAIL: Kafka TLS rendering in $environment" >&2; exit 1; }
+done
+if helm template pulse "$chart" -n observability --set cluster.kafka.tls.mode.staging=only > /dev/null 2>&1 ||
+  helm template pulse "$chart" -n observability -f "$chart/values-management.yaml" --set cluster.kafka.tls.mode.management=serve > /dev/null 2>&1; then
+  echo "FAIL: an invalid Kafka TLS mode rendered" >&2
+  exit 1
+fi
 echo 'PASS: per-environment private backend, scoped auth, isolated S3 prefix, HA topology on every workload cluster, side-by-side standalone migration and hostPath management backend'

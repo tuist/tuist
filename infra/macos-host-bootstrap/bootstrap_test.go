@@ -294,6 +294,14 @@ func TestRenderLaunchdPlist_RendersVNCRelayAddress(t *testing.T) {
 	if !strings.Contains(out, "<string>--vnc-relay-port=5900</string>") {
 		t.Fatalf("expected --vnc-relay-port flag in plist\n%s", out)
 	}
+	// Sandbox port forwarding stays off, and the plist unchanged, until a fleet turns it on.
+	if strings.Contains(out, "--sandbox-port-relay-port") {
+		t.Fatalf("expected no --sandbox-port-relay-port flag without a port\n%s", out)
+	}
+	out = renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1", SandboxPortRelayPort: 5910})
+	if !strings.Contains(out, "<string>--sandbox-port-relay-port=5910</string>") {
+		t.Fatalf("expected --sandbox-port-relay-port flag in plist\n%s", out)
+	}
 }
 
 func TestRenderLaunchdPlist_RendersFleetLabel(t *testing.T) {
@@ -406,6 +414,21 @@ func TestRenderTartKubeletLaunchdScript_PreparesVNCControlDir(t *testing.T) {
 	}
 	if !strings.Contains(out, "sudo chown -R 'm1':staff") {
 		t.Fatalf("expected VNC control directory ownership to follow SSH user\n%s", out)
+	}
+}
+
+// The encrypted sandbox store is a volume mounted under /var/lib/tart-userdata,
+// and a recursive chown into it fails on its .Spotlight-V100, which failed
+// every drift push to b01 once its store was encrypted.
+func TestRenderTartKubeletLaunchdScript_UserdataChownStaysOnDataVolume(t *testing.T) {
+	out := renderTartKubeletLaunchdScript(Config{SSHUser: "m1"})
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "chown -R") && strings.Contains(line, "/var/lib/tart-userdata") {
+			t.Fatalf("recursive chown must not cross into the sandbox store volume: %s", line)
+		}
+	}
+	if !strings.Contains(out, "sudo find /var/lib/tart-userdata -xdev -exec chown -h 'm1':staff {} +") {
+		t.Fatalf("expected userdata ownership to be set without crossing mounts\n%s", out)
 	}
 }
 
@@ -1345,6 +1368,7 @@ var hashPartInstaller = map[string]string{
 	"tart-kubelet-probe":      "installTartKubelet",
 	"ssh-reachability":        "installSSHReachability",
 	"ssh-ingress-guard":       "installSSHIngressGuard",
+	"host-ssh":                "installHostSSH",
 	"tart-install":            "installTart",
 	"tart-prune":              "installTart",
 
@@ -1582,6 +1606,113 @@ func TestAutoLoginScriptNeedsNoDeveloperTools(t *testing.T) {
 	}
 }
 
+// ensureUserPasswordScript runs against stub dscl, sysadminctl and sudo that
+// keep the user's password in a file, so each case checks the password the
+// user ends up with, not only which commands ran.
+func TestEnsureUserPasswordScript(t *testing.T) {
+	const operator = `fleet pass'w"0rd $HOME`
+	stubs := map[string]string{
+		"dscl": `#!/bin/sh
+echo "dscl $*" >>"$STUB_DIR/calls"
+case "$2" in
+  -authonly) [ "$4" = "$(cat "$STUB_DIR/password")" ] && exit 0; exit 10 ;;
+  -passwd) [ -n "${STUB_PASSWD_IGNORED:-}" ] || printf '%s' "$4" >"$STUB_DIR/password" ;;
+esac
+`,
+		"sysadminctl": `#!/bin/sh
+echo "2026-12-05 sysadminctl[1:1] Secure token is $STUB_TOKEN for user Tuist Runner Operator" >&2
+`,
+		"sudo": `#!/bin/sh
+[ "$1" = -n ] && shift
+exec "$@"
+`,
+	}
+	for _, shell := range loginShells(t) {
+		for _, tc := range []struct {
+			name, current, token, passwdIgnored string
+			wantErr                             bool
+			wantPassword                        string
+			wantReset                           bool
+		}{
+			{name: "matching password is left alone", current: operator, token: "ENABLED", wantPassword: operator},
+			{name: "throwaway password without a token is replaced", current: "throwaway", token: "DISABLED", wantPassword: operator, wantReset: true},
+			{name: "another password with a token is refused", current: "someone else's", token: "ENABLED", wantErr: true, wantPassword: "someone else's"},
+			{name: "a reset that does not take fails", current: "throwaway", token: "DISABLED", passwdIgnored: "1", wantErr: true, wantPassword: "throwaway", wantReset: true},
+		} {
+			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				for name, body := range stubs {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(dir, "password"), []byte(tc.current), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(shell, "-c", ensureUserPasswordScript("tuist"))
+				cmd.Stdin = strings.NewReader(operator + "\n")
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir, "STUB_TOKEN="+tc.token, "STUB_PASSWD_IGNORED="+tc.passwdIgnored)
+				out, err := cmd.CombinedOutput()
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("err = %v, want error %v\n%s", err, tc.wantErr, out)
+				}
+				got, _ := os.ReadFile(filepath.Join(dir, "password"))
+				if string(got) != tc.wantPassword {
+					t.Errorf("password = %q, want %q", got, tc.wantPassword)
+				}
+				calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+				if reset := strings.Contains(string(calls), "dscl . -passwd /Users/tuist"); reset != tc.wantReset {
+					t.Errorf("reset = %v, want %v; calls:\n%s", reset, tc.wantReset, calls)
+				}
+			})
+		}
+	}
+}
+
+// The password has to be the operator's before kcpassword is written from it,
+// and Run may reset it only when the operator's switch says so.
+func TestRunSetsThePasswordBeforeAutoLoginOnlyWhenAsked(t *testing.T) {
+	file := parseBootstrapGo(t)
+	calls := orderedCalls(t, file, "Run")
+	sudo, ensure, autoLogin := indexOf(calls, "EnablePasswordlessSudo"), indexOf(calls, "ensureUserPassword"), indexOf(calls, "EnableAutoLogin")
+	if ensure < 0 || !(sudo < ensure && ensure < autoLogin) {
+		t.Fatalf("Run calls EnablePasswordlessSudo at %d, ensureUserPassword at %d, EnableAutoLogin at %d", sudo, ensure, autoLogin)
+	}
+	guarded := 0
+	ast.Inspect(findFunc(t, file, "Run"), func(n ast.Node) bool {
+		stmt, ok := n.(*ast.IfStmt)
+		if !ok {
+			return true
+		}
+		if sel, ok := stmt.Cond.(*ast.SelectorExpr); !ok || sel.Sel.Name != "ResetUserPassword" {
+			return true
+		}
+		ast.Inspect(stmt.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "ensureUserPassword" {
+					guarded++
+				}
+			}
+			return true
+		})
+		return false
+	})
+	if total := strings.Count(strings.Join(calls, " ")+" ", "ensureUserPassword "); guarded != total {
+		t.Fatalf("Run calls ensureUserPassword %d times, %d of them under `if cfg.ResetUserPassword`", total, guarded)
+	}
+}
+
+func TestResetUserPasswordDoesNotAffectHostConfigHash(t *testing.T) {
+	cfg := Config{TailscaleTags: []string{"tag:tuist-macmini-staging"}}
+	reset := cfg.WithPerHost(PerHost{ResetUserPassword: true})
+	if !reset.ResetUserPassword {
+		t.Fatal("WithPerHost dropped ResetUserPassword")
+	}
+	if HostConfigHash(cfg) != HostConfigHash(reset) {
+		t.Fatal("ResetUserPassword moved the host-config hash")
+	}
+}
+
 func TestRenderVMEgressFirewallScript_PassesRackCacheGatewaysOn443(t *testing.T) {
 	script, err := renderVMEgressFirewallScript(Config{
 		VMKuraEgressCIDR:    "10.128.0.0/12",
@@ -1713,7 +1844,9 @@ func TestRenderVMEgressFirewallScript_GuardsGuestsInboundBeforeNAT(t *testing.T)
 // A rack guest leaves through the same public address the storage node uses
 // as its cluster InternalIP, so every Cilium node would take its packets for
 // the storage node's. The guard drops the cluster's node ports to every
-// destination.
+// destination. WireGuard's is among them: a guest sending from 51871 to a
+// node's 51871 would take the edge's masquerade mapping for that pair, and
+// the node's WireGuard replies to the storage node would go to the guest.
 func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	script, err := renderVMEgressFirewallScript(Config{VMCacheGatewayCIDRs: []string{"10.10.0.11/32"}})
 	if err != nil {
@@ -1721,7 +1854,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	anchor := vmGuardAnchor(t, script)
 	for _, drop := range []string{
-		"block drop in quick proto udp from <vm_sources> to any port 8472",
+		"block drop in quick proto udp from <vm_sources> to any port { 8472, 51871 }",
 		"block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }",
 	} {
 		at := strings.Index(anchor, drop)
@@ -1739,6 +1872,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"block drop in quick proto udp from <vm_sources> to any port = 8472",
+		"block drop in quick proto udp from <vm_sources> to any port = 51871",
 		"block drop in quick proto tcp from <vm_sources> to any port = 4240",
 		"block drop in quick proto tcp from <vm_sources> to any port = 10250",
 	} {
@@ -1883,6 +2017,33 @@ func TestRenderVMEgressFirewallScript_GuardDropsHostBeforeCarveOuts(t *testing.T
 	}
 	if gatewayDNS < 0 || gatewayDNS > selfBlock {
 		t.Errorf("DNS and DHCP to the vmnet gateway must pass before the drop to the host\n%s", anchor)
+	}
+}
+
+// A host that serves the Actions cache passes its guests to its own port 8090
+// ahead of the drop to the host, and tart-kubelet gets the store. A host that
+// does not renders what it rendered before, so it does not drift.
+func TestRenderActionsCache_PassesGuestsToTheHostsListener(t *testing.T) {
+	cfg := Config{NodeName: "n1", SSHUser: "m1", RunnerCacheVolumeGiB: 400, CustomCacheURL: "https://tuist.dev/api/internal/runners/cache-volumes", VMCacheGatewayCIDRs: []string{"10.20.0.11/32"}}
+	off, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if strings.Contains(off, "port 8090") || strings.Contains(renderLaunchdPlist(cfg), "--actions-cache-store") {
+		t.Fatal("a host without an Actions cache store renders the Actions cache")
+	}
+	cfg.ActionsCacheStoreURL = "https://s3-larch.tuist.dev/actions-cache/"
+	script, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	anchor := vmGuardAnchor(t, script)
+	pass := strings.Index(anchor, "pass in quick proto tcp from <vm_sources> to <vm_sources> port 8090 keep state")
+	if pass < 0 || pass > strings.Index(anchor, "block drop in quick from <vm_sources> to self") {
+		t.Fatalf("guests must pass to the host's port 8090 before the drop to the host\n%s", anchor)
+	}
+	if !strings.Contains(renderLaunchdPlist(cfg), "<string>--actions-cache-store=https://s3-larch.tuist.dev/actions-cache/</string>") {
+		t.Fatal("tart-kubelet does not get the Actions cache store")
 	}
 }
 

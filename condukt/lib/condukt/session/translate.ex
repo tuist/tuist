@@ -120,10 +120,17 @@ defmodule Condukt.Session.Translate do
   @doc """
   Builds the provider options for one call.
 
-  `config` carries `:api_key`, `:base_url`, `:thinking_level`, `:max_tokens`,
-  and optional `:request_options`; each configured value is omitted when unset
-  so a provider's own default applies. `trace_headers` are merged into the
-  caller's Req options, including existing request headers.
+  `config` carries `:model`, `:api_key`, `:base_url`, `:thinking_level`,
+  `:max_tokens`, and optional `:request_options`; each configured value is
+  omitted when unset so a provider's own default applies. `trace_headers` are
+  merged into the caller's Req options, including existing request headers.
+
+  Anthropic serves a repeated prompt prefix from its cache only when the
+  request asks for it, so Anthropic requests turn on `anthropic_prompt_cache`
+  with a breakpoint on the last message. Each request in a run then reads the
+  previous one's prompt from cache. A caller that sets either option in its
+  request options keeps its own value, and `anthropic_prompt_cache: false`
+  turns caching off.
   """
   def llm_opts(config, tools, trace_headers \\ []) do
     config
@@ -134,8 +141,30 @@ defmodule Condukt.Session.Translate do
     |> put_present(:max_tokens, config[:max_tokens])
     |> put_tools(tools)
     |> put_reasoning(config[:thinking_level])
+    |> put_prompt_cache(config[:model])
     |> merge_trace_headers(trace_headers)
   end
+
+  defp put_prompt_cache(opts, model) do
+    provider_options = Keyword.get(opts, :provider_options, [])
+
+    if anthropic?(model) and Keyword.get(provider_options, :anthropic_prompt_cache, true) do
+      provider_options =
+        provider_options
+        |> Keyword.put_new(:anthropic_prompt_cache, true)
+        |> Keyword.put_new(:anthropic_cache_messages, true)
+
+      Keyword.put(opts, :provider_options, provider_options)
+    else
+      opts
+    end
+  end
+
+  defp anthropic?("anthropic:" <> _id), do: true
+  defp anthropic?(%{provider: :anthropic}), do: true
+  defp anthropic?({:anthropic, _}), do: true
+  defp anthropic?({:anthropic, _, _}), do: true
+  defp anthropic?(_model), do: false
 
   defp put_present(opts, _key, nil), do: opts
   defp put_present(opts, key, value), do: Keyword.put(opts, key, value)

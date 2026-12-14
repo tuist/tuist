@@ -1,0 +1,218 @@
+{{- /*
+Best-fit scheduler for Kura pods. See kuraScheduler in values.yaml.
+
+It is a stock kube-scheduler with one profile whose NodeResourcesFit scores
+tuist.dev/kura-disk MostAllocated. Filtering is unchanged, so it places a pod
+only where the default scheduler would also accept it; it only ranks the
+candidates differently. Its leader lease lives in the Kura namespace so it never
+contends with the control plane's own kube-scheduler lease.
+*/ -}}
+{{- define "tuist.kuraSchedulerConfig" -}}
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+leaderElection:
+  leaderElect: true
+  resourceNamespace: {{ .Values.kuraController.namespace }}
+  resourceName: {{ .Values.kuraScheduler.name }}
+profiles:
+  - schedulerName: {{ .Values.kuraScheduler.name }}
+    pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          # Best fit on the thin pool: a pod goes to the candidate whose
+          # kura-disk is fullest after placing it, which keeps large free
+          # holes whole for large replicas. CPU, memory and the other extended
+          # resources are left out of the score but still filter: disk is
+          # what fragments, since Kura pods are tiny on every other axis.
+          scoringStrategy:
+            type: MostAllocated
+            resources:
+              - name: tuist.dev/kura-disk
+                weight: 1
+{{- end }}
+{{- if .Values.kuraScheduler.enabled }}
+{{- if not .Values.kuraController.enabled }}
+{{- fail "kuraScheduler.enabled requires kuraController.enabled: nothing would assign Kura pods to it" }}
+{{- end }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "kura-scheduler") }}
+{{- $namespace := .Values.kuraController.namespace }}
+{{- $schedulerName := .Values.kuraScheduler.name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+data:
+  config.yaml: |
+    {{- include "tuist.kuraSchedulerConfig" . | nindent 4 }}
+---
+{{- /* The scheduler's own permissions; the built-in roles grant it everything
+       a scheduler reads and binds, except its lease under a non-default name. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-volume
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:volume-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-auth-reader
+  namespace: kube-system
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-lease
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: [{{ $schedulerName | quote }}]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-lease
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-lease
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kura-scheduler
+spec:
+  replicas: {{ .Values.kuraScheduler.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" . "component" "kura-scheduler") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include "tuist.kuraSchedulerConfig" . | sha256sum | trunc 16 }}
+      labels:
+        {{- include "tuist.componentLabels" (dict "root" . "component" "kura-scheduler") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      enableServiceLinks: false
+      {{- with (.Values.kuraScheduler.nodeSelector | default .Values.kuraController.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.kuraScheduler.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kube-scheduler
+          image: "{{ .Values.kuraScheduler.image.repository }}:{{ .Values.kuraScheduler.image.tag }}"
+          imagePullPolicy: {{ .Values.kuraScheduler.image.pullPolicy }}
+          command:
+            - kube-scheduler
+            - --config=/etc/kura-scheduler/config.yaml
+          ports:
+            - name: https
+              containerPort: 10259
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: https
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.kuraScheduler.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kura-scheduler
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+{{- end }}

@@ -7,6 +7,8 @@ defmodule Condukt.RetryTest do
   alias ReqLLM.Step.Error, as: StepError
   alias ReqLLM.Streaming.Failure
 
+  @request_body_limit "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes"
+
   describe "normalize/1" do
     test "nil and true return the default policy" do
       assert Retry.normalize(nil) == Retry.default()
@@ -49,19 +51,47 @@ defmodule Condukt.RetryTest do
       assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: "Stream failed: ...", cause: cause}) == :retry
     end
 
-    test "retries Stream errors with overload/rate-limit/timeout text when no cause is present" do
+    test "retries raw and wrapped transient stream messages when no cause is present" do
       for reason <- [
             "Stream failed: service overloaded, please try again later",
             "Stream failed: rate limit exceeded",
-            "Stream failed: connection timed out"
+            "Stream failed: connection timed out",
+            "upstream_error: upstream SSE stream failed",
+            "upstream_error: UPSTREAM SSE STREAM FAILED"
           ] do
+        assert Retry.default_classify(reason) == :retry
         assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: nil}) == :retry
+        refute Retry.context_overflow?(reason)
       end
     end
 
+    test "retries gateway errors decoded from Responses API failures" do
+      error = responses_stream_failure("upstream_error: upstream SSE stream failed")
+      assert Retry.default_classify(error) == :retry
+      refute Retry.context_overflow?(error)
+    end
+
+    test "structured causes take priority over transient stream wording" do
+      reason = "upstream_error: upstream SSE stream failed"
+
+      for cause <- [
+            %ReqLLM.Error.API.Request{status: 401, reason: reason},
+            %ReqLLM.Error.API.Response{status: 400, reason: reason},
+            :unknown
+          ] do
+        assert Retry.default_classify(cause) == :stop
+        assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: cause}) == :stop
+      end
+
+      cause = %ReqLLM.Error.API.Request{status: 503, reason: "unavailable"}
+      assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: cause}) == :retry
+    end
+
     test "stops on Stream errors with non-transient text" do
-      assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: "Stream failed: malformed response", cause: nil}) ==
-               :stop
+      for reason <- ["Stream failed: malformed response", "invalid API key", "upstream provider unavailable"] do
+        assert Retry.default_classify(reason) == :stop
+        assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: nil}) == :stop
+      end
     end
 
     test "stops on unknown error shapes" do
@@ -97,6 +127,12 @@ defmodule Condukt.RetryTest do
             ~s|{"type":"error","error":{"type":"request_too_large",| <>
               ~s|"message":"Request exceeds the maximum allowed number of bytes."}}|
           ),
+        opencode_go_request_bytes:
+          buffered_error(ReqLLM.Providers.Groq, 400, %{
+            "type" => "invalid_request_error",
+            "code" => "invalid_request_error",
+            "message" => @request_body_limit
+          }),
         openai_responses:
           buffered_error(ReqLLM.Providers.OpenAI.ResponsesAPI, 400, %{
             "error" => %{
@@ -185,6 +221,8 @@ defmodule Condukt.RetryTest do
             ~s|{"type":"error","error":{"type":"request_too_large",| <>
               ~s|"message":"Request exceeds the maximum allowed number of bytes."}}|
           ),
+        opencode_go_request_bytes: stream_error(400, JSON.encode!(%{"message" => @request_body_limit})),
+        request_bytes_response_failed: responses_stream_failure(@request_body_limit),
         openai:
           stream_error(
             400,
@@ -211,6 +249,27 @@ defmodule Condukt.RetryTest do
       for {provider, error} <- errors do
         assert Retry.context_overflow?(error), "expected #{provider} to be a context overflow: #{inspect(error)}"
       end
+    end
+
+    test "request-byte limits retain narrow messages, statuses and error envelopes" do
+      assert Retry.context_overflow?(String.upcase(@request_body_limit))
+      assert Retry.context_overflow?("decoded body exceeds 123 bytes")
+
+      for module <- [ReqLLM.Error.API.Request, ReqLLM.Error.API.Response], status <- [401, 403, 422, 429] do
+        error = struct(module, status: status, reason: @request_body_limit)
+        refute Retry.context_overflow?(error)
+        refute Retry.context_overflow?(%ReqLLM.Error.API.Stream{reason: @request_body_limit, cause: error})
+      end
+
+      for message <- ["body too large", "decoded body exceeds many bytes", "max_tokens is too large"] do
+        refute Retry.context_overflow?(buffered_error(nil, 400, %{"message" => message}))
+      end
+
+      refute Retry.context_overflow?(buffered_error(nil, 400, %{"message" => "invalid input"}, @request_body_limit))
+
+      refute Retry.context_overflow?(buffered_error(nil, 400, %{"detail" => [%{"input" => @request_body_limit}]}))
+
+      refute Retry.context_overflow?(%RuntimeError{message: @request_body_limit})
     end
 
     test "does not treat other rejections as context overflow" do

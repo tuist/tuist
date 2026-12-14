@@ -3,11 +3,11 @@ import Config
 alias Atlas.Config.DevInstance
 alias Atlas.Demo.Config, as: DemoConfig
 alias Atlas.Environments.Tuist
+alias Atlas.Guardian.SecretFetcher
 alias Atlas.LLMs.ChatGPT
 alias Atlas.MCP.Proxy.StripeCallPolicy
 alias Atlas.Push.Config
 alias AtlasWeb.NativeLinks.Config, as: NativeLinksConfig
-alias Cloak.Ciphers.AES.GCM
 alias Swoosh.Adapters.AmazonSES
 alias Swoosh.Adapters.Mailgun
 alias Ueberauth.Strategy.Google
@@ -332,6 +332,18 @@ config :atlas, :account_connections, %{
   "google" => %{
     client_id: System.get_env("GOOGLE_CLIENT_ID"),
     client_secret: System.get_env("GOOGLE_CLIENT_SECRET")
+  },
+  "qonto" => %{
+    client_id: System.get_env("ATLAS_QONTO_OAUTH_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_QONTO_OAUTH_CLIENT_SECRET")
+  },
+  "x" => %{
+    client_id: System.get_env("ATLAS_X_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_X_CLIENT_SECRET")
+  },
+  "linkedin" => %{
+    client_id: System.get_env("ATLAS_LINKEDIN_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_LINKEDIN_CLIENT_SECRET")
   }
 }
 
@@ -347,6 +359,12 @@ end
 # Optional in dev/test; the job is disabled when unset.
 if stripe_api_key = System.get_env("STRIPE_API_KEY") do
   config :atlas, :stripe, api_key: stripe_api_key
+end
+
+# OpenAI Advertiser API key (account-scoped) for the daily ChatGPT ads spend
+# sync. Optional; the sync is a no-op when unset.
+if openai_ads_api_key = System.get_env("OPENAI_ADS_API_KEY") do
+  config :atlas, :openai_ads, api_key: openai_ads_api_key
 end
 
 qonto_source =
@@ -446,19 +464,20 @@ if license_signing_private_key = System.get_env("ATLAS_LICENSE_SIGNING_PRIVATE_K
   config :atlas, :licenses, signing_private_key: license_signing_private_key
 end
 
+# Setting the seed turns on hybrid ed25519+mldsa65 license files, for the
+# license and account IDs in the scope or, without one, every license. See
+# server/docs/license-signatures.md before changing either.
 config :atlas, :licenses,
-  expiration_slack_channel_id:
-    System.get_env("ATLAS_LICENSES_EXPIRATION_SLACK_CHANNEL_ID") ||
-      System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID")
+  mldsa65_signing_seed: System.get_env("ATLAS_LICENSE_MLDSA65_SIGNING_SEED"),
+  mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
 
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
-# CHROME_PATH (typically baked into the Docker image) to enable.
+# CHROME_PATH (typically baked into the Docker image) to enable. Atlas.Browser
+# starts it behind its egress proxy, so do not configure :browse_chrome pools.
 if chrome_path = System.get_env("CHROME_PATH") do
-  config :browse_chrome,
-    default_pool: Atlas.BrowserPool,
-    pools: [
-      {Atlas.BrowserPool, [pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2), chrome_path: chrome_path]}
-    ]
+  config :atlas, Atlas.Browser,
+    chrome_path: chrome_path,
+    pool_size: positive_integer_env.("ATLAS_BROWSER_POOL_SIZE", 2)
 end
 
 tax_certificate_profile = Application.get_env(:atlas, :tax_certificate_profile, [])
@@ -476,19 +495,12 @@ config :atlas, :documents,
   embedding_model: System.get_env("ATLAS_DOCUMENT_EMBEDDING_MODEL") || "text-embedding-3-small",
   embedding_receive_timeout: positive_integer_env.("ATLAS_DOCUMENT_EMBEDDING_RECEIVE_TIMEOUT", :timer.seconds(60))
 
-config :atlas, :feature_usage,
-  alert_slack_channel_id: System.get_env("ATLAS_FEATURE_USAGE_ALERT_SLACK_CHANNEL_ID", "C072A0Z53B7")
-
 config :atlas, :finance,
   report_currency: System.get_env("ATLAS_FINANCE_REPORT_CURRENCY", "EUR"),
   runway_window_days: positive_integer_env.("ATLAS_FINANCE_RUNWAY_WINDOW_DAYS", 180),
   initial_lookback_days: positive_integer_env.("ATLAS_FINANCE_INITIAL_LOOKBACK_DAYS", 365),
   sync_overlap_minutes: positive_integer_env.("ATLAS_FINANCE_SYNC_OVERLAP_MINUTES", 5),
   sales_slack_channel_id: System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID", "C072A0Z53B7"),
-  cost_digest_slack_channel_id:
-    System.get_env("ATLAS_FINANCE_COST_DIGEST_SLACK_CHANNEL_ID") ||
-      System.get_env("ATLAS_FINANCE_WEEKLY_SUMMARY_SLACK_CHANNEL_ID"),
-  weekly_summary_slack_channel_id: System.get_env("ATLAS_FINANCE_WEEKLY_SUMMARY_SLACK_CHANNEL_ID"),
   internal_entity_names: finance_internal_entity_names,
   sources: Enum.reject([qonto_source, mercury_source], &is_nil/1)
 
@@ -615,6 +627,28 @@ case System.get_env("MCP_PROXY_SERVERS") do
       # governs anything beyond their memberships.
       tuist_mcp_base_url = System.get_env("TUIST_MCP_BASE_URL") || "https://tuist.dev"
 
+      # Identity, account discovery and refresh (required by the server), plus
+      # zone, analytics (GraphQL, Security Events) and WAF/ruleset reads.
+      cloudflare_read_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "analytics.read",
+        "zone-waf.read",
+        "account-rulesets.read"
+      ]
+
+      # Identity and refresh, zone lookup by name, and account API token
+      # management (Cloudflare's OAuth catalogue has no user-token scope).
+      cloudflare_token_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "account-api-tokens.write"
+      ]
+
       config :atlas, :mcp_proxy,
         servers: [
           %{
@@ -646,7 +680,13 @@ case System.get_env("MCP_PROXY_SERVERS") do
             token_url: "https://mcp.grafana.com/mcp/oauth/token",
             registration_url: "https://mcp.grafana.com/mcp/oauth/register",
             scopes: ["grafana:read", "grafana:write"],
-            headers: grafana_headers
+            headers: grafana_headers,
+            # Pulse log scans through Grafana's SQL data sources often take
+            # 15 to 30 seconds (about 1.5 s per hour of logs), and at the
+            # default 15 s Atlas cut them off as an unreachable upstream. 45 s
+            # outlasts Grafana's own 30 s data source timeout, so a slower
+            # query ends with Grafana's error instead.
+            receive_timeout: 45_000
           },
           # OVHcloud's MCP server serves one API section per URL, and every
           # fleet is on the OVHcloud US account. Each person connects their own
@@ -697,7 +737,10 @@ case System.get_env("MCP_PROXY_SERVERS") do
           # Orders live under /me, a section that also manages the account's
           # users, API credentials and payment methods, so only the order
           # reads pass. OVH's MCP has no cart or checkout tools: placing an
-          # order stays in the OVH console.
+          # order stays in the OVH console. Atlas's ovh_*_support_ticket tools
+          # call OVH's /support/tickets API with this session (the `all` scope
+          # covers it) rather than proxying OVH's v1_support section, which
+          # would need a fourth OVH connection per person.
           %{
             name: "ovh-orders",
             url: "https://mcp.us.ovhcloud.com/mcp/v1_me",
@@ -729,6 +772,56 @@ case System.get_env("MCP_PROXY_SERVERS") do
             token_url: "https://mcp.vultr.com/token",
             registration_url: "https://mcp.vultr.com/register",
             read_only: true
+          },
+          # Cloudflare's API MCP server (search/execute over the whole Cloudflare
+          # API), with each person's own Cloudflare login, for Security Events
+          # (GraphQL `firewallEventsAdaptive`: which rule acted on a Ray ID),
+          # traffic analytics and reading WAF rulesets on tuist.dev.
+          #
+          # `execute` runs code that may call any endpoint, so read-only rests on
+          # the token: Cloudflare enforces the OAuth scopes on every API call.
+          # Its consent page lets the person tick more scopes than Atlas asks
+          # for, so `max_scopes` refuses (at sign-in and on every refresh) a
+          # grant holding anything outside these reads. Zone configuration stays
+          # in git (infra/flux/cloudflare-config); never widen this to writes.
+          %{
+            name: "cloudflare",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            scopes: cloudflare_read_scopes,
+            max_scopes: cloudflare_read_scopes,
+            tool_allowlist: ["search", "execute", "docs", "whoami"]
+          },
+          # A second Cloudflare connection whose grant may change account API
+          # token policies, kept apart so the general one above stays
+          # read-only. Agents see only `whoami` here; the token tools
+          # (Atlas.Integrations.CloudflareTokens) send fixed requests through
+          # its `execute`, and every policy change waits for the caller's
+          # approval of the exact before/after policy. User-owned tokens have
+          # no OAuth scope and stay a dashboard edit by their owner.
+          %{
+            name: "cloudflare-tokens",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            # Cloudflare's metadata names the token endpoint for RFC 7009
+            # revocation; each grant revokes and deletes the session it used.
+            revocation_url: "https://mcp.cloudflare.com/token",
+            scopes: cloudflare_token_scopes,
+            max_scopes: cloudflare_token_scopes,
+            # account-api-tokens.write can update, roll or delete every account
+            # token, and Cloudflare's server always adds offline_access. Atlas
+            # keeps no refresh token, and a grant ends the session it used, so a
+            # connection lasts at most its access token's hour and the person
+            # connects again for each grant.
+            discard_refresh_token: true,
+            allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
+            tool_allowlist: ["whoami"]
           },
           # Stripe's hosted MCP server, reached with each person's own Stripe
           # login: Stripe's consent screen picks the accounts and sandboxes
@@ -879,12 +972,13 @@ cond do
 end
 
 if config_env() == :prod do
-  encryption_key =
-    System.get_env("ENCRYPTION_KEY") ||
-      raise """
-      environment variable ENCRYPTION_KEY is missing.
-      Generate one with: elixir -e "IO.puts(Base.encode64(:crypto.strong_rand_bytes(32)))"
-      """
+  # ENCRYPTION_KEYS can replace ENCRYPTION_KEY once a rotation retires it;
+  # Atlas.Vault validates both when it starts.
+  System.get_env("ENCRYPTION_KEY") || System.get_env("ENCRYPTION_KEYS") ||
+    raise """
+    environment variable ENCRYPTION_KEY is missing.
+    Generate one with: elixir -e "IO.puts(Base.encode64(:crypto.strong_rand_bytes(32)))"
+    """
 
   database_url =
     System.get_env("DATABASE_URL") ||
@@ -909,18 +1003,35 @@ if config_env() == :prod do
 
   host = System.get_env("PHX_HOST") || "example.com"
 
+  # With DATABASE_SSL_CA_CERT_FILE, TLS is on and the server's certificate must
+  # chain to that CA and name the host in DATABASE_URL (Postgrex's defaults).
+  # DATABASE_SSL alone encrypts without authenticating the server, so anyone on
+  # the path can complete the handshake and read the password.
+  database_ca_cert_file = System.get_env("DATABASE_SSL_CA_CERT_FILE", "")
+
   database_ssl_opts =
-    if System.get_env("DATABASE_SSL") in ~w(true 1) do
-      [ssl: true, ssl_opts: [verify: :verify_none]]
-    else
-      []
+    cond do
+      database_ca_cert_file != "" ->
+        File.regular?(database_ca_cert_file) ||
+          raise "DATABASE_SSL_CA_CERT_FILE must point to an existing PEM file with CA certificates, got: #{inspect(database_ca_cert_file)}"
+
+        [ssl: [cacertfile: database_ca_cert_file]]
+
+      System.get_env("DATABASE_SSL") in ~w(true 1) ->
+        [ssl: [verify: :verify_none]]
+
+      true ->
+        []
     end
 
   config :atlas, Atlas.Guardian,
     issuer: "atlas",
     secret_key:
       System.get_env("GUARDIAN_SECRET_KEY") ||
-        raise("environment variable GUARDIAN_SECRET_KEY is missing")
+        raise("environment variable GUARDIAN_SECRET_KEY is missing"),
+    # Verify-only, while tokens signed before a rotation are live.
+    previous_secret_key: System.get_env("GUARDIAN_SECRET_KEY_PREVIOUS"),
+    secret_fetcher: SecretFetcher
 
   config :atlas,
          Atlas.Repo,
@@ -930,13 +1041,12 @@ if config_env() == :prod do
            socket_options: maybe_ipv6
          ] ++ database_ssl_opts
 
+  # Parsed and checked by Atlas.Vault.keys!/1; its moduledoc has the rotation steps.
   config :atlas, Atlas.Vault,
-    ciphers: [
-      default: {
-        GCM,
-        tag: "AES.GCM.V1", key: Base.decode64!(encryption_key)
-      }
-    ]
+    key: System.get_env("ENCRYPTION_KEY"),
+    keys: System.get_env("ENCRYPTION_KEYS"),
+    current_key: System.get_env("ENCRYPTION_CURRENT_KEY"),
+    key_ids: System.get_env("ENCRYPTION_KEY_IDS")
 
   config :atlas, AtlasWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
@@ -951,7 +1061,8 @@ end
 if config_env() in [:dev, :test] do
   config :atlas, Atlas.Guardian,
     issuer: "atlas",
-    secret_key: "dev-only-guardian-secret-do-not-use-in-prod-aaaaaaaaaaaaaaaa"
+    secret_key: "dev-only-guardian-secret-do-not-use-in-prod-aaaaaaaaaaaaaaaa",
+    secret_fetcher: SecretFetcher
 end
 
 # ClickHouse (Engineering.Errors) - separate instance from Tuist server's analytics DB.

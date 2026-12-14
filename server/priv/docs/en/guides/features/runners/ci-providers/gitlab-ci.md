@@ -7,8 +7,6 @@
 ---
 # GitLab CI {#gitlab-ci}
 
-<!-- @snippet: ./_invite-only -->
-
 Your pipelines stay in GitLab. Tuist provides an isolated Linux or macOS machine for each job and reports its logs and outcome to GitLab and the Tuist dashboard. GitLab 19.3 or newer is required. GitLab.com and self-managed instances reachable over public HTTPS are supported.
 
 1. **Create a GitLab runner.** In your project's **Settings → CI/CD → Runners**, create a project runner. You can also use a group runner. Add all the Tuist profile labels you want to use as runner tags, for example `tuist-linux` and `tuist-macos`, and disable **Run untagged jobs**. Keep the authentication token GitLab shows, which starts with `glrt-`. You do not need to install a runner on your own machine.
@@ -61,3 +59,7 @@ Push, schedule and web pipelines of the project save their changes to cache volu
 2. In **Settings → Integrations**, paste it into **API access token** on the GitLab CI card and choose **Save changes**.
 
 Tuist then reads each merge request pipeline's merge request. Pipelines of merge requests opened from a branch of the project itself save their changes under the merge request's source branch, so the runner profile's <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">branch settings</.localized_link> apply to that branch. Merge requests from forks never save. If Tuist can't read the merge request, the job still runs and uses the cache, but its changes are discarded.
+
+## Sandbox prebuilds {#sandbox-prebuilds}
+
+The same API access token lets Tuist prepare <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> for your GitLab projects: it reads the `tuist.toml` of a project's default branch and clones it on the Macs that run its prebuilds. Add the `read_repository` scope to the token for that. See <.localized_link href="/guides/features/sandboxes#gitlab-repositories">GitLab repositories</.localized_link>.

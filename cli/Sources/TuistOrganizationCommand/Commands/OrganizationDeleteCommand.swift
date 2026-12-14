@@ -8,13 +8,12 @@ public struct OrganizationDeleteCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "delete",
             _superCommandName: "organization",
-            abstract: "Delete a new organization."
+            abstract: "Permanently delete an organization and all of its projects."
         )
     }
 
     @Argument(
         help: "The name of the organization to delete.",
-        completion: .directory,
         envKey: .organizationDeleteOrganizationName
     )
     var organizationName: String

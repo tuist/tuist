@@ -3,6 +3,7 @@ package podagent
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,17 @@ func TestStageFillsTheBudgetWithTheTopOfTheRanking(t *testing.T) {
 	if want := []string{img270Next, img271}; !reflect.DeepEqual(goldens.pulled, want) {
 		t.Fatalf("staged %v, want %v: the images the top three lines run next that the host lacks, same-day demand by name", goldens.pulled, want)
 	}
+
+	// The kept lines' next and current images are published; the line beyond
+	// the budget is not.
+	labels, _ := p.BudgetNodeLabels(context.Background())
+	label := func(image string) string {
+		return budgetNodeLabelPrefix + strings.TrimPrefix(goldenVMName(image), goldenBaseVMPrefix)
+	}
+	want := map[string]string{label(img266): "true", label(img270Next): "true", label(img270): "true", label(img271): "true"}
+	if !reflect.DeepEqual(labels, want) {
+		t.Fatalf("budget labels %v, want %v", labels, want)
+	}
 }
 
 // A fleet without a budget keeps staging only the releases of the images its
@@ -185,5 +197,19 @@ func TestRankImageLinesKeepsSandboxTemplatesFirst(t *testing.T) {
 	want := []string{img264, img266, img271}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ranking = %v, want %v: sandbox templates, then floor, then demand", got, want)
+	}
+}
+
+// A bundle's pool follows the catalog like an Xcode's, so its image ranks in
+// the golden budget by its floor and demand.
+func TestRankImageLinesCountsBundles(t *testing.T) {
+	const bundle = "ghcr.io/tuist/tuist-runner@sha256:bundle27"
+	pools := []unstructured.Unstructured{
+		withDemand(bundlePool("macos-ber1-bundle-27", bundle, "bundle-27", "stacked", 0, 0), budgetNow.Add(-time.Hour)),
+		withDemand(catalogPool("macos-ber1-27-1", img271, "27.1", "stacked", 0, 0), budgetNow.Add(-72*time.Hour)),
+	}
+
+	if got, want := rankedNext(t, pools, nil, nil), []string{bundle, img271}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ranking = %v, want %v", got, want)
 	}
 }

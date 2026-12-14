@@ -80,7 +80,7 @@ impl Accounts {
     }
 
     pub fn session_from_env(&self) -> Result<Session, Error> {
-        self.session_with_override(std::env::var("TUIST_URL").ok().as_deref())
+        self.session_with_override(std::env::var("LUFT_URL").ok().as_deref())
     }
 
     fn session_with_override(&self, explicit: Option<&str>) -> Result<Session, Error> {
@@ -89,7 +89,7 @@ impl Accounts {
         let server = parse_server(
             explicit
                 .or(registry.selected_server.as_deref())
-                .unwrap_or("https://tuist.dev"),
+                .unwrap_or("https://luft.work"),
             true,
         )?;
         let _locks = self.host_locks(&[&server])?;
@@ -179,6 +179,16 @@ impl Accounts {
         let _locks = self.host_locks(&[&server])?;
         check_cancelled(cancelled)?;
         let mut registry = self.read()?;
+        // Reauthenticating a workspace must not turn into account switching.
+        // Explicit Add account flows use an unbound session instead.
+        session.check_identity(&credentials)?;
+        if session.expected_identity().is_some() {
+            let current = self.store.read(&server)?.ok_or(Error::IdentityChanged)?;
+            session.check_identity(&current)?;
+            if self.canonical_server(&registry, &server)?.as_ref() != Some(&server) {
+                return Err(Error::IdentityChanged);
+            }
+        }
         // A CLI may have rotated or changed the target account during the
         // browser flow. Preserve the pair observed now, not ten minutes ago.
         self.capture(&mut registry, &server)?;
@@ -928,6 +938,44 @@ mod tests {
         assert_eq!(f.accounts.store.read(&f.server).unwrap(), Some(new));
         f.accounts.switch(&f.server, &saved_a).unwrap();
         assert_eq!(f.accounts.store.read(&f.server).unwrap(), Some(fresh));
+    }
+
+    #[test]
+    fn workspace_reauthentication_preserves_identity_and_rejects_stale_results() {
+        let f = Fixture::new("reauthenticate");
+        let original = f.store(&f.server, "a", "original");
+        f.accounts.remember(&f.server).unwrap();
+        let session = f.accounts.current_session(f.server.clone()).unwrap();
+        let registry = fs::read(f.accounts.path()).unwrap();
+        let other = f.store(&f.server, "b", "browser-response");
+        f.accounts.store.store(&f.server, &original).unwrap();
+        assert!(matches!(
+            f.accounts
+                .commit_sign_in(&session, other.clone(), &AtomicBool::new(false)),
+            Err(Error::IdentityChanged)
+        ));
+        assert_eq!(f.accounts.store.read(&f.server).unwrap(), Some(original));
+        assert_eq!(fs::read(f.accounts.path()).unwrap(), registry);
+
+        let renewed = f.store(&f.server, "a", "renewed");
+        let renewed_session = f
+            .accounts
+            .commit_sign_in(&session, renewed.clone(), &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(renewed_session.status().unwrap(), session.status().unwrap());
+        assert_eq!(session.access_token().unwrap(), renewed.access_token);
+
+        // An account switch while the browser is open must win over its result.
+        f.accounts.store.store(&f.server, &other).unwrap();
+        f.accounts.remember(&f.server).unwrap();
+        let switched_registry = fs::read(f.accounts.path()).unwrap();
+        assert!(matches!(
+            f.accounts
+                .commit_sign_in(&session, renewed, &AtomicBool::new(false)),
+            Err(Error::IdentityChanged)
+        ));
+        assert_eq!(f.accounts.store.read(&f.server).unwrap(), Some(other));
+        assert_eq!(fs::read(f.accounts.path()).unwrap(), switched_registry);
     }
 
     #[test]

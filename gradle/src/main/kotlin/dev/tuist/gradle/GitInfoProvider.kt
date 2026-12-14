@@ -72,6 +72,10 @@ class ProcessGitInfoProvider(
 ) : GitInfoProvider {
 
     override fun branch(): String? {
+        // Set by the user on CI systems the plugin doesn't detect, where a checkout of a bare commit
+        // leaves git without a branch to name. It wins, as it does in the CLI and tuist_ex.
+        environmentProvider("TUIST_GIT_BRANCH")?.takeIf(String::isNotEmpty)?.let { return it }
+        // A detached checkout, which git names `HEAD`, has no branch of its own.
         val gitBranch =
             runCatching { gitCommandRunner(listOf("rev-parse", "--abbrev-ref", "HEAD")) }
                 .getOrNull()
@@ -96,8 +100,15 @@ class ProcessGitInfoProvider(
         return runCatching { gitCommandRunner(listOf("describe", "--tags", "--always")) }.getOrNull()?.takeIf(String::isNotBlank)
     }
 
+    /**
+     * CI checkouts often authenticate through the remote itself (`https://user:token@host/repo.git`),
+     * a credential that names nothing about the repository and must not leave the machine, so it is
+     * dropped here, as `tuist_ex` does. scp-style and `ssh://` remotes are kept as they are.
+     */
     override fun remoteUrlOrigin(): String? =
-        runCatching { gitCommandRunner(listOf("config", "--get", "remote.origin.url")) }.getOrNull()?.takeIf(String::isNotBlank)
+        runCatching { gitCommandRunner(listOf("config", "--get", "remote.origin.url")) }.getOrNull()
+            ?.takeIf(String::isNotBlank)
+            ?.replace(httpRemoteCredentials, "$1")
 
     private fun ciRef(): String? =
         refEnvironmentVariables
@@ -110,6 +121,11 @@ class ProcessGitInfoProvider(
             .firstOrNull { it.isNotEmpty() }
 
     companion object {
+        // The userinfo of an http(s) or ftp(s) URL, also behind a remote helper (`https::https://…`):
+        // everything up to the authority's last `@`.
+        private val httpRemoteCredentials =
+            Regex("^((?:[a-z][a-z0-9+.-]*::)?(?:https?|ftps?)://)[^/?#]*@", RegexOption.IGNORE_CASE)
+
         private val refEnvironmentVariables = listOf(
             // GitHub Actions
             "GITHUB_REF",

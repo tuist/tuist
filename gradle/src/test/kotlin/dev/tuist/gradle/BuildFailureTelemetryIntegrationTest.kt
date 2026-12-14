@@ -53,7 +53,7 @@ class BuildFailureTelemetryIntegrationTest {
                 writeText("public class Broken { invalid syntax }")
             }
             fun fail(task: String): JsonObject {
-                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion(version)
+                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion(version)
                     .withEnvironment(System.getenv().filterKeys { it !in setOf("TUIST_URL", "TUIST_CACHE_ENDPOINT") } + ("TUIST_TOKEN" to "test-only-token"))
                     .withArguments(task, "--configuration-cache", "--no-watch-fs", "--stacktrace").buildAndFail()
                 return assertNotNull(reports.poll(20, TimeUnit.SECONDS), result.output)

@@ -32,13 +32,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign_structured_data(get_website_structured_data())
     |> assign_structured_data(get_software_application_structured_data())
     |> assign(:head_title, dgettext("marketing", "Tuist — Faster builds and reliable tests for every build system"))
-    |> assign(
-      :head_description,
-      dgettext(
-        "marketing",
-        "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-      )
-    )
+    |> assign(:head_description, platform_description())
     |> assign(
       :head_image,
       SocialCards.image_url("home")
@@ -487,7 +481,7 @@ defmodule TuistWeb.Marketing.MarketingController do
         :head_description,
         dgettext(
           "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents."
+          "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
         )
       )
       |> assign(:head_title, dgettext("marketing", "About Tuist: build infrastructure"))
@@ -877,9 +871,16 @@ defmodule TuistWeb.Marketing.MarketingController do
         &sitemap_entry(Tuist.Docs.Paths.public_path_from_slug(&1), nil)
       )
 
+    zero_to_bazel_entries =
+      if Tuist.BazelMigrations.launched?(),
+        do: [sitemap_entry(TuistWeb.ZeroToBazel.path(), nil)],
+        else: []
+
     entries =
       localized_entries ++
-        case_study_entries ++ page_entries ++ guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries
+        case_study_entries ++
+        page_entries ++
+        guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries
 
     conn
     |> assign(:entries, Enum.uniq_by(entries, & &1.loc))
@@ -1013,7 +1014,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       {dgettext("marketing", "What counts as cache egress and requests?"),
        dgettext(
          "marketing",
-         "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, and every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
+         "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size. Every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
        )},
       {dgettext("marketing", "Is there a free Bazel remote cache?"),
        dgettext(
@@ -1075,7 +1076,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     description =
       dgettext(
         "marketing",
-        "Managed macOS and Linux CI runners for GitHub Actions, GitLab CI, Buildkite, and Bitrise, next to a shared build cache. One-line setup. Invite-only."
+        "Managed macOS and Linux CI runners for GitHub Actions, GitLab CI, Buildkite, and Bitrise, next to a shared build cache. One-line setup."
       )
 
     conn

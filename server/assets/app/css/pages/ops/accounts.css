@@ -42,10 +42,10 @@
     flex-direction: column;
     gap: var(--noora-spacing-2);
 
-    /* The country picker has ~60 entries; cap the dropdown height so it
-       scrolls instead of covering the modal. Noora's dropdown content
-       already has `overflow-y: auto`, so we only need the max-height. */
-    & .noora-dropdown-content {
+    /* The country picker has ~60 entries; cap the list's height so it
+       scrolls instead of covering the modal. The menu panel's items already
+       scroll, so only the max-height is needed. */
+    & .noora-dropdown-content > [data-part="items"] {
       max-height: 240px;
     }
   }

@@ -143,12 +143,13 @@ defmodule AtlasWeb.PostmortemLive.Form do
                 label={domain_label(@domains, @selected_domain_ids)}
                 close_on_select={false}
               >
-                <.dropdown_item
+                <.menu_item
                   :for={domain <- @domains}
                   value={domain.id}
                   label={domain.name}
                   checked={domain.id in @selected_domain_ids}
                   on_click="toggle_domain"
+                  phx-value-data={domain.id}
                 />
               </.dropdown>
             </div>

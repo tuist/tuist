@@ -94,7 +94,8 @@ about to revoke.
 - **Flux on mgmt.** Suspend the Kustomizations so drift correction does not
   re-apply something you changed by hand
   ([flux/mgmt/README.md → Suspending and resuming](flux/mgmt/README.md#suspending-and-resuming-a-kustomization)):
-  `kubectl -n flux-system patch kustomization <name> --type merge -p '{"spec":{"suspend":true}}'`.
+  `kubectl -n flux-system patch kustomization <name> --type merge --field-manager=flux-client-side-apply -p '{"spec":{"suspend":true}}'`
+  (without that field manager, a parent Kustomization's next apply resumes it).
 - **Cluster API.** Pause every Cluster so CAPI and the providers stop creating,
   replacing or deleting machines with cloud credentials:
   `kubectl -n org-tuist patch cluster <name> --type merge -p '{"spec":{"paused":true}}'`.
@@ -125,6 +126,22 @@ reach the clusters' load balancers directly. So both layers are needed:
   The Hetzner load balancers then have no healthy targets.
 - Undo: scale back to the replica counts in the platform chart values, or
   re-run the platform install (`k8s:install-platform`), which restores them.
+
+**Turning Cloudflare off for a host.** The Ingresses with `cloudflareOnly: true`
+(`tuist.dev`, `registry.tuist.dev`, `canary.tuist.dev`, `staging.tuist.dev`)
+refuse every client outside Cloudflare's published ranges with 403. So
+setting such a record to DNS only, for example to route around a Cloudflare
+outage, blocks every user unless the allowlist goes first:
+
+1. Set `cloudflareOnly: false` for the host in
+   `infra/helm/tuist/values-managed-<env>.yaml` and deploy. When git and CI
+   are too slow, remove the annotation directly:
+   `kubectl -n <namespace> annotate ingress <name> nginx.ingress.kubernetes.io/whitelist-source-range-`
+   on the server, Faro and registry Ingresses (canary and production need an
+   elevation; see `infra/AGENTS.md`). The next deploy puts it back,
+   so the values change has to follow.
+2. Only then set the record to DNS only in Cloudflare.
+3. When the record is proxied again, set `cloudflareOnly: true` again.
 
 **Application workloads** (per env, namespace `tuist` / `tuist-<env>`, release
 `tuist`):
@@ -191,9 +208,14 @@ acceptable once the platform is offline.
    the people working the incident, then plan the CA replacement in
    [credential-rotation.md](credential-rotation.md#cluster-cas-and-serviceaccount-signing-keys).
 4. **Tailnet.** Remove suspected devices and users in the Tailscale admin
-   console; revoke auth keys and OAuth clients (`TAILSCALE_*` items). The ACL
-   ([tailscale/acls.json](tailscale/acls.json)) is applied by hand, so an
-   emergency ACL edit in the console takes effect at once; commit it afterwards.
+   console; revoke auth keys and OAuth clients (`TAILSCALE_*` items). An
+   emergency ACL edit in the console (**Edit anyway** past the lock) takes
+   effect at once. Commit the same change to
+   [tailscale/acls.json](tailscale/acls.json) afterwards: until then the drift
+   check fails and the apply workflow refuses to overwrite the edit (see
+   [tailscale/README.md](tailscale/README.md#break-glass-during-an-incident)).
+   If the policy-apply identities themselves are suspect, delete both
+   federated identities in Trust credentials.
 5. **kubectl doors.** Pomerium (`kube-<env>`) and the orb door
    (`kube-orb-<env>`) both go through the kube-impersonator sidecar in the
    Pomerium pod, so scaling Pomerium to zero in an env closes both for humans

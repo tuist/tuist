@@ -66,11 +66,8 @@
     & > [data-part="bazel-invocations-table-section"] {
       gap: var(--noora-spacing-8);
 
-      & .noora-dropdown-item:not([data-selected]) svg {
-        visibility: hidden;
-      }
-
-      & .noora-pagination-group {
+      & .noora-pagination-group,
+      & .tuist-pagination {
         margin-top: var(--noora-spacing-7);
       }
     }
@@ -85,17 +82,9 @@
       padding: var(--noora-spacing-3);
       height: 200px;
     }
-
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & > [data-part="configuration-insights-card"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
-
     & > [data-part="configuration-insights-card-chart-section"] {
       padding: var(--noora-spacing-9) var(--noora-spacing-7);
 

@@ -20,7 +20,7 @@ not require the flag, so active builds drain after it is disabled. The account
 metadata header selects a scope; it does not authenticate it.
 
 Before submitting, the gateway reads the action, its command, the input tree and
-small files from Kura with the client's credential, within 50 ms and 255 KiB. It
+small files from Kura with the client's credential, within 200 ms and 255 KiB. It
 asks for all of them with the action in one `BatchReadBlobs`, through Kura's
 `x-tuist-action-inputs` header. A cache that returns the action alone gets the
 input tree read with one `GetTree` call beside the command (three round trips),
@@ -28,7 +28,11 @@ and one without `GetTree` is walked one level per round trip. The
 server passes those blobs to the action's VM, which uses only the ones that match
 their digests and reads anything else from Kura itself. A failed or partial read
 only means the VM fetches more. Operations queued behind the account's
-concurrency drop their prefetched blobs.
+concurrency drop their prefetched blobs. The gateways run in Hetzner `fsn1` and
+the Linux runner cache in OVH, about 18 ms apart, so the deadline leaves room
+for Kura's level-by-level walk; `reapi_gateway_prefetches_total` counts a
+prefetch that seeded nothing as `timeout`, `missing` or `failed`, and
+`reapi_gateway_prefetch_seconds` shows how close prefetches come to the deadline.
 
 The VM reads what is left in as few round trips as it can. It walks the input
 tree a level at a time, with each level's directories in parallel batches. Then
@@ -37,6 +41,18 @@ to 128 files and 1 MiB. Those batches and the streams of larger files run with
 at most eight reads in flight. A toolchain tree of a few hundred directories
 therefore costs a round trip per tree level, not two per directory, which is
 what made input fetch about a second for every Rust action.
+
+An input the CAS reports missing is read once more on a new connection to the
+same endpoint before the action fails with `FAILED_PRECONDITION`, and the
+action's later reads and output uploads use that connection. The Kura Service
+routes to one primary pod, but a connection opened before the primary moved
+(a warm VM's prepared connection, say) can still reach the old one, which
+lacks what the client uploaded since. The executor reconnects at most once per
+action; `cas_reads` counts it as `reconnect`. A blob the new primary still
+lacks may have been uploaded to the old one just before the move and reaches
+the new one when its replica pulls it, normally within a second, so the
+executor then reads it again after 250 ms, 500 ms and 1 s (`replica_wait`),
+waiting at most two seconds per action before it fails.
 
 ### Scheduling
 
@@ -57,7 +73,10 @@ the same scheduler.
 
 A submission waits up to five seconds for its result, so most actions need one
 gateway request. Longer actions continue with five-second `WaitExecution`-style
-long polls that return as soon as the state changes. Completed operations stay
+long polls that return as soon as the state changes. Each poll reuses the
+client's Execute credential, so when it expires during a long action the
+gateway ends the stream with `UNAVAILABLE`, and the client resumes the
+operation with `WaitExecution` and a current credential. Completed operations stay
 readable for one minute. Queued operations fail after 15 minutes. The queue is
 bounded to sixteen times the account concurrency, at most 2048 actions, so
 several cold clients at `--jobs` of twice the concurrency fit at once; a full
@@ -149,11 +168,12 @@ what any action can reach.
 
 ### VM sizes
 
-An action that needs more memory than the default 2 vCPU, 4 GB VM sets the
-`tuist-memory-gb` execution property to 8 or 16, which gives it a 4x8192 or
-8x16384 VM (two vCPUs per 4 GB); 4 is the default. Values are generic
+An action that needs another size than the default 2 vCPU, 4 GB VM sets the
+`tuist-memory-gb` execution property to 2, 8 or 16, which gives it a 1x2048,
+4x8192 or 8x16384 VM (one vCPU per 2 GB); 4 is the default. Values are generic
 memory sizes, not per-toolchain pools, and the property is part of the action
-digest like the image.
+digest like the image. The gateway always sends the size to the server, so
+neither relies on the other's default while one of them is rolled out.
 
 - The gateway reads the size from the action's platform. It uses the action
   its prefetch read, or reads it again, retrying a slow or failed read with
@@ -162,8 +182,8 @@ digest like the image.
   `UNAVAILABLE` when it still cannot, because running the action in a smaller
   VM would only fail it. It asks the server for the project's cache endpoint
   when it no longer remembers one: clients check capabilities once per build.
-  Leases hold default VMs, so larger actions always go through the server,
-  which receives `memory_gb`.
+  Leases hold default VMs, so actions of other sizes always go through the
+  server.
 - The scheduler prepares a larger VM for each queued action that needs one;
   only default VMs stay warm. Queued actions take ready VMs of their size,
   oldest first, and the others keep their place. A size that does not fit the
@@ -171,8 +191,8 @@ digest like the image.
   take it, and ready VMs no queued action needs, warm ones included, are
   retired for it. An action larger than the account's limits can ever hold
   fails with `FAILED_PRECONDITION` without a VM.
-- Workers allow the three shapes and build the 2x4096 and 4x8192 snapshots at
-  startup; 8x16384 builds on its first action. Placement charges each VM its
+- Workers allow the four shapes and build the 1x2048, 2x4096 and 4x8192
+  snapshots at startup; 8x16384 builds on its first action. Placement charges each VM its
   own vCPUs and memory. The executor refuses an action whose size exceeds
   its VM's (`memory_gb` in the request; leases send none, the default).
 
@@ -180,17 +200,59 @@ digest like the image.
 
 Only successful, cacheable actions (exit code zero, `do_not_cache` unset) are
 stored in the action cache, after their outputs are in CAS. The guest reports
-whether a result is cacheable. The gateway sends the result to Bazel first and
-then publishes the action-cache entry to the account's Kura with the client's
-credential, in the background. Publication is best-effort: a gateway restart or
-saturation (256 pending publications) drops it, which only costs a later cache
-miss. Bazel does not depend on the entry; dependent actions read outputs from CAS.
+whether a result is cacheable. The executor stores the entry itself, from
+beside the cache and before it answers, so a client that asks the action cache
+as soon as `Execute` returns finds it; the stored copy leaves out the
+executor's usage metadata. It then reports the result as not cacheable, and
+only when that write failed (or took over five seconds) does the gateway send
+the result to the client first and publish the entry with the client's
+credential in the background. That fallback is best-effort: a gateway restart
+or saturation (256 pending publications) drops it, which only costs a later
+cache miss. Bazel does not depend on the entry; dependent actions read outputs
+from CAS.
+
+### Action records
+
+After Bazel has an executed action's result (scheduled or leased, not
+`WaitExecution` reconnections), the gateway sends the server a record of it for
+the dashboard's action inspector and the API: the invocation, target, mnemonic
+and configuration from Bazel's `RequestMetadata`, the command's arguments
+(64 KiB), environment (32 KiB), working directory, platform, declared output
+paths (32 KiB) and how many outputs were declared, the exit code and status,
+the executor's phase timestamps, the dispatch path and VM, and the first 16 KiB
+of stdout and stderr. Environment values and
+flag values whose names contain TOKEN, SECRET, PASSWORD or KEY are masked
+before they leave the gateway, and the server masks them again. The command
+comes from the prefetch when it read it; otherwise four background readers read
+the action, command and logs from Kura with the client's credential, off the
+client's path. Records are batched per project and credential (50 records or
+1 MiB, at least every second) and posted to
+`POST /api/remote-execution/:account/:project/actions`. They are best effort:
+a full queue (1,024), a failed read, a refused post or a gateway restart drops
+them (`reapi_gateway_action_records_total{result}`), and records without a
+Bazel invocation ID are not sent. The server never reads Kura for them.
+
+A record also names the digests of streams longer than 16 KiB. The server
+answers with a presigned object-storage upload for each whole stream, or its
+last 16 MiB when it is longer (the server's choice; the gateway accepts up to
+the worker's 64 MiB log bound), and the gateway copies those bytes from Kura
+with the client's credential. Copies must never slow execution down, so they
+share nothing with the client's path: they start after the record is sent, read
+Kura over their own gRPC connections (no shared HTTP/2 flow control with
+prefetches), upload with their own HTTP client, run two at a time from a queue
+of 256 that drops rather than waits, and stream through a pipe one chunk at a
+time at no more than 8 MiB/s per gateway. A short read fails the upload rather
+than storing part of the range. `reapi_gateway_action_log_copies_total{result}`
+counts copied, dropped, refused (out-of-bounds uploads) and failed copies, and
+`reapi_gateway_action_log_copy_bytes_total` the bytes. The server's
+`:remote_action_log_copies_disabled` flag stops issuing uploads, which stops
+copies without a deploy.
 
 ### Guest isolation
 
 A root `sbx-executor` in the guest downloads verified input blobs, drops the
-command to UID/GID 1000 with an explicit environment, and uploads outputs and
-logs to the project's CAS. It never looks the action up in the action
+command to `builder` (UID/GID 2000, without sudo) with an explicit
+environment, and uploads outputs and logs to the project's CAS. It never looks the action up in the action
 cache: Bazel checks it before calling `Execute`. The build does not inherit
 the CAS token. Linux `no_new_privs` prevents setuid/file-capability
 escalation. It is applied on a locked OS thread through the command's
@@ -250,7 +312,7 @@ in a batch). The guest asks sandboxd for each such blob over vsock; sandboxd
 downloads it once per node with the action's own scope and credential, verifies
 it and serves it, and the guest verifies it again while writing it to the
 workspace. A blob is kept per project CAS scope and is never served to another
-project. The cache comes out of the workers' disk budget and leaves 20% of
+project. The cache comes out of the workers' disk budget and leaves 16% of
 the host's data filesystem free, evicting its own blobs first, so it never
 crowds out runner cache volumes or pushes kubelet into evictions. Any failure,
 or no room, falls back to reading that blob, and the rest of the action's
@@ -268,6 +330,13 @@ frame follows the ordinary guest fallback. This reduces cold-fill traffic
 without adding connections or changing the account's egress ceiling. Stored
 bytes, `sandboxd_blob_cache_fetched_bytes_total` and the action's `host` read
 totals still count uncompressed content, not network bytes.
+
+Small inputs (up to 64 KiB) are still read from Kura in batches, which is
+faster than a vsock round trip per file. Before sealing, the guest lists them
+to sandboxd, which counts them toward the project's inputs image and downloads
+the ones it lacks while the action runs. Once two actions on a node have read
+an input, the node's next inputs image holds it, so a warm incremental action
+hard-links nearly all its inputs and reads only the files that changed.
 
 The host serves only while the action exec runs, only VMs of the template the
 worker is configured with, and only until the executor seals the channel
@@ -313,8 +382,9 @@ therefore always have capacity CI cannot take back, in one of two modes:
     reservations, unhealthy nodes and a stopped controller keep their
     protection, and a reservation shrinks the carve-out back to what its VMs
     hold, never below the floor.
-  - Grown carve-outs shrink back toward what their VMs hold 15 seconds after
-    the last growth.
+  - Grown carve-outs shrink back toward what their VMs hold five minutes after
+    the last growth and the last VM placed on the worker, so they last across
+    the gap between a CI job's builds. CI pressure shrinks them at once.
   - A fleet-wide floor (`sandboxes.remoteExecutionFloorSlots` in the tuist
     chart, 0 to disable) makes the workers one pool of the runners-controller's
     compute allocator, counted in slots, beside the runner pools. Its load is
@@ -326,6 +396,15 @@ therefore always have capacity CI cannot take back, in one of two modes:
     grows a carve-out to that share before any action arrives, and never
     shrinks it below while the grant is fresh, so a stopped controller leaves
     only `floorSlots`.
+  - While an account runs builds, the floor rises to what its builds ask
+    for at once: the server learns, per account, the 90th percentile of the
+    slots a build's actions request in its first 2 s over 14 days, while the
+    account started a build in the last 30 minutes, capped at its memory
+    limit (`Tuist.RemoteExecution.LearnedFloor`, the
+    `remote_execution_floor_slots` scaling signal). The controller takes it
+    when it is above the fixed floor, up to
+    `sandboxes.remoteExecutionMaxLearnedFloorSlots` (0 ignores it). A
+    batch's first build still starts on the fixed floor.
 
   The worker connects to the server as `<node>.remote-execution`, beside the
   node's agent daemon, which connects as the node itself. The runners
@@ -339,9 +418,15 @@ Placement requires the deployment's image ready on the node, memory/disk capacit
 `execution_deadlines` capability; old daemons are rejected. Each slot is 2 vCPUs,
 4 GiB guest RAM, 64 MiB VM overhead and a 10 GiB workspace; the daemon reserves
 another 512 MiB. On shared hosts only the floor's CPU is requested; guests above
-it use idle cores. Disk budgets must cover templates, rootfs clones, workspaces
-and host headroom, and on shared hosts must leave room beside the agent daemon's
-budget and runner caches on the same filesystem. Workers jail guests from UID
+it use idle cores. Placement reserves each VM's memory image plus 6 GiB of
+writes against the worker's disk budget and the filesystem's free space above
+the disk guard's line, not its sparse rootfs and workspace: VMs are single-use
+and never paused, and in the week to 2026-12-14 none held more than its memory
+image plus 1 GiB, while the full 44 GiB let three hosts hold 0 to 6 VMs. Disk
+budgets must cover templates and host headroom, and on shared hosts must leave
+room beside the agent daemon's budget and runner caches on the same filesystem.
+A no-room placement counts each worker's first failed check in
+`tuist_remote_execution_placement_refusals_total` (`reason`). Workers jail guests from UID
 30000 so their jails never share a UID with the agent daemon's.
 
 Disconnecting a client does not cancel its operation. The API does not implement
@@ -356,8 +441,10 @@ succeeds; node orphan reconciliation removes VMs whose rows are gone.
 
 Per-action bounds: 4 MiB protobuf metadata, 1 GiB individual blob, 8 GiB combined
 input/output transfer, 50,000 filesystem entries, depth 128, 64 MiB per log and
-128 KiB result protobuf. Exceeding a bound fails explicitly. The gateway permits
-128 concurrent requests/streams per replica.
+128 KiB result protobuf. Exceeding a bound fails explicitly. Each gateway replica
+serves 512 requests/streams at once; further ones wait for a free slot until
+their client cancels or its deadline passes, since a rejected `Execute` fails the
+Bazel build.
 
 ## Build and rollout
 
@@ -376,17 +463,25 @@ input/output transfer, 50,000 filesystem entries, depth 128, 64 MiB per log and
    start stops on canary. The cascade calls it again after every production or
    hotfix deploy (a hotfix skips canary), so the runners controller that
    recognises remote execution workers is always deployed first. Both reuse the
-   template and sandboxd tags that run published. Production workers are not
-   replaced automatically. Dispatch it by hand for staging or to pin other
-   tags. It publishes the guest template and the execution gateway
+   template and sandboxd tags that run published. Dispatch it by hand for
+   staging or to pin other tags. How it rolls workers is under "Worker
+   upgrades" below. It publishes the guest template and the execution gateway
    (`ghcr.io/tuist/tuist-remote-execution`, both under the sandbox image's
    source-derived tag) and sandboxd unless given published tags,
    then installs the release into `tuist-sandboxes`. The gateway's Ingress uses
-   the dedicated `nginx-grpc` controller with TLS and a 16-minute proxy timeout;
+   the dedicated `nginx-grpc` controller with TLS and a 16-minute proxy timeout.
+   In production, `gateway.nodeSelector` places the gateways on the runner hosts
+   beside the workers and eu-west Kura. Their Ingress stays on `nginx-grpc`: the
+   host-network `execution-eu-west` controller publishes node addresses, which
+   the runners' egress policy (world addresses on 443 only) does not reach.
+   Tuist runners skip the load balancer: with
+   `runnersFleet.remoteExecutionGateway` set in the tuist chart, Linux runner
+   containers get `TUIST_EXECUTION_ENDPOINT` naming the gateway Service and may
+   reach its Pods on 50051;
    `platform-external-dns` publishes its host to Cloudflare (DNS-only), and the
    workflow fails if the host does not resolve within five minutes. The gateway
    must reach the accounts' Kura endpoints to publish action-cache entries.
-   Upgrades replace gateways; workers roll out `OnDelete` (see Rollback). The
+   Upgrades replace gateways; workers roll out `OnDelete`. The
    server's network policy admits pods labelled `tuist.dev/remote-execution`
    from the sandbox namespace.
 4. Confirm hosts report `execution_deadlines: true`, `execution_slots > 0`, and a
@@ -404,8 +499,8 @@ input/output transfer, 50,000 filesystem entries, depth 128, 64 MiB per log and
      daemons are configured with (`TEMPLATE_TAG`) and have ready. Daemons keep
      older tags ready so they take work mid-rollout; those count only for a
      daemon whose own tag is not ready yet. Workers roll out `OnDelete`, so it
-     changes only when an operator replaces them, and while they are replaced
-     the majority wins.
+     changes as the deploy replaces them, and while they are replaced the
+     majority wins.
    - **CAS:** the account's Linux runner cache
      (`Tuist.Kura.runner_cache_endpoint_url/2`), the Kura instance a Linux CI
      job of the account uploads into, as `grpc(s)://` on the same port. The
@@ -436,6 +531,51 @@ input/output transfer, 50,000 filesystem entries, depth 128, 64 MiB per log and
    with the default properties when the platform has none. Re-running setup without `--remote-execution`
    opts the workspace out.
 
+### Worker upgrades
+
+With `workers.vmm.enabled` and `workers.vmm.inPlaceUpgrades` in the
+environment's values, a worker Pod has the agent daemon's layout
+(`infra/sandboxd/AGENTS.md`, "Process model"): Firecracker runs in a `vmm`
+container on its own pinned image (`workers.vmm.tag`), and the daemon reads
+its deploy-wide settings from the `<release>-workers-config` ConfigMap. The
+deploy then rolls workers in every environment, production included, with
+`.github/scripts/sandboxd-upgrade.sh`:
+
+- A new sandboxd image or ConfigMap restarts only the daemon container. Its
+  VMs stay in `vmm` and the new daemon re-attaches them, so warm VMs survive
+  and the account's pool does not refill. An action executing at that moment
+  fails (`exec` ends with the daemon's connection), and Bazel retries it. The
+  node blob cache stays on the node's disk, and the new daemon restores it.
+  Where one
+  worker is the environment's only execution daemon (staging, canary), no
+  daemon is connected for the second or two of the restart. Queued actions
+  wait through it: the scheduler keeps its settings while no daemon reports
+  an image, instead of failing them with `FAILED_PRECONDITION`, which Bazel
+  does not retry.
+- Any other change replaces the worker: a new template tag (the `template`
+  init container installs it, and `TEMPLATE_TAG` stays in the Pod's
+  environment), the vmm image, `JAIL_UID_BASE`, or the Pod layout. The deploy
+  first waits until the worker holds no VM for three reads in a row, at most
+  five minutes. A worker still busy after that is replaced anyway, and its
+  actions fail and are retried. The deploy then waits for each worker's
+  `bazel` shapes to be ready.
+- The server resizes `vmm`, which holds the floor-to-ceiling carve-out on
+  shared hosts, instead of `sandboxd`, whose resources are fixed
+  (`workers.vmm.daemonResources`). `Tuist.Kubernetes.Client.sandbox_vm_container/1`
+  picks the container, so the server needs no change.
+
+Without in-place upgrades, `replace_workers` (the canary leg) replaces the
+workers not on the new spec, and production workers stay on their old images
+until an operator replaces them.
+
+Turning on the layout changes every worker's Pod spec, so it is itself a
+replacement: each environment takes one drained roll when its values first
+enable it. Enable it one environment at a time (staging, canary,
+production), each in its own deploy, preferably when the environment has no
+remote execution traffic, and check that every worker reports
+`sandboxd_config_info` and has both containers ready before the next
+environment. Moving `workers.vmm.tag` later is a replacement roll too.
+
 ## Observability
 
 The **Tuist Remote Execution** dashboard (`infra/grafana-dashboards/remote-execution.json`)
@@ -443,12 +583,16 @@ reads three sources, none labelled by account or project:
 
 - Gateways export `reapi_gateway_*` on port 9090: Execute calls by path (`lease`
   or `server`) and final status, Execute latency, how inputs were prefetched,
-  action-cache publication outcomes and admitted streams.
+  action-cache publication outcomes, action-record delivery, admitted
+  streams, and `reapi_gateway_action_deadlines_total`: actions that came back
+  `DEADLINE_EXCEEDED` with no result because the executor's session ran out
+  (the Execute call itself counts as `OK`).
   `reapi_gateway_action_phase_seconds{phase}` splits each executed action into
   `queued` (admission to worker start, including VM creation), `input_fetch`,
   `execution` and `output_upload` from the executor's metadata; gateways also
-  log one `action phases:` line per action with the same durations. When
-  `input_fetch` takes 5 s or more, the line ends with the executor's
+  log one `action phases:` line per action with the same durations and the
+  `account/project` it ran for. When
+  `input_fetch` takes 500 ms or more, the line ends with the executor's
   `cas_reads` summary. The executor carries it in the result's
   `auxiliary_metadata`, and the gateway removes it before answering the client
   or publishing to the action cache, so it is never stored. It has input reads
@@ -463,8 +607,9 @@ reads three sources, none labelled by account or project:
   bypass the scheduler, so they appear only in the gateway metrics.
 - Worker daemons export the existing `sandboxd_*` metrics on port 9090.
 
-Four warning rules cover failing Execute calls, refused submissions, failing VM
-preparation and timed-out leases. They are recorded in
+Five warning rules cover failing Execute calls, actions stuck until the
+executor's deadline, refused submissions, failing VM preparation and
+timed-out leases. They are recorded in
 [`remote-execution-alert-rules.json`](../helm/k8s-monitoring/remote-execution-alert-rules.json)
 and documented in [alerts.md](../helm/k8s-monitoring/alerts.md#remote-execution-rules).
 Create them in Grafana before enabling the first account. Merging the file
@@ -475,9 +620,11 @@ does not provision them.
 Disable the account flag. The scheduler fails queued
 actions, retires idle VMs and lets running actions finish. Wait until the
 account has no `sandboxes` rows with `purpose = remote_execution`; an unreachable
-host is not evidence that its VMs stopped. The workers use `OnDelete` rollout:
-update images only after draining, then replace daemon Pods through the
-authorized deployment workflow. Keep the additive migration during a code
+host is not evidence that its VMs stopped. To roll back worker images,
+redeploy the previous tags through the deployment workflow, which rolls the
+workers as in "Worker upgrades". To leave the vmm layout, set
+`workers.vmm.enabled: false`: that is another drained replacement of every
+worker. Keep the additive migration during a code
 rollback. Do not drop its table or columns while server replicas or executor VMs
 use them.
 

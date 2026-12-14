@@ -23,6 +23,20 @@ defmodule Condukt.Session.CompactionTest do
     def clear(_opts), do: :ok
   end
 
+  defmodule HTTPProvider do
+    def init(opts), do: opts
+
+    def call(conn, {script, owner}) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(owner, {:http_request, conn.request_path, body})
+      {status, content_type, body} = Agent.get_and_update(script, fn [next | rest] -> {next, rest} end)
+
+      conn
+      |> Plug.Conn.put_resp_content_type(content_type)
+      |> Plug.Conn.send_resp(status, body)
+    end
+  end
+
   defmodule RejectingCompactor do
     def compact(_messages, _opts), do: {:error, :unavailable}
   end
@@ -56,6 +70,7 @@ defmodule Condukt.Session.CompactionTest do
   end
 
   @old String.duplicate("o", 2_000)
+  @request_body_limit "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes"
 
   test "compacts tool results before the next model request, not just at run completion" do
     call = ReqLLM.ToolCall.new("lookup-1", "lookup", "{}")
@@ -149,6 +164,53 @@ defmodule Condukt.Session.CompactionTest do
     for mode <- [:run, :stream] do
       @tag mode: mode
       @tag :capture_log
+      test "#{mode} recovers an HTTP400 request-byte rejection through the provider adapter", %{mode: mode} do
+        error = JSON.encode!(%{"type" => "invalid_request_error", "message" => @request_body_limit})
+
+        success =
+          if mode == :run do
+            {200, "application/json",
+             JSON.encode!(%{
+               "id" => "chat-success",
+               "choices" => [%{"message" => %{"role" => "assistant", "content" => "done"}, "finish_reason" => "stop"}]
+             })}
+          else
+            chunk = %{"choices" => [%{"index" => 0, "delta" => %{"content" => "done"}, "finish_reason" => "stop"}]}
+            {200, "text/event-stream", "data: #{JSON.encode!(chunk)}\n\ndata: [DONE]\n\n"}
+          end
+
+        script = start_supervised!({Agent, fn -> [{400, "application/json", error}, success] end})
+        server = start_supervised!({Bandit, plug: {HTTPProvider, {script, self()}}, port: 0, ip: {127, 0, 0, 1}})
+        {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+        {pid, _model_id} =
+          overflow_session([],
+            model: "groq:llama-3.3-70b-versatile",
+            api_key: "test-key",
+            base_url: "http://127.0.0.1:#{port}/v1",
+            retry: false
+          )
+
+        case mode do
+          :run -> assert Condukt.run(pid, "new prompt") == {:ok, "done"}
+          :stream -> assert {:text, "done"} in Enum.to_list(Condukt.stream(pid, "new prompt"))
+        end
+
+        assert_receive {:http_request, "/v1/chat/completions", rejected}
+        assert_receive {:http_request, "/v1/chat/completions", retried}
+        refute_receive {:http_request, _, _}, 20
+        assert rejected =~ @old
+        refute retried =~ @old
+        assert retried =~ "new prompt"
+        assert byte_size(retried) < byte_size(rejected)
+        assert_receive {:compacting, [@old, "old answer"]}
+        refute_received {:compacting, _}
+      end
+    end
+
+    for mode <- [:run, :stream] do
+      @tag mode: mode
+      @tag :capture_log
       test "#{mode} compacts and retries the rejected request once", %{mode: mode} do
         {pid, model_id} =
           overflow_session(
@@ -235,25 +297,64 @@ defmodule Condukt.Session.CompactionTest do
       assert context_text(retried) == "summary\nnew prompt"
     end
 
+    for output <- [:text, :thinking] do
+      @tag output: output
+      @tag :capture_log
+      test "stream returns the rejection without a retry after #{output}", %{output: output} do
+        {pid, model_id} = overflow_session([])
+        chunk = if output == :text, do: ReqLLM.StreamChunk.text("partial"), else: ReqLLM.StreamChunk.thinking("partial")
+
+        partial =
+          Stream.concat(
+            [chunk],
+            Stream.map([:chunk], fn _ -> raise stream_overflow(JSON.encode!(%{"message" => @request_body_limit})) end)
+          )
+
+        stub_stream(pid, model_id, [
+          stream_response(partial),
+          stream_response([ReqLLM.StreamChunk.text("must not retry")])
+        ])
+
+        events = Condukt.stream(pid, "new prompt") |> Enum.to_list()
+        assert {output, "partial"} in events
+        assert Enum.any?(events, &match?({:error, %ReqLLM.Error.API.Stream{}}, &1))
+        refute {:text, "must not retry"} in events
+        assert_receive {LLMProvider, :stream_request, ^model_id, _, _}
+        refute_receive {LLMProvider, :stream_request, ^model_id, _, _}, 20
+        refute_received {:compacting, _}
+      end
+    end
+
     @tag :capture_log
-    test "stream returns the rejection without a retry once output was emitted" do
-      {pid, model_id} = overflow_session([])
+    test "request-byte recovery does not repeat a completed tool effect" do
+      effects = :counters.new(1, [:atomics])
+      call = ReqLLM.ToolCall.new("effect-1", "effect", "{}")
 
-      partial =
-        Stream.concat([ReqLLM.StreamChunk.text("partial")], Stream.map([:chunk], fn _ -> raise stream_overflow() end))
+      tool =
+        Condukt.tool(
+          name: "effect",
+          description: "Record an effect",
+          parameters: %{type: "object", properties: %{}},
+          call: fn _, _ ->
+            :counters.add(effects, 1, 1)
+            {:ok, "recorded"}
+          end
+        )
 
-      stub_stream(pid, model_id, [
-        stream_response(partial),
-        stream_response([ReqLLM.StreamChunk.text("must not retry")])
-      ])
+      {pid, model_id} =
+        overflow_session(
+          [
+            LLMProvider.response(%ReqLLM.Message{role: :assistant, content: [], tool_calls: [call]}, :tool_calls),
+            {:error, request_body_overflow()},
+            LLMProvider.text_response("done")
+          ],
+          tools: [tool]
+        )
 
-      events = Condukt.stream(pid, "new prompt") |> Enum.to_list()
-      assert {:text, "partial"} in events
-      assert Enum.any?(events, &match?({:error, %ReqLLM.Error.API.Stream{}}, &1))
-      refute {:text, "must not retry"} in events
-      assert_receive {LLMProvider, :stream_request, ^model_id, _, _}
-      refute_receive {LLMProvider, :stream_request, ^model_id, _, _}, 20
-      refute_received {:compacting, _}
+      assert Condukt.run(pid, "new prompt") == {:ok, "done"}
+      assert :counters.get(effects, 1) == 1
+      for _ <- 1..3, do: assert_receive({LLMProvider, :request, ^model_id, _, _})
+      refute_receive {LLMProvider, :request, ^model_id, _, _}, 20
     end
 
     @tag :capture_log
@@ -305,12 +406,12 @@ defmodule Condukt.Session.CompactionTest do
       invalid = %ReqLLM.Error.API.Request{status: 400, reason: "messages: roles must alternate"}
 
       scenarios = [
-        still_rejected: {[{:error, anthropic_overflow()}, {:error, anthropic_overflow()}], [], 2},
-        no_compactor: {[{:error, anthropic_overflow()}], [compactor: nil, background_compaction: false], 1},
+        still_rejected: {[{:error, request_body_overflow()}, {:error, request_body_overflow()}], [], 2},
+        no_compactor: {[{:error, request_body_overflow()}], [compactor: nil, background_compaction: false], 1},
         other_rejection: {[{:error, invalid}], [], 1},
-        nothing_to_compact: {[{:error, anthropic_overflow()}], [history: []], 1},
+        nothing_to_compact: {[{:error, request_body_overflow()}], [history: []], 1},
         synchronous_no_change:
-          {[{:error, anthropic_overflow()}], [compactor: {ToolResultPrune, []}, background_compaction: false], 1}
+          {[{:error, request_body_overflow()}], [compactor: {ToolResultPrune, []}, background_compaction: false], 1}
       ]
 
       for {name, {responses, opts, requests}} <- scenarios do
@@ -396,14 +497,20 @@ defmodule Condukt.Session.CompactionTest do
     end
   end
 
-  # What a ReqLLM stream raises when Anthropic answers with that rejection.
-  defp stream_overflow do
-    cause =
-      Failure.api_error(
-        400,
-        ~s|{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 213462 tokens > 200000 maximum"}}|,
-        []
-      )
+  defp request_body_overflow do
+    request = Req.new(url: "https://provider.test")
+    response = Req.Response.new(status: 400, body: %{"message" => @request_body_limit})
+    {_request, error} = StepError.handle({request, response})
+    error
+  end
+
+  # What a ReqLLM stream raises when the provider rejects the request.
+  defp stream_overflow(body \\ nil) do
+    body =
+      body ||
+        ~s|{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 213462 tokens > 200000 maximum"}}|
+
+    cause = Failure.api_error(400, body, [])
 
     %ReqLLM.Error.API.Stream{reason: "Stream failed: #{inspect(cause)}", cause: cause}
   end

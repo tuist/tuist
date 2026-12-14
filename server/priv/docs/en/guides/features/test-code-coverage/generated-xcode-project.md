@@ -78,6 +78,10 @@ tuist coverage complete
 
 The command reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
 
+### Coverage paths {#coverage-paths}
+
+In a repository that holds other projects too, limit coverage and coverage-based test selection to the files that belong to your project with `.coverage(upload: true, paths: ["**", "../Shared/**"])`, globs relative to the directory of your `Tuist.swift`. When at least one pattern isn't an exclusion, the local Swift packages your project builds from inside the repository are added for you. The <.localized_link href="/guides/features/test-code-coverage/xcode#coverage-paths">Xcode guide</.localized_link> describes the patterns.
+
 ### Run the whole suite on your default branch {#full-runs}
 
 > [!IMPORTANT] SET UP A FULL RUN

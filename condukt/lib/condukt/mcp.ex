@@ -42,6 +42,13 @@ defmodule Condukt.MCP do
   Servers can also be supplied per-call through the `:mcp_servers` option
   on `Condukt.run/3` and through an agent module's `start_link/1`.
 
+  `Condukt.MCP.Server.protocol` defaults to `:auto`: initialize first, then
+  one 2026-07-28 stateless discovery attempt only after a valid rejection
+  or selection of that revision. Pin `"2025-03-26"` or `"2026-07-28"` for
+  deterministic selection. HTTP+SSE remains legacy-only. Stateless support
+  is tools-only: input-required continuations are rejected, and uncertain
+  tool effects are never retried automatically.
+
   ## Authentication
 
   v1 supports two HTTP authentication modes declared on the server:
@@ -52,8 +59,8 @@ defmodule Condukt.MCP do
       `{:op, "op://..."}`, or `{provider_module, opts}`.
     * `{:client_credentials, opts}` performs an OAuth 2.0 client
       credentials grant against `:token_url` using `:client_id`/`:client_secret`
-      (or `_env` variants) and caches the access token until a request
-      fails with `401`, at which point it refreshes once.
+      (or `_env` variants). A failed tool request is not refreshed and
+      replayed automatically.
 
   Interactive OAuth flows that require a browser are intentionally not
   supported by the headless library. Resolve such tokens out of band
@@ -80,8 +87,8 @@ defmodule Condukt.MCP do
   @doc """
   Starts an MCP client for the given server spec.
 
-  This returns once the `initialize` handshake and `tools/list` exchange
-  have completed. Use `Condukt.MCP.Client.call_tool/4` to invoke tools
+  This returns once protocol negotiation and tool discovery have completed.
+  Use `Condukt.MCP.Client.call_tool/4` to invoke tools
   on the connected server.
   """
   def start_link(%Server{} = server, opts \\ []) do

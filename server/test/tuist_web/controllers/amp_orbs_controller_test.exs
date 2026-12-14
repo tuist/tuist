@@ -114,6 +114,7 @@ defmodule TuistWeb.AmpOrbsControllerTest do
     for {reason, status, hint} <- [
           {:no_capacity, 503, ["admission"]},
           {{:host_busy, :ci}, 503, ["admission"]},
+          {:not_connected, 503, ["admission"]},
           {:sandbox_concurrency_limit, 429, ["admission"]},
           {:sandbox_account_busy, 409, ["admission"]},
           {:locked, 409, ["admission"]},
@@ -184,6 +185,22 @@ defmodule TuistWeb.AmpOrbsControllerTest do
 
     request(conn, %{"operation" => "spawn", "orb_token" => "orb-fixture", "template" => "macos", "vcpus" => 8})
     assert_received {:shape, %{platform: :linux, template: "default", vcpus: 4, memory_mb: 8192}}
+  end
+
+  test "a macOS Orb of an account with only Linux open is refused for good, without a sandbox", %{
+    conn: conn,
+    integration: integration,
+    user: user
+  } do
+    identity(integration)
+    stub(Tuist.FeatureFlags, :sandbox_platform_enabled?, fn _account, platform -> platform == :linux end)
+
+    result = request(conn, %{"operation" => "spawn", "orb_token" => "orb-fixture", "orb_type" => "macos"})
+
+    assert response(result, 403) == "macOS Orbs are not enabled for this account"
+    assert get_resp_header(result, "x-tuist-orb-refusal") == ["platform-not-enabled"]
+    assert get_resp_header(result, "x-tuist-orb-retry") == []
+    assert Tuist.Sandboxes.list_sandboxes(user.account) == []
   end
 
   test "an unknown orb type is refused before dispatch", %{conn: conn, integration: integration} do

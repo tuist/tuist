@@ -31,6 +31,7 @@ blocked_account_handles = [
   "support",
   "faq",
   "terms",
+  "zero-to-bazel",
   "privacy",
   "cookie",
   "legal",
@@ -147,11 +148,6 @@ config :boruta, Boruta.Oauth,
   ],
   token_generator: Tuist.OAuth.TokenGenerator
 
-# Condukt sessions are registered cluster-wide, so a thread run's session is
-# reached by id from any node, as `Tuist.Threads.ExitWatchWorker` does when it
-# runs on another pod than the session.
-config :condukt, session_registry: Condukt.Sessions.Registry.PG
-
 config :ecto_ch,
   default_table_engine: "MergeTree"
 
@@ -233,6 +229,14 @@ config :esbuild,
     ],
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
+  ],
+  # Zero to Bazel stands apart from the Tuist dashboard and marketing site:
+  # only the LiveView client and its own stylesheet, no Noora.
+  zero_to_bazel: [
+    args:
+      ~w(zero_to_bazel.js --bundle --target=es2017 --outdir=../../priv/static/zero-to-bazel/assets --entry-names=bundle),
+    cd: Path.expand("../assets/zero_to_bazel", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
 
 config :excellent_migrations, start_after: "20240926093919"
@@ -281,6 +285,12 @@ config :logger, :console,
     # Explicit sign-in outcome. Every outcome redirects, so the response status
     # cannot distinguish a failure from a success.
     :auth_outcome,
+    # Keyed pseudonym of the sign-in email: counts distinct usernames tried
+    # per client_address without logging addresses (Tuist.ThreatIndicators).
+    :auth_principal,
+    # Attack-tool fingerprint kind and the account/project it was seen on.
+    :threat_indicator,
+    :threat_subject,
     :selected_account_id,
     :selected_account_handle,
     :selected_project_id,
@@ -332,6 +342,7 @@ config :logger, :console,
     :labels,
     :installation_id,
     :requested_labels,
+    :sender,
     # Tuist.Runners.Buildkite structured fields
     :queue,
     :job_uuid,
@@ -353,6 +364,9 @@ config :logger, :console,
     :connection_id,
     :reported_pod,
     :reported_pool,
+    # A sandbox node's report about a sandbox placed on another node.
+    :assigned_node,
+    :reported_state,
     :binding,
     :open_sessions,
     :reason,
@@ -380,6 +394,7 @@ config :logger, :console,
     :observed_pods,
     :claims,
     :sessions,
+    :dispatched_pods,
     :pods,
     :missing,
     :newly_marked,
@@ -416,6 +431,8 @@ config :logger, :console,
     :reconciling,
     # Tuist.Sandboxes structured fields
     :sandbox_id,
+    :assigned_node,
+    :reported_state,
     :agent_environment_id,
     :anthropic_environment_id,
     :environment_id,
@@ -426,6 +443,10 @@ config :logger, :console,
     :restore_ms,
     :admit_ms,
     :node_call_ms,
+    # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
+    :node_op,
+    :round_trip_ms,
+    :node_ms,
     :placement_ms,
     # Each connected macOS host's warm VM and why it was or was not chosen
     :shape,
@@ -435,6 +456,10 @@ config :logger, :console,
     :snapshot_ms,
     :mem_bytes,
     :disks_synced,
+    # Which check refused a disk snapshot's room on its node
+    :ceiling_bytes,
+    :fits_budget,
+    :fits_filesystem,
     :from_archive,
     :archive_key,
     :archive_bytes,
@@ -445,6 +470,8 @@ config :logger, :console,
     :preferred_node,
     :cache_offered,
     :cache_attached,
+    :cache_volume_id,
+    :cache_generation,
     :checkout_nodes,
     :placement_path,
     # Why each node holding a disk snapshot refused a sandbox
@@ -525,9 +552,6 @@ config :tuist, Oban,
   repo: Tuist.Repo,
   notifier: Oban.Notifiers.PG
 
-# Durable agent sessions by kind (`Tuist.Agents.Runner`).
-config :tuist, Tuist.Agents.Runner, kinds: %{"thread" => Tuist.Threads.Host}
-
 # Configures the mailer
 #
 # By default it uses the "Local" adapter which stores the emails
@@ -551,7 +575,8 @@ config :tuist, :blocked_account_handles, blocked_account_handles
 
 # Retained for migrations that read the original account reservation list.
 config :tuist, :blocked_handles, blocked_account_handles
-config :tuist, :blocked_project_handles, blocked_account_handles -- ["app"]
+# Account pages that share the `/:account/:segment` namespace with projects.
+config :tuist, :blocked_project_handles, (blocked_account_handles -- ["app"]) ++ ["pulse"]
 config :tuist, :dev_all_locales, System.get_env("TUIST_DEV_ALL_LOCALES") in ~w(1 true TRUE yes YES)
 # Share of each platform's runner fleet Air accounts may hold together (Tuist.Runners.AirShare).
 config :tuist, :runner_air_fleet_share_percent, 15
@@ -597,6 +622,19 @@ config :tuist, :runner_linux_shapes, [
   %{vcpus: 16, memory_gb: 64}
 ]
 
+# macOS OS catalog: the macOS releases a macOS profile can run on, each
+# with every Xcode above built for it unless `xcode_versions` lists the
+# ones that are. Managed deploys override it at boot from
+# `TUIST_RUNNER_MACOS_OS_VERSIONS`, which Helm renders from
+# `runnersFleet.macosVersions`. `default: true` is the release new
+# profiles get; `product_version` is the point release the images run,
+# shown under the release's name. `macos-26` profiles, and macOS rows without an OS, keep
+# the pools without an OS suffix (`Tuist.Runners.Catalog.macos_os_versions/0`).
+config :tuist, :runner_macos_os_versions, [
+  %{os_version: "macos-27", product_version: "27.2"},
+  %{os_version: "macos-26", product_version: "26.6.2", default: true}
+]
+
 # macOS shape catalog. Same role as `:runner_linux_shapes`. Managed
 # deploys override at boot from `TUIST_RUNNER_MACOS_SHAPES` (Helm
 # injects from `runnersFleet.shapes`).
@@ -632,6 +670,32 @@ config :tuist, :runner_macos_xcode_versions, [
   %{xcode_version: "26.0.1"}
 ]
 
+# Log-only detection rules. Add {label, regex_or_lowercase_exact_values} to
+# any field without changing the detector or generic Pulse alert. Labels must
+# use lowercase letters/underscores. Regexes use E so release configuration can
+# serialize them. Runtime overrides must be applied consistently to all replicas.
+# Initial indicators: https://bitrise.io/artex-incident-report (Nov 19, 2026).
+config :tuist, :threat_indicator_rules,
+  user_agent: [
+    {"pentest_label",
+     ~r/pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only/iE},
+    # Other agents use the same SDK, so this is a weaker, separate signal.
+    {"norma", ~r{\bnorma/0\.4\b}iE}
+  ],
+  path: [{"canary", ~r"/_i\d{3,5}_probe_[a-z_]+|/nope-\d{3,5}(?:/|$)"E}],
+  address: [{"actor", ["74.211.97.67", "118.100.234.120", "95.40.73.129"]}],
+  name: [
+    {"actor", ["auwiqns"]},
+    # Require a suffix letter, retain numbered suffixes (i1170den2), and
+    # exclude bare i7000/email-derived i123 and x86 names like i686-linux.
+    {"intent_id", ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z0-9-]{0,11}$/iE},
+    {"probe", ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/iE}
+  ],
+  email: [
+    {"actor", ["wanyyj999@gmail.com"]},
+    {"probe", ~r/^pentest-?prob[a-z0-9-]*@/iE}
+  ]
+
 config :tuist, :urls,
   production: "https://tuist.dev",
   contact: "mailto:contact@tuist.dev",
@@ -643,7 +707,6 @@ config :tuist, :urls,
   linkedin: "https://www.linkedin.com/company/tuistio",
   newsletter: "https://lists.tuist.dev/subscription/form",
   podcast: "https://podcast.tuist.dev",
-  peertube: "https://videos.tuist.dev",
   status: "https://status.tuist.dev",
   get_started: "https://tuist.dev/en/docs",
   forum: "https://community.tuist.dev",

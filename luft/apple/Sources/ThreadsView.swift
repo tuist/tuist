@@ -12,7 +12,9 @@ struct AppThread: Decodable, Identifiable {
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
 
-    var working: Bool { state == "queued" || state == "running" }
+    var working: Bool {
+        state == "queued" || state == "running"
+    }
 }
 
 private struct Freshness: Decodable {
@@ -35,39 +37,13 @@ extension AppClient {
         Task {
             // A request the sheet never showed leaves `compose` set; navigating to it again
             // would not change it, so leave it first.
-            if view.navigation.compose != nil { await perform("navigation_back") }
+            if view.navigation.compose != nil {
+                await perform("navigation_back")
+            }
             await perform("navigate", ["url": "/threads/new"])
         }
     }
 }
-
-#if os(iOS)
-    private extension View {
-        /// A sidebar row on the background, like chats in Claude, marked when it is open.
-        func sidebarRow(selected: Bool) -> some View {
-            // Dense like Claude's, but still the 44-point tap target the HIG asks for.
-            frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .listRowBackground(selected ? Noora.backgroundTertiary : Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-    }
-
-    /// Only the icon where the title wouldn't fit; VoiceOver reads the title either way.
-    private struct SidebarLabelStyle: LabelStyle {
-        let iconOnly: Bool
-
-        @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-            if iconOnly {
-                configuration.icon
-            } else {
-                Label(configuration)
-            }
-        }
-    }
-#endif
 
 /// The threads inbox: Active and Archived, with running threads first and
 /// snoozed ones last, out of the way until they matter again.
@@ -78,124 +54,99 @@ struct ThreadsView: View {
     /// The inbox, owned by `AppWorkspace` so it outlives this view: switching
     /// tabs shows it as it was instead of an empty list and a spinner.
     let inbox: ThreadInbox
-    /// The Mac's open thread: the list is the middle column of a split view, as in Mail.
+    /// The open thread: the list is the middle column of a split view, as in Mail.
+    /// Collapsed on iPhone, picking a row pushes the thread.
     var selection: Binding<String?> = .constant(nil)
-    /// Opens a destination from the iPhone's sidebar, which then closes.
-    var open: (WorkspaceRoute) -> Void = { _ in }
     @State private var showingArchived = false
 
-    private var threads: [AppThread] { inbox.threads }
-    private var nextCursor: String? { inbox.nextCursor }
-    private var loaded: Bool { inbox.loaded }
-    private var available: Bool { inbox.available }
-    private var signInRequired: Bool { inbox.signInRequired }
-    private var loading: Task<Void, Never>? { inbox.loading }
-    private var error: String? { inbox.error }
+    private var threads: [AppThread] {
+        inbox.threads
+    }
+
+    private var nextCursor: String? {
+        inbox.nextCursor
+    }
+
+    private var loaded: Bool {
+        inbox.loaded
+    }
+
+    private var available: Bool {
+        inbox.available
+    }
+
+    private var signInRequired: Bool {
+        inbox.signInRequired
+    }
+
+    private var loading: Task<Void, Never>? {
+        inbox.loading
+    }
+
+    private var error: String? {
+        inbox.error
+    }
+
     @State private var snoozeChoices = SnoozeChoices()
     /// The thread whose snooze choices show, after a swipe.
     @State private var snoozing: AppThread?
     /// The thread a custom time is being picked for.
     @State private var customSnooze: AppThread?
-    /// The thread waiting for the person to confirm archiving it.
+    /// The working thread waiting for the person to confirm stopping and archiving it.
     @State private var archiving: AppThread?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
 
     var body: some View {
-        list
+        List(selection: selection) { threadRows }
         #if os(macOS)
-        .listStyle(.inset)
-        #else
-        .listStyle(.plain)
-        .safeAreaInset(edge: .bottom) { sidebarBar }
-        #endif
+        .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .background(Noora.backgroundPrimary)
-        // Overlays center in the content area; list rows would stack at the top.
-        .overlay {
-            if error == nil {
-                if !loaded {
-                    ProgressView()
-                } else if signInRequired {
-                    ContentUnavailableView {
-                        Label("Sign in again to use threads", systemImage: "person.badge.key")
-                    } description: {
-                        Text("Your session is from an earlier version of Luft.")
-                    } actions: {
-                        if let server = client.view.active?.server {
-                            Button("Sign In Again") { Task { await client.signIn(server: server, provider: "tuist") } }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(client.signingIn)
+        #else
+        .listStyle(.plain)
+        #endif
+        // The list holds only threads, so the state centers in the column.
+        .overlay { placeholder }
+        .navigationTitle(showingArchived ? Text("Archived Threads") : Text("Threads"))
+        .toolbar {
+            if available {
+                #if os(macOS)
+                    ToolbarItem(placement: .primaryAction) { archivePicker }
+                    ToolbarItem(placement: .primaryAction) { newThreadButton }
+                #else
+                    ToolbarItem(placement: .topBarTrailing) { archivePicker }
+                    if horizontalSizeClass == .compact {
+                        // Compose sits at the bottom on iPhone, as in Mail and Notes.
+                        ToolbarItemGroup(placement: .bottomBar) {
+                            Spacer()
+                            newThreadButton
                         }
-                    }
-                } else if !available {
-                    ContentUnavailableView(
-                        "Threads aren't available yet",
-                        systemImage: "bubble.left.and.bubble.right",
-                        description: Text("Threads aren't enabled for this account or server.")
-                    )
-                } else if visible.isEmpty, nextCursor == nil {
-                    if showingArchived {
-                        ContentUnavailableView(
-                            "All clear, nothing archived",
-                            systemImage: "archivebox",
-                            description: Text("Archived threads will live here. You can come back to them anytime.")
-                        )
                     } else {
-                        ContentUnavailableView {
-                            Label("Big things start here", systemImage: "bubble.left.and.bubble.right")
-                        } description: {
-                            Text("Ask a question, explore an idea, or solve a problem with Tuist.")
-                        } actions: {
-                            Button("Start conversation") { startConversation() }.prominentGlassButtonStyle()
-                        }
+                        ToolbarItem(placement: .primaryAction) { newThreadButton }
                     }
-                }
+                #endif
             }
         }
-        #if os(iOS)
-            // A small name in the corner instead of a large title, so the threads start near the top.
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text(verbatim: "Luft")
-                    .font(.headline)
-                    .foregroundStyle(Noora.labelPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Noora.backgroundPrimary)
-            }
-            // Section labels stay short; tappable rows keep their own 44-point minimum.
-            .environment(\.defaultMinListRowHeight, 1)
-        #else
-            .navigationTitle("Threads")
-            .toolbar {
-                if available {
-                    ToolbarItem(placement: .principal) { archivePicker }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Start conversation", systemImage: "square.and.pencil") { startConversation() }
-                            .keyboardShortcut("n", modifiers: .command)
-                            .help("Start conversation")
-                    }
-                }
-            }
-            .toolbar {
-                // The Mac has no pull-to-refresh.
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await reload() } }
-                        .keyboardShortcut("r", modifiers: .command)
-                        .help("Refresh threads")
-                }
-            }
-        #endif
+        // File ▸ New Thread (⌘N) in the menu bar, the only place with the shortcut.
+        .focusedSceneValue(\.compose, available && !signInRequired
+            ? ComposeAction(title: "New Thread") { startConversation() } : nil)
+        // View ▸ Show Archived Threads.
+        .focusedSceneValue(\.showArchivedThreads, available ? $showingArchived : nil)
         .refreshable { await reload() }
         .task { await snoozeChoices.follow(client) }
         // Dialog buttons take the presenting view's tint; the choices read as plain text.
         .background {
             Color.clear.confirmationDialog(
-                "Snooze", isPresented: Binding(get: { snoozing != nil }, set: { if !$0 { snoozing = nil } }),
+                "Snooze", isPresented: Binding(get: { snoozing != nil }, set: {
+                    if !$0 {
+                        snoozing = nil
+                    }
+                }),
                 titleVisibility: .visible, presenting: snoozing
             ) { thread in
                 SnoozeButtons(
@@ -214,16 +165,19 @@ struct ThreadsView: View {
         .sheet(item: $customSnooze) { thread in
             CustomSnoozeView { snooze(thread, until: $0) }
         }
+        // Archiving is undone by Restore, so only a thread whose run it stops asks first.
         .alert(
-            "Archive Thread?", isPresented: Binding(get: { archiving != nil }, set: { if !$0 { archiving = nil } }),
+            "Stop and Archive?", isPresented: Binding(get: { archiving != nil }, set: {
+                if !$0 {
+                    archiving = nil
+                }
+            }),
             presenting: archiving
         ) { thread in
             Button("Cancel", role: .cancel) {}
-            Button("Archive", role: .destructive) { archive(thread) }
-        } message: { thread in
-            Text(thread.working
-                ? "Its run stops. You can find it under Archived."
-                : "You can find it under Archived.")
+            Button("Stop and Archive") { archive(thread) }
+        } message: { _ in
+            Text("This thread is still working. Archiving it stops its run. You can find it under Archived.")
         }
         .task(id: InboxFollowKey(
             profile: client.view.active_profile_id,
@@ -232,12 +186,18 @@ struct ThreadsView: View {
         )) {
             // Render what's on the device first, then bring it up to date. Coming back
             // to the tab or the app keeps what it showed and only refreshes it.
-            if !inbox.loaded { await inbox.fetch(client, operation: "cached_threads", cursor: nil) }
+            guard scenePhase == .active else { return }
+            // Background refresh may have updated the store while this view stayed alive.
+            await inbox.fetch(client, operation: "cached_threads", cursor: nil)
             await reload()
             // Then follow the inbox while the app is in front: a thread that starts working,
             // answers or finishes changes its row and section without a pull to refresh.
             // Where threads are off or need a new sign-in, there is nothing to follow.
             guard scenePhase == .active, available, !signInRequired else { return }
+            // This task is cancelled on leaving the inbox; an in-flight GET may
+            // finish warming SQLite, but never holds up navigation or local reads.
+            let prefetch = Task { await client.prefetchThreads() }
+            defer { prefetch.cancel() }
             // The server starts the Live Activity for work that begins meanwhile, so these
             // refreshes leave it alone: one the person dismissed stays dismissed.
             await client.live("inbox") { await inbox.reload(client, announce: false) }
@@ -246,53 +206,86 @@ struct ThreadsView: View {
         .onChange(of: client.view.navigation.compose, initial: true) { previous, compose in
             showStartConversation()
             // Closing it, after starting a thread or not, can change the inbox.
-            if previous != nil, compose == nil { Task { await reload() } }
+            if previous != nil, compose == nil {
+                Task { await reload() }
+            }
         }
         .onChange(of: available) { _, _ in showStartConversation() }
         // Signing in again keeps the profile's ID, so reload once the browser closes.
         .onChange(of: client.signingIn) { _, signingIn in
-            if !signingIn, signInRequired { Task { await reload() } }
+            if !signingIn, signInRequired {
+                Task { await reload() }
+            }
         }
     }
 
-    private var list: some View {
-        #if os(macOS)
-            List(selection: selection) { rows }
-        #else
-            List { rows }
-        #endif
+    private var newThreadButton: some View {
+        Button("New Thread", systemImage: "square.and.pencil") { startConversation() }
+            .help("New Thread")
     }
 
-    @ViewBuilder private var rows: some View {
-        #if os(iOS)
-            // The iPhone's sidebar: the other destinations above the threads, like Claude's.
-            Section {
-                sidebarLink("Halls", systemImage: "number", to: .list(.halls))
-                sidebarLink("DMs", systemImage: "bubble.left.and.text.bubble.right", to: .list(.dms))
-            }
-            if available {
-                archivePicker
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-            }
-        #endif
+    @ViewBuilder private var threadRows: some View {
         if let error {
             Section {
                 Text(verbatim: error).foregroundStyle(.secondary)
-                Button("Try again") { Task { await reload() } }
+                Button("Try Again") { Task { await reload() } }
             }
         }
         if !showingArchived {
-            section("In progress", visible.filter { $0.section == "in_progress" })
-            section("Recent", visible.filter { $0.section == "recent" })
+            let inProgress = visible.filter { $0.section == "in_progress" }
+            let recent = visible.filter { $0.section == "recent" }
+            section("In Progress", inProgress)
+            section("Recent", recent)
             // Out of the way, still a scroll away.
             section("Snoozed", visible.filter { $0.section == "snoozed" })
         } else {
             section("Archived", visible)
         }
         if nextCursor != nil {
-            Button("Load more threads") { Task { await loadMore() } }.disabled(loading != nil)
+            Button("Load More Threads") { Task { await loadMore() } }.disabled(loading != nil)
+        }
+    }
+
+    /// Loading, empty and unavailable states, in place of the threads.
+    @ViewBuilder private var placeholder: some View {
+        if error == nil {
+            if !loaded {
+                ProgressView()
+            } else if signInRequired {
+                ContentUnavailableView {
+                    Label("Sign In Again to Use Threads", systemImage: "person.badge.key")
+                } description: {
+                    Text("Your session is from an earlier version of Luft.")
+                } actions: {
+                    if let server = client.view.active?.server {
+                        Button("Sign In Again") { Task { await client.signIn(server: server, provider: "tuist") } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(client.signingIn)
+                    }
+                }
+            } else if !available {
+                ContentUnavailableView(
+                    "Threads Aren’t Available Yet",
+                    systemImage: "bubble.left.and.bubble.right",
+                    description: Text("Threads aren't enabled for this account or server.")
+                )
+            } else if visible.isEmpty, nextCursor == nil {
+                if showingArchived {
+                    ContentUnavailableView(
+                        "No Archived Threads",
+                        systemImage: "archivebox",
+                        description: Text("Archived threads will live here. You can come back to them anytime.")
+                    )
+                } else {
+                    ContentUnavailableView {
+                        Label("Big Things Start Here", systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                    } actions: {
+                        Button("New Thread") { startConversation() }.prominentGlassButtonStyle()
+                    }
+                }
+            }
         }
     }
 
@@ -315,55 +308,21 @@ struct ThreadsView: View {
         }
     }
 
-    #if os(iOS)
-        private func sidebarLink(_ title: LocalizedStringKey, systemImage: String, to route: WorkspaceRoute) -> some View {
-            Button { open(route) } label: {
-                Label(title, systemImage: systemImage).foregroundStyle(Noora.labelPrimary)
+    @ViewBuilder private var archivePicker: some View {
+        Menu {
+            Picker("Show Threads", selection: $showingArchived) {
+                Text("Active").tag(false)
+                Text("Archived").tag(true)
             }
-            .sidebarRow(selected: route == .list(client.view.navigation.tab))
+            .pickerStyle(.inline)
+        } label: {
+            Label("Filter Threads", systemImage: showingArchived
+                ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
-
-        /// Profile and New conversation float under the sidebar, as in Claude.
-        private var sidebarBar: some View {
-            HStack {
-                Button { open(.list(.profile)) } label: {
-                    Text(verbatim: String((client.view.active?.handle ?? client.view.active?.email ?? "?").prefix(1)).uppercased())
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(Noora.labelPrimary)
-                        .frame(width: 52, height: 52)
-                        .interactiveGlass(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Profile")
-                Spacer()
-                if available {
-                    Button { startConversation() } label: {
-                        Label("New conversation", systemImage: "plus")
-                            .labelStyle(SidebarLabelStyle(iconOnly: dynamicTypeSize.isAccessibilitySize))
-                            .font(.body.weight(.medium))
-                            .padding(.horizontal, 8)
-                            .frame(height: 40)
-                    }
-                    .prominentGlassButtonStyle()
-                    .buttonBorderShape(.capsule)
-                    .keyboardShortcut("n", modifiers: .command)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            // Threads scroll under the bar, so it hides them like Claude's does.
-            .background(Noora.backgroundPrimary)
-            .overlay(alignment: .top) { Divider() }
-        }
-    #endif
-
-    private var archivePicker: some View {
-        Picker("Threads", selection: $showingArchived) {
-            Text("Active").tag(false)
-            Text("Archived").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        .help(showingArchived ? Text("Showing archived threads") : Text("Showing active threads"))
+        .accessibilityLabel("Filter Threads")
+        .accessibilityValue(showingArchived ? Text("Archived") : Text("Active"))
+        .accessibilityIdentifier("thread-filter")
     }
 
     private var visible: [AppThread] {
@@ -372,41 +331,31 @@ struct ThreadsView: View {
 
     @ViewBuilder private func section(_ title: LocalizedStringKey, _ values: [AppThread]) -> some View {
         if !values.isEmpty {
-            #if os(iOS)
-                // A small label row, as in Claude's sidebar: plain list sections add tall headers and gaps.
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Noora.labelSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                    .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 4, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+            Section(title) {
                 ForEach(values) { thread in
                     snoozable(thread) {
-                        Button { open(.thread(thread.id)) } label: { row(thread) }
-                            .sidebarRow(selected: client.view.navigation.tab == .threads
-                                && client.view.navigation.thread_id == thread.id)
-                    }
-                }
-            #else
-                Section(title) {
-                    ForEach(values) { thread in
-                        snoozable(thread) {
+                        #if os(macOS)
                             // A list of conversations, as in Mail, not a data table: no row fills
                             // or rules, only the system's selection.
                             row(thread)
                                 .tag(thread.id)
                                 .listRowSeparator(.hidden)
-                        }
+                        #else
+                            // The system's selection marks the open thread beside the list on iPad;
+                            // on iPhone the row pushes it.
+                            NavigationLink(value: thread.id) { row(thread) }
+                        #endif
                     }
                 }
-                .listSectionSeparator(.hidden)
+            }
+            #if os(macOS)
+            .listSectionSeparator(.hidden)
             #endif
         }
     }
 
     /// A thread's row, snoozed or woken with a swipe or from its context menu,
-    /// where it can also be archived once the person confirms, or restored.
+    /// where it can also be archived or restored.
     private func snoozable(_ thread: AppThread, @ViewBuilder _ row: () -> some View) -> some View {
         row()
             .swipeActions(edge: .leading) { snoozeAction(thread) }
@@ -422,7 +371,7 @@ struct ThreadsView: View {
                         )
                     }
                     Divider()
-                    Button("Archive", systemImage: "archivebox", role: .destructive) { archiving = thread }
+                    Button("Archive", systemImage: "archivebox") { requestArchive(thread) }
                 } else {
                     Button("Restore", systemImage: "tray.and.arrow.up") { archive(thread, archived: false) }
                 }
@@ -437,14 +386,24 @@ struct ThreadsView: View {
         }
     }
 
+    /// Archives at once; Restore brings it back. Only stopping a working thread's run asks first.
+    private func requestArchive(_ thread: AppThread) {
+        if thread.working {
+            archiving = thread
+        } else {
+            archive(thread)
+        }
+    }
+
     /// Snoozes or wakes a thread, then shows the inbox as the core sorts it now.
+    /// A failure shows in the list, with Try Again, instead of an alert.
     private func snooze(_ thread: AppThread, until: String?) {
         Task {
             do {
                 _ = try await client.snooze(thread.id, until: until)
                 await reload()
             } catch {
-                client.error = error.localizedDescription
+                inbox.error = error.localizedDescription
             }
         }
     }
@@ -456,7 +415,7 @@ struct ThreadsView: View {
                 _ = try await client.conversation("archive_thread", ["id": thread.id, "archived": archived])
                 await reload()
             } catch {
-                client.error = error.localizedDescription
+                inbox.error = error.localizedDescription
             }
         }
     }
@@ -464,30 +423,42 @@ struct ThreadsView: View {
     private func row(_ thread: AppThread) -> some View {
         let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.section == "archived" ? "archivebox"
-                : thread.section == "snoozed" ? "moon.zzz"
-                : thread.section == "in_progress" ? "circle.dotted" : "bubble.left")
-                .foregroundStyle(thread.section == "in_progress" ? Noora.primary : Noora.labelSecondary)
-                .frame(width: iconWidth)
+        return HStack(alignment: .center, spacing: 12) {
+            Group {
+                if thread.working, thread.section == "in_progress" {
+                    WorkingIndicator()
+                        .frame(width: iconWidth, height: 22)
+                } else {
+                    Image(systemName: thread.section == "archived" ? "archivebox"
+                        : thread.section == "snoozed" ? "moon.zzz" : "bubble.left")
+                    #if os(iOS)
+                        .foregroundStyle(.secondary)
+                    #endif
+                        .frame(width: iconWidth)
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
-                    // One line per chat in the iPhone's sidebar, as in Claude's.
-                    // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
-                    #if os(iOS)
+                // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
+                #if os(iOS)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                    #else
+                #else
                     .lineLimit(2)
-                    #endif
-                    .foregroundStyle(Noora.labelPrimary)
+                #endif
+                #if os(iOS)
+                .foregroundStyle(.primary)
+                #endif
                 if !detail.isEmpty {
-                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary)
+                    Text(verbatim: detail).font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        // The Mac's rows breathe like Mail's; the iPhone's sidebar stays dense like Claude's.
+        // The Mac's middle column leaves more room for conversation previews.
         #if os(macOS)
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         #else
         .padding(.vertical, 2)
         #endif
@@ -499,14 +470,20 @@ struct ThreadsView: View {
         case "running": String(localized: "Running")
         case "completed": String(localized: "Ready to review")
         case "failed": String(localized: "Needs attention")
+        case "workspace_unavailable": String(localized: "Workspace unavailable")
+        case "resuming_workspace": String(localized: "Resuming workspace")
         case "outcome_unknown": String(localized: "Outcome unknown")
         default: nil
         }
     }
 
-    private func reload() async { await inbox.reload(client) }
+    private func reload() async {
+        await inbox.reload(client)
+    }
 
-    private func loadMore() async { await inbox.loadMore(client) }
+    private func loadMore() async {
+        await inbox.loadMore(client)
+    }
 }
 
 /// What restarts the inbox's loading and following: another profile, the app coming to the
@@ -545,7 +522,9 @@ final class ThreadInbox {
         let task = Task { await fetch(client, operation: "threads", cursor: cursor, announce: announce) }
         loading = task
         await task.value
-        if loading == task { loading = nil }
+        if loading == task {
+            loading = nil
+        }
     }
 
     func fetch(_ client: AppClient, operation: String, cursor: String?, announce: Bool = true) async {
@@ -562,7 +541,9 @@ final class ThreadInbox {
             signInRequired = page.reason == "sign_in_required"
             error = nil
             // An inbox never loaded on this device isn't empty, only unknown yet.
-            if page.freshness?.state != "never_loaded" { loaded = true }
+            if page.freshness?.state != "never_loaded" {
+                loaded = true
+            }
             // Only what the server just said: a cached inbox can show threads that finished since.
             if announce, operation == "threads", page.freshness?.state == "live",
                page.threads.contains(where: { $0.section == "in_progress" })

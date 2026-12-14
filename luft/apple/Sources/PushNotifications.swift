@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 #if os(iOS)
+    import BackgroundTasks
     import UIKit
 #else
     import AppKit
@@ -139,11 +140,13 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// example offline, it would keep notifying this device, so the device token
     /// is invalidated too, as the Tuist app does, and stays so until the next
     /// launch or until the person turns notifications on again.
-    func signOut() async {
+    func signOut(profileID: String? = nil) async {
         guard let client else { return }
-        await ThreadLiveActivity.shared.signOut()
+        if profileID == nil || profileID == client.view.active?.id {
+            await ThreadLiveActivity.shared.signOut()
+        }
         do {
-            let data = try await client.call("sign_out")
+            let data = try await client.call("sign_out", profileID: profileID)
             if data["push_unregister_failed"] as? Bool == true {
                 #if os(iOS)
                     UIApplication.shared.unregisterForRemoteNotifications()
@@ -201,11 +204,46 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
 }
 
 #if os(iOS)
+    @MainActor
+    enum BackgroundSync {
+        static let identifier = "dev.tuist.code.sync"
+
+        static func register() {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+                let work = Task { @MainActor in
+                    schedule()
+                    await AppClient.shared.start()
+                    guard !Task.isCancelled, AppClient.shared.view.active != nil else {
+                        task.setTaskCompleted(success: false)
+                        return
+                    }
+                    let client = AppClient.shared
+                    let generation = client.view.generation
+                    let result = try? await client.call("sync", ["if_generation": generation])
+                    task.setTaskCompleted(success: !Task.isCancelled && generation == client.view.generation && result?["fresh"] as? Bool == true)
+                }
+                task.expirationHandler = { work.cancel() }
+            }
+        }
+
+        static func schedule() {
+            let request = BGAppRefreshTaskRequest(identifier: identifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+            // Replace the pending request rather than accumulating one on every scene change.
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+            try? BGTaskScheduler.shared.submit(request)
+        }
+    }
+
     final class AppDelegate: NSObject, UIApplicationDelegate {
         func application(
             _: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
         ) -> Bool {
+            #if targetEnvironment(simulator)
+                if WorkspacePreview.requested { return true }
+            #endif
             PushNotifications.shared.configure()
+            BackgroundSync.register()
             // A background launch has no scene to boot the core, and a Live
             // Activity the server started needs it to register its token.
             Task { @MainActor in await AppClient.shared.start() }

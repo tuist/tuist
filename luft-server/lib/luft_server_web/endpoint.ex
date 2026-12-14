@@ -1,6 +1,11 @@
 defmodule LuftServerWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :luft_server
 
+  socket "/threads/socket", LuftServerWeb.ConversationsSocket,
+    auth_token: true,
+    websocket: true,
+    longpoll: false
+
   # Only the in-flight sign-in (state, nonce and PKCE verifier) lives in this
   # signed cookie, for the round trip to Tuist. It must be `Lax`: Tuist's
   # redirect back to `/auth/callback` is a cross-site navigation, which
@@ -18,25 +23,30 @@ defmodule LuftServerWeb.Endpoint do
   ]
 
   plug Plug.RequestId
+  plug LuftServerWeb.Plugs.ClientContext
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
   plug LuftServerWeb.Plugs.SecurityHeaders
 
-  # The web app's Vite build (`priv/static`, copied in by the Dockerfile).
-  # Vite content-hashes everything under /assets, so it never changes and
-  # Cloudflare and browsers keep it for a year; the Dockerfile adds the `.gz`
-  # copies `gzip: true` serves. Only /assets: if luft/web gains a `public/`
-  # directory, list its root files here, or they get the HTML shell. The shell
-  # is `LuftServerWeb.WebController`'s.
   plug Plug.Static,
-    at: "/",
-    from: :luft_server,
-    only: ~w(assets),
+    at: "/brand",
+    from: {:luft_server, "priv/static/brand"},
+    only:
+      ~w(wind-wave.png wind-wave.webp favicon.png Caveat.ttf birth-of-venus.webp venus-landscape.webp venus-wind.webp venus-figure.webp venus-shore.webp),
+    cache_control_for_etags: "public, max-age=300"
+
+  # The GPUI web edge (`../luft/gpui-web`), which the Dockerfile builds into
+  # priv/static/app. Only these files are served; `WebController.app` serves
+  # its page, and the rest of the origin stays headless.
+  plug Plug.Static,
+    at: "/app",
+    from: {:luft_server, "priv/static/app"},
     gzip: true,
-    headers: [{"cache-control", "public, max-age=31536000, immutable"}]
+    only: ~w(main.js luft_gpui_web.js luft_gpui_web_bg.wasm),
+    cache_control_for_etags: "public, no-cache"
 
   plug Plug.Parsers,
-    parsers: [:json],
-    pass: ["application/json"],
+    parsers: [:urlencoded, :json],
+    pass: ["application/json", "application/x-www-form-urlencoded"],
     json_decoder: Phoenix.json_library()
 
   plug Plug.Head

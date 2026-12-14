@@ -493,7 +493,7 @@ fn engine_pointing_at_with_timeout(
         request_timeout: Duration::from_millis(request_timeout_ms),
         verifier: Some(JwtVerifier {
             algorithm: Algorithm::HS512,
-            keys: JwtVerifier::secret_keys(GUARDIAN_SECRET),
+            keys: JwtVerifier::secret_keys(GUARDIAN_SECRET).expect("a usable secret"),
             issuer: Some("tuist".into()),
             audiences: Vec::new(),
         }),
@@ -588,7 +588,8 @@ fn guardian_jwt(claims: Value) -> String {
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(Algorithm::HS512),
         &Value::Object(claims),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("failed to sign guardian test token")
 }
@@ -1603,7 +1604,7 @@ async fn counts_and_denies_when_the_backend_is_unavailable_and_nothing_is_known_
             request_timeout: Duration::from_millis(4000),
             verifier: Some(JwtVerifier {
                 algorithm: Algorithm::HS512,
-                keys: JwtVerifier::secret_keys(GUARDIAN_SECRET),
+                keys: JwtVerifier::secret_keys(GUARDIAN_SECRET).expect("a usable secret"),
                 issuer: Some("tuist".into()),
                 audiences: Vec::new(),
             }),
@@ -1924,7 +1925,8 @@ async fn an_expired_credential_is_refused_without_asking_the_backend() {
             "iss": "tuist",
             "exp": seconds_since_epoch() - 3600,
         }),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("sign an expired token");
 
@@ -2197,7 +2199,8 @@ async fn a_credential_inside_the_verifier_leeway_still_reaches_the_backend() {
             "exp": seconds_since_epoch() - 30,
             "cache_grants": cache_grants_payload(&[], &[], &["acme/ios"], &["acme/ios"]),
         }),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("sign a just-expired token");
 

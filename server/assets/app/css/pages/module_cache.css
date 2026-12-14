@@ -35,9 +35,6 @@
       padding: var(--noora-spacing-3);
       height: 200px;
     }
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & > [data-part="recent-runs"] {
@@ -256,10 +253,6 @@
         }
       }
 
-      & .noora-dropdown-item:not([data-selected]) svg {
-        visibility: hidden;
-      }
-
       & > [data-part="skeleton"] {
         display: flex;
         flex-direction: column;
@@ -275,10 +268,6 @@
 
     & .noora-chart {
       height: 220px;
-    }
-
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
     }
   }
 }

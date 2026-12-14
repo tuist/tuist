@@ -175,6 +175,48 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ $controllerName }}
+{{- if .Values.sandboxes.enabled }}
+{{- $sandboxNamespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
+---
+# Sandbox daemons and remote execution workers with a vmm container keep their
+# carve-out bounds (MEMORY_FLOOR_GIB, CPU_FLOOR_MILLI, ...) in these ConfigMaps
+# rather than their environment. The autoscaler reads them to place the
+# fleet-wide floor, and a reservation counts each daemon at its floor. Without
+# the sandboxd one, a reservation counted every agent sandbox at its current
+# size and ruled out every host running one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames:
+      - remote-execution-workers-config
+      - {{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}-config
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ $controllerSA }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $controllerName }}-execution-config
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -222,7 +264,7 @@ spec:
             - --dispatch-internal-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/dispatch
             # Autoscaler reconciler runs in the cluster; always use
             # the in-cluster Service URL for the same reason.
-            - --scaling-signals-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/desired_replicas
+            - --scaling-signals-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners/desired_replicas
             {{- with .Values.runnersController.clusterDNS.ip }}
             # kube-dns ClusterIP staged into macOS pool Pods as
             # TUIST_CLUSTER_DNS_IP so the Tart VM can point an
@@ -252,16 +294,71 @@ spec:
             # instead of the flaky `workflow_job.completed`
             # webhook. In-cluster Service URL — same path used by
             # the autoscaler.
-            - --sessions-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners
-          {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
-          # Sandbox daemons share the Linux fleet's nodes. An env var rather
-          # than a flag, so a controller release that predates it ignores it
-          # instead of failing on an unknown flag.
+            - --sessions-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners
+          {{- $sandboxes := or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
+          {{- $gateway := .Values.runnersFleet.remoteExecutionGateway }}
+          {{- $internalTLS := eq (include "tuist.internalTLSMode" .) "use" }}
+          {{- if or $sandboxes .Values.runnersController.sidecarImage $gateway.name $internalTLS }}
+          # Env vars rather than flags, so a controller release that predates
+          # them ignores them instead of failing on an unknown flag.
           env:
+            {{- if $gateway.name }}
+            # In-cluster remote execution gateway for Linux runner containers.
+            - name: TUIST_RUNNER_EXECUTION_ENDPOINT
+              value: {{ printf "grpc://%s.%s.svc.cluster.local:50051" $gateway.name $gateway.namespace | quote }}
+            {{- end }}
+            {{- if .Values.runnersController.macosVMResource }}
+            # darwin runner Pods request one tuist.dev/macos-vm. Turn on only
+            # once every macOS host's tart-kubelet advertises it.
+            - name: TUIST_RUNNER_MACOS_VM_RESOURCE
+              value: "true"
+            {{- end }}
+            {{- with .Values.runnersController.sidecarImage }}
+            # Trusted image for the token-holding sidecars of Linux runner Pods.
+            - name: TUIST_RUNNER_SIDECAR_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.accountImages.enabled }}
+            # Account image builders share the Linux fleet's nodes.
+            - name: TUIST_IMAGE_BUILDS_NAMESPACE
+              value: "tuist-image-builds"
+            {{- end }}
+            {{- if $sandboxes }}
+            # Sandbox daemons share the Linux fleet's nodes.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
             - name: TUIST_REMOTE_EXECUTION_FLOOR_SLOTS
               value: {{ .Values.sandboxes.remoteExecutionFloorSlots | default 0 | quote }}
+            - name: TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS
+              value: {{ .Values.sandboxes.remoteExecutionMaxLearnedFloorSlots | default 0 | quote }}
+            {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+            - name: TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- if and .Values.sandboxes.macos.encryptedStore.enabled .Values.sandboxes.macos.encryptedStore.rollout.enabled }}
+            - name: TUIST_SANDBOX_ENCRYPTION_ROLLOUT_MACOS_LABEL
+              value: sandboxes.tuist.dev/macos-store
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $internalTLS }}
+            # Trusts the internal API's CA for the scaling-signals and sessions
+            # URLs (server.internalTLS). The Linux Pods' dispatch URL stays
+            # plaintext unless server.internalTLS.runnerDispatch is on.
+            {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- if .Values.server.internalTLS.runnerDispatch }}
+            # Linux runner Pods' sidecars poll the TLS URL with this CA
+            # (server.internalTLS.runnerDispatch). After TUIST_SERVER_INTERNAL_URL,
+            # which internal-tls-cap.sh moves back to plaintext.
+            - name: TUIST_RUNNER_DISPATCH_TLS_URL
+              value: "$(TUIST_SERVER_INTERNAL_URL)/api/internal/runners/dispatch"
+            - name: TUIST_RUNNER_DISPATCH_CA_CONFIGMAP
+              value: {{ include "tuist.internalCAName" . | quote }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- if $internalTLS }}
+          volumeMounts:
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
           {{- end }}
           ports:
             - name: metrics
@@ -289,4 +386,8 @@ spec:
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 65532
+      {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+      volumes:
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+      {{- end }}
 {{- end }}

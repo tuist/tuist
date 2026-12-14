@@ -3,20 +3,13 @@ import HTTPTypes
 import OpenAPIRuntime
 import TuistEnvironment
 
-/// Dispatch attestation selects and accesses a Linux shard plan's local store.
+/// Dispatch attestation selects and accesses a shard plan's or snapshot images' store beside the
+/// runner: a Linux runner's private network or a Mac's rack-site gateway. Only Tuist runners carry
+/// the grant.
 struct ServerClientRunnerHeadersMiddleware: ClientMiddleware {
-    private let isLinux: Bool
-
-    init(isLinux: Bool? = nil) {
-        #if os(Linux)
-            self.isLinux = isLinux ?? true
-        #else
-            self.isLinux = isLinux ?? false
-        #endif
-    }
-
     static let operations: Set<String> = [
         "createShardPlan", "getShard", "startShardUpload", "generateShardUploadURL", "completeShardUpload",
+        "createSnapshotBuild", "getSnapshotBaseline",
     ]
     static func grant(variables: [String: String]) -> String? {
         guard let value = variables["TUIST_CACHE_SIGNING_GRANT"], !value.isEmpty, value.utf8.count <= 8192,
@@ -36,7 +29,7 @@ struct ServerClientRunnerHeadersMiddleware: ClientMiddleware {
         next: (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
         var request = request
-        if isLinux, Self.operations.contains(operationID),
+        if Self.operations.contains(operationID),
            let grant = Self.grant(variables: Environment.current.variables),
            let header = HTTPField.Name("x-tuist-runner-grant")
         {

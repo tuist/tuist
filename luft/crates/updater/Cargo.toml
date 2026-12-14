@@ -8,9 +8,12 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 base64.workspace = true
-cargo-packager-updater = "=0.2.3"
+# Without its default `rustls-tls`, which turns on reqwest's ring provider: this
+# crate fetches the manifest and payload itself and never uses upstream's client.
+cargo-packager-updater = { version = "=0.2.3", default-features = false }
 minisign-verify = "0.2"
 reqwest.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 url.workspace = true

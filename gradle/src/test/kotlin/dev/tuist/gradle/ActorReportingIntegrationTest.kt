@@ -77,7 +77,7 @@ class ActorReportingIntegrationTest {
                 val runEnvironment = environment.toMutableMap().apply {
                     if (override != null) put("TUIST_ACTOR_ID", override)
                 }
-                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion("9.2.1")
+                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion("9.2.1")
                     .withEnvironment(runEnvironment).withArguments("test", "--rerun-tasks", "--configuration-cache", "--no-watch-fs", "--stacktrace").build()
                 if (iteration in 1..3 || iteration == 5) assertTrue(result.output.contains("Reusing configuration cache"), result.output)
                 val reports = List(2) { assertNotNull(requests.poll(20, TimeUnit.SECONDS), result.output) }

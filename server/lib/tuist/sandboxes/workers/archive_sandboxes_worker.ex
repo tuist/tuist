@@ -11,7 +11,10 @@ defmodule Tuist.Sandboxes.Workers.ArchiveSandboxesWorker do
   paused sandbox of any source on a node CI is reclaiming (`ci: true`,
   `Archives.move_off_node/1`, rechecked before uploading), and one with a
   `sandbox_id` archives that sandbox, which someone asked for
-  (`Archives.request/1`) or whose node refused its resume (`Archives.move_off/1`). An
+  (`Archives.request/1`) or whose node refused its resume (`Archives.move_off/1`),
+  or drops its jail when it is cached; with `cache: true` too, it uploads the
+  sandbox's archive in the background and keeps its jail as a cache (queued on
+  `sandbox_archives` at a lower priority by `Archives.run/0`). An
   archive can take minutes, so at
   most one run of each kind waits behind the one executing; the sandbox lock
   and the upload marker keep two runs off the same Orb.
@@ -26,10 +29,10 @@ defmodule Tuist.Sandboxes.Workers.ArchiveSandboxesWorker do
   alias Tuist.Sandboxes.Sandbox
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id}}) do
-    # A sandbox resumed meanwhile is skipped by `archive/1`, a deleted one never loads.
+  def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id} = args}) do
+    # A sandbox resumed meanwhile is skipped by `archive/2`, a deleted one never loads.
     with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(sandbox_id) do
-      Archives.archive(sandbox)
+      Archives.archive(sandbox, cache: args["cache"] == true)
     end
 
     :ok

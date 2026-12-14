@@ -94,11 +94,19 @@
 
         private func run(_ arguments: [String], input: Data? = nil, quiet: Bool = false) async {
             guard let program = Self.program, FileManager.default.isExecutableFile(atPath: program.path) else {
-                if !quiet { error = String(localized: "This copy of Luft does not include the runner.") }
+                if !quiet {
+                    error = String(localized: "This copy of Luft does not include the runner.")
+                }
                 return
             }
-            if !quiet { busy = true }
-            defer { if !quiet { busy = false } }
+            if !quiet {
+                busy = true
+            }
+            defer {
+                if !quiet {
+                    busy = false
+                }
+            }
             let output = await Task.detached { () -> Data? in
                 let process = Process()
                 process.executableURL = program
@@ -132,14 +140,338 @@
         }
     }
 
+    /// Luft ▸ Settings…: toolbar panes, as in other Mac apps. Personal settings
+    /// (Accounts) stay apart from those shared with an organization (Organizations).
     struct SettingsView: View {
         let client: AppClient
+        let updater: PreviewUpdater
+        @AppStorage("settings-pane") private var pane = "general"
+        @State private var addingAccount = false
+
+        private static let panes = ["general", "runner", "accounts", "organizations"]
 
         var body: some View {
-            // One pane, so no tab bar: the pane's own header names it.
-            RunnerSettingsView(client: client)
-                .frame(width: 620)
-                .tint(Noora.primary)
+            // Each pane has its content's size; the window resizes to it.
+            TabView(selection: $pane) {
+                Form { AppPreferencesSections(client: client, updater: updater) }
+                    .formStyle(.grouped)
+                    .frame(width: 520)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tabItem { Label("General", systemImage: "gearshape") }
+                    .tag("general")
+                RunnerSettingsView(client: client)
+                    .frame(width: 620)
+                    .frame(minHeight: 420, idealHeight: 640, maxHeight: .infinity)
+                    .tabItem { Label("Runner", systemImage: "desktopcomputer") }
+                    .tag("runner")
+                AccountsSettingsView(client: client, addingAccount: $addingAccount)
+                    .frame(width: 720, height: 500)
+                    .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
+                    .tag("accounts")
+                OrganizationsSettingsView(client: client)
+                    .frame(width: 720, height: 500)
+                    .tabItem { Label("Organizations", systemImage: "building.2") }
+                    .tag("organizations")
+            }
+            .navigationTitle(title)
+            .tint(Color(nsColor: .controlAccentColor))
+            .onAppear {
+                // Earlier builds saved "app" and "account".
+                switch pane {
+                case "app": pane = "general"
+                case "account": pane = "accounts"
+                default:
+                    if !Self.panes.contains(pane) {
+                        pane = "general"
+                    }
+                }
+            }
+            .sheet(isPresented: $addingAccount) {
+                // A Mac sheet keeps Cancel at its bottom, without a navigation bar.
+                LogInView(client: client)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { addingAccount = false }
+                        }
+                    }
+                    .frame(width: 480, height: 640)
+                    .onDisappear { Task { await client.cancelSignIn() } }
+            }
+            .task { await client.start() }
+            .task(id: client.view.profiles.map(\.id)) {
+                if !client.view.profiles.isEmpty {
+                    _ = try? await client.call("organizations")
+                }
+            }
+        }
+
+        private var title: Text {
+            switch pane {
+            case "runner": Text("Runner")
+            case "accounts": Text("Accounts")
+            case "organizations": Text("Organizations")
+            default: Text("General")
+            }
+        }
+    }
+
+    /// A list or table with the + and − buttons a Mac attaches to its bottom edge.
+    struct EditableListBox<Content: View>: View {
+        let addLabel: LocalizedStringKey
+        let add: () -> Void
+        let removeLabel: LocalizedStringKey
+        let canRemove: Bool
+        let remove: () -> Void
+        @ViewBuilder let content: Content
+
+        var body: some View {
+            VStack(spacing: 0) {
+                content
+                Divider()
+                HStack(spacing: 0) {
+                    Button(action: add) {
+                        Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
+                    }
+                    .help(Text(addLabel))
+                    .accessibilityLabel(Text(addLabel))
+                    Divider().frame(height: 14)
+                    Button(action: remove) {
+                        Image(systemName: "minus").frame(width: 24, height: 22).contentShape(Rectangle())
+                    }
+                    .disabled(!canRemove)
+                    .help(Text(removeLabel))
+                    .accessibilityLabel(Text(removeLabel))
+                    Spacer()
+                }
+                .buttonStyle(.borderless)
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
+        }
+    }
+
+    struct AccountsSettingsView: View {
+        let client: AppClient
+        @Binding var addingAccount: Bool
+        @State private var selectedID: String?
+        @State private var signingOut = false
+
+        private var selected: AppProfile? {
+            client.view.profiles.first { $0.id == selectedID } ?? client.view.active ?? client.view.profiles.first
+        }
+
+        var body: some View {
+            if let selected {
+                HStack(alignment: .top, spacing: 20) {
+                    EditableListBox(
+                        addLabel: "Add Account…", add: { addingAccount = true },
+                        removeLabel: "Sign Out…", canRemove: true, remove: { signingOut = true }
+                    ) {
+                        List(selection: Binding<String?>(get: { selected.id }, set: { selectedID = $0 })) {
+                            ForEach(client.view.profiles) { profile in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.crop.circle")
+                                        .font(.system(size: 26))
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: profile.handle ?? profile.email ?? profile.server)
+                                        Text(verbatim: profile.email ?? profile.server)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .tag(profile.id)
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Accounts")
+                        .accessibilityIdentifier("settings-accounts")
+                    }
+                    .frame(width: 210)
+                    AccountSettingsDetail(client: client, account: selected)
+                        .environment(\.settingsProfileID, selected.id)
+                        .id(selected.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(20)
+                .alert("Sign Out of \(selected.displayName)?", isPresented: $signingOut) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Sign Out") {
+                        Task { await PushNotifications.shared.signOut(profileID: selected.id) }
+                    }
+                } message: {
+                    Text("You can sign in again anytime.")
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("No Account", systemImage: "person.crop.circle")
+                } description: {
+                    Text("Add an account to configure your personal settings.")
+                } actions: {
+                    Button("Add Account…") { addingAccount = true }
+                }
+            }
+        }
+    }
+
+    private extension AppProfile {
+        /// "@handle", or the email or server of a profile without one.
+        var displayName: String {
+            handle.map { "@\($0)" } ?? email ?? server
+        }
+    }
+
+    /// One account's settings in Mail's Accounts layout: a boxed tab view.
+    private struct AccountSettingsDetail: View {
+        let client: AppClient
+        let account: AppProfile
+        @State private var sheet: SettingsSheet?
+        @State private var confirmingDelete = false
+
+        var body: some View {
+            // One grouped form with a section per area, as in System Settings, instead of
+            // nested tabs: a Settings pane's own TabView already provides the top level.
+            Form {
+                information
+                if account.rejected {
+                    Section {
+                        Text("Your session has expired. Sign in again to manage AI subscriptions and MCP servers.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    AISubscriptionsSection(client: client, sheet: $sheet)
+                    ModelRoutingSection(client: client)
+                    MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
+                }
+                Section {
+                    LabeledContent("Threads") {
+                        ActivityDetailsSetting(profileID: account.id).id(account.id)
+                    }
+                }
+                // Last, after the settings, like account deletion in System Settings.
+                Section {
+                    HStack {
+                        Spacer()
+                        Button("Delete Account…", role: .destructive) { confirmingDelete = true }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .environment(\.settingsProfileID, account.id)
+            .sheet(item: $sheet) { $0.content }
+            .alert("Delete \(account.displayName)?", isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete Account", role: .destructive) {
+                    Task {
+                        do { _ = try await client.call("delete_account", profileID: account.id) }
+                        catch { client.error = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text(
+                    "Tuist deletes the account with its projects and settings right away, and Luft signs it out of this Mac. This can’t be undone."
+                )
+            }
+        }
+
+        @ViewBuilder private var information: some View {
+            Section("Account Information") {
+                LabeledContent("Account", value: account.displayName)
+                LabeledContent("Email", value: account.email ?? "")
+                LabeledContent("Server", value: account.server)
+                LabeledContent("Status") {
+                    if account.rejected {
+                        Label {
+                            Text("Session Expired")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    } else {
+                        Text("Signed In")
+                    }
+                }
+                if account.rejected {
+                    Button("Sign In Again") {
+                        Task { await client.signIn(server: account.server, provider: "tuist") }
+                    }
+                    .disabled(client.signingIn)
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+
+    /// Organization settings, grouped under the account each organization belongs to.
+    struct OrganizationsSettingsView: View {
+        let client: AppClient
+        @State private var selectedID: String?
+        @State private var sheet: SettingsSheet?
+
+        private var groups: [(profile: AppProfile, organizations: [AppAccount])] {
+            client.view.profiles.compactMap { profile in
+                let organizations = client.view.accounts.filter { $0.profile_id == profile.id && !$0.personal }
+                return organizations.isEmpty ? nil : (profile, organizations)
+            }
+        }
+
+        private var selected: AppAccount? {
+            let available = groups.flatMap(\.organizations).filter { !$0.rejected }
+            return available.first { $0.id == selectedID }
+                ?? available.first { $0.profile_id == client.view.active?.id }
+                ?? available.first
+        }
+
+        var body: some View {
+            if let selected {
+                HStack(alignment: .top, spacing: 20) {
+                    List(selection: Binding<String?>(get: { selected.id }, set: {
+                        if let id = $0 {
+                            selectedID = id
+                        }
+                    })) {
+                        ForEach(groups, id: \.profile.id) { group in
+                            Section {
+                                ForEach(group.organizations) { organization in
+                                    Label(organization.name, systemImage: "building.2")
+                                        .tag(organization.id)
+                                        .selectionDisabled(organization.rejected)
+                                        .foregroundStyle(organization.rejected ? .secondary : .primary)
+                                }
+                            } header: {
+                                Text(verbatim: group.profile.displayName)
+                            }
+                        }
+                    }
+                    .listStyle(.bordered(alternatesRowBackgrounds: false))
+                    .accessibilityLabel("Organizations")
+                    .accessibilityIdentifier("settings-organizations")
+                    .frame(width: 210)
+                    // Sections, not nested tabs, as in the Accounts pane.
+                    Form {
+                        Section("Saved Prompts") {
+                            SavedPromptsView(client: client, accountHandle: selected.name, embedded: true)
+                                .frame(height: 220)
+                        }
+                        MCPServersSection(client: client, accountHandle: selected.name, sheet: $sheet)
+                    }
+                    .formStyle(.grouped)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.settingsProfileID, selected.profile_id)
+                    .id(selected.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(20)
+                .sheet(item: $sheet) { $0.content }
+            } else {
+                ContentUnavailableView(
+                    "No Organizations", systemImage: "building.2",
+                    description: Text("Organizations from your signed-in accounts appear here.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 
@@ -147,14 +479,17 @@
         let client: AppClient
         @State private var runner = RunnerController()
         @State private var connecting = false
+        @State private var confirmingDisconnect = false
         @State private var name = ""
+        @FocusState private var nameFocused: Bool
 
         var body: some View {
             ScrollViewReader { proxy in
                 form
                     // Turning the runner on adds sections below; keep the
                     // toggle and its status in view rather than the end.
-                    .onChange(of: installed) { _, _ in
+                    .onChange(of: runner.report?.installed) { previous, _ in
+                        guard previous != nil else { return }
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
                             proxy.scrollTo("header", anchor: .top)
@@ -197,7 +532,9 @@
                                 }
                             }
                         } footer: {
-                            Text("Until they are fixed, the runner keeps the settings it last read, or shares nothing. Resetting shares only the projects folder, with everything else off.")
+                            Text(
+                                "Until they are fixed, the runner keeps the settings it last read, or shares nothing. Resetting shares only the projects folder, with everything else off."
+                            )
                         }
                     }
                     if report.installed {
@@ -219,15 +556,14 @@
                 }
             }
             .formStyle(.grouped)
-            // Until the runner is installed the pane is two rows, so the window
-            // fits them; installed, it is a fixed height that scrolls.
-            .scrollDisabled(!installed)
-            .fixedSize(horizontal: false, vertical: !installed)
-            .frame(height: installed ? 600 : nil)
             .disabled(runner.busy)
             .alert(
-                "Something went wrong",
-                isPresented: Binding(get: { runner.error != nil }, set: { if !$0 { runner.error = nil } })
+                "Something Went Wrong",
+                isPresented: Binding(get: { runner.error != nil }, set: {
+                    if !$0 {
+                        runner.error = nil
+                    }
+                })
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -243,15 +579,13 @@
             .onChange(of: runner.report?.config.name, initial: true) { _, value in name = value ?? "" }
         }
 
-        private var installed: Bool { runner.report?.installed ?? false }
-
         private func binding(_ value: Bool, _ key: String) -> Binding<Bool> {
             Binding(get: { value }, set: { newValue in Task { await runner.set(key, newValue) } })
         }
 
         // MARK: Service
 
-        @ViewBuilder private func service(_ report: RunnerReport) -> some View {
+        private func service(_ report: RunnerReport) -> some View {
             Section {
                 Toggle(isOn: Binding(
                     get: { report.installed },
@@ -265,13 +599,6 @@
                         HStack(spacing: 6) {
                             Circle().fill(statusColor(report)).frame(width: 8, height: 8)
                             Text(statusText(report))
-                            Button {
-                                Task { await runner.refresh() }
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Refresh")
                         }
                     }
                     if !report.current {
@@ -287,7 +614,14 @@
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                             .textFieldStyle(.plain)
-                            .onSubmit { Task { await runner.set("name", name) } }
+                            .focused($nameFocused)
+                            .onSubmit { saveName(report) }
+                            // Like other Mac settings fields, leaving it saves it too.
+                            .onChange(of: nameFocused) { _, focused in
+                                if !focused {
+                                    saveName(report)
+                                }
+                            }
                     }
                 }
             }
@@ -297,7 +631,7 @@
 
         /// Which account's threads run here. Registering creates the runner on
         /// the server for the active profile and hands its secret to the daemon.
-        @ViewBuilder private func connection(_ report: RunnerReport) -> some View {
+        private func connection(_ report: RunnerReport) -> some View {
             Section("Connection") {
                 if let link = report.connection {
                     LabeledContent {
@@ -317,8 +651,21 @@
                             Text("It was removed, or its account lost access to threads.")
                         }
                     }
-                    LabeledContent("Account") {
-                        Button("Disconnect", role: .destructive) { Task { await disconnect(link) } }
+                    LabeledContent {
+                        Button("Disconnect…") { confirmingDisconnect = true }
+                            .confirmationDialog(
+                                "Disconnect This Mac?",
+                                isPresented: $confirmingDisconnect,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Disconnect", role: .destructive) { Task { await disconnect(link) } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Threads stop running on this Mac until you connect it again.")
+                            }
+                    } label: {
+                        Text("Disconnect This Mac")
+                        Text("Tuist removes this runner. Its folders and settings stay on this Mac.")
                     }
                 } else if let profile = client.view.active {
                     LabeledContent {
@@ -334,6 +681,11 @@
                     }
                 }
             }
+        }
+
+        private func saveName(_ report: RunnerReport) {
+            guard name != report.config.name else { return }
+            Task { await runner.set("name", name) }
         }
 
         private func connect(_ report: RunnerReport) async {
@@ -364,14 +716,18 @@
             }
             await runner.disconnect()
             if !removed {
-                runner.error = String(localized: "This Mac is disconnected, but Tuist still lists the runner. Remove it while signed in to the account that connected it.")
+                runner
+                    .error =
+                    String(
+                        localized: "This Mac is disconnected, but Tuist still lists the runner. Remove it while signed in to the account that connected it."
+                    )
             }
         }
 
         private func connectionText(_ report: RunnerReport) -> String {
             switch report.status?.connection {
             case "connected": String(localized: "Connected")
-            case "unauthorized": String(localized: "Not accepted")
+            case "unauthorized": String(localized: "Not Accepted")
             case "offline": String(localized: "Offline")
             default: report.running ? String(localized: "Connecting…") : String(localized: "Stopped")
             }
@@ -389,7 +745,7 @@
             guard report.running, let status = report.status else {
                 return report.loaded ? String(localized: "Starting…") : String(localized: "Stopped")
             }
-            return status.activity == "busy" ? String(localized: "Running · busy") : String(localized: "Running · idle")
+            return status.activity == "busy" ? String(localized: "Running · Busy") : String(localized: "Running · Idle")
         }
 
         private func statusColor(_ report: RunnerReport) -> Color {
@@ -399,7 +755,7 @@
         // MARK: Permissions
 
         /// Portals aren't offered: nothing on the server uses them yet.
-        @ViewBuilder private func permissions(_ config: RunnerReport.Config, displaySupported: Bool) -> some View {
+        private func permissions(_ config: RunnerReport.Config, displaySupported: Bool) -> some View {
             Section("Permissions") {
                 if displaySupported {
                     permissionToggle(
@@ -443,7 +799,7 @@
 
         // MARK: Folders
 
-        @ViewBuilder private func folders(_ config: RunnerReport.Config) -> some View {
+        private func folders(_ config: RunnerReport.Config) -> some View {
             Section {
                 ForEach(config.folders, id: \.self) { folder in
                     LabeledContent {
@@ -459,6 +815,8 @@
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                        .help("Actions")
+                        .accessibilityLabel(Text("Actions for \(displayName(folder))"))
                     } label: {
                         Label {
                             Text(verbatim: displayName(folder))
@@ -515,7 +873,8 @@
                         Image(systemName: "plus")
                     }
                     .buttonStyle(.borderless)
-                    .help("Add Folder")
+                    .help("Add Folder…")
+                    .accessibilityLabel("Add Folder…")
                 }
             }
         }
@@ -555,7 +914,7 @@
 
         // MARK: Display access
 
-        @ViewBuilder private func displayAccess(_ report: RunnerReport) -> some View {
+        private func displayAccess(_ report: RunnerReport) -> some View {
             Section {
                 permissionRow(
                     "Screen Recording",
@@ -568,7 +927,9 @@
                     pane: "Privacy_Accessibility"
                 )
             } footer: {
-                Text("Anyone who can write to a thread running here can see and control this display. Allow both for luft-runner.")
+                Text(
+                    "Anyone who can write to a thread running here can see and control this display. Allow both for luft-runner."
+                )
             }
         }
 
@@ -577,7 +938,12 @@
                 HStack {
                     switch granted {
                     case true?: Text("Allowed").foregroundStyle(.secondary)
-                    case false?: Text("Not Allowed").foregroundStyle(.orange)
+                    case false?:
+                        Label {
+                            Text("Not Allowed").foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
                     case nil: Text("Unknown").foregroundStyle(.secondary)
                     }
                     if granted == false {

@@ -35,10 +35,6 @@
   & [data-part="table-toolbar"] {
     justify-content: flex-start;
     gap: var(--noora-spacing-6);
-
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="widgets"] {

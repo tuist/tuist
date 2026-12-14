@@ -1,9 +1,11 @@
 import Foundation
 import Mockable
+import TestCoverageAttribution
 import Testing
 import TuistServer
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxRemoteTests {
     private static let serverURL = URL(string: "https://sandbox-tests.tuist.dev")!
     private static let sandboxID = "a57a427c-1ffc-476f-9282-558ff3f61585"
@@ -67,6 +69,27 @@ struct SandboxRemoteTests {
     }
 
     @Test
+    func followReturnsAtTheDeadlineWithTheOffsetsItReachedWhileTheCommandRuns() async throws {
+        // The stream sends one line and then nothing, as while a build runs quietly; following must not hang on it.
+        let open = OpenStreams()
+        given(sandboxesService).streamSandboxCommandLogs(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .value(Self.commandID),
+            stdoutOffset: .value(5), stderrOffset: .value(2)
+        ).willReturn(open.stream(try Self.lines(#"{"type":"stdout","data":"abc","offset":8}"#)))
+
+        var offsets = SandboxRemote.Offsets(stdout: 5, stderr: 2)
+        var stdout = ""
+        let started = Date()
+        let deadline = Date().addingTimeInterval(0.5)
+        let exit = try await remote.follow(Self.commandID, offsets: &offsets, until: deadline) { _, data in stdout += data }
+
+        #expect(exit == nil)
+        #expect(offsets == SandboxRemote.Offsets(stdout: 8, stderr: 2))
+        #expect(stdout == "abc")
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    @Test
     func followStopsAtOnceWhenTheCommandIsGone() async throws {
         given(sandboxesService).streamSandboxCommandLogs(
             accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .any, stdoutOffset: .any, stderrOffset: .any
@@ -77,6 +100,21 @@ struct SandboxRemoteTests {
         }
         verify(sandboxesService).streamSandboxCommandLogs(
             accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .any, stdoutOffset: .any, stderrOffset: .any
+        ).called(1)
+    }
+
+    @Test
+    func startDoesNotWaitForAMacThatWasReplaced() async throws {
+        let replaced = SandboxesServiceError.unavailable(.init(message: "The Mac was replaced.", code: "host_replaced"))
+        given(sandboxesService).startSandboxCommand(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willThrow(replaced)
+
+        await #expect(throws: replaced) { _ = try await remote.start("make") }
+        verify(sandboxesService).startSandboxCommand(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
         ).called(1)
     }
 
@@ -92,8 +130,8 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("make"), cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _ in
             // Retries back off 2, 4 and then 5 seconds, so the fourteenth refusal comes a minute in.
             if calls.increment() <= 14 { throw SandboxesServiceError.unavailable("The Mac is busy with CI jobs.") }
             return command
@@ -127,7 +165,7 @@ struct SandboxRemoteTests {
         )
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any
+            environment: .value(["TUIST_UPLOAD": "/remote/upload"]), stdin: .value(true), timeoutMs: .any, waitSeconds: .any
         ).willReturn(command)
         let writes = Recorder()
         given(sandboxesService).writeSandboxCommandStdin(
@@ -158,8 +196,8 @@ struct SandboxRemoteTests {
         let ids = Recorder()
         given(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
-        ).willProduce { _, _, _, id, _, _, _, _, _ in
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
+        ).willProduce { _, _, _, id, _, _, _, _, _, _ in
             ids.append(Data(id.utf8), 0, false)
             if ids.entries.count == 1 { throw SandboxesServiceError.unknownError(502) }
             return command
@@ -210,6 +248,25 @@ struct SandboxRemoteTests {
         decoded += try decoder.finish()
 
         #expect(decoded == Data((0 ..< 1000).map { UInt8($0 % 256) }))
+    }
+}
+
+/// Streams that send their lines and then stay open, like a log stream of a command that prints nothing for a while.
+final class OpenStreams: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuations: [AsyncThrowingStream<ServerSandboxCommandLogLine, any Error>.Continuation] = []
+
+    func stream(
+        _ lines: AsyncThrowingStream<ServerSandboxCommandLogLine, any Error>
+    ) -> AsyncThrowingStream<ServerSandboxCommandLogLine, any Error> {
+        AsyncThrowingStream { continuation in
+            lock.withLock { continuations.append(continuation) }
+            Task {
+                for try await line in lines {
+                    continuation.yield(line)
+                }
+            }
+        }
     }
 }
 

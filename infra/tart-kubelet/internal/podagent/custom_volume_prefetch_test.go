@@ -55,7 +55,7 @@ func TestCustomPrefetchJoinsDuplicatesAndServesRequestedMastersFirst(t *testing.
 			<-release
 		}
 		return nil
-	}, func(identity cachevolumes.Identity) bool { return identity.Scope[0] == 'z' })
+	}, func(identity cachevolumes.Identity) bool { return identity.Scope[0] == 'z' }, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -95,7 +95,7 @@ func TestCustomPrefetchJoinsDuplicatesAndServesRequestedMastersFirst(t *testing.
 func TestCustomPrefetchBoundsEachDownload(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	finished := make(chan error, 1)
+	finished := make(chan error, customPrefetchIdleBudgets)
 	p := &customPrefetcher{ctx: ctx, budget: 20 * time.Millisecond, pending: map[string]*customPrefetch{}, failed: map[string]time.Time{},
 		requested: make(chan *customPrefetch, 1), background: make(chan *customPrefetch, 1),
 		restore: func(ctx context.Context, _ cachevolumes.Slot, _ bool) error {
@@ -119,7 +119,7 @@ func TestCustomPrefetchShutdownReleasesWaiters(t *testing.T) {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()
-	}, nil)
+	}, nil, nil)
 	running := p.start(warmCustomIdentity("a", 1), true)
 	<-started
 	queued := p.start(warmCustomIdentity("b", 1), false)
@@ -200,7 +200,7 @@ func TestCustomMailboxNeverWaitsOnABackgroundDownload(t *testing.T) {
 	p := newCustomPrefetcher(ctx, func(context.Context, cachevolumes.Slot, bool) error {
 		<-release
 		return nil
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		close(release)
 		cancel()
@@ -238,7 +238,7 @@ func TestCustomMailboxQueuesATimedOutMasterAndExplains(t *testing.T) {
 			interrupted <- true
 		}
 		return ctx.Err()
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -263,7 +263,7 @@ func TestCustomPrefetchWaitsBeforeRetryingAFailedDownload(t *testing.T) {
 	p := newCustomPrefetcher(ctx, func(context.Context, cachevolumes.Slot, bool) error {
 		attempts.Add(1)
 		return errors.New("object store unavailable")
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -304,6 +304,16 @@ func TestCustomReportsTheGenerationAJobMounted(t *testing.T) {
 	if got["mounted_generation"] != nil {
 		t.Fatal("reported a mounted generation for a job that got its base", got)
 	}
+	if got["cold_reason"] != nil {
+		t.Fatal("reported a cold reason for a warm job", got)
+	}
+	slot.Warm, slot.ColdReason = false, cachevolumes.ColdNotOnHost
+	if _, err := c.report(slot, true); err != nil {
+		t.Fatal(err)
+	}
+	if got["cold_reason"] != cachevolumes.ColdNotOnHost {
+		t.Fatal("cold reason not reported", got)
+	}
 }
 
 func TestCustomMailboxQueuesTheHeadAfterAnOlderMount(t *testing.T) {
@@ -316,7 +326,7 @@ func TestCustomMailboxQueuesTheHeadAfterAnOlderMount(t *testing.T) {
 			fetched <- requested
 		}
 		return nil
-	}, func(cachevolumes.Identity) bool { return false })
+	}, func(cachevolumes.Identity) bool { return false }, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -352,7 +362,7 @@ func TestCustomPrefetchContinuesADownloadItsBudgetCutShort(t *testing.T) {
 			return fmt.Errorf("%w: %w", cachevolumes.ErrDownloadIncomplete, context.DeadlineExceeded)
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -376,6 +386,84 @@ func TestCustomPrefetchContinuesADownloadItsBudgetCutShort(t *testing.T) {
 	}
 }
 
+// A budget that ends while the archive expands, or before any byte of it
+// arrives, is a turn like one that cut a download short: the master is not
+// marked failed, so it does not wait customPrefetchRetry to resume. Evidence:
+// on 2026-11-22 a 10 GB tuist-xcode master ended its budget with a bare
+// "context deadline exceeded" and resumed only twelve minutes later.
+func TestCustomPrefetchContinuesAfterABudgetWithoutBytes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var order []string
+	queued := make(chan struct{})
+	p := newCustomPrefetcher(ctx, func(ctx context.Context, slot cachevolumes.Slot, _ bool) error {
+		<-queued
+		mu.Lock()
+		order = append(order, slot.Scope[:1])
+		first := slot.Scope[0] == 'a' && len(order) == 1
+		mu.Unlock()
+		if first {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}, nil, nil)
+	p.budget = 50 * time.Millisecond
+	defer func() {
+		cancel()
+		p.wait.Wait()
+	}()
+	first := p.start(warmCustomIdentity("a", 1), false)
+	second := p.start(warmCustomIdentity("b", 1), false)
+	close(queued)
+
+	waitClosed(t, first, "the master whose budget ended never finished")
+	waitClosed(t, second, "the next download never ran")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(order, ""); got != "aba" {
+		t.Fatal("did not resume the master after the next one", order)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.failed) != 0 {
+		t.Fatal("treated a master whose budget ended as failed")
+	}
+}
+
+// A master that never gets anywhere within its budget still fails eventually,
+// so it cannot hold the queue forever.
+func TestCustomPrefetchFailsAMasterThatNeverProgresses(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	attempts := 0
+	p := newCustomPrefetcher(ctx, func(ctx context.Context, _ cachevolumes.Slot, _ bool) error {
+		mu.Lock()
+		attempts++
+		mu.Unlock()
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil, nil)
+	p.budget = 20 * time.Millisecond
+	defer func() {
+		cancel()
+		p.wait.Wait()
+	}()
+	waitClosed(t, p.start(warmCustomIdentity("a", 1), false), "the master never gave up")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != customPrefetchIdleBudgets {
+		t.Fatalf("attempts = %d, want %d", attempts, customPrefetchIdleBudgets)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.failed) != 1 {
+		t.Fatal("a master that never progressed was not marked failed")
+	}
+}
+
 // The prefetched-bytes metric tells what the server's listing moved apart from
 // what jobs and refreshes did, and counts only installed masters.
 func TestCustomPrefetchCountsInstalledBytesByReason(t *testing.T) {
@@ -387,7 +475,7 @@ func TestCustomPrefetchCountsInstalledBytesByReason(t *testing.T) {
 			return errors.New("download failed")
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		cancel()
 		p.wait.Wait()
@@ -424,5 +512,47 @@ func TestCustomPrefetchCountsInstalledBytesByReason(t *testing.T) {
 		if got := testutil.ToFloat64(customCachePrefetchedBytes.WithLabelValues(reason)) - before[reason]; got != want[reason] {
 			t.Errorf("%s bytes = %v, want %v", reason, got, want[reason])
 		}
+	}
+}
+
+func TestCustomPrefetchHoldsListedMastersWhileTheHostRunsAJob(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var busy atomic.Bool
+	busy.Store(true)
+	ran := make(chan string, 4)
+	p := newCustomPrefetcher(ctx, func(_ context.Context, slot cachevolumes.Slot, _ bool) error {
+		ran <- slot.Scope[:1]
+		return nil
+	}, nil, func(context.Context) bool { return busy.Load() })
+	p.pause = 10 * time.Millisecond
+	defer func() {
+		cancel()
+		p.wait.Wait()
+	}()
+
+	listed := p.queue(warmCustomIdentity("a", 1), false, prefetchPrewarm)
+	requested := p.start(warmCustomIdentity("b", 1), true)
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a master a job asked for waited for the host's jobs")
+	}
+	if got := <-ran; got != "b" {
+		t.Fatalf("restored %q while the host ran a job, want only the requested master", got)
+	}
+	select {
+	case <-listed:
+		t.Fatal("restored a listed master while the host ran a job")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	busy.Store(false)
+	select {
+	case <-listed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the listed master stayed held after the job finished")
+	}
+	if got := <-ran; got != "a" {
+		t.Fatalf("restored %q, want the listed master", got)
 	}
 }

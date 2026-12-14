@@ -108,4 +108,37 @@ spec:
       port: 8080
       protocol: TCP
 {{- end }}
+{{- with .Values.macminiEgress.denyFromNamespaces }}
+---
+# The egress proxies forward to every Mac mini's sshd, tart-kubelet and VNC
+# relay, and a tuist-diag certificate is valid from the tailnet these proxies
+# speak from. So the namespaces that run account workloads may not reach the
+# proxies at all: a key and certificate leaked into one must not work past the
+# orb SSH tunnel's grant check. The proxies serve each Service on its own
+# generated port, so this cannot be narrowed to the ssh port.
+# `enableDefaultDeny: false` leaves every other client as it was.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $.Values.macminiEgress.proxyGroup.name }}-deny-account-workloads
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: tuist-tailscale-operator
+    app.kubernetes.io/component: macmini-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      tailscale.com/parent-resource: {{ $.Values.macminiEgress.proxyGroup.name | quote }}
+      tailscale.com/parent-resource-type: proxygroup
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                {{- toYaml . | nindent 16 }}
+{{- end }}
 {{- end }}

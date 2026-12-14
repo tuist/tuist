@@ -77,6 +77,7 @@ spec:
           env:
             - name: MIX_ENV
               value: prod
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "registry") }}{{ . | nindent 12 }}{{ end }}
             - name: PUBLIC_HOST
               value: {{ $publicHost | quote }}
             - name: PORT

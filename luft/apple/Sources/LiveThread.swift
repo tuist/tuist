@@ -10,12 +10,25 @@ extension AppClient {
     /// to heartbeat, when a silent socket must be reopened, and what each
     /// frame means. The server's changes call `refresh`, and the agent's calls
     /// to the tools Luft offers, such as `set_theme`, are applied here before
-    /// the core's answer goes back.
-    func live(_ id: String, refresh: @escaping @MainActor () async -> Void) async {
+    /// the core's answer goes back. A thread's socket instead keeps the core's
+    /// store in sync with the server's diffs, and calls `changed` after each
+    /// one it stored, to read the thread from the store again.
+    func live(
+        _ id: String,
+        profileID: String? = nil,
+        changed: (@MainActor () async -> Void)? = nil,
+        refresh: @escaping @MainActor () async -> Void
+    ) async {
+        #if os(macOS) || targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                await refresh()
+                return
+            }
+        #endif
         let socket = UUID().uuidString
         while !Task.isCancelled {
             do {
-                try await liveOnce(id, socket: socket, refresh: refresh)
+                try await liveOnce(id, socket: socket, profileID: profileID, changed: changed, refresh: refresh)
             } catch {
                 // Offline, refused, silent or closed: connect again after the
                 // core's delay. The conversation still polls meanwhile.
@@ -24,12 +37,18 @@ extension AppClient {
         _ = try? await call("live_close", ["socket": socket])
     }
 
-    private func liveOnce(_ id: String, socket: String, refresh: @escaping @MainActor () async -> Void) async throws {
+    private func liveOnce(
+        _ id: String,
+        socket: String,
+        profileID: String?,
+        changed: (@MainActor () async -> Void)?,
+        refresh: @escaping @MainActor () async -> Void
+    ) async throws {
         // Every attempt waits as the core says first, so failures back off
         // whether connecting, joining or a live socket failed.
         let wait = try await call("live_wait", ["socket": socket])
         try await Task.sleep(for: .milliseconds(wait["delay_ms"] as? Int ?? 0))
-        let plan = try await call("live_connect", ["id": id, "socket": socket])
+        let plan = try await call("live_connect", ["id": id, "socket": socket], profileID: profileID)
         guard let url = URL(string: plan["url"] as? String ?? ""),
               let protocols = plan["protocols"] as? [String],
               let join = plan["join"] as? String
@@ -77,13 +96,15 @@ extension AppClient {
             try await task.send(.string(join))
             while true {
                 guard case let .string(text) = try await task.receive() else { continue }
-                let frame = try await call("live_receive", ["id": id, "socket": socket, "message": text])
+                let frame = try await call("live_receive", ["id": id, "socket": socket, "message": text], profileID: profileID)
                 // Applied before answering, so the agent hears it took effect.
                 if let theme = frame["theme"] as? [String: Any] { Themes.shared.apply(custom: theme) }
                 for reply in frame["replies"] as? [String] ?? [] {
                     try await task.send(.string(reply))
                 }
                 if frame["refresh"] as? Bool == true { request.yield() }
+                // A local read, so it runs at once rather than spaced like a load.
+                if frame["changed"] as? Bool == true { await changed?() }
                 if frame["reconnect"] as? Bool == true { throw Reconnect() }
             }
         } onCancel: {

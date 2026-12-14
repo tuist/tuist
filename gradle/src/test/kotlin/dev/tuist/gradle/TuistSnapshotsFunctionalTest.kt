@@ -82,7 +82,7 @@ class TuistSnapshotsFunctionalTest {
         val environment = System.getenv().filterKeys { !it.startsWith("TUIST_") && it != "CI" } +
             ("TUIST_TOKEN" to "fixture-token") + (if (ci) mapOf("CI" to "true") else emptyMap())
         return GradleRunner.create()
-            .withProjectDir(directory).withPluginClasspath().withGradleVersion("8.12.1")
+            .withProjectDir(directory).withPluginClasspath().withTestedGradleVersion("8.12.1")
             .withEnvironment(environment)
             .withArguments(*args, "--stacktrace", "--max-workers=2", "--no-watch-fs")
     }

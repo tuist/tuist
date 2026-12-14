@@ -64,8 +64,16 @@ type Spec struct {
 	// into (clone3 CLONE_INTO_CGROUP), so Firecracker and its vCPU threads
 	// run there from their first instruction. The jailer moves nothing
 	// without --cgroup arguments.
-	Cgroup *os.File
+	Cgroup *os.File `json:"-"`
+	// MountNS, when set, is the mount namespace the process starts in
+	// (nsenter --mount): the daemon's, when the vmm container spawns it, so
+	// the jailer sees the network namespaces and lazy-disk mounts the daemon
+	// made in its own namespace.
+	MountNS *os.File `json:"-"`
 }
+
+// NsenterBin runs a spawn inside Spec.MountNS.
+var NsenterBin = "nsenter"
 
 // Instance is a spawned Firecracker process.
 type Instance interface {
@@ -80,6 +88,9 @@ type Instance interface {
 	// VM's vCPU threads, without the VMM's own device emulation; false
 	// where it cannot be read.
 	CPUTime() (time.Duration, bool)
+	// ResidentMemory is what the VMM process holds resident; false where it cannot
+	// be read.
+	ResidentMemory() (Memory, bool)
 	Done() <-chan struct{}
 	ExitError() error
 	Kill(ctx context.Context) error
@@ -228,8 +239,17 @@ func (l *FirecrackerLauncher) Launch(ctx context.Context, spec Spec) (Instance, 
 		return nil, err
 	}
 	bin, args := Command(spec)
+	if spec.MountNS != nil {
+		// ExtraFiles start at fd 3. nsenter execs in place, so the process
+		// group below is still the jailer's.
+		args = append([]string{"--mount=/proc/self/fd/3", "--wd=" + root, "--", bin}, args...)
+		bin = NsenterBin
+	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = root
+	if spec.MountNS != nil {
+		cmd.ExtraFiles = []*os.File{spec.MountNS}
+	}
 	cmd.Stdout = pipeW
 	cmd.Stderr = pipeW
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -559,6 +579,60 @@ func vcpuCPUTime(proc string, pid int) (time.Duration, bool) {
 	return parseStatCPUTime(string(data))
 }
 
+// Memory is a VMM process's resident memory, proportional to sharing
+// (/proc/<pid>/smaps_rollup's Pss fields), so summing it over every VM on a
+// node does not count a page twice. Guest memory restored from a memory
+// file (the File backend maps it private) is file-backed until the guest
+// writes it: clean file pages, such as the shared template memfile, are host
+// page cache the kernel can drop and read back, while anonymous pages are
+// what the guest wrote and the host can only keep (no swap).
+type Memory struct {
+	AnonBytes uint64
+	FileBytes uint64
+}
+
+func (m *machine) ResidentMemory() (Memory, bool) { return processMemory(m.PID()) }
+
+func processMemory(pid int) (Memory, bool) {
+	if pid <= 0 {
+		return Memory{}, false
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/smaps_rollup")
+	if err != nil {
+		return Memory{}, false
+	}
+	return parseSmapsRollup(string(data))
+}
+
+// parseSmapsRollup reads Pss_Anon, Pss_File and Pss_Shmem (kB). Shmem
+// counts as file: it is what a memfd backend would show.
+func parseSmapsRollup(text string) (Memory, bool) {
+	var mem Memory
+	found := false
+	for _, line := range strings.Split(text, "\n") {
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		kb, err := strconv.ParseUint(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		switch key {
+		case "Pss_Anon":
+			mem.AnonBytes = kb << 10
+			found = true
+		case "Pss_File", "Pss_Shmem":
+			mem.FileBytes += kb << 10
+		}
+	}
+	return mem, found
+}
+
 // parseStatCPUTime sums utime and stime, fields 14 and 15 of a
 // /proc/<pid>/stat line. Fields are counted from the last ')', since the
 // command name in field 2 can hold spaces and parentheses.
@@ -580,4 +654,34 @@ func parseStatCPUTime(stat string) (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Duration(utime+stime) * time.Second / userHZ, true
+}
+
+// ProcessStart is a process's start time in clock ticks since boot (field
+// 22 of /proc/<pid>/stat), 0 where it cannot be read. With the pid it names
+// one process: a pid the kernel reuses starts later.
+func ProcessStart(pid int) uint64 {
+	if pid <= 0 {
+		return 0
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	return parseStatStart(string(data))
+}
+
+func parseStatStart(stat string) uint64 {
+	end := strings.LastIndexByte(stat, ')')
+	if end < 0 {
+		return 0
+	}
+	fields := strings.Fields(stat[end+1:])
+	if len(fields) < 20 {
+		return 0
+	}
+	start, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return start
 }

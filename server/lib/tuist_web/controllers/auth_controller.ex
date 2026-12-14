@@ -8,6 +8,7 @@ defmodule TuistWeb.AuthController do
   alias Tuist.Accounts
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
+  alias Tuist.Marketing.Attribution
   alias Tuist.OAuth.Google
   alias Tuist.OAuth2.SSOClient
   alias TuistWeb.Authentication
@@ -15,6 +16,7 @@ defmodule TuistWeb.AuthController do
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.GoogleOneTap
   alias TuistWeb.Plugs.OAuthReturnToPlug
+  alias TuistWeb.RemoteIp
   alias Ueberauth.Auth
   alias Ueberauth.Auth.Credentials
   alias Ueberauth.Auth.Extra
@@ -85,14 +87,25 @@ defmodule TuistWeb.AuthController do
       conn = Authentication.restore_login_return_to(conn, params)
 
       if Google.authoritative_email?(claims) or match?({:ok, _}, Accounts.get_oauth2_identity(:google, claims["sub"])) do
-        complete_oauth_callback(conn, %Auth{
-          provider: :google,
-          uid: claims["sub"],
-          info: %Info{email: claims["email"], name: claims["name"], image: claims["picture"]},
-          extra: %Extra{raw_info: %{user: claims}}
-        })
+        # One Tap has no OAuth `state`; its form posts the page's campaign
+        # in its URL instead.
+        complete_oauth_callback(
+          conn,
+          %Auth{
+            provider: :google,
+            uid: claims["sub"],
+            info: %Info{email: claims["email"], name: claims["name"], image: claims["picture"]},
+            extra: %Extra{raw_info: %{user: claims}}
+          },
+          attribution: Attribution.signup_from_params(params)
+        )
       else
-        redirect(conn, to: Authentication.login_path(~p"/users/auth/google", get_session(conn, :user_return_to)))
+        redirect(conn,
+          to:
+            ~p"/users/auth/google"
+            |> Authentication.login_path(get_session(conn, :user_return_to))
+            |> Attribution.with_campaign(params)
+        )
       end
     else
       failure ->
@@ -103,7 +116,9 @@ defmodule TuistWeb.AuthController do
           :error,
           dgettext("dashboard_auth", "Google sign-in could not be completed. Please try logging in again.")
         )
-        |> redirect(to: Authentication.login_path(~p"/users/log_in", params["return_to"]))
+        |> redirect(
+          to: ~p"/users/log_in" |> Authentication.login_path(params["return_to"]) |> Attribution.with_campaign(params)
+        )
     end
   end
 
@@ -230,7 +245,7 @@ defmodule TuistWeb.AuthController do
 
         with {:ok, %Organization{} = organization} <- Accounts.get_organization_by_id(organization_id),
              {:ok, config} <- Accounts.oauth2_config_for_organization(organization),
-             {:ok, auth} <- sso_auth(conn, config, organization.sso_provider, route_provider) do
+             {:ok, auth} <- sso_auth(conn, organization, config, route_provider) do
           conn
           |> delete_session(:sso_organization_id)
           |> delete_session(:sso_state)
@@ -307,6 +322,9 @@ defmodule TuistWeb.AuthController do
     end
   end
 
+  defp callback_state(%Plug.Conn{params: %{"state" => state}}), do: state
+  defp callback_state(_conn), do: nil
+
   defp provider_auth_enabled?(:github), do: Tuist.Environment.github_auth_enabled?()
   defp provider_auth_enabled?(:google), do: Tuist.Environment.google_auth_enabled?()
   defp provider_auth_enabled?(:apple), do: Tuist.Environment.apple_auth_enabled?()
@@ -330,6 +348,15 @@ defmodule TuistWeb.AuthController do
 
     case Accounts.get_oauth2_identity(auth.provider, auth.uid, provider_organization_id) do
       {:ok, oauth2_identity} ->
+        if not linked_sso_sign_in_allowed?(oauth2_identity.user, auth.provider, sso_organization) do
+          log(
+            :warning,
+            "Refused sign-in of user #{oauth2_identity.user.id} via custom SSO provider #{auth.provider}: the account is no longer a member, managed by the organization's SCIM, or on its trusted domain."
+          )
+
+          raise_sso_unauthorized(:existing_user_not_member)
+        end
+
         user = record_returning_mailbox_proof(oauth2_identity.user, auth)
         Authentication.log_in_user(conn, user, auth_params)
 
@@ -368,6 +395,13 @@ defmodule TuistWeb.AuthController do
                   "oauth_return_url" => return_to,
                   "invitation_token" => invitation_token_for_signup(invitation, sso_organization, auth.info.email)
                 }
+
+                # The campaign the sign-up page passed on waits on the server
+                # for the username step, not in the session.
+                Attribution.hold(
+                  ["oauth_signup", oauth_data["provider"], oauth_data["uid"]],
+                  Keyword.get_lazy(opts, :attribution, fn -> Attribution.held(["oauth_state", callback_state(conn)]) end)
+                )
 
                 conn
                 |> put_session(:pending_oauth_signup, oauth_data)
@@ -459,7 +493,8 @@ defmodule TuistWeb.AuthController do
     case Accounts.link_oauth_identity_by_email(existing_user, %{
            provider: auth.provider,
            id_in_provider: to_string(auth.uid),
-           provider_organization_id: provider_organization_id
+           provider_organization_id: provider_organization_id,
+           organization_id: get_in(sso_organization, [Access.key(:id)])
          }) do
       {:ok, _oauth_identity} ->
         # The link may have proven the address and ended the account's
@@ -479,6 +514,10 @@ defmodule TuistWeb.AuthController do
 
       {:error, :email_not_proven} ->
         refuse_unproven_link(conn, existing_user, auth)
+
+      # The organization released its issuer while the user signed in.
+      {:error, :sso_issuer_released} ->
+        raise_sso_unauthorized(:expired_session)
     end
   end
 
@@ -502,7 +541,7 @@ defmodule TuistWeb.AuthController do
 
   defp log_in_linked_sso_user(conn, existing_user, invitation, auth_params, sso_organization, return_to) do
     if invitation &&
-         not Accounts.sso_automatic_enrollment_allowed?(sso_organization, existing_user.email) do
+         not Accounts.sso_automatically_enrolls?(sso_organization, existing_user) do
       conn
       |> put_session(:user_return_to, ~p"/auth/invitations/#{invitation.token}")
       |> Authentication.log_in_user(
@@ -520,14 +559,25 @@ defmodule TuistWeb.AuthController do
   # Custom providers let an admin configure arbitrary profile endpoints, and a
   # linked identity signs in to the whole account, so a reported email only
   # identifies an account on a verified domain or one the organization's SCIM
-  # provisioning created.
+  # provisioning created and nobody has claimed since.
   defp can_link_existing_user?(_user, provider, _organization) when provider not in [:okta, :oauth2], do: true
   defp can_link_existing_user?(_user, _provider, nil), do: false
 
   defp can_link_existing_user?(user, _provider, %Organization{} = organization) do
-    user.provisioned_by_organization_id == organization.id ||
+    Tuist.SCIM.managed_only_by?(user, organization) ||
       Accounts.sso_identity_linking_allowed?(organization, user.email)
   end
+
+  # A linked identity keeps signing in only while the trust that allowed the
+  # link holds, or while the account is a member: an organization that linked
+  # an account its SCIM created and then deprovisioned it must not keep
+  # signing in once the address's owner claimed the account.
+  defp linked_sso_sign_in_allowed?(user, provider, %Organization{} = organization) when provider in [:okta, :oauth2] do
+    Accounts.belongs_to_organization?(user, organization) or can_link_existing_user?(user, provider, organization)
+  end
+
+  defp linked_sso_sign_in_allowed?(user, provider, organization),
+    do: can_link_existing_user?(user, provider, organization)
 
   # Being signed in proves ownership of the account whatever email the provider
   # reports. Linking still waits for confirmation, since a provider that signs
@@ -677,14 +727,25 @@ defmodule TuistWeb.AuthController do
   end
 
   def confirm_device_code(conn, %{"device_code" => code} = params) do
-    case Accounts.authenticate_device_code(code, conn.assigns.current_user, conn.assigns[:current_user_session]) do
-      {:ok, _device_code} ->
+    case Accounts.authenticate_device_code(
+           code,
+           conn.assigns.current_user,
+           conn.assigns[:current_user_session],
+           RemoteIp.get(conn)
+         ) do
+      {:ok, device_code} ->
+        log_device_code_approval(conn, device_code)
+
         conn
         |> redirect(to: ~p"/auth/device_codes/#{code}/success?type=#{device_code_type(params)}")
         |> halt()
 
       {:error, :not_pending} ->
         render_device_code_unavailable(conn)
+
+      # A password change or reset ended this browser's session after the page loaded.
+      {:error, :credentials_revoked} ->
+        Authentication.log_out_user(conn, return_to: ~p"/auth/device_codes/#{code}?type=#{device_code_type(params)}")
     end
   end
 
@@ -692,7 +753,9 @@ defmodule TuistWeb.AuthController do
     user = conn.assigns.current_user
 
     case Accounts.approve_device_code_by_user_code(params["user_code"], user, conn.assigns[:current_user_session]) do
-      {:ok, _device_code} ->
+      {:ok, device_code} ->
+        log_device_code_approval(conn, device_code)
+
         conn
         |> redirect(to: ~p"/auth/device/success?type=cli")
         |> halt()
@@ -709,7 +772,22 @@ defmodule TuistWeb.AuthController do
         conn
         |> put_flash(:error, dgettext("dashboard_auth", "Too many attempts. Wait a few minutes and try again."))
         |> redirect(to: ~p"/auth/device")
+
+      # A password change or reset ended this browser's session after the page loaded.
+      {:error, :credentials_revoked} ->
+        Authentication.log_out_user(conn, return_to: ~p"/auth/device")
     end
+  end
+
+  # An approval hands the code's poll the user's credentials, so it is logged
+  # with both ends: who started the code (the standard flow only) and the
+  # browser that approved it.
+  defp log_device_code_approval(conn, device_code) do
+    Logger.info(
+      "Device code approved: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
+        "requester_ip=#{device_code.requester_ip} requester_user_agent=#{inspect(device_code.requester_user_agent)} " <>
+        "approver_ip=#{RemoteIp.get(conn)}"
+    )
   end
 
   defp device_code_type(%{"type" => type}) when type in ["cli", "app"], do: type
@@ -806,24 +884,47 @@ defmodule TuistWeb.AuthController do
     end
   end
 
-  defp sso_auth(conn, config, sso_provider, route_provider) do
+  defp sso_auth(conn, organization, config, route_provider) do
     with :ok <- validate_sso_urls(config),
-         {:ok, token_body} <-
-           SSOClient.exchange_token(
-             config.token_url,
-             conn.params["code"],
-             sso_callback_url(route_provider),
-             config.client_id,
-             config.client_secret
-           ),
+         {:ok, token_body} <- exchange_sso_token(organization, config, conn.params["code"], route_provider),
          {:ok, userinfo} <- SSOClient.fetch_userinfo(config.user_info_url, token_body["access_token"]),
          {:ok, uid, email} <- validate_sso_userinfo(userinfo) do
-      {:ok, build_sso_auth(token_body, userinfo, uid, email, sso_provider, config.provider_organization_id)}
+      {:ok, build_sso_auth(token_body, userinfo, uid, email, organization.sso_provider, config.provider_organization_id)}
     else
       {:error, reason} -> {:error, reason}
       error -> {:error, error}
     end
   end
+
+  # An organization that switched to `private_key_jwt` keeps its old secret
+  # until its provider first accepts Tuist's key. Until then a rejected key falls
+  # back to the secret, so saving before registering the key locks nobody out.
+  # A failed client authentication does not redeem the code (RFC 6749 §5.2), so
+  # the retry can still use it.
+  defp exchange_sso_token(organization, config, code, route_provider) do
+    exchange = &SSOClient.exchange_token(config.token_url, code, sso_callback_url(route_provider), config.client_id, &1)
+
+    case {exchange.(config.client_authentication), config.fallback_client_secret} do
+      {{:ok, token_body}, fallback_client_secret} ->
+        if fallback_client_secret, do: Accounts.delete_oauth2_client_secret_after_key_sign_in(organization)
+        {:ok, token_body}
+
+      {{:error, reason}, fallback_client_secret} when is_binary(fallback_client_secret) ->
+        log(
+          :warning,
+          "SSO token exchange with Tuist's key failed for organization #{organization.id} " <>
+            "(#{sso_token_error_summary(reason)}); falling back to its stored client secret"
+        )
+
+        exchange.({:client_secret_basic, fallback_client_secret})
+
+      {error, _} ->
+        error
+    end
+  end
+
+  defp sso_token_error_summary({:token_exchange_failed, status, _body}), do: "HTTP #{status}"
+  defp sso_token_error_summary(reason), do: inspect(reason)
 
   # The IdP can redirect back to our callback without a `code` (RFC 6749 §4.1.2.1):
   # the user can deny consent, the IdP can refuse the request, the request can

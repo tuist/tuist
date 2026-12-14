@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func capacityFixture() (*KubeCapacity, *corev1.Node, *Record) {
@@ -82,6 +87,82 @@ func TestExecutionReservationCountsPendingAndTerminatingCI(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A grant can count an idle runner as reclaimable that CI never retires.
+// The reservation must refuse well before the command's deadline, which the
+// server shares, so the server tries another host instead of timing out.
+func TestReserveRefusesWhenCINeverGivesUpTheSlot(t *testing.T) {
+	k, _, r := capacityFixture()
+	k.CIWait = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, name := range []string{"runner-a", "runner-b"} {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ci"}, Spec: corev1.PodSpec{NodeName: k.Node, Containers: []corev1.Container{{Name: "ci", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi")}}}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+		if _, err := k.Kube.CoreV1().Pods("ci").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := k.Reserve(ctx, r)
+	if !errors.Is(err, ErrCapacity) {
+		t.Fatalf("want ErrCapacity, got %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("refused only at the caller's deadline")
+	}
+}
+
+// A request to the API server that hangs must not hold the create until
+// the command's deadline, which the server shares (2026-12-02: ber1 b11's
+// Node Get ran 2m0.01s and the server recorded "node did not answer in
+// time"). One cut short is retried within CIWait; one that never answers
+// refuses, which the server answers by trying the next host.
+func TestReserveDoesNotWaitOnAHungAPIRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		hangs   func(get int) bool
+		hangFor time.Duration
+		want    error
+	}{
+		{"hung once, then answering", func(get int) bool { return get == 2 }, 300 * time.Millisecond, nil},
+		{"never answering", func(int) bool { return true }, time.Hour, ErrCapacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k, _, r := capacityFixture()
+			k.CIWait = 2 * time.Second
+			k.APITimeout = 100 * time.Millisecond
+			stuck := make(chan struct{})
+			defer close(stuck)
+			gets := 0
+			var mu sync.Mutex
+			k.Kube.(*fake.Clientset).PrependReactor("get", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				mu.Lock()
+				gets++
+				hang := tc.hangs(gets)
+				mu.Unlock()
+				if hang {
+					// The fake client serializes requests, so a hung one
+					// that never ends would also hang the retries.
+					select {
+					case <-stuck:
+					case <-time.After(tc.hangFor):
+					}
+				}
+				return false, nil, nil
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			start := time.Now()
+			err := k.Reserve(ctx, r)
+			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("want %v, got %v", tc.want, err)
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("waited %s on a hung request", elapsed)
+			}
+		})
+	}
+}
+
 func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	k, n, r := capacityFixture()
 	ctx := context.Background()
@@ -93,12 +174,16 @@ func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	if err := k.Hold(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+r.SandboxID, metav1.GetOptions{})
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pod.Finalizers) != 1 || pod.Finalizers[0] != ReservationFinalizer {
 		t.Fatal("missing fence")
+	}
+	// The scheduler must see the sandbox's VM slot, or it binds a runner into it.
+	if q := pod.Spec.Containers[0].Resources.Requests[nodeagent.MacosVMResource]; q.Value() != 1 {
+		t.Fatalf("reservation requests %s VM slots, want 1", q.String())
 	}
 	r.NodeUID = "other-node"
 	if k.Release(ctx, r) == nil {
@@ -106,10 +191,12 @@ func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	}
 }
 
-// The server tries one Mac after another for a restore, and the reservation
-// Pod is named after the sandbox, so a Mac whose create was refused can find
-// it held by another Mac.
-func TestRefusedCreateLeavesAnotherMacsReservationAndCIUnblocked(t *testing.T) {
+// When a Mac stops answering mid-create, the server creates the sandbox on
+// another Mac while the first still holds its reservation until it deletes
+// the incomplete create. Each Mac holds its own (2026-12-01: named after the
+// sandbox alone, every fallback failed with "execution reservation ownership
+// changed").
+func TestCreateSucceedsWhileAnotherMacHoldsTheSameSandbox(t *testing.T) {
 	k, _, record := capacityFixture()
 	m, _, _, args := harness(t)
 	args.SandboxID = record.SandboxID
@@ -119,21 +206,45 @@ func TestRefusedCreateLeavesAnotherMacsReservationAndCIUnblocked(t *testing.T) {
 	if err := other.Hold(ctx, &Record{NodeUID: "node-2", CreateArgs: args}); err != nil {
 		t.Fatal(err)
 	}
-	if m.Create(ctx, args) == nil {
-		t.Fatal("created over another Mac's reservation")
+	if err := m.Create(ctx, args); err != nil {
+		t.Fatalf("create refused while another Mac holds the sandbox: %v", err)
 	}
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{})
+	if err := m.Delete(ctx, args.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("own reservation not released: %v", err)
+	}
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-2"), metav1.GetOptions{})
 	if err != nil || pod.Spec.NodeName != "mac-2" || pod.DeletionTimestamp != nil {
 		t.Fatalf("released another Mac's reservation: %v", err)
 	}
-	service := &Service{manager: m, capacity: k, ready: true}
-	release, err := service.LaunchGuard(ctx, "ci")
-	if err != nil {
-		t.Fatalf("CI launch blocked: %v", err)
+}
+
+// A reservation created before names included the Mac keeps working until the
+// sandbox leaves it, and another Mac's legacy one is never released.
+func TestLegacyReservationIsHeldAndReleasedOnlyByItsMac(t *testing.T) {
+	k, _, r := capacityFixture()
+	ctx := context.Background()
+	legacy := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: legacyReservationName(r.SandboxID), Namespace: Namespace, Labels: map[string]string{RoleLabel: "execution", IDLabel: r.SandboxID}, Annotations: map[string]string{NodeUIDAnnotation: "node-1"}, Finalizers: []string{ReservationFinalizer}}, Spec: corev1.PodSpec{NodeName: "mac-1", Containers: []corev1.Container{{Name: "sandbox", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("8"), corev1.ResourceMemory: resource.MustParse("8192Mi")}}}}}}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Create(ctx, legacy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	release()
-	if err := m.Delete(ctx, args.SandboxID); err != nil {
-		t.Fatalf("server delete of the refused sandbox failed: %v", err)
+	other := &KubeCapacity{Kube: k.Kube, Node: "mac-2", NodeUID: "node-2", Namespace: Namespace}
+	if err := other.Release(ctx, &Record{NodeUID: "node-2", CreateArgs: r.CreateArgs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Hold(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("second reservation created beside the legacy one: %v", err)
+	}
+	if err := k.Release(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, legacyReservationName(r.SandboxID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("legacy reservation not released: %v", err)
 	}
 }
 
@@ -146,7 +257,7 @@ func TestCILaunchRepairsForceDeletedResidentCharge(t *testing.T) {
 	if err := m.Create(ctx, args); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.Kube.CoreV1().Pods(Namespace).Delete(ctx, "macos-sbx-"+args.SandboxID, metav1.DeleteOptions{}); err != nil {
+	if err := k.Kube.CoreV1().Pods(Namespace).Delete(ctx, reservationName(args.SandboxID, "mac-1"), metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	service := &Service{manager: m, capacity: k, ready: true}
@@ -155,7 +266,7 @@ func TestCILaunchRepairsForceDeletedResidentCharge(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{})
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{})
 	if err != nil || len(pod.Finalizers) != 1 || runtime.states[args.SandboxID] != "running" {
 		t.Fatalf("resident charge not repaired: %v", err)
 	}

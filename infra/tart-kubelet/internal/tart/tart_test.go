@@ -159,6 +159,31 @@ func TestRegenerateIdentityRunsRandomSerial(t *testing.T) {
 	}
 }
 
+// TestResizeDiskRunsDiskSize pins `tart set --disk-size`, whose unit is
+// decimal GB, the unit RunnerPoolSpec.PodDiskGB is in.
+func TestResizeDiskRunsDiskSize(t *testing.T) {
+	dir := t.TempDir()
+	argsPath := filepath.Join(dir, "args.txt")
+	script := filepath.Join(dir, "faketart")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsPath + "'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Client{Binary: script}
+	if err := c.ResizeDisk(context.Background(), "vm-1", 400); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "set\nvm-1\n--disk-size\n400\n"; string(got) != want {
+		t.Fatalf("tart args = %q, want %q", string(got), want)
+	}
+}
+
 func TestStageEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	c := &Client{UserDataDir: dir}
@@ -436,7 +461,7 @@ func TestRunWithOptionsAddsVNCGraphicsFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(body)
-	for _, want := range []string{"run\n", "test-vm\n", "--vnc-experimental\n", "--graphics\n", "--root-disk-opts\n", "caching=cached\n", "--dir\n", "env:/tmp/env:ro\n", "CI=1\n"} {
+	for _, want := range []string{"run\n", "test-vm\n", "--vnc-experimental\n", "--graphics\n", "--no-audio\n", "--root-disk-opts\n", "caching=cached\n", "--dir\n", "env:/tmp/env:ro\n", "CI=1\n"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("args missing %q in:\n%s", want, got)
 		}
@@ -691,5 +716,24 @@ func TestBackgroundPullRunsUnderBackgroundPolicy(t *testing.T) {
 		"tart pull --insecure ghcr.io/tuist/tuist-runner@sha256:2 --concurrency 2\n"
 	if string(got) != want {
 		t.Fatalf("calls:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A background pull stages an image nothing but the deploy's gate waits on, at
+// half the concurrency, so it gets a longer deadline than a Pod's pull.
+func TestBackgroundPullOutlivesTheForegroundDeadline(t *testing.T) {
+	defer func(p, b time.Duration) { pullTimeout, backgroundPullTimeout = p, b }(pullTimeout, backgroundPullTimeout)
+	pullTimeout, backgroundPullTimeout = 200*time.Millisecond, 10*time.Second
+	tartBin := filepath.Join(t.TempDir(), "faketart")
+	if err := os.WriteFile(tartBin, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Binary: tartBin}
+
+	if err := c.Pull(context.Background(), "ghcr.io/tuist/tuist-runner@sha256:1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a Pod's pull must keep the foreground deadline, got %v", err)
+	}
+	if err := c.Pull(InBackground(context.Background()), "ghcr.io/tuist/tuist-runner@sha256:1"); err != nil {
+		t.Fatalf("a background pull hit the foreground deadline: %v", err)
 	}
 }

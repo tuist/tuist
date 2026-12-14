@@ -88,7 +88,7 @@ class BuildExecutionTelemetryIntegrationTest {
             }
 
             fun run(vararg extra: String): Pair<String, JsonObject> {
-                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion(version)
+                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion(version)
                     .withEnvironment(System.getenv().filterKeys { it !in setOf("TUIST_URL", "TUIST_CACHE_ENDPOINT") } + ("TUIST_TOKEN" to "test-only-token"))
                     .withArguments(listOf("clean", ":app:jar", "--configuration-cache", "--build-cache", "--parallel", "--no-watch-fs", "--stacktrace") + extra)
                     .build()
@@ -201,7 +201,7 @@ class BuildExecutionTelemetryIntegrationTest {
 
             for (requested in listOf(listOf("clean", "assD"), emptyList())) {
                 repeat(2) { iteration ->
-                    val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion(version)
+                    val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion(version)
                         .withEnvironment(System.getenv().filterKeys { it !in setOf("TUIST_URL", "TUIST_CACHE_ENDPOINT") } + ("TUIST_TOKEN" to "test-only-token"))
                         .withArguments(requested + listOf("--configuration-cache", "--no-watch-fs", "--stacktrace"))
                         .build()

@@ -3,8 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct SandboxesServiceErrorTests {
     @Test func anUndocumentedStatusShowsTheServersMessage() async {
         let payload = UndocumentedPayload(body: HTTPBody(#"{"message":"Sandbox operation failed: :archive_store_unavailable"}"#))
@@ -13,6 +15,15 @@ struct SandboxesServiceErrorTests {
             await SandboxesServiceError.undocumented(500, payload)
                 == .refused("Sandbox operation failed: :archive_store_unavailable")
         )
+    }
+
+    @Test func theServersCodeComesWithItsMessage() async {
+        let payload = UndocumentedPayload(body: HTTPBody(#"{"message":"Every sandbox host is busy.","code":"fleet_busy"}"#))
+        let error = await SandboxesServiceError.undocumented(503, payload)
+
+        #expect(error == .unavailable(.init(message: "Every sandbox host is busy.", code: "fleet_busy")))
+        #expect(error.code == "fleet_busy")
+        #expect(error.errorDescription == "Every sandbox host is busy. (fleet_busy)")
     }
 
     @Test func aBodyWithoutAMessageFallsBackToTheStatus() async {

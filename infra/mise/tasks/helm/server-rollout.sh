@@ -2,7 +2,7 @@
 #MISE description="Check that server pods drain before they stop and the edge retries only requests that never reached a pod"
 set -euo pipefail
 
-# A server pod's preStop marks it draining (the file TuistWeb.Draining polls)
+# A server pod's preStop marks it draining (the file Tuist.Draining polls)
 # and waits while endpoints stop routing to it. Its grace period must cover that
 # wait, Bandit's shutdown_timeout and Oban's shutdown grace period (15 s each).
 # The managed server Ingress moves a request to another pod only on a connect
@@ -24,8 +24,8 @@ render() {
   helm template "$@" | yq -o json -I0 'select(.kind != null)' | jq -s . > "$WORK/$out.json"
 }
 
-drain_file="$(sed -n 's/^  @file_path "\(.*\)"$/\1/p' "$ROOT/server/lib/tuist_web/draining.ex")"
-[ -n "$drain_file" ] || fail "TuistWeb.Draining declares no @file_path"
+drain_file="$(sed -n 's/^  @file_path "\(.*\)"$/\1/p' "$ROOT/server/lib/tuist/draining.ex")"
+[ -n "$drain_file" ] || fail "Tuist.Draining declares no @file_path"
 
 helm dependency update "$HELM/platform" >/dev/null
 
@@ -49,10 +49,12 @@ for env in staging canary production; do
   [ "$grace" -gt $((wait_seconds + 15 + 15)) ] ||
     fail "$env: terminationGracePeriodSeconds $grace does not cover the $wait_seconds s drain and 30 s of shutdown"
 
-  if [ "$env" = canary ]; then
-    # One fixed-size rollout can keep ALL outgoing web pools alive while
-    # their replacements connect. maxSurge does not count terminating pods.
-    replicas="$(jq -r '.spec.replicas' <<<"$server")"
+  if [ "$env" != staging ]; then
+    # One rollout can keep ALL outgoing web pools alive while their
+    # replacements connect. maxSurge does not count terminating pods.
+    # An autoscaled server can roll at its maximum replica count.
+    replicas="$(jq -r '[.[] | select(.kind == "HorizontalPodAutoscaler" and .spec.scaleTargetRef.name == "'"$(jq -r .metadata.name <<<"$server")"'")][0].spec.maxReplicas // empty' "$WORK/tuist-$env.json")"
+    [ -n "$replicas" ] || replicas="$(jq -r '.spec.replicas' <<<"$server")"
     web_pool="$(jq -r '.spec.template.spec.containers[0].env[] | select(.name == "TUIST_DATABASE_POOL_SIZE") | .value' <<<"$server")"
     pooler="$(jq -c '.[] | select(.kind == "Pooler")' "$WORK/tuist-$env.json")"
     pooler_instances="$(jq -r '.spec.instances' <<<"$pooler")"
@@ -67,11 +69,11 @@ for env in staging canary production; do
     postgres="$(jq -c '.[] | select(.apiVersion == "postgresql.cnpg.io/v1" and .kind == "Cluster")' "$WORK/tuist-$env.json")"
     max_connections="$(jq -r '.spec.postgresql.parameters.max_connections | tonumber' <<<"$postgres")"
     [ "$max_connections" -ge "$required_connections" ] ||
-      fail "canary: max_connections $max_connections < rollout budget $required_connections ($web_connections web + $pooled_connections pooled + 30 operational reserve)"
+      fail "$env: max_connections $max_connections < rollout budget $required_connections ($web_connections web + $pooled_connections pooled + 30 operational reserve)"
     jq -e '.spec.postgresql.synchronous |
       .method == "any" and .number == 1 and .dataDurability == "required"' <<<"$postgres" >/dev/null ||
-      fail "canary: the connection budget must not weaken synchronous durability"
-    echo "Canary rollout budget: $web_connections web + $pooled_connections pooled + 30 operational reserve <= $max_connections."
+      fail "$env: the connection budget must not weaken synchronous durability"
+    echo "$env rollout budget: $web_connections web + $pooled_connections pooled + 30 operational reserve <= $max_connections."
   fi
 
   annotations="$(jq -c '[.[] | select(.kind == "Ingress" and (.metadata.name | endswith("-server")))][0].metadata.annotations' "$WORK/tuist-$env.json")"

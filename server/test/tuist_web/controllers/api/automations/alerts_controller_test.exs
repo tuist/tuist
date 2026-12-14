@@ -173,6 +173,29 @@ defmodule TuistWeb.API.Automations.AlertsControllerTest do
 
       assert json_response(conn, :not_found)
     end
+
+    test "ignores fields the update schema does not declare, such as project_id", %{conn: conn, project: project} do
+      automation = AutomationsFixtures.automation_alert_fixture(project: project, enabled: true)
+      victim_project = ProjectsFixtures.project_fixture()
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> put(
+        api_path(project, "/#{automation.id}"),
+        JSON.encode!(%{
+          "project_id" => victim_project.id,
+          "baseline_established_at" => "2026-01-01T00:00:00Z",
+          "enabled" => false
+        })
+      )
+      |> json_response(:ok)
+
+      {:ok, reloaded} = Automations.get_alert(automation.id)
+      assert reloaded.project_id == project.id
+      assert reloaded.baseline_established_at == automation.baseline_established_at
+      refute reloaded.enabled
+      assert Automations.list_alerts(victim_project.id) == []
+    end
   end
 
   describe "DELETE /api/projects/:account_handle/:project_handle/automations/alerts/:id" do

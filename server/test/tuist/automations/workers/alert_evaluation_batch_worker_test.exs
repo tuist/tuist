@@ -24,7 +24,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     alert = AutomationsFixtures.automation_alert_fixture()
     ids = Enum.sort(Enum.map(1..1000, fn _ -> Ecto.UUID.generate() end))
     expect(FlakyTestsMonitor, :evaluate, fn _ -> %{triggered: ids} end)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     assert :ok = AlertEvaluationWorker.perform(%Oban.Job{args: %{"alert_id" => alert.id}})
     jobs = all_enqueued(worker: AlertEvaluationBatchWorker)
     assert length(jobs) == 5
@@ -80,7 +80,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     assert [notification] = all_enqueued(worker: SlackNotificationWorker)
     expect(Client, :deliver_once, fn _, _ -> {:error, :slack_unavailable} end)
     assert {:error, :slack_unavailable} = SlackNotificationWorker.perform(notification)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     assert :ok = AlertEvaluationBatchWorker.perform(job(alert, [test_case.id]))
     assert length(all_enqueued(worker: SlackNotificationWorker)) == 1
     assert length(Automations.list_active_alert_events(alert)) == 1
@@ -90,7 +90,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     alert = AutomationsFixtures.automation_alert_fixture()
     id = Ecto.UUID.generate()
     expect(FlakyTestsMonitor, :evaluate, fn _, [^id] -> %{triggered: []} end)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     assert :ok = AlertEvaluationBatchWorker.perform(job(alert, [id]))
     assert Automations.list_active_alert_events(alert) == []
   end
@@ -99,11 +99,11 @@ defmodule Tuist.Automations.Workers.AlertEvaluationBatchWorkerTest do
     alert = AutomationsFixtures.automation_alert_fixture()
     [first, second] = Enum.map(1..2, fn _ -> Ecto.UUID.generate() end)
     stub(FlakyTestsMonitor, :evaluate, fn _, ids -> %{triggered: ids} end)
-    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^first} -> :ok end)
-    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^second} -> {:error, :queue_unavailable} end)
+    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^first}, _phase -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^second}, _phase -> {:error, :queue_unavailable} end)
     assert {:error, :actions_failed} = AlertEvaluationBatchWorker.perform(job(alert, [first, second]))
     assert [%{test_case_id: ^first}] = Automations.list_active_alert_events(alert)
-    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^second} -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _, _, %{id: ^second}, _phase -> :ok end)
     assert :ok = AlertEvaluationBatchWorker.perform(job(alert, [first, second]))
     assert length(Automations.list_active_alert_events(alert)) == 2
   end

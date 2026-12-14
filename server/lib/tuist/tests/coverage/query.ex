@@ -9,9 +9,6 @@ defmodule Tuist.Tests.Coverage.Query do
   `{:ok, data}` or `{:error, message}` when what it reads is not found.
   """
 
-  import Ecto.Query, only: [where: 3]
-
-  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.Projects.Project
   alias Tuist.Tests.Coverage
@@ -136,11 +133,12 @@ defmodule Tuist.Tests.Coverage.Query do
   end
 
   @doc """
-  One page of the runs with coverage behind a commit (`git_commit_sha`) or,
+  One page of the runs behind a commit's coverage (`git_commit_sha`) or,
   otherwise, those that named a branch (the project's default branch unless
   `branch` says otherwise), newest first (`Commits.run_cursor_page/3`, as the
-  Test Runs tab reads them). Runs from a dirty checkout are listed, as
-  `discarded`. `scheme` keeps one scheme's runs; `after` and `before` take a
+  Test Runs tab reads them). Runs set up to collect coverage that selective
+  testing skipped whole are listed as `partial`; each run says whether its
+  checkout had uncommitted changes (`git_dirty`). `scheme` keeps one scheme's runs; `after` and `before` take a
   page's cursors.
   """
   def runs(%Project{} = project, opts \\ []) do
@@ -157,8 +155,7 @@ defmodule Tuist.Tests.Coverage.Query do
         scheme: if(scheme in [nil, ""], do: nil, else: {:==, scheme}),
         after: Keyword.get(opts, :after),
         before: Keyword.get(opts, :before),
-        page_size: Keyword.get(opts, :page_size, 20),
-        dirty: true
+        page_size: Keyword.get(opts, :page_size, 20)
       )
 
     {:ok, %{runs: Enum.map(page.runs, &Report.run_row/1), pagination: cursor_pagination(page)}}
@@ -222,16 +219,15 @@ defmodule Tuist.Tests.Coverage.Query do
 
   @doc """
   A test run's own coverage: whether it was set up to collect coverage,
-  whether it ran from a dirty checkout (whose coverage never joins its
-  commit's), and the totals it measured (`Tuist.Tests.Coverage.run_totals_query/2`),
+  whether its checkout had uncommitted changes, and the totals it measured (`Tuist.Tests.Coverage.gathered_reports/2`),
   null when it measured nothing.
   """
   def test_run(%{id: id, project_id: project_id} = run) do
     totals =
-      project_id
-      |> Coverage.run_totals_query()
-      |> where([c], c.test_run_id == ^id)
-      |> ClickHouseRepo.one(settings: [select_sequential_consistency: 1])
+      case Coverage.gathered_reports(project_id, ids: [id]) do
+        [totals] -> totals
+        [] -> nil
+      end
 
     Report.run_coverage(run, totals)
   end

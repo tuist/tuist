@@ -62,7 +62,7 @@ defmodule Tuist.Snapshots.Workers.CheckRunWorker do
           params
           |> Map.merge(%{
             name: check_name(build),
-            head_sha: build.git_commit_sha,
+            head_sha: check_head_sha(build, project),
             details_url: url,
             external_id: build.id
           })
@@ -80,10 +80,45 @@ defmodule Tuist.Snapshots.Workers.CheckRunWorker do
       {:ok, _} ->
         :ok
 
+      {:error, "Unexpected status code: " <> rest = message} = error ->
+        if permanent_rejection?(rest), do: {:cancel, message}, else: error
+
       {:error, _} = error ->
         error
     end
   end
+
+  # GitHub rejects a check run for good when the commit isn't in the repository (a 422
+  # "No commit found for SHA", as for builds from unpushed or made-up commits), the
+  # repository or check run isn't reachable through the installation (a 404), or the
+  # installation lacks the permission (a 403 such as "Resource not accessible by
+  # integration"). A retry can't change these, so cancel the job: no retries and no
+  # error report, while the build's verdict stays on the dashboard. Rate limits, which
+  # GitHub also answers with a 403, come back from the client as "Rate limit exceeded"
+  # and still fail, as do other 422s (our request is invalid) and server errors.
+  defp permanent_rejection?("404" <> _), do: true
+  defp permanent_rejection?("403" <> _), do: true
+  defp permanent_rejection?("422" <> rest), do: String.contains?(rest, "No commit found for SHA")
+  defp permanent_rejection?(_), do: false
+
+  # GitHub Actions runs a pull request on a merge commit (`refs/pull/N/merge`), and a check
+  # on that commit doesn't show on the pull request. Its second parent is the pull request's
+  # head, the commit the run was for.
+  defp check_head_sha(%Build{git_ref: "refs/pull/" <> _ = ref, git_commit_sha: sha}, project) do
+    with true <- String.ends_with?(ref, "/merge"),
+         {:ok, %{"parents" => [_base, %{"sha" => head} | _]}} <-
+           Client.get_git_commit(%{
+             repository_full_handle: project.vcs_connection.repository_full_handle,
+             installation: project.vcs_connection.github_app_installation,
+             sha: sha
+           }) do
+      head
+    else
+      _ -> sha
+    end
+  end
+
+  defp check_head_sha(build, _project), do: build.git_commit_sha
 
   @approve %{label: "Approve", description: "Approve these snapshot changes", identifier: @approve_action}
   @reject %{label: "Reject", description: "Reject these snapshot changes", identifier: @reject_action}

@@ -17,9 +17,6 @@
   & > [data-part="build-runs-card"] {
     & > [data-part="build-runs-card-section"] {
       gap: var(--noora-spacing-8);
-      & .noora-dropdown-item:not([data-selected]) svg {
-        visibility: hidden;
-      }
 
       & .noora-pagination-group {
         margin-top: var(--noora-spacing-7);

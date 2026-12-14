@@ -20,6 +20,7 @@ defmodule TuistWeb.TestCaseLive do
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @table_page_size 20
@@ -131,7 +132,11 @@ defmodule TuistWeb.TestCaseLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_tests", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_tests", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last period")
 
   # The flakiness rate is the analytics' own flaky count over its own total, so
   # the widget and its trend read one pass over one set of runs.
@@ -293,6 +298,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "status",
         field: "status",
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -308,6 +314,7 @@ defmodule TuistWeb.TestCaseLive do
         field: "duration",
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -315,6 +322,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "claimed_actor_id",
         field: :claimed_actor_id,
         display_name: dgettext("dashboard_tests", "Reported name"),
+        placeholder: dgettext("dashboard_tests", "Enter reported name"),
         type: :text,
         operator: :==,
         value: ""
@@ -323,6 +331,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_tests", "Branch"),
+        placeholder: dgettext("dashboard_tests", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

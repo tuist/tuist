@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import TuistNooraExtension
 import TuistServer
 
@@ -31,7 +32,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode.")
+    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode, --os or --repository.")
     var platform: Platform?
 
     @Option(
@@ -42,6 +43,54 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         """
     )
     var xcode: String?
+
+    @Option(
+        name: .long,
+        help: """
+        macOS: the macOS release to run, such as macos-26, next to --xcode: an Xcode can be served on more than one. \
+        Implies --platform macos. Defaults to the default release, as runner profiles do, when it serves the Xcode, else macos-26. \
+        A sandbox keeps its macOS.
+        """
+    )
+    var os: String?
+
+    @Option(
+        name: .long,
+        help: """
+        macOS: the repository the sandbox is for: a github.com owner/name connected to one of the account's projects, \
+        a GitLab project as <host>/<path> read through the account's GitLab connection, or a clone URL of either. \
+        When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
+        default branch cloned to ~/work/<name>, the script run there and its build products in place. \
+        Without --xcode and --os, it boots the Xcode and macOS that table pins. Implies --platform macos.
+        """
+    )
+    var repository: String?
+
+    @Option(
+        name: .long,
+        help: """
+        A name to find the sandbox by, such as with `tuist sandbox list --name` or `ssh <name>@tuist.run`: letters, \
+        digits, ., _ and -, starting with a letter or digit, at most 128 characters. No other sandbox of the account \
+        may hold it until that one is deleted. Defaults to a generated name such as brisk-otter.
+        """
+    )
+    var name: String?
+
+    @Option(
+        name: .customLong("label"),
+        help: "A label to filter sandboxes by, as key=value, such as --label thread=42. Repeat it for several (up to 32)."
+    )
+    var labels: [String] = []
+
+    @Option(
+        name: .long,
+        help: """
+        A snapshot ID (`tuist sandbox snapshots list`) to boot from instead of a template: the sandbox runs the \
+        snapshot's platform, image and workspace with the files it holds, and its processes start afresh. \
+        Leave out --platform, --xcode, --os, --repository, --template and --workspace-gb.
+        """
+    )
+    var snapshot: String?
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -71,16 +120,84 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var guaranteedVCPUs: Double?
 
+    @Option(
+        name: .customLong("lifetime-minutes"),
+        help: """
+        How long the sandbox may run, from creation and again after each resume: 5 to 1440 minutes, 120 by default. \
+        Then its running commands are cancelled and it is paused and archived, keeping its files. \
+        Extend it with `tuist sandbox extend`.
+        """
+    )
+    var lifetimeMinutes: Int?
+
+    @Option(
+        name: .customLong("wait-timeout"),
+        help: """
+        How long to wait for a host when every one is busy, such as 5m or 90s, up to 60m. Without it, the create fails \
+        with fleet_busy after the server's 25-second wait. With it, it tries again every 30 seconds or so until then, \
+        and fails with fleet_busy when no host freed up.
+        """
+    )
+    var waitTimeout: String?
+
+    /// `--wait-timeout` in seconds: a whole number followed by `s`, `m` or `h`, or by nothing for seconds.
+    var waitTimeoutSeconds: TimeInterval? {
+        get throws {
+            guard let waitTimeout else { return nil }
+            let units: [Character: Int] = ["s": 1, "m": 60, "h": 3600]
+            let text = waitTimeout.trimmingCharacters(in: .whitespaces).lowercased()
+            let unit = text.last.flatMap { units[$0] }
+            guard let count = Int(unit == nil ? text : String(text.dropLast())), (1 ... 3600).contains(count),
+                  case let seconds = count * (unit ?? 1), seconds <= 3600
+            else {
+                throw ValidationError("--wait-timeout must be a duration from 1s to 60m, such as 5m or 90s.")
+            }
+            return TimeInterval(seconds)
+        }
+    }
+
     public var jsonThroughNoora: Bool { true }
 
-    /// The platform the sandbox boots: --platform, else macOS when an Xcode is named, else Linux.
+    /// The platform the sandbox boots: --platform, else macOS when an Xcode, a macOS or a repository is named, else Linux.
     var resolvedPlatform: Platform {
-        platform ?? (xcode == nil ? .linux : .macos)
+        platform ?? (xcode == nil && os == nil && repository == nil ? .linux : .macos)
+    }
+
+    /// The platform to send: none for a snapshot, which fixes its own.
+    var serverPlatform: ServerSandboxPlatform? {
+        snapshot == nil ? resolvedPlatform.server : nil
+    }
+
+    /// The flags a snapshot fixes, which the server refuses next to `snapshot_id`.
+    var snapshotFixedFlags: [String] {
+        [
+            ("--platform", platform != nil), ("--xcode", xcode != nil), ("--os", os != nil),
+            ("--repository", repository != nil), ("--template", template != nil), ("--workspace-gb", workspaceGb != nil),
+        ].filter(\.1).map(\.0)
     }
 
     public func validate() throws {
+        if let snapshot {
+            guard UUID(uuidString: snapshot) != nil else { throw ValidationError("--snapshot must be a snapshot UUID.") }
+            if let flag = snapshotFixedFlags.first {
+                throw ValidationError("The snapshot fixes the platform, image and workspace; drop \(flag).")
+            }
+            try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+            _ = try SandboxLabels.parse(labels)
+            _ = try waitTimeoutSeconds
+            return
+        }
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
+        }
+        if os != nil, platform == .linux {
+            throw ValidationError("--os picks a macOS sandbox's macOS release; drop --platform linux.")
+        }
+        if let repository {
+            if platform == .linux {
+                throw ValidationError("--repository prepares a macOS sandbox; drop --platform linux.")
+            }
+            try SandboxRepository.validate(repository)
         }
         let platform = resolvedPlatform
         switch (vcpus, memoryGB) {
@@ -95,6 +212,9 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         if let workspaceGb, !(1 ... 100).contains(workspaceGb) {
             throw ValidationError("Workspace size must be 1–100 GB.")
         }
+        try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+        _ = try SandboxLabels.parse(labels)
+        _ = try waitTimeoutSeconds
         if let guaranteedVCPUs {
             if platform != .linux {
                 throw ValidationError("--guaranteed-vcpus is for Linux sandboxes; a macOS sandbox holds every vCPU.")
@@ -108,13 +228,20 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     public func run() async throws {
         try await SandboxCommandService().create(
             options: options.values,
-            platform: resolvedPlatform.server,
+            platform: serverPlatform,
             template: template,
             xcodeVersion: xcode,
+            osVersion: os,
             vcpus: vcpus,
             memoryGB: memoryGB,
             workspaceGB: workspaceGb,
-            guaranteedVCPUs: guaranteedVCPUs
+            guaranteedVCPUs: guaranteedVCPUs,
+            lifetimeMinutes: lifetimeMinutes,
+            repository: repository,
+            name: name,
+            labels: try SandboxLabels.parse(labels),
+            snapshotID: snapshot,
+            waitTimeout: try waitTimeoutSeconds
         )
     }
 }
