@@ -5,10 +5,10 @@ defmodule Tuist.Sandboxes.Archives do
   A paused Orb holds its memory image and disks on one node, reserving its
   full disk ceiling there. Once it has been paused for longer than
   `Tuist.Environment.sandbox_archive_after_hours/0`, or its node's reserved
-  disk exceeds `Tuist.Environment.sandbox_archive_disk_high_water_percent/0`,
-  or no node has disk left for a new sandbox (`make_node_room/1`), least
-  recently paused
-  first, its node uploads the
+  disk exceeds `Tuist.Environment.sandbox_archive_disk_high_water_percent/0`
+  or its host's /data has less than 23% free, or no node has disk left for
+  a new sandbox (`make_node_room/1`), least recently paused first, its node
+  uploads the
   kernel, rootfs and workspace, with the memory image and VM state ahead of
   them when they are current, through presigned
   multipart URLs to the in-rack store at its node's site, or to the
@@ -168,6 +168,13 @@ defmodule Tuist.Sandboxes.Archives do
   # archive waits 44 s at the median; the job rechecks the reclaim when it
   # runs, so a reservation that ended by then leaves them where they are.
   @ci_archive_delay_seconds 120
+  # Share of a host's /data (`disk.host_available_bytes`) below which the
+  # sweep archives the host's paused sandboxes. Placement stops at 25% free
+  # (`Capacity`) and the disk guard takes the host at 20%; running sandboxes
+  # kept growing in between, and on 2026-12-14 five hosts reached 20.6-22.4%
+  # free with neither archiving. 23% sits about 25 GiB above the guard: an
+  # archive (17 GiB at p50) plus a running Orb's growth.
+  @host_free_percent 23
   # A report can still bring an errored row back (a create the stuck reaper
   # errored that then finishes), so only one errored this long is cleared.
   @errored_settled_minutes 30
@@ -576,24 +583,38 @@ defmodule Tuist.Sandboxes.Archives do
   # host whose grant CI's host reservation revoked.
   defp ci_taking?(node_name), do: Capacity.ci_reclaim?(node_name) or MacosCapacity.ci_reserved?(node_name)
 
-  # The Linux nodes above the high-water mark, each with how far above it.
-  # Cached jails count here, though placement counts them as free: they
-  # still take the node's disk, and they are what the sweep drops first.
+  # The Linux nodes above the high-water mark, or whose host's /data is
+  # below `@host_free_percent` free, each with how far past the larger of
+  # the two. Cached jails count here, though placement counts them as free:
+  # they still take the node's disk, and they are what the sweep drops first.
+  # macOS hosts budget their disk themselves (`MacosCapacity`).
   defp pressure_nodes do
-    case Environment.sandbox_archive_disk_high_water_percent() do
-      nil ->
-        []
+    percent = Environment.sandbox_archive_disk_high_water_percent()
 
-      percent ->
-        # macOS hosts budget their disk themselves (`MacosCapacity`).
-        for node <- Nodes.connected_nodes(),
-            budget = node[:platform] != "darwin" && Capacity.disk_budget_bytes(node),
-            is_integer(budget),
-            excess = Capacity.reserved_disk_bytes(node) + Capacity.cached_disk_bytes(node) - div(budget * percent, 100),
-            excess > 0,
-            do: {node, excess}
+    for node <- Nodes.connected_nodes(),
+        node[:platform] != "darwin",
+        excess = max(budget_excess(node, percent), host_excess(node)),
+        excess > 0,
+        do: {node, excess}
+  end
+
+  defp budget_excess(_node, nil), do: 0
+
+  defp budget_excess(node, percent) do
+    case Capacity.disk_budget_bytes(node) do
+      budget when is_integer(budget) ->
+        Capacity.reserved_disk_bytes(node) + Capacity.cached_disk_bytes(node) - div(budget * percent, 100)
+
+      :unbounded ->
+        0
     end
   end
+
+  # A daemon without HOST_DATA_DIR reports no /data apart from its volume.
+  defp host_excess(%{disk: %{host_available_bytes: available, host_total_bytes: total}})
+       when is_integer(available) and is_integer(total), do: div(total * @host_free_percent, 100) - available
+
+  defp host_excess(_node), do: 0
 
   # A node drain (`ci`) reruns until the node is empty, so say why a run
   # left its sandbox on the node: a skip or failure is otherwise silent.

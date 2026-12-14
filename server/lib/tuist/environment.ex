@@ -2801,7 +2801,8 @@ defmodule Tuist.Environment do
   @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
-  disables pressure archiving. Requires the archive tier to be enabled.
+  disables this trigger, not the one on the host's /data free space
+  (`Tuist.Sandboxes.Archives`). Requires the archive tier to be enabled.
   """
   def sandbox_archive_disk_high_water_percent do
     case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT", "85")) do

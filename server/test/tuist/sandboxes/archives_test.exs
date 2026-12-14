@@ -559,6 +559,46 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert Repo.reload!(sandbox).state == :paused
     end
 
+    test "archives a paused Orb when its host's /data falls below 23% free, whatever its budget", %{account: account} do
+      sandbox = paused_orb(account, paused_at: hours_ago(1))
+      # The budget holds the Orb far below the high-water mark.
+      host = fn available ->
+        [
+          Map.put(@node, :disk, %{
+            budget_bytes: 1000 * @gib,
+            host_total_bytes: 100 * @gib,
+            host_available_bytes: available
+          })
+        ]
+      end
+
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib) end)
+      Archives.run()
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+
+      # The /data line holds even with the budget mark turned off.
+      stub(Environment, :sandbox_archive_disk_high_water_percent, fn -> nil end)
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib - 1) end)
+      Archives.run()
+      assert [job] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert job.args == %{"disk_pressure" => true, "node_names" => ["node-a"]}
+
+      # A host that recovered before the job ran keeps its Orb.
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib) end)
+      assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
+      assert Repo.reload!(sandbox).state == :paused
+
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib - 1) end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      sandbox_id = sandbox.id
+      expect(Nodes, :call, fn "node-a", "archive", %{sandbox_id: ^sandbox_id}, _opts -> archive_result() end)
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
+      assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
+      assert Repo.reload!(sandbox).state == :archived
+    end
+
     test "disabling pressure or the archive tier leaves recent Orbs alone", %{account: account} do
       for _ <- 1..3, do: paused_orb(account, paused_at: hours_ago(1))
       stub(Environment, :sandbox_archive_disk_high_water_percent, fn -> nil end)
