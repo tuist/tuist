@@ -127,10 +127,7 @@ cancellable and leaves the reserve intact. See
   idle runners at once instead of deferring:
 
   - *Starved* means the sibling has Pods the scheduler refused with
-    `Insufficient …` for at least `preemptionWait` (5s; `linuxPreemptionWait`,
-    1m, on Linux, where a burst's Pods are routinely refused for seconds
-    and a 5s wait made the small pools retire about 1,100 of each other's
-    warm runners a day), backed by
+    `Insufficient …` for at least `preemptionWait` (5s), backed by
     dispatchable `queued` jobs its own idle bound Pods cannot absorb:
     `min(rejected, queued - idleBound)`. `withheld` work (accounts at
     their concurrency limit) never preempts. Entitlement is not checked
@@ -160,6 +157,11 @@ cancellable and leaves the reserve intact. See
     never drops below its allocation, so `minWarmPoolFloor` yields exactly as
     the allocator already decides: floors are funded only after every
     pool's real load, so a queued job outranks a sibling's warm floor.
+  - A Linux pool with `spec.largeShapeHosts` (the 16 vCPU shapes) gives
+    runners up only for Pods refused for `largeSparePreemptionWait` (1m),
+    counted as `rejectedLong`: its runner needs nearly a whole host to come
+    back, which on a full fleet takes a reservation, while a smaller runner
+    boots again in seconds. Every other pool yields after `preemptionWait`.
   - No trading back: a pool that gave runners up records the pools it gave
     them for on itself (`tuist.dev/preempted-for-pools`, a JSON map of pool
     to time), and for `preemptionTradeBack` (10m) it serves only the demand
