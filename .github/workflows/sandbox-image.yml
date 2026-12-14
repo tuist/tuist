@@ -153,9 +153,13 @@ jobs:
       contents: read
       packages: write
     # Serialize publication so concurrent deployments cannot overwrite a tag.
+    # Every waiting run keeps its place: with GitHub's default single pending
+    # slot a third run cancelled the second's publish, and that run then
+    # skipped canary (2026-12-11, run 48842754018).
     concurrency:
       group: sandbox-template-publish
       cancel-in-progress: false
+      queue: max
     timeout-minutes: 45
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
