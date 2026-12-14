@@ -226,6 +226,15 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
             }
         }
 
+        // A run with no bundle and no modules is one coverage-based test selection skipped entirely
+        // (`tuist xcodebuild test`), which measured nothing on purpose.
+        let testImpactRunId = await RunMetadataStorage.current.testImpactRunId
+        var coverageEnabled: Bool? = networkPublishing ? nil : resultBundlePath.map { _ in manifest != nil }
+        if !networkPublishing, resultBundlePath == nil, testSummary.testModules.isEmpty, testImpactRunId != nil {
+            coverageEnabled = Self.uploadsCoverage(config: config)
+            coverage = TestService.skippedRunCoverage(coverageEnabled: coverageEnabled, testImpactRunId: testImpactRunId)
+        }
+
         let gitInfo = try await gitController.gitInfo(workingDirectory: gitInfoDirectory)
         let ciInfo = ciController.ciInfo()
         // Before the run is created: ingestion reads which commits the default branch reached.
@@ -262,9 +271,9 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
             gitHistory: gitHistory?.payload,
             coverage: coverage,
             // A run collected coverage when its bundle has some Tuist uploads. Without a bundle
-            // it can't be told.
-            coverageEnabled: networkPublishing ? nil : resultBundlePath.map { _ in manifest != nil },
-            testImpactRunId: await RunMetadataStorage.current.testImpactRunId
+            // it can't be told, unless selection skipped the run.
+            coverageEnabled: coverageEnabled,
+            testImpactRunId: testImpactRunId
         )
         if !networkPublishing {
             await gitHistoryService.uploadFiles(

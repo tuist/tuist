@@ -495,7 +495,7 @@ let tuist = Tuist(
 - **It doesn't require this project's runs to upload coverage**: a run that doesn't, or whose coverage is scoped to the run (`.coverage(upload: true, scope: .run)` or `TUIST_TEST_COVERAGE_SCOPE=run`; the loader resolves an unset scope to `.test` under the strategy, `TestCoverageEvidenceService.records(config:)`), selects from what other runs recorded and logs that it records none ([Recording and selecting](#recording-and-selecting)). The run scope leaves out the `TEST_RUNNER_TEST_COVERAGE_ATTRIBUTION_DIR` the run would hand the test processes.
 - **Test targets must link [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.3.0 or later**, which records test-scoped evidence and reads the skip file. The manifest can't check this: a target without it has no test-scoped evidence, so its tests always run (`no_evidence`) and it's only ever skipped whole by its hash.
 - **Turning it off** is the existing `--no-selective-testing` (`TUIST_TEST_SELECTIVE_TESTING`): nothing is skipped and no impact run is created. The manifest has no "off" value.
-- **Only `tuist test` selects.** `tuist xcodebuild test` doesn't, and `test-without-building` reads the selection a previous build persisted in the run metadata (`RunMetadataStorage.testImpactSkip`).
+- **`tuist test` and `tuist xcodebuild` select.** `tuist test` selects for generated projects. `tuist xcodebuild test` and `tuist xcodebuild build-for-testing` select for Xcode projects Tuist doesn't generate, configured in the same `Tuist.swift` (`project: .xcode()`); see [Xcode projects Tuist doesn't generate](#xcode-projects-tuist-doesnt-generate). `test-without-building`, through either command, reads the selection a previous build persisted in the run metadata (`RunMetadataStorage.testImpactSkip`).
 
 #### Names in the Xcode client
 
@@ -505,6 +505,7 @@ let tuist = Tuist(
 | `TestImpactGraphMapper` | Asks the selector during generation and prunes the modules it returns |
 | `TestImpactAffectedModules` | Each changed file's `affected_modules` |
 | `TestImpactSkipList` | Turns the skip list into pruning, `-skip-testing` and the skip file |
+| `XcodeBuildTestImpact` | `tuist xcodebuild`'s step: maps the project with XcodeGraphMapper, scopes the scheme's test targets and asks the selector |
 | `ResolveTestImpactBaselineService`, `CreateTestImpactRunService` | The TuistServer clients. Neither throws: the baseline request has a 2 s timeout and the runs request 30 s, and each maps every failure to default selective testing. |
 
 **Output.** The CLI prints the targets hashing skipped, as today, then coverage's counts (`Coverage-based test selection: N of R tests selected, M skipped by hashing or coverage`, since the counts include the tests in modules skipped by hash) and the modules with nothing selected. A fallback is a completion warning instead, so it shows in the end-of-run summary: `Coverage-based test selection not applied:` with the reason, the matched path and, for a dirty checkout, up to five of its uncommitted files.
@@ -573,6 +574,20 @@ A listed test is removed, not marked skipped: it's absent from the result bundle
 
 - **Flags don't scale.** One `-skip-testing` per test hits `ARG_MAX` (1 MiB on macOS, arguments and environment together) at around 15,000 tests, and xcodebuild reads no argument file.
 - **The `.xctestrun` doesn't cover everything and changes the command.** Its `SkipTestIdentifiers` can't skip single Swift Testing tests, and using it would split `tuist test` into build-for-testing, an edit, and test-without-building.
+
+### Xcode projects Tuist doesn't generate
+
+`tuist xcodebuild test` and `tuist xcodebuild build-for-testing` select for plain Xcode projects and workspaces, the project `tuist test` refuses. They supply the hooks without generation:
+
+- **No module hashing.** Nothing is pruned or hashed first, so every test target in scope is left to decide (`skipped_modules` is empty), as for Cargo, Mix and Gradle.
+- **Modules.** `XcodeBuildTestImpact` maps the `-workspace` or `-project` (or the one in the working directory) with XcodeGraphMapper and takes the `-scheme`'s unit and UI test targets: the `-testPlan`'s, else the scheme's default test plan's, else its testables, leaving out skipped ones. The caller's `-only-testing` keeps the modules it names and a whole-module `-skip-testing` drops one, so the selection decides among the tests the caller asked for. A run without `-scheme` doesn't select.
+- **Build context and platform.** The `xcode` block takes `-scheme`, `-testPlan` and `-destination`; the platform comes from the destination, else from the one platform every test target shares.
+- **`affected_modules`** come from the same mapped graph (`TestImpactAffectedModules`), and the local packages it references add to the coverage paths.
+- **Applying the skip list.** Without generation there is nothing to prune: a `{module}` entry becomes `-skip-testing:Module` and single tests go to the skip file, as on a shard. The module is still built, since `-skip-testing` doesn't stop xcodebuild building it.
+- **Split build and test.** `build-for-testing` decides before it builds and writes the impact run and skip list into the run metadata of the `-testProductsPath` bundle and next to the `.xctestrun` in `Build/Products`; `test-without-building` restores it from `-testProductsPath`, or from the `-xctestrun`'s directory when the metadata is newer than the `.xctestrun`, and applies it. A sharded build hands the impact run to the shard plan and persists no skip list; each shard applies its share (`shard.skippedTests`).
+- **Everything skipped.** xcodebuild fails a run whose every test bundle is skipped ("There are no test bundles available to test"), which happens when the server allows whole-module skips (a client diff) or `-only-testing` names only skipped modules. So when the skip list's modules cover every module the run tests (the scheme's in scope, or for `test-without-building` and shards the `.xctestrun`'s after `-only-testing` and `-skip-testing`), xcodebuild doesn't run: the run publishes a completed empty run, whose upload carries an empty partial `xccov` coverage block (`TestService.skippedRunCoverage`) so the server folds the commit with every skipped test carried, as `tuist test` does.
+- **Turning it off** is `--no-selective-testing` on both commands (`TUIST_TEST_SELECTIVE_TESTING`).
+- **`project.pbxproj` is tracked.** A plain project with file references changes it whenever a file is added, removed or renamed, so those commits fall back; synchronized folders keep most of them selecting (see [Rule inputs on Xcode](#rule-inputs-on-xcode)).
 
 ### Acceptance tests
 
