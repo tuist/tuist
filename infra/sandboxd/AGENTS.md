@@ -278,6 +278,11 @@ memory image until they cold boot.
   the prefetch served, at most 512. An archive carries the newer of the
   two files. Local resumes never read `mem.archive.ws`; a cold boot
   deletes it too.
+  The archive header's `rootfs_working_set` lists the rootfs chunks the
+  guest faulted on while its last restore from archive attached
+  (`rootfs.archive.ws`: faults in order, then the listed chunks the
+  prefetch served, at most 128); a lazy-disk warm restore fetches them
+  with two streams as soon as it opens the disks.
   It is a hint, so the restore then fills the rest in address order. It
   answers
   `memory_pending`, and emits `memory_loaded` once every chunk is

@@ -743,7 +743,11 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	configure := lap()
 	var configureDisks []any
 	if lazy != nil {
-		configureDisks = lazy.faultsSince("configure", disksBefore)
+		configureDisks = append(lazy.faultsSince("configure", disksBefore), "rootfs_prefetched", lazy.rootfsPrefetched())
+		// What this restore faulted on, for the next archive to fetch first.
+		if err := saveWorkingSet(sb.root, rootfsWorkingSetFile, lazy.rootfsWorkingSet()); err != nil {
+			m.log.Warn("saving the rootfs working set failed", "sandbox", meta.ID, "error", err)
+		}
 	}
 	m.useKVMClock(ctx, agent, meta.ID)
 	kvmClock := lap()

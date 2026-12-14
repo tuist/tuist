@@ -226,6 +226,9 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		Template: meta.Template, Tag: meta.Tag, WorkspaceGB: meta.WorkspaceGB,
 		SourceSandbox: meta.ID, CreatedAt: time.Now().UTC(), DisksSynced: meta.DisksSynced,
 	}
+	if set := loadWorkingSet(sb.root, rootfsWorkingSetFile, int(maxRootfsBytes/archive.MemoryChunkSize)); len(set) > 0 {
+		header.RootfsWorkingSet = set[:min(len(set), maxRootfsWorkingSet)]
+	}
 	var memory *archivedMemory
 	if withMemory {
 		if memory, err = openMemory(sb.root); err != nil {
@@ -617,7 +620,7 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 					return res, err
 				}
 			}
-			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, args.WorkspaceGB, uid, log)
+			res, err = m.warmCreate(ctx, sb, src, header.Memory.WorkingSet, header.RootfsWorkingSet, args.WorkspaceGB, uid, log)
 			sb.mu.Lock()
 			memoryLoaded := !sb.memoryPending
 			sb.mu.Unlock()
@@ -887,7 +890,7 @@ func (m *Manager) cloneArchivedFiles(src, dst string) error {
 // longer depends on this process. Until every chunk is on the node the sandbox depends on
 // the archive, so the server keeps it until EventMemoryLoaded; a chunk that
 // cannot be fetched kills the VM, which could never run on without it.
-func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workingSet []int, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
+func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.ArchiveSource, workingSet, rootfsSet []int, workspaceGB, uid int, log *slog.Logger) (protocol.CreateResult, error) {
 	var disks *lazyDisks
 	if src.LazyDisks {
 		if !lazydisk.Supported() {
@@ -899,6 +902,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 			if disks, err = m.openLazyDisks(sb, src, workspaceGB, uid, true); err != nil {
 				return protocol.CreateResult{}, err
 			}
+			disks.prefetchRootfs(rootfsSet)
 			sb.mu.Lock()
 			sb.lazy, sb.disksPending = disks, true
 			sb.mu.Unlock()

@@ -54,7 +54,10 @@ type Image struct {
 	err     error
 	loaded  chan struct{}
 
-	faulted, filled atomic.Int64
+	faulted, filled, prefetched atomic.Int64
+	// order lists the chunks fetched for reads and writes, in the order
+	// they were first asked for; under mu.
+	order []int
 	// faultWait sums how long reads and writes waited for their chunks,
 	// across concurrent ones.
 	faultWait atomic.Int64
@@ -97,6 +100,45 @@ func (im *Image) Stats() (chunks int, faulted, filled int64) {
 // FaultWait is how long reads and writes have waited for their chunks to
 // arrive, summed across concurrent ones.
 func (im *Image) FaultWait() time.Duration { return time.Duration(im.faultWait.Load()) }
+
+// Faults lists the chunks fetched for reads and writes so far, in the order
+// they were first asked for. A chunk a prefetch or the fill fetched first
+// is not in it.
+func (im *Image) Faults() []int {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	return append([]int(nil), im.order...)
+}
+
+// Prefetched counts the chunks Prefetch fetched before anything asked for
+// them.
+func (im *Image) Prefetched() int64 { return im.prefetched.Load() }
+
+// Prefetch fetches chunks, in order, with workers in parallel, ahead of the
+// fill; a read or write that wants one meanwhile waits for its fetch rather
+// than starting another. It stops at the first chunk that cannot be
+// fetched, which fails the image as a read of it would. Chunks outside the
+// image are skipped.
+func (im *Image) Prefetch(chunks []int, workers int) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range max(workers, 1) {
+		wg.Go(func() {
+			for {
+				n := int(next.Add(1) - 1)
+				if n >= len(chunks) {
+					return
+				}
+				if i := chunks[n]; i >= 0 && i < len(im.state) {
+					if im.ensure(i, &im.prefetched) != nil {
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
 
 // Close stops fetching; reads and writes of chunks not fetched yet fail.
 func (im *Image) Close() {
@@ -212,6 +254,9 @@ func (im *Image) ensure(i int, counter *atomic.Int64) error {
 	}
 	im.state[i] = chunkPresent
 	counter.Add(1)
+	if counter == &im.faulted {
+		im.order = append(im.order, i)
+	}
 	im.present++
 	if im.present == len(im.state) {
 		close(im.loaded)
