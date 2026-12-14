@@ -33,6 +33,9 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorTypeCommand.self,
                 SimulatorKeyCommand.self,
                 SimulatorButtonCommand.self,
+                SimulatorLogsCommand.self,
+                SimulatorCrashesCommand.self,
+                SimulatorRecordCommand.self,
             ]
         )
     }
@@ -457,6 +460,177 @@ public struct SimulatorButtonCommand: AsyncParsableCommand, NooraReadyCommand {
             simulatorID: simulator.id,
             input: .init(button: ServerSimulatorButton(rawValue: button.rawValue), input: .button),
             done: "Pressed \(button.rawValue)."
+        )
+    }
+}
+
+public struct SimulatorLogsCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "logs",
+        abstract: "Print an installed app's recent log lines.",
+        discussion: """
+        Reads only the app's own process, since the whole simulator logs tens of MB a second. Past about 900 KB the \
+        oldest lines are cut.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "The app's bundle identifier, as `install` prints it.")
+    var appID: String
+
+    @Option(name: .long, help: "How many seconds back to read, 1-600. Defaults to 60.")
+    var since: Int?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if let since, !(1 ... 600).contains(since) { throw ValidationError("--since must be between 1 and 600.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().simulatorLogs(
+            options: options.values,
+            simulatorID: simulator.id,
+            appID: appID,
+            sinceSeconds: since
+        )
+    }
+}
+
+public struct SimulatorCrashesCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "crashes",
+        abstract: "List the simulator's crash reports, or print one with --name.",
+        discussion: "A report appears about 15 seconds after the crash. The report is the .ips JSON, with each thread's frames."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "A report's name, as the list prints it, to print the report.")
+    var name: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        if let name {
+            try await SandboxCommandService().simulatorCrash(options: options.values, simulatorID: simulator.id, name: name)
+        } else {
+            try await SandboxCommandService().simulatorCrashes(options: options.values, simulatorID: simulator.id)
+        }
+    }
+}
+
+public struct SimulatorRecordCommand: AsyncParsableCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "record",
+        abstract: "Record the simulator's screen.",
+        discussion: """
+        `tuist simulator record --out run.mp4` records until Ctrl+C or --duration, then saves the MP4. Agents, which \
+        keep driving the simulator while it records, use `record start` and `record stop` instead.
+        """,
+        subcommands: [SimulatorRecordForegroundCommand.self, SimulatorRecordStartCommand.self, SimulatorRecordStopCommand.self],
+        defaultSubcommand: SimulatorRecordForegroundCommand.self
+    )
+}
+
+/// `tuist simulator record`: start, wait for Ctrl+C or the duration, stop and save.
+public struct SimulatorRecordForegroundCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "foreground",
+        abstract: "Record until Ctrl+C or --duration, then save the MP4.",
+        shouldDisplay: false
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: [.customShort("o"), .long], help: "Where to write the MP4 on this machine, replacing what is there.")
+    var out: String
+
+    @Option(name: .long, help: "Stop after this many seconds, 1-300. Without it, recording runs until Ctrl+C or 5 minutes.")
+    var duration: Int?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+        if let duration, !(1 ... 300).contains(duration) { throw ValidationError("--duration must be between 1 and 300.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().recordSimulator(
+            options: options.values,
+            simulatorID: simulator.id,
+            localPath: out,
+            duration: duration
+        )
+    }
+}
+
+public struct SimulatorRecordStartCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "start",
+        abstract: "Start recording; it stops by itself after 5 minutes. A running recording is kept."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().startSimulatorRecording(options: options.values, simulatorID: simulator.id)
+    }
+}
+
+public struct SimulatorRecordStopCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "stop",
+        abstract: "Stop recording and save the MP4, or print a link to it without --out.",
+        discussion: "The link works for an hour."
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: [.customShort("o"), .long], help: "Where to write the MP4 on this machine, replacing what is there.")
+    var out: String?
+
+    public var jsonThroughNoora: Bool { true }
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().stopSimulatorRecording(
+            options: options.values,
+            simulatorID: simulator.id,
+            localPath: out
         )
     }
 }

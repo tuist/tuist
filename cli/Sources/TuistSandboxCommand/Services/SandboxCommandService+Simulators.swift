@@ -2,6 +2,7 @@ import Foundation
 import Noora
 import Path
 import TuistEnvironment
+import TuistHTTP
 import TuistServer
 
 /// `tuist simulator`: cloud simulators on the account's Macs, driven by their ID through the simulator API, which
@@ -187,6 +188,120 @@ extension SandboxCommandService {
         try output(SimulatorURLOpened(id: simulatorID, url: url), options: options) { "Opened \($0.url)." }
     }
 
+    /// Prints the app's log lines as they are, or the whole response with `--json`.
+    func simulatorLogs(options: SandboxOptions.Values, simulatorID: String, appID: String, sinceSeconds: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let logs = try await simulatorsService.getSimulatorLogs(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            appID: appID,
+            sinceSeconds: sinceSeconds
+        )
+        try output(logs, options: options) { logs in
+            let note = logs.truncated ? "(Older lines were cut; pass a shorter --since.)\n" : ""
+            return logs.logs.isEmpty ? "\(appID) logged nothing in the last \(logs.since_seconds) seconds." : note + logs.logs
+        }
+    }
+
+    func simulatorCrashes(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let crashes = try await simulatorsService.listSimulatorCrashes(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(crashes, options: options) { crashes in
+            guard !crashes.crashes.isEmpty else {
+                return "No crash reports. A report appears about 15 seconds after the crash."
+            }
+            return crashes.crashes.map { crash in
+                [crash.name, crash.bundle_id ?? crash.app_name, crash.timestamp].compactMap { $0 }.joined(separator: "  ")
+            }.joined(separator: "\n")
+        }
+    }
+
+    /// Prints the .ips report itself, which is JSON, or the whole response with `--json`.
+    func simulatorCrash(options: SandboxOptions.Values, simulatorID: String, name: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let crash = try await simulatorsService.getSimulatorCrash(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            name: name
+        )
+        try output(crash, options: options) { $0.report }
+    }
+
+    func startSimulatorRecording(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let recording = try await simulatorsService.startSimulatorRecording(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        try output(recording, options: options) {
+            "Recording. Stop it with `tuist simulator record stop --out <file>.mp4`; it stops by itself after \($0.max_seconds) seconds."
+        }
+    }
+
+    /// Starts a recording, waits for Ctrl+C (or SIGTERM) or `duration` seconds, at most the server's limit, then
+    /// stops it and saves it to `localPath`. The signal ends the wait instead of the process, so the file is saved.
+    func recordSimulator(options: SandboxOptions.Values, simulatorID: String, localPath: String, duration: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let recording = try await simulatorsService.startSimulatorRecording(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID
+        )
+        let seconds = min(duration ?? recording.max_seconds, recording.max_seconds)
+        if !options.json {
+            let until = duration == nil ? "Press Ctrl+C to stop (at most \(seconds) seconds)." : "Stopping in \(seconds) seconds."
+            Self.note("Recording. \(until)")
+        }
+        let (interrupted, continuation) = AsyncStream<Void>.makeStream()
+        let sources = [SIGINT, SIGTERM].map { signalNumber in
+            signal(signalNumber, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+            source.setEventHandler { continuation.yield() }
+            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
+            source.resume()
+            return source
+        }
+        defer { sources.forEach { $0.cancel() } }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) }
+            group.addTask { _ = await interrupted.first { _ in true } }
+            await group.next()
+            group.cancelAll()
+        }
+        continuation.finish()
+        try await stopSimulatorRecording(options: options, simulatorID: simulatorID, localPath: localPath)
+    }
+
+    /// Stops the recording and downloads the MP4 to `localPath`, or only prints its URL without one.
+    func stopSimulatorRecording(options: SandboxOptions.Values, simulatorID: String, localPath: String?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let local: AbsolutePath?
+        if let localPath { local = try await Environment.current.pathRelativeToWorkingDirectory(localPath) } else { local = nil }
+        let recorded = try await step("Stopping the recording...", done: "Recording saved", options: options) {
+            let recorded = try await simulatorsService.stopSimulatorRecording(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID
+            )
+            if let local, let url = URL(string: recorded.url) {
+                try await FileClient().download(url: url, to: local)
+            }
+            return recorded
+        }
+        let saved = SimulatorRecordingSaved(path: local?.pathString, url: recorded.url, sizeBytes: recorded.size_bytes)
+        try output(saved, options: options) { saved in
+            if let path = saved.path { return "Saved the recording (\(saved.sizeBytes) bytes) to \(path)." }
+            return "Download the recording within an hour: \(saved.url)"
+        }
+    }
+
     /// `--preview` takes a Preview's ID or, as `tuist run` does, its link
     /// (`https://tuist.dev/<account>/<project>/previews/<id>`), whose server and account then apply;
     /// `--account` still names the account.
@@ -250,6 +365,17 @@ private struct SimulatorWithApp: Codable {
     enum CodingKeys: String, CodingKey {
         case simulator
         case appID = "app_id"
+    }
+}
+
+private struct SimulatorRecordingSaved: Codable {
+    let path: String?
+    let url: String
+    let sizeBytes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case path, url
+        case sizeBytes = "size_bytes"
     }
 }
 
