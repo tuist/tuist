@@ -645,6 +645,7 @@ func newVMHost(t *testing.T, local, running []string, free int) vmHost {
 	_ = os.WriteFile(filepath.Join(dir, "running"), lines(running), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "scratch"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "scratch", "result.txt"), []byte("1 GB in 2 s\n"), 0o644)
+	_ = os.Symlink("/etc/hosts", filepath.Join(dir, "scratch", "link.img"))
 	// The VM guard's private-destination drop as installVMEgressFirewall
 	// writes it, which pfctl -sr prints back unchanged.
 	for line := range strings.SplitSeq(renderVMGuardScript("", ""), "\n") {
@@ -688,10 +689,16 @@ func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
 	for _, tc := range []struct {
 		args    []string
 		wantSet [][]string
+		// wantRun follows the shares on tart run; %s is the scratch directory.
+		wantRun []string
 	}{
 		{args: []string{"start", "diag-download"}},
 		{args: []string{"start", "diag-download", "--cpu", "4", "--memory", "8192"},
 			wantSet: [][]string{{"set", "diag-download", "--cpu", "4"}, {"set", "diag-download", "--memory", "8192"}}},
+		{args: []string{"start", "diag-download", "--root-disk-opts", "caching=cached,sync=none", "--work-disk", "result.txt", "--work-disk-opts", "caching=cached"},
+			wantRun: []string{"--root-disk-opts", "caching=cached,sync=none", "--disk", "%s/result.txt:caching=cached"}},
+		{args: []string{"start", "diag-download", "--work-disk", "result.txt"},
+			wantRun: []string{"--disk", "%s/result.txt"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			// Exactly the floor: a start at 20% free goes ahead, 19% is refused below.
@@ -706,6 +713,9 @@ func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
 			want = append(want, tc.wantSet...)
 			runArgs := []string{"run", "diag-download", "--no-graphics", "--no-audio",
 				"--dir", "scratch:" + filepath.Join(run.dir, "scratch"), "--dir", "env:" + filepath.Join(run.dir, "env") + ":ro"}
+			for _, a := range tc.wantRun {
+				runArgs = append(runArgs, strings.ReplaceAll(a, "%s", filepath.Join(run.dir, "scratch")))
+			}
 			want = append(want, runArgs)
 			if got := run.tartCalls(); !slices.EqualFunc(got, want, slices.Equal) {
 				t.Errorf("tart calls = %q, want %q", got, want)
@@ -751,6 +761,12 @@ func TestHostSSH_VMWrapperRefuses(t *testing.T) {
 		{name: "too much memory", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--memory", "16385"}, want: "--memory"},
 		{name: "a CPU count that is not a number", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "4 --dir x:/"}, want: "takes a number"},
 		{name: "another option", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--dir", "x:/Users/tuist"}, want: "usage"},
+		{name: "a read-only root disk", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--root-disk-opts", "caching=cached,ro"}, want: "--root-disk-opts takes"},
+		{name: "an option smuggling a share", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--work-disk", "result.txt", "--work-disk-opts", "sync=none --dir x:/"}, want: "--work-disk-opts takes"},
+		{name: "a work disk outside scratch", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--work-disk", "../env/x"}, want: "names a file in the scratch"},
+		{name: "a missing work disk", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--work-disk", "nope.img"}, want: "not a regular file"},
+		{name: "a work disk that is a link", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--work-disk", "link.img"}, want: "not a regular file"},
+		{name: "work disk options without a disk", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--work-disk-opts", "caching=cached"}, want: "needs --work-disk"},
 		{name: "a runner's name", local: []string{golden}, free: 50, args: []string{"start", "tuist-runner-x1"}, want: "not a diag VM"},
 		{name: "exec in a runner", local: []string{"tuist-runner-x1"}, running: []string{"tuist-runner-x1"}, args: []string{"exec", "tuist-runner-x1", "id"}, want: "not a diag VM"},
 		{name: "delete a golden", local: []string{golden}, args: []string{"delete", golden}, want: "not a diag VM"},

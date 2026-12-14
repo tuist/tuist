@@ -603,6 +603,7 @@ refuse() {
 }
 usage() {
   refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name>] [--cpu N] [--memory MB]
+           [--root-disk-opts <opts>] [--work-disk <file in scratch>] [--work-disk-opts <opts>]
        tuist-diag-vm exec <diag-name> <command...>
        tuist-diag-vm ip|stop|delete <diag-name>
        tuist-diag-vm powermode [automatic|low|high]
@@ -631,6 +632,17 @@ number() {
     ''|*[!0-9]*) refuse "$1 takes a number" ;;
   esac
 }
+# Tart's disk options, comma-separated: caching and sync modes only, never
+# ro or anything that names another path.
+disk_opts() {
+  for opt in $(printf '%s' "$2" | tr ',' ' '); do
+    case "$opt" in
+      caching=automatic|caching=cached|caching=uncached|sync=full|sync=fsync|sync=none) ;;
+      *) refuse "$1 takes caching=automatic|cached|uncached and sync=full|fsync|none, comma-separated" ;;
+    esac
+  done
+  [ -n "$2" ] || refuse "$1 takes caching=automatic|cached|uncached and sync=full|fsync|none, comma-separated"
+}
 local_vms() {
   as_admin list --source local --quiet
 }
@@ -649,17 +661,31 @@ case "$command" in
     name="$1"
     shift
     check_name "$name"
-    golden= cpu= memory=
+    golden= cpu= memory= root_opts= work_disk= work_opts=
     while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       case "$1" in
         --golden) golden="$2" ;;
         --cpu) number "$1" "$2"; cpu="$2" ;;
         --memory) number "$1" "$2"; memory="$2" ;;
+        --root-disk-opts) disk_opts "$1" "$2"; root_opts="$2" ;;
+        --work-disk)
+          case "$2" in
+            ''|.*|*[!a-z0-9.-]*) refuse "--work-disk names a file in the scratch directory: a-z, 0-9, . and -" ;;
+          esac
+          work_disk="$OPS_SCRATCH/$2" ;;
+        --work-disk-opts) disk_opts "$1" "$2"; work_opts="$2" ;;
         *) usage ;;
       esac
       shift 2
     done
+    # A disk image the operator made in its own scratch directory, which the
+    # guard wipes after the session: a regular file, never a link that could
+    # point the VM at another disk.
+    if [ -n "$work_disk" ] && { [ -L "$work_disk" ] || [ ! -f "$work_disk" ]; }; then
+      refuse "--work-disk: $work_disk is not a regular file"
+    fi
+    [ -n "$work_disk" ] || [ -z "$work_opts" ] || refuse "--work-disk-opts needs --work-disk"
     if [ -n "$cpu" ] && { [ "$cpu" -lt 1 ] || [ "$cpu" -gt "$MAX_CPU" ]; }; then
       refuse "--cpu is 1 to $MAX_CPU on this host"
     fi
@@ -703,6 +729,8 @@ case "$command" in
     if [ -n "$cpu" ]; then as_admin set "$name" --cpu "$cpu" || exit 1; fi
     if [ -n "$memory" ]; then as_admin set "$name" --memory "$memory" || exit 1; fi
     set -- run "$name" --no-graphics --no-audio --dir "scratch:$OPS_SCRATCH" --dir "env:$ENV_SHARE:ro"
+    if [ -n "$root_opts" ]; then set -- "$@" --root-disk-opts "$root_opts"; fi
+    if [ -n "$work_disk" ]; then set -- "$@" --disk "$work_disk${work_opts:+:$work_opts}"; fi
     # Not nohup: macOS's refuses outside a console session ("can't detach
     # from console"). An ignored SIGHUP survives exec, so the VM outlives
     # the SSH connection that started it.
