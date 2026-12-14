@@ -16107,8 +16107,14 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/AccountImage`.
         public struct AccountImage: Codable, Hashable, Sendable {
+            /// Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
+            ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/build_error`.
             public var build_error: Swift.String?
+            /// The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/build_message`.
+            public var build_message: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AccountImage/build_id`.
             public var build_id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AccountImage/id`.
@@ -16136,7 +16142,8 @@ public enum Components {
             /// Creates a new `AccountImage`.
             ///
             /// - Parameters:
-            ///   - build_error:
+            ///   - build_error: Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
+            ///   - build_message: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
             ///   - build_id:
             ///   - id:
             ///   - inserted_at:
@@ -16148,6 +16155,7 @@ public enum Components {
             ///   - updated_at:
             public init(
                 build_error: Swift.String? = nil,
+                build_message: Swift.String? = nil,
                 build_id: Swift.String? = nil,
                 id: Swift.String,
                 inserted_at: Foundation.Date,
@@ -16159,6 +16167,7 @@ public enum Components {
                 updated_at: Foundation.Date
             ) {
                 self.build_error = build_error
+                self.build_message = build_message
                 self.build_id = build_id
                 self.id = id
                 self.inserted_at = inserted_at
@@ -16171,6 +16180,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case build_error
+                case build_message
                 case build_id
                 case id
                 case inserted_at

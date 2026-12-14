@@ -247,7 +247,10 @@ linux/amd64 manifest), with tighter limits (4 GiB encoded, 8 GiB content,
 12 GiB expanded layers including discarded content, 1M paths, 20 minutes).
 `-upload-url-file` and `-result-file` go together: the rootfs and metadata are
 tarred, gzipped and PUT to one presigned HTTPS URL without following
-redirects, and the result file gets the archive's SHA-256 and sizes.
+redirects, and the result file gets the archive's SHA-256 and sizes. A failed
+build writes `{"error": ...}` there instead, bounded to 1 KiB with URLs
+replaced, which the server shows the image's owner as `build_message`; keep
+builder errors free of signed URLs and credentials.
 `sandbox-image.yml` publishes the `imagebuild` target as `<tag>-imagebuild`;
 the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
 `tuist-image-builds` only when `accountImages.builderImage` pins it by

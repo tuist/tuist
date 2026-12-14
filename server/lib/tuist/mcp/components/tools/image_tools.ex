@@ -33,7 +33,8 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         },
         "sandbox_template" => Map.put(nullable_string, "description", "Template for a Linux sandbox, while converted."),
         "build_id" => nullable_string,
-        "build_error" => Map.put(nullable_string, "description", "Why the last build failed."),
+        "build_error" => Map.put(nullable_string, "description", "Why the last build failed, as a code."),
+        "build_message" => Map.put(nullable_string, "description", "The builder's explanation of a failed build."),
         "inserted_at" => %{"type" => "string"},
         "updated_at" => %{"type" => "string"}
       },
@@ -46,6 +47,7 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "sandbox_template",
         "build_id",
         "build_error",
+        "build_message",
         "inserted_at",
         "updated_at"
       ],

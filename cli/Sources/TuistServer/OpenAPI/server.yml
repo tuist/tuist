@@ -6120,6 +6120,13 @@ components:
     AccountImage:
       properties:
         build_error:
+          description: Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        build_message:
+          description: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
           nullable: true
           type: string
           x-struct:

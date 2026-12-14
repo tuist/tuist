@@ -18,6 +18,7 @@ defmodule Tuist.Images.Image do
     field :build_id, Ecto.UUID
     field :build_requested_at, :utc_datetime
     field :build_error, :string
+    field :build_message, :string
     field :artifact, :map
     belongs_to :account, Account
 

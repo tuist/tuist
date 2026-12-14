@@ -159,4 +159,41 @@ defmodule Tuist.Images.BuildsTest do
     assert %{state: "failed", build_error: "build_deadline_exceeded"} = Repo.get!(Image, image.id)
     assert :ok = Images.delete(account, image.id)
   end
+
+  test "a failed build keeps the builder's explanation without URLs, or why its Pod stopped", %{
+    account: account,
+    image: image
+  } do
+    job = %{
+      "metadata" => %{"uid" => "job-uid"},
+      "status" => %{"conditions" => [%{"type" => "Failed", "status" => "True"}]}
+    }
+
+    fail_with = fn image, terminated ->
+      {:ok, image} = Builds.request(account, image.id)
+
+      pod = %{
+        "metadata" => %{"ownerReferences" => [%{"uid" => "job-uid"}]},
+        "status" => %{"containerStatuses" => [%{"name" => "builder", "state" => %{"terminated" => terminated}}]}
+      }
+
+      stub(Client, :get, fn _, _ -> {:ok, job} end)
+      stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
+      stub(Client, :delete, fn _ -> :ok end)
+      args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}
+      assert :ok = Builds.perform(%Oban.Job{args: args})
+      Repo.get!(Image, image.id)
+    end
+
+    error = ~s(sandbox guest contract: missing /bin/sh; upload to https://storage.example.test/o?signed=hidden failed)
+    failed = fail_with.(image, %{"exitCode" => 1, "message" => JSON.encode!(%{"error" => error})})
+
+    assert %{state: "failed", build_error: "conversion_failed"} = failed
+    assert failed.build_message == "sandbox guest contract: missing /bin/sh; upload to <url> failed"
+    assert Images.serialize(failed).build_message == failed.build_message
+
+    {:ok, second} = Images.register(account, %{name: "second", source: @source})
+    oom = fail_with.(second, %{"exitCode" => 137, "reason" => "OOMKilled"})
+    assert %{build_error: "conversion_failed", build_message: "The build ran out of its 4 GiB of memory."} = oom
+  end
 end
