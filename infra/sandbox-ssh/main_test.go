@@ -128,13 +128,13 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch body["operation"] {
 	case "create":
-		// A project of tuist connects tuist/app, which has a Mac prebuild,
-		// and tuist/bare, which has none.
+		// A project of tuist connects tuist/app, which has a prebuild for
+		// both platforms, and tuist/bare, which has none.
 		switch {
 		case body["repository"] == "" || body["account"] == "tuist" && body["repository"] == "tuist/app":
 		case (body["repository"] == "tuist/app" || body["repository"] == "tuist/bare") && body["account"] == "":
 			prepared := map[string]string{"tuist/app": "tuist/app"}[body["repository"]]
-			answers["create"] = map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "tuist", Platform: "macos", State: "running", Repository: prepared}}
+			answers["create"] = map[string]any{"sandbox": sandbox{ID: linux.ID, Name: "brisk-otter", Account: "tuist", Platform: body["platform"], State: "running", Repository: prepared}}
 		default:
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_ = json.NewEncoder(w).Encode(map[string]string{"code": "repository_not_connected", "message": "No project of the account is connected to this github.com repository."})
@@ -545,25 +545,34 @@ func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
 	}
 }
 
-// A repository asks for a Mac prepared from it in the account that connects
-// it, not the member's personal one, and the member hears where its checkout
-// is. One no project connects makes no Mac.
-func TestNewWithARepositoryCreatesAPreparedMac(t *testing.T) {
+// A repository asks for a sandbox prepared from it in the account that
+// connects it, not the member's personal one, and the member hears where its
+// checkout is. One no project connects makes no sandbox.
+func TestNewWithARepositoryCreatesAPreparedSandbox(t *testing.T) {
 	member := newSigner(t)
 	calls := make(chan map[string]string, 16)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
 	conn := dial(t, addr, "", member)
 
-	out, code := run(t, conn, "new --repository tuist/app", "")
-	if code != 0 || !strings.Contains(out, "Created abcd1234-0000-0000-0000-000000000000 in tuist.") || !strings.Contains(out, "tuist/app is in ~/work/app") {
-		t.Fatalf("code %d, output %q", code, out)
-	}
-	for len(calls) > 0 {
-		if call := <-calls; call["operation"] == "create" && (call["platform"] != "macos" || call["repository"] != "tuist/app" || call["account"] != "") {
-			t.Fatalf("create: %v", call)
+	// Like a plain new, a repository gives Linux unless --macos asks for a Mac.
+	for _, c := range []struct{ args, platform, checkout string }{
+		{"new --repository tuist/app", "linux", "tuist/app is in /workspace/amp/repo"},
+		{"new --macos --repository tuist/app", "macos", "tuist/app is in ~/work/app"},
+	} {
+		out, code := run(t, conn, c.args, "")
+		if code != 0 || !strings.Contains(out, "Created abcd1234-0000-0000-0000-000000000000 in tuist.") || !strings.Contains(out, c.checkout) {
+			t.Fatalf("%s: code %d, output %q", c.args, code, out)
+		}
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "create" && (call["platform"] != c.platform || call["repository"] != "tuist/app" || call["account"] != "") {
+				t.Fatalf("%s: create %v", c.args, call)
+			}
 		}
 	}
-	if out, code := run(t, conn, "new --repository tuist/bare", ""); code != 0 || !strings.Contains(out, "tuist/bare has no [sandbox.macos] prebuild") {
+	if out, code := run(t, conn, "new --repository tuist/bare", ""); code != 0 || !strings.Contains(out, "tuist/bare has no ready [sandbox.linux] prebuild") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "new --repository tuist/bare --macos", ""); code != 0 || !strings.Contains(out, "tuist/bare has no [sandbox.macos] prebuild") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	if out, code := run(t, conn, "new --repository=tuist/other", ""); code != 1 || !strings.Contains(out, "No Tuist project you can reach is connected to tuist/other.") {

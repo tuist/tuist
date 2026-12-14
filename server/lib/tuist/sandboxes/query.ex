@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Accounts.User
   alias Tuist.Environment
   alias Tuist.RateLimit
+  alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
@@ -555,7 +556,7 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, source} <-
            if(user_snapshot,
              do: {:ok, nil},
-             else: ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs)
+             else: repository_source(account, params["repository"], attrs)
            ),
          # The source's template and workspace are the ones its snapshot was
          # saved with (a bundle's template, for an Xcode a bundle holds), which
@@ -575,14 +576,15 @@ defmodule Tuist.Sandboxes.Query do
              account,
              attrs[:name]
            ) do
-      ClaudeCodeSnapshots.request_mac_build(source)
+      request_build(source)
+      created = record_linux_boot(source, created)
       log_snapshot_boot(created, user_snapshot, created_by)
       held = kept(created)
 
       # Each start is a round trip into the guest (1.5 to 2 s on a freshly
       # claimed Mac, 2026-12-11), so they run side by side rather than one
       # after the other.
-      if source do
+      if source && created.platform == :darwin do
         setup_source = booted_source(source, created)
         setup = Task.async(fn -> start_repository_setup(account, held, setup_source, created_by) end)
         boot_device_in_background(held, created_by)
@@ -1305,6 +1307,56 @@ defmodule Tuist.Sandboxes.Query do
        when booted != id, do: %{source | snapshot: nil}
 
   defp booted_source(source, _created), do: source
+
+  # A Linux sandbox for a `repository` boots from the repository's
+  # `[sandbox.linux]` prebuild, the one its Amp Orbs boot from, with the
+  # checkout where that prebuild cloned it (`ClaudeCodeSnapshots.orb_checkout/0`).
+  # Only a ready prebuild in the caller's template and workspace size counts,
+  # and only then does the sandbox record the repository: without one it
+  # boots bare and a prebuild is requested for the next sandbox.
+  defp repository_source(account, repository, attrs) do
+    if Map.get(Sandboxes.platform_defaults(attrs), :platform) in [:darwin, "darwin"] do
+      ClaudeCodeSnapshots.mac_source(account, repository, attrs)
+    else
+      linux_source(account, repository, attrs)
+    end
+  end
+
+  defp linux_source(account, repository, attrs) when is_binary(repository) do
+    with {:ok, %{} = source} <- ClaudeCodeSnapshots.orb_source(account, repository) do
+      # Missing or past its projects' schedule, the prebuild is built again.
+      :ok = ClaudeCodeSnapshots.request_orb_build(source)
+
+      wanted_template = attrs[:template]
+      wanted_workspace_gb = attrs[:workspace_gb]
+
+      case source.snapshot do
+        %DiskSnapshot{template: template, workspace_gb: workspace_gb}
+        when wanted_template in [nil, template] and wanted_workspace_gb in [nil, workspace_gb] ->
+          {:ok, Map.merge(source, %{platform: :linux, template: template, workspace_gb: workspace_gb})}
+
+        _none ->
+          {:ok, nil}
+      end
+    end
+  end
+
+  defp linux_source(_account, _repository, _attrs), do: {:ok, nil}
+
+  defp request_build(%{platform: :linux}), do: :ok
+  defp request_build(source), do: ClaudeCodeSnapshots.request_mac_build(source)
+
+  # A Linux sandbox that fell back to the template has no checkout, so it
+  # does not claim the repository.
+  defp record_linux_boot(
+         %{platform: :linux, snapshot: %DiskSnapshot{id: id}},
+         %Sandbox{booted_disk_snapshot_id: booted} = sandbox
+       )
+       when booted != id do
+    sandbox |> Ecto.Changeset.change(repository: nil) |> Repo.update!()
+  end
+
+  defp record_linux_boot(_source, sandbox), do: sandbox
 
   defp start_repository_setup(account, sandbox, source, created_by) do
     case RepositoryBoot.start(account, sandbox, source, created_by) do

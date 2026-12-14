@@ -594,6 +594,43 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert Repo.get!(SandboxCommand, fallback_id).command =~ "'https://github.com/acme/app' 'bin/prebuild' 'bin/boot'"
   end
 
+  test "a Linux sandbox for a repository boots from its [sandbox.linux] prebuild once one is ready", %{
+    account: account,
+    build: agent_build,
+    test_pid: test_pid
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    commit_tuist_toml("acme/app", ~s([sandbox.linux]\nprebuild = "bin/prebuild"\n))
+    stub_node(test_pid)
+
+    # Without a ready prebuild it boots bare, claims no checkout, and asks
+    # for the prebuild the next one boots from.
+    assert {:ok, %{id: bare_id}} =
+             Query.run(:create, account, %{"repository" => "acme/app"}, {:mcp_user, user_fixture()})
+
+    assert %Sandbox{platform: :linux, repository: nil} = Repo.get!(Sandbox, bare_id)
+
+    build =
+      Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :linux and d.id != ^agent_build.id))
+
+    snapshot =
+      build
+      |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-new", commit_sha: "c1")
+      |> Repo.update!()
+
+    node_calls()
+
+    assert {:ok, %{id: id}} =
+             Query.run(:create, account, %{"repository" => "acme/app"}, {:mcp_user, user_fixture()})
+
+    assert %Sandbox{platform: :linux, repository: "acme/app"} = Repo.get!(Sandbox, id)
+    assert {:create, create} = List.keyfind(node_calls(), :create, 0)
+    assert create.sandbox_id == id
+    assert inspect(create) =~ snapshot.id
+    # The Mac's clone-and-prebuild command has no place on Linux.
+    refute Repo.get(SandboxCommand, id)
+  end
+
   test "a GitLab project's prebuild is read and cloned with the account's GitLab connection, never in members' Macs", %{
     account: account,
     test_pid: test_pid

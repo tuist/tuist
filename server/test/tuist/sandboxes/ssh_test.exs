@@ -181,7 +181,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert %{last_active_at: %DateTime{}} = Repo.get!(Sandboxes.Sandbox, linux.id)
   end
 
-  test "a repository picks the account that connects it, and one none connects makes no Mac", %{user: user, key: key} do
+  test "a repository picks the account that connects it, and one none connects makes no sandbox", %{user: user, key: key} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
     :ok = Accounts.add_user_to_organization(user, organization, role: :user)
     ProjectsFixtures.project_fixture(account: organization.account, vcs_connection: [repository_full_handle: "acme/app"])

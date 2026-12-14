@@ -137,11 +137,11 @@ defmodule Tuist.Sandboxes.SSH do
 
   @doc """
   Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes`
-  would. Options are `:name` and `:repository` (`owner/name`, a Mac cloned and
-  prepared from it).
+  would. Options are `:name` and `:repository` (`owner/name`, a sandbox booted
+  from its prebuild for the platform).
 
   Unlike the API, a repository no project of the account connects is
-  `{:error, :repository_not_connected}` rather than a Mac without a checkout,
+  `{:error, :repository_not_connected}` rather than a sandbox without a checkout,
   and without `account_name` the account is the first of `accounts/1` with a
   project connected to it.
   """

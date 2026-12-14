@@ -790,15 +790,20 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 	} else {
 		fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
 	}
-	// A connected repository with nothing that prepares its Macs still gets
-	// a bare Mac, as the API makes; say so instead of leaving the member to
+	// A connected repository without a ready prebuild still gets a bare
+	// sandbox, as the API makes; say so instead of leaving the member to
 	// look for a checkout.
+	mac := created.Sandbox.Platform == "macos"
 	switch {
-	case repository != "" && created.Sandbox.Repository != "":
+	case repository != "" && created.Sandbox.Repository != "" && mac:
 		_, base, _ := strings.Cut(created.Sandbox.Repository, "/")
 		fmt.Fprintf(out, "%s is in ~/work/%s; on a first Mac for it, the clone and prebuild finish before your first command runs.\n", created.Sandbox.Repository, base)
-	case repository != "":
+	case repository != "" && created.Sandbox.Repository != "":
+		fmt.Fprintf(out, "%s is in /workspace/amp/repo, set up by its [sandbox.linux] prebuild.\n", created.Sandbox.Repository)
+	case repository != "" && mac:
 		fmt.Fprintf(out, "%s has no [sandbox.macos] prebuild in its tuist.toml, so this Mac has no checkout.\n", repository)
+	case repository != "":
+		fmt.Fprintf(out, "%s has no ready [sandbox.linux] prebuild, so this sandbox has no checkout. If its tuist.toml has one, it is building now; try again in a few minutes.\n", repository)
 	}
 	fmt.Fprintf(out, "Or ssh %s.%s, once ~/.ssh/config has the rule `%s` prints (OpenSSH 10+).\n", target(created.Sandbox), hostName, sshConfigCommand())
 	return created.Sandbox, nil
@@ -948,12 +953,11 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 				i++
 			case strings.HasPrefix(rest[i], "--name="):
 				name = strings.TrimPrefix(rest[i], "--name=")
-			// Only Macs are prepared from a repository, so it implies --macos.
 			case rest[i] == "--repository" && i+1 < len(rest):
-				repository, platform = rest[i+1], "macos"
+				repository = rest[i+1]
 				i++
 			case strings.HasPrefix(rest[i], "--repository="):
-				repository, platform = strings.TrimPrefix(rest[i], "--repository="), "macos"
+				repository = strings.TrimPrefix(rest[i], "--repository=")
 			case rest[i] == "--account" && i+1 < len(rest):
 				account = rest[i+1]
 				i++
@@ -996,7 +1000,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			"  ls [--json]                          your sandboxes in every account\n"+
 			"  new [--account <handle>] [--macos] [--name <name>]\n"+
 			"      [--repository <owner/name>]      create a sandbox; a repository gives\n"+
-			"                                       a Mac with it cloned and prebuilt\n"+
+			"                                       one with it cloned and prebuilt\n"+
 			"  ssh <name or id>                     open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
