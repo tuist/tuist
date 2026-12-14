@@ -48,7 +48,8 @@ type image struct {
 	bytes     int64 // workspace size it was built for
 	allocated int64 // bytes it takes on disk, counted in the budget
 	blobs     []string
-	trees     int // materialized input trees; see writeTrees
+	dirs      []string // hot entries listed as directories when it was built
+	trees     int      // materialized input trees; see writeTrees
 	usedAt    time.Time
 }
 
@@ -83,7 +84,10 @@ func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
 	}
 	if !st.building && time.Since(st.builtAt) >= max(rebuildInterval, rebuildDuty*st.took) {
 		hot := c.hot(ns)
-		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs)) {
+		// A directory flag changes nothing in the blob list: a restart
+		// forgets the flags, and guests list the same blobs as directories
+		// again (2026-12-14).
+		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs) || !slices.Equal(dirNames(hot), st.current.dirs)) {
 			st.building = true
 			st.builtAt = time.Now()
 			go c.buildImage(ns, workspaceBytes, hot)
@@ -117,6 +121,17 @@ func (c *Cache) hot(ns string) []*entry {
 	}
 	slices.SortFunc(kept, func(a, b *entry) int { return strings.Compare(a.key, b.key) })
 	return kept
+}
+
+// dirNames lists the keys of the entries listed as directories, in order.
+func dirNames(entries []*entry) []string {
+	var out []string
+	for _, e := range entries {
+		if e.dir {
+			out = append(out, e.key)
+		}
+	}
+	return out
 }
 
 func names(entries []*entry) []string {
@@ -185,7 +200,10 @@ func (c *Cache) writeImage(ns string, workspaceBytes int64, hot []*entry) (*imag
 		return nil, err
 	}
 	path := filepath.Join(c.dir, ns+".inputs-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".ext4")
-	img := &image{path: path, bytes: workspaceBytes, blobs: linked, trees: trees}
+	c.mu.Lock()
+	dirs := dirNames(hot)
+	c.mu.Unlock()
+	img := &image{path: path, bytes: workspaceBytes, blobs: linked, dirs: dirs, trees: trees}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
