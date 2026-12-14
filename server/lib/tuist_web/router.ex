@@ -1674,6 +1674,8 @@ defmodule TuistWeb.Router do
     get "/atlas/kura/rollout", AtlasKuraRolloutsController, :show
     post "/atlas/kura/rollout/:id/resume", AtlasKuraRolloutsController, :resume
 
+    get "/atlas/runners/image-rollout", AtlasRunnerImageRolloutsController, :show
+
     post "/atlas/db/query", AtlasDatabaseController, :query
     get "/atlas/db/tables", AtlasDatabaseController, :tables
     get "/atlas/db/tables/:schema/:name", AtlasDatabaseController, :describe

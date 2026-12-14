@@ -53,6 +53,7 @@ defmodule Tuist do
       Ops.AccountPlans,
       Ops.FeatureFlags,
       Ops.KuraRollouts,
+      Ops.RunnerImageRollouts,
       Ops.RunnerBilling,
       Ops.RunnerConcurrencyLimits,
       Observability,
