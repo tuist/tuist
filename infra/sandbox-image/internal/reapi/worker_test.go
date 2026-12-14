@@ -244,7 +244,29 @@ func TestMissingInputIsReadAgainOnANewConnection(t *testing.T) {
 			}
 		})
 	}
-	// An input missing everywhere still fails the action, after one reconnect.
+	// An input the new primary receives from its replica after the reconnect
+	// is waited for.
+	t.Run("replicated later", func(t *testing.T) {
+		w, stale := harness(t)
+		current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+		late := []byte("replicated after the move\n")
+		h := sha256.Sum256(late)
+		digest := &re.Digest{Hash: hex.EncodeToString(h[:]), SizeBytes: int64(len(late))}
+		d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: digest}}}, []string{"output"})
+		for hash, b := range stale.blobs {
+			current.blobs[hash] = b
+		}
+		w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+			time.AfterFunc(400*time.Millisecond, func() { current.put(late) })
+			return serveMemory(t, current), nil
+		}
+		response, _ := w.Execute(context.Background(), d)
+		if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 {
+			t.Fatalf("execute: %v", response)
+		}
+	})
+	// An input missing everywhere still fails the action, after one reconnect
+	// and at most the wait budget.
 	w, m := harness(t)
 	missing := &re.Digest{Hash: strings.Repeat("b", 64), SizeBytes: 5}
 	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "missing", Digest: missing}}}, nil)
@@ -253,9 +275,13 @@ func TestMissingInputIsReadAgainOnANewConnection(t *testing.T) {
 		reconnects.Add(1)
 		return serveMemory(t, m), nil
 	}
+	started := time.Now()
 	response, _ := w.Execute(context.Background(), d)
 	if status.FromProto(response.Status).Code() != codes.FailedPrecondition || reconnects.Load() != 1 {
 		t.Fatalf("input missing everywhere: %v after %d reconnects", response, reconnects.Load())
+	}
+	if took := time.Since(started); took > missingWaitBudget+time.Second {
+		t.Fatalf("input missing everywhere failed after %s", took)
 	}
 }
 

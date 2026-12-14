@@ -56,8 +56,19 @@ type CAS struct {
 	Reconnect      func() (grpc.ClientConnInterface, error)
 	reconnectMu    sync.Mutex
 	reconnectTried bool
-	generation     int // guarded by mu; bumped when Reconnect replaced the clients
+	generation     int           // guarded by mu; bumped when Reconnect replaced the clients
+	missingWaited  time.Duration // guarded by mu; see retryMissing
 }
+
+// A blob the cache's primary is missing can be on its way: a client that
+// uploaded it to the old primary just before a move reaches the new one only
+// once replication pulls it, usually within a second. retryMissing waits for
+// it in these steps, up to missingWaitBudget per action, so an input missing
+// everywhere still fails the action within seconds.
+var (
+	missingRetryDelay = 250 * time.Millisecond
+	missingWaitBudget = 2 * time.Second
+)
 
 // connection returns the clients in use and their generation.
 func (c *CAS) connection() (int, bs.ByteStreamClient, re.ContentAddressableStorageClient) {
@@ -90,6 +101,36 @@ func (c *CAS) freshConnection(gen int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.generation != gen
+}
+
+// retryMissing reports whether a read made on connection generation gen that
+// found its blob missing should be made again. Attempt 0 first opens a new
+// connection (see Reconnect); later attempts, and attempt 0 when another read
+// already reconnected, wait for the replica to pull the blob.
+func (c *CAS) retryMissing(ctx context.Context, gen, attempt int) bool {
+	if attempt == 0 && c.freshConnection(gen) {
+		return true
+	}
+	if c.Reconnect == nil {
+		return false
+	}
+	delay := missingRetryDelay << attempt
+	c.mu.Lock()
+	if c.missingWaited+delay > missingWaitBudget {
+		c.mu.Unlock()
+		return false
+	}
+	c.missingWaited += delay
+	c.mu.Unlock()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+	}
+	c.observeRead(casRead{rpc: "replica_wait", took: delay})
+	return true
 }
 
 // casRead is one input read RPC. It carries sizes, durations and the serving
@@ -249,11 +290,11 @@ func (c *CAS) ReadBatch(ctx context.Context, digests []*re.Digest) ([][]byte, er
 	if len(request.Digests) > 0 {
 		gen, _, blobs := c.connection()
 		missing, err := c.readBatch(ctx, blobs, request, unique, data, total)
-		if err == nil && missing != nil && c.freshConnection(gen) {
+		for attempt := 0; err == nil && missing != nil && c.retryMissing(ctx, gen, attempt); attempt++ {
 			for _, d := range request.Digests {
 				delete(data, d.Hash)
 			}
-			_, _, blobs = c.connection()
+			gen, _, blobs = c.connection()
 			missing, err = c.readBatch(ctx, blobs, request, unique, data, total)
 		}
 		if err != nil {
@@ -364,9 +405,9 @@ func (c *CAS) Read(ctx context.Context, d *re.Digest, out io.Writer) error {
 	}
 	gen, stream, _ := c.connection()
 	written, err := c.readStream(ctx, stream, d, out)
-	if status.Code(err) == codes.NotFound && written == 0 && c.freshConnection(gen) {
-		_, stream, _ = c.connection()
-		_, err = c.readStream(ctx, stream, d, out)
+	for attempt := 0; status.Code(err) == codes.NotFound && written == 0 && c.retryMissing(ctx, gen, attempt); attempt++ {
+		gen, stream, _ = c.connection()
+		written, err = c.readStream(ctx, stream, d, out)
 	}
 	return missingBlob(err, d)
 }

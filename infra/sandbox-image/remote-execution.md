@@ -48,7 +48,11 @@ action's later reads and output uploads use that connection. The Kura Service
 routes to one primary pod, but a connection opened before the primary moved
 (a warm VM's prepared connection, say) can still reach the old one, which
 lacks what the client uploaded since. The executor reconnects at most once per
-action; `cas_reads` counts it as `reconnect`.
+action; `cas_reads` counts it as `reconnect`. A blob the new primary still
+lacks may have been uploaded to the old one just before the move and reaches
+the new one when its replica pulls it, normally within a second, so the
+executor then reads it again after 250 ms, 500 ms and 1 s (`replica_wait`),
+waiting at most two seconds per action before it fails.
 
 ### Scheduling
 
