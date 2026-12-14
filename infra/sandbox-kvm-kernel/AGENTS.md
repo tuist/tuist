@@ -11,6 +11,11 @@ never has `/dev/kvm` without this one.
   Firecracker CI builds from, and the commit it must resolve to. Kernel.org's
   6.1.155 is not the same kernel: it lacks `SYSGENID`, `VMCLOCK` and Amazon's
   driver updates. It also pins Firecracker CI's config by SHA-256.
+- `.github/workflows/sandbox-kvm-kernel.yml` builds it on PRs and on `main`
+  publishes `vmlinux-<kernel>-kvm-<revision>`, its `.config` and `.sha256` as
+  the immutable `sandbox-kvm-kernel@<kernel>-<revision>` release, which
+  `infra/sandbox-image/android-kernel` names for the `android` template.
+  Bump `REVISION` to publish a changed kernel, then that file.
 - `build.sh <out>` merges `kvm.conf` onto that config, runs `olddefconfig`,
   fails when a fragment symbol did not survive it, and builds `vmlinux`.
   Needs gcc, make, flex, bison, bc, libelf-dev and libssl-dev; about 3
