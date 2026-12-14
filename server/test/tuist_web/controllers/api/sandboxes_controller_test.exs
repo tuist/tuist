@@ -1417,7 +1417,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert get_resp_header(conn, "retry-after") == ["300"]
     end
 
-    test "limits how fast an account creates sandboxes", %{conn: conn, account: account} do
+    test "does not rate-limit creates that succeed", %{conn: conn, account: account} do
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1000, sandbox_memory_gb_limit: 1000})
+      stub(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      until_next_window = 60_000 - rem(System.system_time(:millisecond), 60_000)
+      if until_next_window < 10_000, do: Process.sleep(until_next_window + 50)
+
+      for _ <- 1..12 do
+        assert %{"id" => _} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created)
+      end
+    end
+
+    test "limits how often an account's creates are refused", %{conn: conn, account: account} do
       stub(Capacity, :place, fn _ -> {:error, :no_node} end)
 
       # The limit is a fixed one-minute window aligned to the clock, which a

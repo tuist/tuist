@@ -1591,9 +1591,12 @@ socket, the poller and the caller share a replica:
   `code: <code>`. Codes are a contract: never change one's meaning, add new
   ones to `Query.error_codes/0`. The API sends every 503 with a
   `retry-after` (300 s) longer than the CLI's retry budget: the server has
-  already waited for the node, so replays only repeat the wait. A create
-  is limited per account (10 a minute, `rate_limited` with its own
-  `retry-after`) and, when every host refuses it for room, places the same
+  already waited for the node, so replays only repeat the wait. An account
+  whose creates were refused (`fleet_busy`, `no_node`, a limit) 10 times in
+  the current minute gets `rate_limited`, with its own `retry-after`, before
+  admission; creates that succeed are bounded by the account's limits, not a
+  rate, so a burst of 100 on a fleet with room goes through (Marek,
+  2026-12). A create, when every host refuses it for room, places the same
   row again every 2 s for 25 s (`create_sandbox/3`'s `capacity_wait_ms:`)
   before it answers `fleet_busy`, which tells agents not to loop, and
   deletes the refused row (`discard_refused:`): the caller has no id for
