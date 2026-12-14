@@ -581,16 +581,7 @@ defmodule Tuist.Sandboxes.Query do
       log_snapshot_boot(created, user_snapshot, created_by)
       held = kept(created)
 
-      # Each start is a round trip into the guest (1.5 to 2 s on a freshly
-      # claimed Mac, 2026-12-11), so they run side by side rather than one
-      # after the other.
-      if source && created.platform == :darwin do
-        setup_source = booted_source(source, created)
-        setup = Task.async(fn -> start_repository_setup(account, held, setup_source, created_by) end)
-        boot_device_in_background(held, created_by)
-        Task.await(setup, :infinity)
-      end
-
+      set_up_mac(source, account, created, held, created_by)
       {:ok, sandbox(held)}
     end
   end
@@ -1307,6 +1298,18 @@ defmodule Tuist.Sandboxes.Query do
        when booted != id, do: %{source | snapshot: nil}
 
   defp booted_source(source, _created), do: source
+
+  # Each start is a round trip into the guest (1.5 to 2 s on a freshly
+  # claimed Mac, 2026-12-11), so they run side by side rather than one after
+  # the other. A Linux sandbox's prebuild already holds its checkout.
+  defp set_up_mac(%{} = source, account, %Sandbox{platform: :darwin} = created, held, created_by) do
+    setup_source = booted_source(source, created)
+    setup = Task.async(fn -> start_repository_setup(account, held, setup_source, created_by) end)
+    boot_device_in_background(held, created_by)
+    Task.await(setup, :infinity)
+  end
+
+  defp set_up_mac(_source, _account, _created, _held, _created_by), do: :ok
 
   # A Linux sandbox for a `repository` boots from the repository's
   # `[sandbox.linux]` prebuild, the one its Amp Orbs boot from, with the
