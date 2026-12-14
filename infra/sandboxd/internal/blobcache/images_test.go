@@ -11,8 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"google.golang.org/protobuf/proto"
 )
 
 // treeRecorder stands in for mkfs.ext4: it records the tree an image would
@@ -215,5 +219,108 @@ func TestInputsImageHoldsSmallInputsTwoActionsWanted(t *testing.T) {
 	}
 	if n := cas.readCount("a", header); n != 1 {
 		t.Fatalf("header downloaded %d times, want once", n)
+	}
+}
+
+func TestInputsImageMaterializesRepeatedDirectoriesFromVerifiedBlobs(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	type file struct {
+		mode  fs.FileMode
+		data  string
+		inode uint64
+	}
+	var mu sync.Mutex
+	trees := map[string]map[string]file{}
+	c.Mkfs = func(_ context.Context, image, root string) error {
+		tree := map[string]file{}
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, _ := filepath.Rel(root, p)
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			tree[rel] = file{mode: info.Mode().Perm(), data: string(b), inode: info.Sys().(*syscall.Stat_t).Ino}
+			return err
+		})
+		mu.Lock()
+		trees[image] = tree
+		mu.Unlock()
+		return err
+	}
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	put := func(m proto.Message) *repb.Digest {
+		b, err := proto.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, size := cas.put(string(b))
+		return &repb.Digest{Hash: hash, SizeBytes: size}
+	}
+	blob := func(data string) *repb.Digest {
+		hash, size := cas.put(data)
+		return &repb.Digest{Hash: hash, SizeBytes: size}
+	}
+	header, source, tool := blob("header"), blob("source"), blob("tool")
+	include := put(&repb.Directory{Files: []*repb.FileNode{{Name: "kura.h", Digest: header}}})
+	crate := put(&repb.Directory{
+		Files:       []*repb.FileNode{{Name: "build.sh", Digest: tool, IsExecutable: true}, {Name: "empty", Digest: &repb.Digest{Hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}, {Name: "lib.rs", Digest: source}},
+		Directories: []*repb.DirectoryNode{{Name: "include", Digest: include}},
+	})
+	linked := put(&repb.Directory{Symlinks: []*repb.SymlinkNode{{Name: "up", Target: "../include"}}})
+	// One blob as a plain and an executable file cannot share an inode.
+	mixed := put(&repb.Directory{Files: []*repb.FileNode{{Name: "a", Digest: header}, {Name: "b", Digest: header, IsExecutable: true}}})
+	line := func(d *repb.Digest) string { return d.Hash + " " + itoa(d.SizeBytes) + "\n" }
+	// Two actions walk the directories and read the header in batches. The
+	// sources and the tool each reached the node once, so they are not hot
+	// on their own.
+	dirs := "dir " + line(crate) + "dir " + line(include) + "dir " + line(linked) + "dir " + line(mixed)
+	for _, list := range []string{dirs + line(header) + line(source) + line(tool), dirs + line(header)} {
+		socket, _ := serve(t, c, s)
+		want(t, socket, list)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var tree map[string]file
+	for time.Now().Before(deadline) {
+		image, ok := c.Image(s, 64<<20)
+		mu.Lock()
+		tree = trees[image]
+		mu.Unlock()
+		if ok && tree[filepath.Join(InputDirsDir, crate.Hash+"-"+itoa(crate.SizeBytes), "lib.rs")].data != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	name := func(d *repb.Digest) string { return d.Hash + "-" + itoa(d.SizeBytes) }
+	at := func(parts ...string) file { return tree[filepath.Join(parts...)] }
+	crateDir := filepath.Join(InputDirsDir, name(crate))
+	for _, c := range []struct {
+		path string
+		blob *repb.Digest
+		data string
+		mode fs.FileMode
+	}{
+		{filepath.Join(crateDir, "lib.rs"), source, "source", 0o644},
+		{filepath.Join(crateDir, "build.sh"), tool, "tool", 0o755},
+		{filepath.Join(crateDir, "include", "kura.h"), header, "header", 0o644},
+		{filepath.Join(InputDirsDir, name(include), "kura.h"), header, "header", 0o644},
+	} {
+		got, image := tree[c.path], at(InputsDir, name(c.blob))
+		if got.data != c.data || got.mode != c.mode || got.inode != image.inode || image.inode == 0 {
+			t.Fatalf("%s: %+v, image blob %+v: want %q, mode %v, sharing the image blob's inode", c.path, got, image, c.data, c.mode)
+		}
+	}
+	if f, ok := tree[filepath.Join(crateDir, "empty")]; !ok || f.data != "" || f.mode != 0o644 {
+		t.Fatalf("empty file: %+v %v", f, ok)
+	}
+	for _, d := range []*repb.Digest{linked, mixed} {
+		for p := range tree {
+			if strings.HasPrefix(p, filepath.Join(InputDirsDir, name(d))) {
+				t.Fatalf("image holds %s, a tree it cannot materialize faithfully", p)
+			}
+		}
 	}
 }

@@ -95,6 +95,8 @@ type entry struct {
 	elem  *list.Element // in lru once ready
 	// hits counts the requests that found or waited for it; see Image.
 	hits int
+	// dir marks a blob a guest listed as a Directory of its input tree.
+	dir bool
 }
 
 type Metrics struct {

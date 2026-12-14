@@ -40,6 +40,7 @@ type image struct {
 	bytes     int64 // workspace size it was built for
 	allocated int64 // bytes it takes on disk, counted in the budget
 	blobs     []string
+	trees     int // materialized input trees; see writeTrees
 	usedAt    time.Time
 }
 
@@ -134,7 +135,7 @@ func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
 		c.log.Warn("building inputs image", "scope", ns, "error", err)
 		return
 	}
-	c.log.Info("built inputs image", "scope", ns, "blobs", len(img.blobs), "allocated_bytes", img.allocated, "duration", time.Since(start))
+	c.log.Info("built inputs image", "scope", ns, "blobs", len(img.blobs), "trees", img.trees, "allocated_bytes", img.allocated, "duration", time.Since(start))
 }
 
 // writeImage hard-links the blobs into a staging tree beside the cache files
@@ -153,6 +154,7 @@ func (c *Cache) writeImage(ns string, workspaceBytes int64, hot []*entry) (*imag
 		return nil, err
 	}
 	var linked []string
+	var linkedBytes int64
 	for _, e := range hot {
 		dst := filepath.Join(inputs, filepath.Base(e.path))
 		if err := os.Link(e.path, dst); err != nil {
@@ -163,12 +165,17 @@ func (c *Cache) writeImage(ns string, workspaceBytes int64, hot []*entry) (*imag
 			return nil, err
 		}
 		linked = append(linked, e.key)
+		linkedBytes += e.size
 	}
 	if len(linked) == 0 {
 		return nil, fmt.Errorf("every hot blob was evicted")
 	}
+	trees, err := c.writeTrees(ns, staging, hot, linked, linkedBytes)
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.Join(c.dir, ns+".inputs-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".ext4")
-	img := &image{path: path, bytes: workspaceBytes, blobs: linked}
+	img := &image{path: path, bytes: workspaceBytes, blobs: linked, trees: trees}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err

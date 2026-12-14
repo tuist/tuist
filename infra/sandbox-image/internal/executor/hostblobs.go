@@ -91,11 +91,16 @@ func (h hostBlobs) ReadBlob(ctx context.Context, d *re.Digest, offset, length in
 // maxWantBytes matches sandboxd's bound on a want list.
 const maxWantBytes = 4 << 20
 
-// Want lists the digests, "<sha256> <size>" per line, up to maxWantBytes.
-func (h hostBlobs) Want(ctx context.Context, digests []*re.Digest) error {
+// Want lists the directories, "dir <sha256> <size>" per line, then the files,
+// "<sha256> <size>", up to maxWantBytes. A sandboxd that predates directory
+// lines skips them as invalid.
+func (h hostBlobs) Want(ctx context.Context, files, dirs []*re.Digest) error {
 	var list []byte
-	for _, d := range digests {
+	for i, d := range append(append([]*re.Digest{}, dirs...), files...) {
 		line := d.Hash + " " + strconv.FormatInt(d.SizeBytes, 10) + "\n"
+		if i < len(dirs) {
+			line = "dir " + line
+		}
 		if len(list)+len(line) > maxWantBytes {
 			break
 		}

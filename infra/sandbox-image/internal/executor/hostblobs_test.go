@@ -72,10 +72,10 @@ func TestHostBlobsProtocol(t *testing.T) {
 	}
 	<-requests
 	small := &re.Digest{Hash: strings.Repeat("b", 64), SizeBytes: 42}
-	if err := h.Want(context.Background(), []*re.Digest{d, small}); err != nil {
+	if err := h.Want(context.Background(), []*re.Digest{d, small}, []*re.Digest{small}); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-requests; r.Op != "want" || r.Hash != d.Hash+" 10\n"+small.Hash+" 42\n" || r.Length != int64(len(r.Hash)) {
+	if r := <-requests; r.Op != "want" || r.Hash != "dir "+small.Hash+" 42\n"+d.Hash+" 10\n"+small.Hash+" 42\n" || r.Length != int64(len(r.Hash)) {
 		t.Fatalf("want request: %+v", r)
 	}
 	if err := h.Seal(context.Background()); err != nil {

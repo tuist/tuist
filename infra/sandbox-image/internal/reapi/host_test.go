@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type fakeHost struct {
 	blobs  map[string][]byte
 	reads  []string
 	wanted []*re.Digest
+	dirs   []*re.Digest
 	sealed bool
 }
 
@@ -37,13 +39,14 @@ func (h *fakeHost) ReadBlob(_ context.Context, d *re.Digest, offset, length int6
 	return err
 }
 
-func (h *fakeHost) Want(_ context.Context, digests []*re.Digest) error {
+func (h *fakeHost) Want(_ context.Context, digests, dirs []*re.Digest) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.sealed {
 		return io.ErrUnexpectedEOF
 	}
 	h.wanted = append(h.wanted, digests...)
+	h.dirs = append(h.dirs, dirs...)
 	return nil
 }
 
@@ -207,5 +210,121 @@ func TestInputsImageBlobsAreLinkedAndTheRestDownloaded(t *testing.T) {
 	}
 	if read[shared.Hash] != 0 || read[missing.Hash] != 1 || read[wrongSize.Hash] != 1 {
 		t.Fatalf("CAS reads %v: want only the missing and the wrong-size blob", read)
+	}
+}
+
+func TestMaterializedTreesAreTakenFromTheImageWithoutReadingThem(t *testing.T) {
+	w, m := harness(t)
+	host := &fakeHost{}
+	w.CAS.Host = host
+	var mu sync.Mutex
+	dirReads := map[string]int{}
+	m.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+		mu.Lock()
+		for _, d := range r.Digests {
+			dirReads[d.Hash]++
+		}
+		mu.Unlock()
+		return batchResponse(m, r), nil
+	}
+	image := filepath.Dir(w.Root)
+	inputs, dirs := filepath.Join(image, "inputs"), filepath.Join(image, "dirs")
+	for _, d := range []string{inputs, dirs} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Inputs, w.Dirs = inputs, dirs
+	source := m.put([]byte("int main(void) { return 0; }\n"))
+	header := m.put([]byte("#define KURA 1\n"))
+	edited := m.put([]byte("edited\n"))
+	include := &re.Directory{Files: []*re.FileNode{{Name: "kura.h", Digest: header}}}
+	includeDigest := m.message(t, include)
+	unchanged := &re.Directory{Files: []*re.FileNode{{Name: "main.c", Digest: source}}, Directories: []*re.DirectoryNode{{Name: "include", Digest: includeDigest}}}
+	unchangedDigest := m.message(t, unchanged)
+	changedDigest := m.message(t, &re.Directory{Files: []*re.FileNode{{Name: "edited.c", Digest: edited}}})
+	name := func(d *re.Digest) string { return d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10) }
+	// The image as sandboxd builds it: the unchanged directory's tree, whose
+	// files are links to the image's blobs.
+	tree := filepath.Join(dirs, name(unchangedDigest))
+	if err := os.MkdirAll(filepath.Join(tree, "include"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct {
+		d    *re.Digest
+		path string
+	}{{source, "main.c"}, {header, "include/kura.h"}} {
+		blob := filepath.Join(inputs, name(f.d))
+		if err := os.WriteFile(blob, m.blobs[f.d.Hash], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(blob, filepath.Join(tree, f.path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imageFile, err := os.Stat(filepath.Join(tree, "main.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The unchanged directory twice, as a copied tree: the image holds it
+	// once, so the second path is built as usual. The tool shares the
+	// tree's blob but must be executable.
+	root := &re.Directory{
+		Files: []*re.FileNode{{Name: "tool", Digest: source, IsExecutable: true}},
+		Directories: []*re.DirectoryNode{
+			{Name: "again", Digest: unchangedDigest},
+			{Name: "changed", Digest: changedDigest},
+			{Name: "src", Digest: unchangedDigest},
+		},
+	}
+	var takenFile, builtFile os.FileInfo
+	w.Start = func(cmd *exec.Cmd) error {
+		var err error
+		if takenFile, err = os.Stat(filepath.Join(w.Root, "again", "main.c")); err != nil {
+			return err
+		}
+		if builtFile, err = os.Stat(filepath.Join(w.Root, "src", "main.c")); err != nil {
+			return err
+		}
+		return cmd.Start()
+	}
+	response, _ := w.Execute(context.Background(), action(t, m, "test -x tool && cat src/main.c src/include/kura.h again/main.c again/include/kura.h changed/edited.c > output && touch src/include/new", root, []string{"output"}))
+	if response.Status.Code != 0 || response.Result.GetExitCode() != 0 {
+		t.Fatalf("execution: %v", response)
+	}
+	var want []byte
+	for _, d := range []*re.Digest{source, header, source, header, edited} {
+		want = append(want, m.blobs[d.Hash]...)
+	}
+	if got := m.blobs[response.Result.OutputFiles[0].Digest.Hash]; !bytes.Equal(got, want) {
+		t.Fatal("output differs from the inputs")
+	}
+	// The first path in walk order took the image's tree; the other was built.
+	if !os.SameFile(takenFile, imageFile) {
+		t.Fatal("the image's tree was not moved into the input root")
+	}
+	if _, err := os.Stat(tree); !os.IsNotExist(err) {
+		t.Fatalf("tree still in the image: %v", err)
+	}
+	// Linking the executable tool must not change the tree's file mode.
+	if takenFile.Mode().Perm() != 0o644 || builtFile.Mode().Perm() != 0o644 {
+		t.Fatalf("tree file modes changed: %v %v", takenFile.Mode(), builtFile.Mode())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if dirReads[changedDigest.Hash] != 1 || dirReads[unchangedDigest.Hash] != 1 || dirReads[includeDigest.Hash] != 1 {
+		t.Fatalf("directory reads %v: want each once, for the changed directory and the built copy", dirReads)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	var listed []string
+	for _, d := range host.dirs {
+		listed = append(listed, d.Hash)
+	}
+	slices.Sort(listed)
+	expected := []string{changedDigest.Hash, includeDigest.Hash, unchangedDigest.Hash}
+	slices.Sort(expected)
+	if !slices.Equal(listed, expected) {
+		t.Fatalf("host was told of directories %v, want %v", listed, expected)
 	}
 }

@@ -98,6 +98,9 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
 		w.Inputs = inputsDir
 	}
+	if info, err := os.Stat(inputDirsDir); err == nil && info.IsDir() {
+		w.Dirs = inputDirsDir
+	}
 	digest := &re.Digest{Hash: r.Hash, SizeBytes: r.Size}
 	response, cacheable := w.Execute(ctx, digest)
 	// A client may read the action cache as soon as Execute answers, so the

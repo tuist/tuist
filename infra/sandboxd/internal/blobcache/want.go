@@ -33,7 +33,9 @@ var errWantExpired = errors.New("wanted blob waited too long to download")
 
 // Want counts each listed blob, "<sha256> <size>" per line, as one request for
 // the scope's inputs image, and downloads in the background the ones the
-// scope does not hold. It returns how many it started downloading. Invalid
+// scope does not hold. A line "dir <sha256> <size>" names a Directory message
+// of the action's input tree, which the image also materializes (see
+// writeTrees). It returns how many it started downloading. Invalid
 // lines are skipped: the list only warms the cache.
 func (c *Cache) Want(s Scope, list string) int {
 	ns := s.Key()
@@ -41,7 +43,8 @@ func (c *Cache) Want(s Scope, list string) int {
 	var bytes int64
 	scanner := bufio.NewScanner(strings.NewReader(list))
 	for scanner.Scan() {
-		hash, sizeText, ok := strings.Cut(scanner.Text(), " ")
+		line, dir := strings.CutPrefix(scanner.Text(), "dir ")
+		hash, sizeText, ok := strings.Cut(line, " ")
 		size, err := strconv.ParseInt(sizeText, 10, 64)
 		if !ok || err != nil || !validHash(hash) || size <= 0 || size > maxWantBlob {
 			continue
@@ -50,6 +53,7 @@ func (c *Cache) Want(s Scope, list string) int {
 		c.mu.Lock()
 		if e, ok := c.entries[key]; ok {
 			e.hits++
+			e.dir = e.dir || dir
 			if e.elem != nil {
 				c.lru.MoveToBack(e.elem)
 			}
@@ -67,6 +71,7 @@ func (c *Cache) Want(s Scope, list string) int {
 			break
 		}
 		e.hits = 1
+		e.dir = dir
 		c.mu.Unlock()
 		bytes += size
 		started++
