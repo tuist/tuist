@@ -21,6 +21,11 @@ Use them for:
     details="Build and test an Apple project on macOS runners with tuist xcodebuild --remote, and install the app on a cloud simulator."
     link="/guides/features/remote-builds/xcode"
 />
+  <.home_card
+    title="Gradle"
+    details="Run Gradle tasks of an Android project on Linux runners with tuist gradle --remote, and get the APK back as a Preview."
+    link="/guides/features/remote-builds/gradle"
+/>
 </.home_cards>
 
 ## How a remote build runs {#how-it-runs}
