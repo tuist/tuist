@@ -17,6 +17,7 @@ Linux and macOS sandboxes are available to every Tuist account. You can use them
 - **<.localized_link href="/guides/features/sandboxes/claude">Claude</.localized_link>**: run Claude Managed Agents sessions and Claude Code cloud sessions (claude.ai, the desktop and mobile apps, and `claude --cloud`) on Tuist.
 - **<.localized_link href="/guides/features/sandboxes/gemini">Gemini</.localized_link>**: run Google's Gemini Managed Agents self-hosted environments on Tuist, on Linux or macOS.
 - **[The Tuist CLI](#cli)**: create sandboxes and run commands in them from your terminal, or from your own tools through the API.
+- **[SSH](#ssh)**: `ssh tuist.run` reaches your sandboxes with the SSH keys on your Tuist profile, no CLI needed.
 
 ## Get started with the CLI {#cli}
 
@@ -102,6 +103,60 @@ Every command you start with `tuist sandbox exec` also gets what a Tuist runner 
 - `TUIST_OIDC_TOKEN`, a short-lived identity token for that command. Tuist CLI 4.218.0 and later sign in with it on their own; with 4.215.0 to 4.217.x, run `tuist auth login` first in the same command.
 
 The token is minted for each command and can only be exchanged for a Tuist token while that command runs, so a sandbox never holds a long-lived credential. It never grants more than the person or token that started the command can do with the cache: members of an account whose cache only tokens can write get read access, and an account token needs cache scopes, such as `ci`, alongside `account:sandboxes:write` for the sandbox to use the cache at all. Variables you pass with `--env` take precedence.
+
+## Connect with SSH {#ssh}
+
+Reach your sandboxes with plain `ssh` and the SSH keys on your Tuist profile. You don't need the Tuist CLI.
+
+```bash
+ssh tuist.run
+```
+
+The first time, check that ssh shows the host key fingerprint `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` before you accept it. If your key isn't on your profile yet, the terminal prints a link and a code. Open the link, sign in to Tuist, check that the page shows the same code, and approve. The page then shows a confirmation code: type it into the terminal, and the same SSH session continues. Only open a link your own terminal printed, and never share the confirmation code. You can also add keys under **Settings > Authentication > SSH keys**, and remove them there or with `ssh-key rm`. Security keys (`sk-` keys) aren't supported.
+
+`ssh tuist.run` opens a prompt for managing your sandboxes. It isn't a shell:
+
+| Command | What it does |
+| --- | --- |
+| `ls` | List your sandboxes in every account you belong to |
+| `new` | Create a sandbox; see the flags below |
+| `ssh <name or id>` | Open a shell in a sandbox |
+| `whoami` | Show who your key signs you in as |
+| `ssh-key ls`, `ssh-key rm <fingerprint or name>` | List or remove the SSH keys on your profile |
+| `help` | List the commands |
+
+Each command also runs on its own, such as `ssh tuist.run ls` or `ssh tuist.run new --macos`; add `--json` for machine-readable output.
+
+`new` creates a Linux sandbox in your personal account. Add `--macos` for a Mac, `--account <handle>` for an organization and `--name <name>` to choose its name instead of a generated one, such as `brisk-otter`. `--repository <owner/name>` gives one ready for that repository, in the account whose project is connected to it: a Linux sandbox booted from the repository's `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, or with `--macos` a [ready Mac](#ready-macs), cloned to `~/work/<name>`.
+
+Connect to a sandbox directly with its name or ID, or the first characters of the ID, as the user name:
+
+```bash
+ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
+ssh my-app@tuist.run make test        # one command; ssh exits with its status
+ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+```
+
+On Linux you sign in as `user` in `/workspace`; on macOS, as the user sandbox commands run as. A sandbox stays awake while you're connected. Access follows the same rules as the CLI: you need permission to run commands in the sandbox, and removing your key, leaving the organization or a change to your organization's SSO or two-factor requirements closes open sessions within two minutes. Sessions carry a shell or a command; `scp`, `sftp` and port forwarding aren't supported yet.
+
+To clone private repositories with your own SSH key on a Mac, connect with `ssh -A`. The sandbox then uses your laptop's SSH agent for as long as you're connected, without the key leaving your laptop, so `git clone git@github.com:owner/repo.git` works. Anyone who can run commands in that sandbox can also use your agent while you're connected, so forward it only to sandboxes you trust. Linux sandboxes don't support agent forwarding yet. To copy a file, pipe it through a command, such as `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+
+With OpenSSH 10 or later, you can also connect with `ssh <name>.tuist.run`. SSH doesn't tell the server which hostname you typed, so add a rule that sends it as the user name, once, above any `Host *` block that sets a `User`:
+
+```bash
+tuist sandbox ssh-config >> ~/.ssh/config
+ssh my-app.tuist.run
+```
+
+The rule covers every sandbox, including ones you create later. Check your version with `ssh -V`.
+
+If you have several SSH keys, ssh offers them in turn and Tuist signs you in with the first one on your profile. To pick one, add to `~/.ssh/config`:
+
+```text
+Host tuist.run *.tuist.run
+  IdentitiesOnly yes
+  IdentityFile ~/.ssh/id_ed25519
+```
 
 ## Mac sidecar for coding agents {#coding-agents}
 
