@@ -548,7 +548,8 @@ PID/mount namespaces. Roll out controller and runner image together on idle pods
   `docker.img` file, and sends the supervisor a `switch` (a JSON object without
   descriptors on the mount socket). The supervisor stops the idle dockerd,
   unmounts the ephemeral data root, loop-mounts the image at `/var/lib/docker`
-  and starts dockerd again. An image the kernel refuses to mount is formatted
+  without write barriers (`dockerMountOptions`; flushes over virtio-fs cost a
+  cold build 18 s) and starts dockerd again. An image the kernel refuses to mount is formatted
   empty with the host's format arguments and mounted again, the switch answers
   `reset` and the teardown reports it, so that job replaces the saved data root;
   any other failure remounts the ephemeral root. It switches at most once per pod. The hook records `/home/runner/.tuist-docker.json`.

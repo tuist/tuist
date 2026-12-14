@@ -675,7 +675,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 						"truncate -s 100G /mnt/dind-disk/disk.img && " +
 						"mkfs.ext4 -q -F /mnt/dind-disk/disk.img && " +
 						"mkdir -p /var/lib/docker && " +
-						"mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
+						"mount -o loop,nobarrier /mnt/dind-disk/disk.img /var/lib/docker && " +
 						start,
 				},
 				SecurityContext: &corev1.SecurityContext{
