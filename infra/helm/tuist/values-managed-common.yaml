@@ -700,14 +700,19 @@ runnersFleet:
   # route to it, and its Xcodes keep their own Tahoe pools for everyone else.
   # Every Tahoe Xcode is in a bundle, so no Tahoe Xcode has a pool of its own.
   bundles:
+    # Four Xcodes once its image holds 27.3, about 135 GB in the registry
+    # against 105 GB for three, which tart-kubelet's 140 GiB bundle default
+    # bounded with a third to spare.
     - name: "bundle-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]
+      pullGiB: 180
     # The same Xcodes on Golden Gate, keyed `bundle-27-macos-27` (pools
     # `…-macos-<site>-b27-macos-27`). macOS 27 names it below, so it is the
     # release's only image and its profiles run on it without the flag.
     - name: "bundle-27"
       osVersion: "macos-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]
+      pullGiB: 180
     # Every Tahoe Xcode 26 with jobs (26.4.1 has none), 26.6 the default. One
     # 167 GB image on a 330 GB disk; staging it writes about 200 GiB.
     - name: "bundle-26"

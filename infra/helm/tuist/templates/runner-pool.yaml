@@ -299,7 +299,9 @@ moving every line at once; the server moves the line when its rollout ends.
 {{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) }}
 {{- $pullGiB := 0 }}
 {{- range ($.Values.runnersFleet.bundles | default list) }}
-{{- if eq (.name | toString) $bundle.name }}{{ $pullGiB = .pullGiB | default 0 | int }}{{ end }}
+{{- $osVersion := .osVersion | default "macos-26" | toString }}
+{{- $key := ternary (.name | toString) (printf "%s-%s" .name $osVersion) (eq $osVersion "macos-26") }}
+{{- if eq $key $bundle.name }}{{ $pullGiB = .pullGiB | default 0 | int }}{{ end }}
 {{- end }}
 {{- $poolImages = append $poolImages (dict "xcodeVersion" $bundle.name "default" false "bundle" true "pullGiB" $pullGiB) }}
 {{- end }}
