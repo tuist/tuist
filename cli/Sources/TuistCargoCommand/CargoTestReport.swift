@@ -139,6 +139,12 @@ struct CargoTestReport {
         return Self(modules: modules, duration: duration, binaries: Dictionary(binaries, uniquingKeysWith: { first, _ in first }))
     }
 
+    /// The report of a run whose binaries ran at once for `seconds` of wall time, which is its duration, as Gradle's
+    /// is: the sum of the binaries' own times counts every overlap again.
+    func ran(for seconds: TimeInterval) -> Self {
+        Self(modules: modules, duration: CargoCommandService.milliseconds(seconds), binaries: binaries)
+    }
+
     private static func clean(_ string: String) -> String {
         string.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
     }

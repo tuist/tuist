@@ -82,6 +82,21 @@ struct CargoTestReportTests {
         #expect(suites.map { $0["duration"] as? Int } == [1254, 32])
     }
 
+    @Test func runDurationIsTheWallTimeOfBinariesThatRanAtOnce() throws {
+        let report = try #require(read(
+            summary("test unit ... ok", passed: 1) + summary("test api ... ok", passed: 1),
+            """
+                 Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+                 Running tests/api.rs (target/debug/deps/api-0123456789abcdef)
+            """
+        ))
+        #expect(report.duration == 500)
+        let overlapping = report.ran(for: 0.3)
+        #expect(overlapping.duration == 300)
+        #expect(overlapping.modules.map { $0["duration"] as? Int } == [250, 250])
+        #expect(report.ran(for: 2).duration == 2000)
+    }
+
     @Test(arguments: [("ok", 1, 0, 0), ("FAILED", 0, 1, 0), ("ignored", 0, 0, 1)])
     func validatesSummariesWithOnlyOneOutcome(status: String, passed: Int, failed: Int, ignored: Int) throws {
         let report = try #require(read(

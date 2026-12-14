@@ -145,6 +145,9 @@ final class CargoTestScheduler {
     private var jobs: [Job] = []
     /// Under fail-fast, the first binary that failed: Cargo runs none after it.
     private var stoppedAfter: UInt64?
+    /// When the first test process started. Binaries run at once, so the time since then is the run's duration,
+    /// which the sum of their own times overstates.
+    private(set) var firstLaunch: Date?
 
     init(plan: CargoTestRunner.Plan?, failFast: Bool, deliver: @escaping (Spec, Result) -> Void) {
         self.plan = plan
@@ -271,6 +274,7 @@ final class CargoTestScheduler {
             _ = close(errors[0])
             return complete(unit, stdout: Data(), stderr: Data(), termination: nil)
         }
+        if firstLaunch == nil { firstLaunch = started }
         unit.job.running += 1
         children.append(Child(pid: pid, unit: unit, output: output[0], error: errors[0], started: started))
     }
@@ -539,6 +543,14 @@ extension CargoTestScheduler {
         private var stopped = false
         private var thread: Thread?
         private let finished = DispatchSemaphore(value: 0)
+        private var firstLaunch: Date?
+
+        /// When the scheduler started its first test process, once it stopped; nil when it started none.
+        var testsStarted: Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            return firstLaunch
+        }
 
         /// Starts a server for one Cargo run. A session can hold several, one after another, such as one per target
         /// of a shard, so it starts from an empty session: what an earlier run registered is not this run's.
@@ -575,6 +587,9 @@ extension CargoTestScheduler {
                     return stopped
                 })
                 scheduler.stop()
+                lock.lock()
+                firstLaunch = scheduler.firstLaunch
+                lock.unlock()
                 finished.signal()
             }
             thread?.start()
