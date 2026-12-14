@@ -3,6 +3,10 @@
     prebuild = "sandbox/macos-prebuild"
     boot = "sandbox/macos-boot"
 
+# Remote builds of this repository (tuist xcodebuild --remote).
+[remote.macos]
+    prepare = "sandbox/remote-build-prepare"
+
 # What this repository's Amp Orbs boot from, built by Tuist instead of Amp's
 # .agents/setup.
 [sandbox.linux]
