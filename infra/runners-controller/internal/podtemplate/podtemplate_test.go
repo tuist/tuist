@@ -998,7 +998,7 @@ func TestBuild_DockerKVMSetupPrecedesEveryDaemonMode(t *testing.T) {
 				// commands: no mounts, real devices or Docker are touched. This
 				// catches shell-list precedence letting dockerd start after a
 				// failed setup, particularly the mount-server background mode.
-				_, command, ok := strings.Cut(command, "mount -o loop,nobarrier /mnt/dind-disk/disk.img /var/lib/docker && ")
+				_, command, ok := strings.Cut(command, "mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && ")
 				if !ok || !strings.Contains(command, "/dev/kvm") {
 					t.Fatal("missing KVM setup before Docker startup")
 				}
@@ -1828,7 +1828,7 @@ func TestDockerCacheOffKeepsTheSidecarCommand(t *testing.T) {
 	pool.Spec.CacheVolumeRoot = "/var/lib/cache"
 	pool.Spec.CacheVolumeURL = "http://agent:8090"
 	dind := initContainer(t, build(t, pool), "dind")
-	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop,nobarrier /mnt/dind-disk/disk.img /var/lib/docker && " +
+	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
 		"until [ -x /home/runner/actions-runner/externals/tuist-cache-volume ]; do sleep 0.1; done && " +
 		"rm -f " + workPath + "/.tuist-cache-mount.sock && (/home/runner/actions-runner/externals/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " +
 		"exec dockerd --host=unix:///var/run/docker.sock --group=123 --default-ulimit nofile=1048576:1048576"

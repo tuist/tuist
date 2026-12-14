@@ -1639,7 +1639,7 @@ Kata's two recommended workarounds are tmpfs `medium: Memory`
 capped) or a loop-mounted disk image. We pick the loop-mount:
 the sidecar entrypoint `truncate`s a sparse 100 GiB file on
 the virtio-fs-backed `dind-storage` volume, `mkfs.ext4`s it,
-mounts it `-o loop,nobarrier` onto `/var/lib/docker`. Dockerd then sees
+mounts it `-o loop` onto `/var/lib/docker`. Dockerd then sees
 a real kernel-native ext4 filesystem inside the kata VM, with
 full `trusted.*` xattr support — overlay2 initializes
 normally and BuildKit picks the overlayfs snapshotter. The

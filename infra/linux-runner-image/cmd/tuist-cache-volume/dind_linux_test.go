@@ -72,7 +72,7 @@ func TestSwitchFallsBackWhenTheFormattedRootStillFailsToMount(t *testing.T) {
 	if d.state != "ephemeral" {
 		t.Fatalf("state %s", d.state)
 	}
-	if !strings.Contains(strings.Join(*calls, "\n"), "mount -o loop,nobarrier /ephemeral.img "+d.dataRoot) {
+	if !strings.Contains(strings.Join(*calls, "\n"), "mount -o loop /ephemeral.img "+d.dataRoot) {
 		t.Fatalf("did not return to the ephemeral data root: %v", *calls)
 	}
 }
