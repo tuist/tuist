@@ -1585,16 +1585,33 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^node} = Capacity.place_execution(execution_vm(), image)
     end
 
-    test "execution VMs need free space above the kubelet's line for their whole ceiling, whatever their budget" do
-      # The worker's budget takes many VMs, but the filesystem it shares
-      # with the host's agent daemon has 50 GiB above the 200 GiB line:
-      # one 30 + 4 GiB ceiling.
+    test "execution VMs need free space above the kubelet's line for what they write, not their sparse workspace" do
+      # The worker's budget, memory and CPU take many VMs, but the filesystem
+      # it shares with the host's agent daemon has 50 GiB above the 200 GiB
+      # line (less 1 GiB headroom): four 4 GiB memory images with 6 GiB of
+      # writes each, where reserving the 30 GiB workspace took one.
       {node, image} =
         connect_execution(%{
+          capacity: %{memory_bytes: 24 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: 24 * @gib, memory_ceiling_bytes: 24 * @gib},
           disk: %{total_bytes: 1000 * @gib, available_bytes: 251 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+      test = self()
+      handler = "execution-refusal-#{node}"
+
+      :telemetry.attach(
+        handler,
+        [:tuist, :remote_execution, :placement_refusal],
+        fn
+          _event, _measurements, %{node: ^node, reason: reason}, _config -> send(test, {:refused, reason})
+          _event, _measurements, _metadata, _config -> :ok
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
 
       vm = fn ->
         sandbox_fixture(
@@ -1607,8 +1624,10 @@ defmodule Tuist.Sandboxes.CapacityTest do
         )
       end
 
-      assert {:ok, ^node} = Capacity.place_execution(vm.(), image)
+      for _ <- 1..4, do: assert({:ok, ^node} = Capacity.place_execution(vm.(), image))
+      refute_received {:refused, _reason}
       assert {:error, :no_capacity} = Capacity.place_execution(vm.(), image)
+      assert_received {:refused, "filesystem"}
     end
 
     test "execution VMs go to the host with the most free CPU before the most free memory" do

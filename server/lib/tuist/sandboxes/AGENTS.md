@@ -73,7 +73,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   ceiling (the template's `rootfs_bytes`, the largest of its tags on the
   node, which is also what sandboxd grows an older sandbox's rootfs to;
   `workspace_gb` and the memory
-  image, all fixed-size files, plus 64 MiB): a new sandbox only goes to a
+  image, all fixed-size files, plus 64 MiB; a remote execution VM reserves
+  its memory image plus 6 GiB of writes instead, since it is single-use and
+  never paused): a new sandbox only goes to a
   node whose disk budget holds its ceiling on top of the ceilings of the
   rows placed there (creating, running, resuming) and of errored rows
   whose jail the node still reports, checked under the node's lock. An

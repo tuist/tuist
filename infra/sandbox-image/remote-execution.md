@@ -418,9 +418,15 @@ Placement requires the deployment's image ready on the node, memory/disk capacit
 `execution_deadlines` capability; old daemons are rejected. Each slot is 2 vCPUs,
 4 GiB guest RAM, 64 MiB VM overhead and a 10 GiB workspace; the daemon reserves
 another 512 MiB. On shared hosts only the floor's CPU is requested; guests above
-it use idle cores. Disk budgets must cover templates, rootfs clones, workspaces
-and host headroom, and on shared hosts must leave room beside the agent daemon's
-budget and runner caches on the same filesystem. Workers jail guests from UID
+it use idle cores. Placement reserves each VM's memory image plus 6 GiB of
+writes against the worker's disk budget and the filesystem's free space above
+the disk guard's line, not its sparse rootfs and workspace: VMs are single-use
+and never paused, and in the week to 2026-12-14 none held more than its memory
+image plus 1 GiB, while the full 44 GiB let three hosts hold 0 to 6 VMs. Disk
+budgets must cover templates and host headroom, and on shared hosts must leave
+room beside the agent daemon's budget and runner caches on the same filesystem.
+A no-room placement counts each worker's first failed check in
+`tuist_remote_execution_placement_refusals_total` (`reason`). Workers jail guests from UID
 30000 so their jails never share a UID with the agent daemon's.
 
 Disconnecting a client does not cancel its operation. The API does not implement

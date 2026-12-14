@@ -121,6 +121,15 @@ defmodule Tuist.Sandboxes.Capacity do
   # against a new sandbox's whole ceiling above the disk guard's line
   # (`filesystem_room?/2`), so a host near its /data peak takes none.
   @running_orb_disk_growth_bytes 12 * @gib
+  # What a remote execution VM may write beyond its memory image, instead of
+  # its 30 GiB workspace and 12 GiB rootfs: both are sparse clones, a VM runs
+  # one action for at most ten minutes and is never paused. In the week to
+  # 2026-12-14 a worker's VMs held at most their memory images plus under
+  # 1 GiB each. Reserving the whole 44 GiB let three hosts' free /data hold
+  # 0 to 6 VMs while their CPUs sat 60-90% idle, and 76-87% of preparations
+  # found no node. The disk guard still stops placements on a host that
+  # nears its kubelet line.
+  @execution_disk_writes_bytes 6 * @gib
   @charged_states [:creating, :resuming, :running]
   @placed_states [:creating, :resuming, :running, :paused]
   @advisory_lock_namespace 7_302
@@ -681,6 +690,9 @@ defmodule Tuist.Sandboxes.Capacity do
   never above the guest's size, as its memory is charged. Reserving the
   whole limit left a 100 GiB budget room for two 4 GiB sandboxes.
   """
+  def disk_ceiling_bytes(%{purpose: :remote_execution} = sandbox, _node),
+    do: memory_image_bytes(sandbox) + @execution_disk_writes_bytes + @sandbox_disk_overhead_bytes
+
   def disk_ceiling_bytes(%{workspace_gb: workspace_gb} = sandbox, node) do
     (workspace_gb || 0) * @gib + memory_image_bytes(sandbox) + rootfs_bytes(node, Map.get(sandbox, :template)) +
       @sandbox_disk_overhead_bytes
@@ -758,6 +770,7 @@ defmodule Tuist.Sandboxes.Capacity do
         select: %{
           id: s.id,
           state: s.state,
+          purpose: s.purpose,
           workspace_gb: s.workspace_gb,
           memory_mb: s.memory_mb,
           memory_limit_mb: s.memory_limit_mb,
@@ -1081,6 +1094,7 @@ defmodule Tuist.Sandboxes.Capacity do
     from(s in Sandbox,
       where: s.node_name == ^node_name and s.state in ^@charged_states and s.id not in ^reported_ids,
       select: %{
+        purpose: s.purpose,
         workspace_gb: s.workspace_gb,
         memory_mb: s.memory_mb,
         memory_limit_mb: s.memory_limit_mb,
@@ -1128,10 +1142,8 @@ defmodule Tuist.Sandboxes.Capacity do
   callers can tell that wait for room from the VM's preparation.
   """
   def place_execution(%Sandbox{} = sandbox, image_tag, on_grow \\ fn -> :ok end) do
-    candidates =
-      Enum.filter(Nodes.connected_nodes(), fn node ->
-        execution_node?(node, image_tag, sandbox) and not disk_guarded?(node.name)
-      end)
+    workers = Enum.filter(Nodes.connected_nodes(), &execution_node?(&1, image_tag, sandbox))
+    candidates = Enum.reject(workers, &disk_guarded?(&1.name))
 
     charge = charge_bytes(sandbox)
 
@@ -1154,9 +1166,38 @@ defmodule Tuist.Sandboxes.Capacity do
              :ok <- reserve.(grown, :wait) do
           {:ok, grown.name}
         else
-          _no_room -> {:error, :no_capacity}
+          _no_room ->
+            record_execution_refusals(workers, sandbox)
+            {:error, :no_capacity}
         end
     end
+  end
+
+  # One `[:tuist, :remote_execution, :placement_refusal]` per worker a VM
+  # found no room on, naming the first check it failed, so a `no_node`
+  # preparation says what binds. `memory` covers a carve-out that could not
+  # grow (grant, ceiling, deferral) and a lock a concurrent placement held.
+  defp record_execution_refusals([], _sandbox), do: execution_refused(nil, :no_worker)
+
+  defp record_execution_refusals(workers, sandbox),
+    do: Enum.each(workers, &execution_refused(&1.name, execution_refusal(&1, sandbox)))
+
+  defp execution_refusal(node, sandbox) do
+    cond do
+      disk_guarded?(node.name) -> :disk_guard
+      Sandbox.guaranteed_cpu_milli(sandbox) > execution_cpu_room_milli(node) -> :cpu
+      not disk_room?(node, sandbox) -> :disk_budget
+      not disk_space?(node, sandbox) -> :disk_space
+      not filesystem_room?(node, sandbox) -> :filesystem
+      true -> :memory
+    end
+  end
+
+  defp execution_refused(node_name, reason) do
+    :telemetry.execute([:tuist, :remote_execution, :placement_refusal], %{count: 1}, %{
+      reason: Atom.to_string(reason),
+      node: node_name
+    })
   end
 
   @doc """
