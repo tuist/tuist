@@ -479,12 +479,14 @@ server:
         {"keys":[{"use":"sig","kty":"RSA","kid":"RlVpaMmFrqqIHY46_HT42inm4mfvqBKfwLVJiPCcl7g","alg":"RS256","n":"urnlzTgGSYHPHyc-sjXI7lzdx3ChfMpqUMpwuj1vgBMywpvdjFEKZ-5xWBBfS_GIna4q--YBau4zo21xFw0Jd-Ye8l4daXozFTwB1oOv-xOoIL7YITR8dtXsXzqeGIKx1rt90jE2vgvYQDBnkIf9ohgDIApbLICYGSAko5MfdypYhiO52KOxum8nB5dwIaKhr2-DiLQtFQbl__c6Uk2dFpW0_5u4d-uO6yspp5iVo54sc7XIlFNxPBlx2uVQZe8tvTH9Ipc_sovDjMfoKH7g0fG14q6xQU5CkQD1pNS__6J3xFvFYQEp3wXu4i_Rin65EI9GvNKtbZkH-sQ5e8jzLw","e":"AQAB"}]}
 
   # At 5 the HPA sat at its maximum while CPU ran at ~135% of target, and the
-  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). md-0 in
-  # infra/k8s/clusters/workloads/production/cluster.yaml is sized for 7.
+  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). At 7 it
+  # sat at its maximum again with CPU at 104-139% of a 1 CPU request
+  # (2026-12-14). md-0 in infra/k8s/clusters/workloads/production/cluster.yaml
+  # is sized for 10 plus rollout surge and one lost node.
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 7
+    maxReplicas: 10
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
@@ -532,12 +534,15 @@ server:
     enabled: true
 
   # Full prod resource envelope — sized against the ccx23 worker. Replicas
-  # use 1–1.3 cores, but 1500m left only one md-0 node with room for a
-  # rollout's new pod and production deploys stalled on "Insufficient cpu"
-  # (2026-12-03). Raise this only together with md-0 capacity.
+  # use 1.1–1.3 cores. At a 1000m request the scheduler placed one on a node
+  # whose real usage reached 98%, and its requests ran up to 18 times slower
+  # than the other replicas' (2026-12-14), so the request now covers real use.
+  # 1500m stalled deploys on "Insufficient cpu" with 11 md-0 nodes
+  # (2026-12-03); md-0 grew to 15 for it. Change this only together with
+  # md-0 capacity.
   resources:
     requests:
-      cpu: "1000m"
+      cpu: "1500m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
