@@ -677,6 +677,14 @@ defmodule Tuist.Runners.RemoteBuilds do
   export PATH="$PATH:/opt/tuist/cli/bin"
   """
 
+  # xcodebuild otherwise refuses to run a package's macros and build tool
+  # plugins until someone trusts them in Xcode, which a runner has no one to
+  # do. CI sets the same defaults (`.github/workflows/app.yml`).
+  @skip_fingerprint_validation """
+  defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
+  defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidation -bool YES
+  """
+
   @doc false
   def script(%{action: "gradle"} = request, setup, repository), do: gradle_script(request, setup, repository)
 
@@ -688,6 +696,7 @@ defmodule Tuist.Runners.RemoteBuilds do
       Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
       @mise_shims,
       prepare(setup),
+      @skip_fingerprint_validation,
       generate(request),
       """
       tuist_derived_data="$HOME/Library/Developer/Xcode/DerivedData/tuist-remote-build"

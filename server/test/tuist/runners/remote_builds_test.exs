@@ -88,6 +88,10 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert payload["script"] =~
              "tuist xcodebuild build -scheme 'App' -configuration 'Debug' -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$tuist_derived_data\"\n"
 
+    # Packages' macros and plugins run without someone trusting them in Xcode first.
+    assert payload["script"] =~
+             ~r/IDESkipMacroFingerprintValidation -bool YES\n.*IDESkipPackagePluginFingerprintValidation -bool YES\n.*tuist xcodebuild build/s
+
     # Checked out where GitHub's macOS runners check the repository out.
     assert payload["script"] =~ ~S(tuist_checkout="$HOME/work/"'app'/'app')
     assert payload["script"] =~ ~s("$tuist_bin" share "$tuist_app")
