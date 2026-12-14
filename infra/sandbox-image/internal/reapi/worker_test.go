@@ -207,6 +207,75 @@ func TestMissingInputRetainsBazelRetryDetails(t *testing.T) {
 	}
 }
 
+// The first connection reaches a cache that lacks an input the client
+// uploaded to another (a primary that moved); the worker reads it again on a
+// new connection and uploads its outputs there.
+func TestMissingInputIsReadAgainOnANewConnection(t *testing.T) {
+	for _, batched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batched=%v", batched), func(t *testing.T) {
+			w, stale := harness(t)
+			current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+			if batched {
+				stale.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(stale, r), nil
+				}
+				current.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(current, r), nil
+				}
+			}
+			d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: current.put([]byte("uploaded after the move\n"))}}}, []string{"output"})
+			for hash, b := range stale.blobs {
+				current.blobs[hash] = b
+			}
+			var reconnects atomic.Int32
+			w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+				reconnects.Add(1)
+				return serveMemory(t, current), nil
+			}
+			response, _ := w.Execute(context.Background(), d)
+			if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 || len(response.Result.GetOutputFiles()) != 1 {
+				t.Fatalf("execute: %v", response)
+			}
+			if reconnects.Load() != 1 {
+				t.Fatalf("%d reconnects; want one", reconnects.Load())
+			}
+			if string(current.blobs[response.Result.OutputFiles[0].Digest.Hash]) != "uploaded after the move\n" {
+				t.Fatal("outputs were not uploaded on the new connection")
+			}
+		})
+	}
+	// An input missing everywhere still fails the action, after one reconnect.
+	w, m := harness(t)
+	missing := &re.Digest{Hash: strings.Repeat("b", 64), SizeBytes: 5}
+	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "missing", Digest: missing}}}, nil)
+	var reconnects atomic.Int32
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		reconnects.Add(1)
+		return serveMemory(t, m), nil
+	}
+	response, _ := w.Execute(context.Background(), d)
+	if status.FromProto(response.Status).Code() != codes.FailedPrecondition || reconnects.Load() != 1 {
+		t.Fatalf("input missing everywhere: %v after %d reconnects", response, reconnects.Load())
+	}
+}
+
+func serveMemory(t *testing.T, m *memoryCAS) *grpc.ClientConn {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	bs.RegisterByteStreamServer(server, m)
+	re.RegisterActionCacheServer(server, m)
+	re.RegisterContentAddressableStorageServer(server, m)
+	go server.Serve(listener)
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///cas", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
 func TestWorkerCompilesAndRunsCProgram(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/cc"); os.IsNotExist(err) {
 		t.Skip("requires a C compiler (run on the native Linux CI runner)")

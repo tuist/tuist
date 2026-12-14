@@ -42,6 +42,14 @@ at most eight reads in flight. A toolchain tree of a few hundred directories
 therefore costs a round trip per tree level, not two per directory, which is
 what made input fetch about a second for every Rust action.
 
+An input the CAS reports missing is read once more on a new connection to the
+same endpoint before the action fails with `FAILED_PRECONDITION`, and the
+action's later reads and output uploads use that connection. The Kura Service
+routes to one primary pod, but a connection opened before the primary moved
+(a warm VM's prepared connection, say) can still reach the old one, which
+lacks what the client uploaded since. The executor reconnects at most once per
+action; `cas_reads` counts it as `reconnect`.
+
 ### Scheduling
 
 Each account has one `Tuist.RemoteExecution.Scheduler` process in the server

@@ -14,6 +14,7 @@ import (
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -76,6 +77,22 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
 	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Root: actionRoot, Image: r.Image, MemoryGB: r.MemoryGB, Credential: &syscall.Credential{Uid: actionUID, Gid: actionUID}, Start: startWithoutNewPrivileges,
 		Meter: &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU()}}
+	// A missing input is read once more on a new connection to the endpoint,
+	// which reaches the cache's current primary (see worker.CAS.Reconnect).
+	var fresh *grpc.ClientConn
+	defer func() {
+		if fresh != nil {
+			fresh.Close()
+		}
+	}()
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		conn, err := worker.Dial(r.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		fresh = conn
+		return conn, nil
+	}
 	w.CAS.Seed(r.Inputs)
 	w.CAS.Host = hostBlobs{dial: dialHost}
 	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
