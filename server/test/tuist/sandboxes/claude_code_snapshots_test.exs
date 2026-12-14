@@ -523,6 +523,35 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     end
   end
 
+  test "Gradle remote builds read [remote.linux] on top of the Linux setup, never the macOS one" do
+    content = ~s"""
+    [sandbox.linux]
+    boot = "bin/linux-boot"
+
+    [remote.macos]
+    prepare = "bin/macos-prepare"
+
+    [remote.linux]
+    profile = "linux-large"
+    java = "21"
+
+    [[remote.linux.caches]]
+    key = "npm"
+    paths = ["~/.npm"]
+    """
+
+    assert {:ok, %{prepare: "bin/linux-boot", profile: "linux-large", java: "21", caches: [%{key: "npm"}]}} =
+             RepositorySetups.parse(content, :remote_linux)
+
+    assert {:ok, %{prepare: nil, profile: nil, java: nil, caches: []}} =
+             RepositorySetups.parse(~s([remote.macos]\nprepare = "bin/macos-prepare"\n), :remote_linux)
+
+    for table <- [~s(java = "21.0.1"), ~s(java = 21), ~s(profile = "Linux Large"), ~s(prepare = "../escape")] do
+      assert {:error, :invalid_repository_config} =
+               RepositorySetups.parse("[remote.linux]\n" <> table <> "\n", :remote_linux)
+    end
+  end
+
   test "a Mac created without its repository's snapshot runs the prebuild itself, and its commands wait for it", %{
     account: account,
     test_pid: test_pid

@@ -134,6 +134,81 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert {:error, {:invalid, "scheme"}} = RemoteBuilds.create(project, attrs(%{scheme: "A\nB"}))
   end
 
+  describe "Gradle builds" do
+    # Organizations come with a default "linux" profile; a second one makes the choice observable.
+    setup %{account: account} do
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "linux-large",
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16,
+        os_version: "ubuntu-24.04"
+      })
+
+      :ok
+    end
+
+    defp gradle_attrs(overrides \\ %{}),
+      do:
+        Map.merge(
+          %{action: "gradle", arguments: [":app:assembleDebug"], commit_sha: @sha, cli_version: "4.221.0"},
+          overrides
+        )
+
+    test "runs the wrapper on the first Linux profile, reads the Gradle cache and shares the APK", %{project: project} do
+      stub(RepositorySetups, :config, fn _, "acme/app", :remote_linux -> {:ok, nil} end)
+
+      assert {:ok, job, :created} = RemoteBuilds.create(project, gradle_attrs(%{directory: "android"}))
+      assert job.name == "gradle :app:assembleDebug"
+      script = payload(job)["script"]
+
+      assert script =~
+               ~S(tuist-cache-volume --key 'tuist-gradle' --path "$HOME"/'.gradle/caches' --path "$HOME"/'.gradle/wrapper')
+
+      assert script =~ "tuist_java=''\n"
+      assert script =~ "cd 'android'\n"
+      assert script =~ "./gradlew ':app:assembleDebug'\n"
+      assert script =~ "tuist_version='4.221.0'\n"
+      assert script =~ ~s("$tuist_bin" share "$tuist_apk")
+      # No xcodebuild, Tuist generation or macOS caches.
+      refute script =~ "xcodebuild"
+      refute script =~ "tuist-runner-cache activate"
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "linux"
+
+      remote_build = RemoteBuilds.get(project.account_id, job.workflow_job_id)
+      assert {remote_build.action, remote_build.scheme} == {"gradle", ":app:assembleDebug"}
+    end
+
+    test "follows [remote.linux] and quotes arguments", %{project: project} do
+      stub(RepositorySetups, :config, fn _, _, :remote_linux ->
+        {:ok, %{prebuild: nil, boot: nil, prepare: "bin/prepare", caches: [], profile: "linux-large", java: "21"}}
+      end)
+
+      assert {:ok, job, :created} =
+               RemoteBuilds.create(project, gradle_attrs(%{arguments: ["test", "-Pa='; rm -rf ~"], preview: false}))
+
+      script = payload(job)["script"]
+      assert script =~ "tuist_java='21'\n"
+      assert script =~ "./'bin/prepare'\n"
+      assert script =~ ~S(./gradlew 'test' '-Pa='\''; rm -rf ~')
+      refute script =~ "tuist share"
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "linux-large"
+
+      stub(RepositorySetups, :config, fn _, _, :remote_linux ->
+        {:ok, %{prebuild: nil, boot: nil, prepare: nil, caches: [], profile: "missing", java: nil}}
+      end)
+
+      assert {:error, :no_linux_profile} = RemoteBuilds.create(project, gradle_attrs())
+      assert {:error, {:invalid, "arguments"}} = RemoteBuilds.create(project, gradle_attrs(%{arguments: []}))
+      assert {:error, {:invalid, "directory"}} = RemoteBuilds.create(project, gradle_attrs(%{directory: "../x"}))
+    end
+  end
+
   test "needs a profile matching the pin and a connected repository", %{account: account, project: project} do
     stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, %{prebuild: nil, boot: nil, xcode: "28.0", os: nil}} end)
     assert {:error, :no_macos_profile} = RemoteBuilds.create(project, attrs())

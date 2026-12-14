@@ -693,11 +693,13 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   operation(:create_remote_build,
-    summary: "Build or test an Apple project on a macOS runner.",
+    summary: "Build or test a project on a runner.",
     description: """
     Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
 
     The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+
+    With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
     """,
     operation_id: "createRemoteBuild",
     parameters: @account_parameters,
@@ -708,8 +710,28 @@ defmodule TuistWeb.API.RunnersController do
          type: :object,
          properties: %{
            project: %Schema{type: :string, description: "The project's handle in the account."},
-           action: %Schema{type: :string, enum: ["build", "test"]},
-           scheme: %Schema{type: :string},
+           action: %Schema{
+             type: :string,
+             enum: ["build", "test", "gradle"],
+             description: "An xcodebuild action, or `gradle` for a Gradle build."
+           },
+           scheme: %Schema{
+             type: :string,
+             description: "The scheme to build or test. Required unless `action` is `gradle`."
+           },
+           arguments: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             minItems: 1,
+             maxItems: 100,
+             description:
+               "Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`."
+           },
+           directory: %Schema{
+             type: :string,
+             description:
+               "Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root."
+           },
            commit_sha: %Schema{type: :string, description: "The full commit SHA to build."},
            ref: %Schema{type: :string, description: "The ref the commit belongs to, such as refs/heads/main."},
            configuration: %Schema{type: :string, description: "Defaults to Debug."},
@@ -741,15 +763,15 @@ defmodule TuistWeb.API.RunnersController do
              type: :string,
              maxLength: 65_536,
              description:
-               "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables configure the build. Read from the repository's default branch when absent."
+               "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
            },
            preview: %Schema{
              type: :boolean,
-             description: "Builds only. False skips sharing the app as a Preview. Defaults to true."
+             description: "Builds only. False skips sharing the app or APK as a Preview. Defaults to true."
            },
            idempotency_key: %Schema{type: :string, maxLength: 255}
          },
-         required: [:project, :action, :scheme, :commit_sha]
+         required: [:project, :action, :commit_sha]
        }},
     responses: %{
       created: {"Created runner job", "application/json", @runner_job_schema},
@@ -759,7 +781,7 @@ defmodule TuistWeb.API.RunnersController do
       not_found: {"Runners are not enabled, or no such project", "application/json", Error},
       payment_required: {"The account's runner allowance is exhausted", "application/json", Error},
       unprocessable_entity:
-        {"The project has no connected GitHub repository or the account no macOS profile, or a field is invalid",
+        {"The project has no connected GitHub repository or the account no matching runner profile, or a field is invalid",
          "application/json", Error},
       service_unavailable: {"The repository's tuist.toml could not be read", "application/json", Error},
       too_many_requests: Responses.authorization_throttled()
@@ -782,13 +804,17 @@ defmodule TuistWeb.API.RunnersController do
         :source_bundle,
         :config,
         :preview,
-        :idempotency_key
+        :idempotency_key,
+        :arguments,
+        :directory
       ])
 
     subject = Authentication.authenticated_subject(conn)
 
     attrs =
       Map.merge(attrs, %{
+        # The release whose CLI shares a Gradle build's APK.
+        cli_version: TuistWeb.Headers.get_cli_version_string(conn),
         created_by_user_id:
           case Authentication.attributed_user(conn) do
             %{id: id} -> id
@@ -834,10 +860,18 @@ defmodule TuistWeb.API.RunnersController do
             "No macOS runner profile matches the Xcode and macOS the repository's tuist.toml pins. Create one, or change the pin."
         })
 
+      {:error, :no_linux_profile} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          message:
+            "The account has no Linux runner profile on Tuist's image, or none named as the repository's [remote.linux] table asks. Create one, or change the table."
+        })
+
       {:error, :invalid_repository_config} ->
         conn
         |> put_status(:unprocessable_entity)
-        |> json(%{message: "The [sandbox.macos] or [remote.macos] table of the repository's tuist.toml is invalid."})
+        |> json(%{message: "The [sandbox] or [remote] tables of the repository's tuist.toml are invalid."})
 
       {:error, :repository_config_unavailable} ->
         conn
@@ -912,8 +946,8 @@ defmodule TuistWeb.API.RunnersController do
            properties: %{
              job: @runner_job_schema,
              project: %Schema{type: :string, description: "The project's full handle."},
-             action: %Schema{type: :string, enum: ["build", "test"]},
-             scheme: %Schema{type: :string},
+             action: %Schema{type: :string, enum: ["build", "test", "gradle"]},
+             scheme: %Schema{type: :string, description: "The scheme, or a Gradle build's arguments."},
              preview_id: %Schema{type: :string, nullable: true},
              preview_url: %Schema{type: :string, nullable: true},
              job_url: %Schema{type: :string, description: "The job's dashboard page."}
