@@ -60,8 +60,8 @@ type streamedInput struct {
 }
 
 // Execute reports whether the result may be published to the action cache.
-// Publication is the caller's job, after the client already has the result.
-// It never looks the action up: clients check the action cache before Execute.
+// Publication is the caller's job (see CAS.PublishResult). It never looks the
+// action up: clients check the action cache before Execute.
 func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteResponse, bool) {
 	result, cacheable, err := w.execute(ctx, digest)
 	response := &re.ExecuteResponse{Result: result, Status: &rpc.Status{}}

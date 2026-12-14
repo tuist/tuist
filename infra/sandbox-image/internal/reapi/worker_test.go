@@ -158,6 +158,33 @@ func TestWorkerLeavesCachePublicationToCaller(t *testing.T) {
 	}
 }
 
+func TestPublishedResultLeavesOutTheExecutorsUsage(t *testing.T) {
+	w, m := harness(t)
+	d := action(t, m, "true", &re.Directory{}, nil)
+	response, cacheable := w.Execute(context.Background(), d)
+	if !cacheable {
+		t.Fatalf("not cacheable: %v", response)
+	}
+	usage, err := usageMetadata(Usage{CPUMs: 7, VCPUs: 2, MemoryGB: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Result.ExecutionMetadata.AuxiliaryMetadata = append(response.Result.ExecutionMetadata.AuxiliaryMetadata, usage)
+	if err := w.CAS.PublishResult(context.Background(), d, response.Result); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := m.GetActionResult(context.Background(), &re.GetActionResultRequest{ActionDigest: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadUsage(stored.ExecutionMetadata); ok || stored.ExitCode != 0 || stored.ExecutionMetadata.GetWorker() == "" {
+		t.Fatalf("stored result: %v", stored)
+	}
+	if _, ok := ReadUsage(response.Result.ExecutionMetadata); !ok {
+		t.Fatal("publishing changed the response the gateway still needs")
+	}
+}
+
 // publish stands in for the gateway, which stores cacheable results.
 func publish(t *testing.T, m *memoryCAS, d *re.Digest, response *re.ExecuteResponse, cacheable bool) {
 	t.Helper()

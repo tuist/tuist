@@ -200,11 +200,16 @@ neither relies on the other's default while one of them is rolled out.
 
 Only successful, cacheable actions (exit code zero, `do_not_cache` unset) are
 stored in the action cache, after their outputs are in CAS. The guest reports
-whether a result is cacheable. The gateway sends the result to Bazel first and
-then publishes the action-cache entry to the account's Kura with the client's
-credential, in the background. Publication is best-effort: a gateway restart or
-saturation (256 pending publications) drops it, which only costs a later cache
-miss. Bazel does not depend on the entry; dependent actions read outputs from CAS.
+whether a result is cacheable. The executor stores the entry itself, from
+beside the cache and before it answers, so a client that asks the action cache
+as soon as `Execute` returns finds it; the stored copy leaves out the
+executor's usage metadata. It then reports the result as not cacheable, and
+only when that write failed (or took over five seconds) does the gateway send
+the result to the client first and publish the entry with the client's
+credential in the background. That fallback is best-effort: a gateway restart
+or saturation (256 pending publications) drops it, which only costs a later
+cache miss. Bazel does not depend on the entry; dependent actions read outputs
+from CAS.
 
 ### Action records
 

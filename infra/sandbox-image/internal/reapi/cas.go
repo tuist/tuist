@@ -103,6 +103,26 @@ func (c *CAS) freshConnection(gen int) bool {
 	return c.generation != gen
 }
 
+// publishTimeout bounds the action-cache write before the executor answers;
+// past it the gateway publishes the result after answering instead.
+const publishTimeout = 5 * time.Second
+
+// PublishResult stores a cacheable result in the action cache, without the
+// executor's usage metadata. The executor calls it before answering, from
+// beside the cache, so a client that asks the action cache as soon as
+// Execute returns finds the entry.
+func (c *CAS) PublishResult(ctx context.Context, digest *re.Digest, result *re.ActionResult) error {
+	published := proto.Clone(result).(*re.ActionResult)
+	StripUsage(published.ExecutionMetadata)
+	c.mu.Lock()
+	actions := c.Actions
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	_, err := actions.UpdateActionResult(ctx, &re.UpdateActionResultRequest{InstanceName: c.Instance, ActionDigest: digest, ActionResult: published, DigestFunction: re.DigestFunction_SHA256})
+	return err
+}
+
 // retryMissing reports whether a read made on connection generation gen that
 // found its blob missing should be made again. Attempt 0 first opens a new
 // connection (see Reconnect); later attempts, and attempt 0 when another read

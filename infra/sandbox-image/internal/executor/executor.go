@@ -98,7 +98,14 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
 		w.Inputs = inputsDir
 	}
-	response, cacheable := w.Execute(ctx, &re.Digest{Hash: r.Hash, SizeBytes: r.Size})
+	digest := &re.Digest{Hash: r.Hash, SizeBytes: r.Size}
+	response, cacheable := w.Execute(ctx, digest)
+	// A client may read the action cache as soon as Execute answers, so the
+	// entry is stored before answering. The gateway publishes only a result
+	// stored here failed for, after answering.
+	if cacheable && w.CAS.PublishResult(ctx, digest, response.Result) == nil {
+		cacheable = false
+	}
 	if md := response.GetResult().GetExecutionMetadata(); md != nil {
 		if timings, err := casReadTimings(w.CAS, r.Endpoint, s.reused); err == nil {
 			md.AuxiliaryMetadata = append(md.AuxiliaryMetadata, timings)
@@ -108,7 +115,6 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if err != nil {
 		return "", err
 	}
-	// The gateway publishes cacheable results after answering the client.
 	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable})
 	if err != nil {
 		return "", err
