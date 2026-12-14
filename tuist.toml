@@ -7,6 +7,11 @@
 [remote.macos]
     prepare = "sandbox/remote-build-prepare"
 
+# Remote Gradle builds (tuist gradle --remote), such as android/: the JDK the
+# Android CI workflow builds with.
+[remote.linux]
+    java = "21"
+
 # What this repository's Amp Orbs boot from, built by Tuist instead of Amp's
 # .agents/setup.
 [sandbox.linux]
