@@ -15,7 +15,9 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
 
   @primary_key {:workflow_job_id, :integer, autogenerate: false}
   schema "runner_remote_builds" do
+    # `build` or `test` (xcodebuild), or `gradle`.
     field :action, :string
+    # The scheme, or a Gradle build's command line.
     field :scheme, :string
     field :repository_id, :integer
     field :source_id, Ecto.UUID
@@ -50,6 +52,6 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
       :created_by_token_id
     ])
     |> validate_required([:workflow_job_id, :account_id, :project_id, :action, :scheme])
-    |> validate_inclusion(:action, ["build", "test"])
+    |> validate_inclusion(:action, ["build", "test", "gradle"])
   end
 end

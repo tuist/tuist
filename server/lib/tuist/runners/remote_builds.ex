@@ -1,14 +1,18 @@
 defmodule Tuist.Runners.RemoteBuilds do
   @moduledoc """
-  Remote Apple builds and tests, what `tuist xcodebuild build|test --remote`
-  submits.
+  Remote builds: what `tuist xcodebuild build|test --remote` and
+  `tuist gradle --remote` submit.
 
-  A remote build is an API runner job (`Tuist.Runners.APIJobs`) on one of the
-  account's macOS runner profiles: the one whose Xcode (and macOS, when
-  pinned) matches the repository's `[sandbox.macos]` table, or the first by
-  name when the table pins none. The caller never sends a script. The server
+  A remote build is an API runner job (`Tuist.Runners.APIJobs`). An Apple
+  build or test runs on one of the account's macOS runner profiles: the one
+  whose Xcode (and macOS, when pinned) matches the repository's
+  `[sandbox.macos]` table, or the first by name when the table pins none. A
+  Gradle build (action `gradle`) runs on the Linux profile `[remote.linux]`
+  names, or the first by name that runs Tuist's image, which carries the
+  Android SDK (`gradle_script/3`). The caller never sends a script. The server
   writes it from the request, and `runner_remote_builds`
-  (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job.
+  (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job; a
+  Gradle build keeps its command line in `scheme`.
 
   The job checks out a commit at the path CI checks it out at, applies the
   working-tree patch the CLI uploaded (`create_source/1`), and attaches the
@@ -62,6 +66,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.VCS.GitHubAppInstallation
 
   @actions ~w(build test)
+  @max_gradle_arguments 100
+  # Temurin's feature release when `[remote.linux]` pins none and the image
+  # has no JDK: every Android Gradle Plugin since 7.0 runs on it.
+  @default_java "17"
+  @cli_version ~r"\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z"
   @default_configuration "Debug"
   @build_destination "generic/platform=iOS Simulator"
   @timeout_minutes 60
@@ -128,7 +137,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc """
   Queues a remote build or test of `project` at a commit.
 
-  `attrs` takes `action` (`build` or `test`), `scheme`, `commit_sha`, and
+  A Gradle build takes `action` `gradle`, `arguments` (what the job passes to
+  the Gradle wrapper), optionally `directory` (the wrapper's directory,
+  relative to the repository root) and `cli_version` (the Tuist release that
+  shares its APK), and the source, config, `preview` and who-queued-it
+  fields below. Otherwise `attrs` takes `action` (`build` or `test`), `scheme`, `commit_sha`, and
   optionally `ref`, `configuration` (Debug by default), `destination`,
   `workspace` or `project_path` (a path relative to the repository root),
   `only_testing` (test only), `source_id` (from `create_source/1`),
@@ -140,8 +153,8 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
-  `:repository_config_unavailable`, `:invalid_repository_config` or
-  `:no_macos_profile`.
+  `:repository_config_unavailable`, `:invalid_repository_config`,
+  `:no_macos_profile` or `:no_linux_profile`.
   """
   def create(%Project{} = project, attrs) when is_map(attrs) do
     project = Repo.preload(project, [:account, vcs_connection: :github_app_installation])
@@ -149,8 +162,8 @@ defmodule Tuist.Runners.RemoteBuilds do
     with {:ok, request} <- validate(attrs),
          :ok <- source_unused(request.source_id),
          {:ok, repository, installation} <- repository(project),
-         {:ok, setup} <- setup(project.account, repository, request.config),
-         {:ok, profile} <- profile(project.account, setup) do
+         {:ok, setup} <- setup(project.account, repository, request.config, setup_kind(request)),
+         {:ok, profile} <- profile(project.account, setup, request) do
       APIJobs.create_job(project.account, %{
         profile: profile.name,
         repository: repository,
@@ -414,6 +427,30 @@ defmodule Tuist.Runners.RemoteBuilds do
     remote_build |> Ecto.Changeset.change(preview_id: preview_id) |> Repo.update()
   end
 
+  defp validate(%{action: "gradle"} = attrs) do
+    with {:ok, arguments} <- gradle_arguments(attrs),
+         {:ok, directory} <- directory(attrs),
+         {:ok, source_id} <- source_id(attrs),
+         {:ok, source_bundle} <- source_bundle(attrs, source_id),
+         {:ok, config} <- config(attrs) do
+      {:ok,
+       %{
+         action: "gradle",
+         arguments: arguments,
+         # What the job's name and the record show, within their 255 characters.
+         scheme: arguments |> Enum.join(" ") |> String.slice(0, 200),
+         directory: directory,
+         cli_version: if(is_binary(attrs[:cli_version]) and attrs[:cli_version] =~ @cli_version, do: attrs[:cli_version]),
+         source_id: source_id,
+         source_bundle: source_bundle,
+         config: config,
+         preview: attrs[:preview] != false,
+         commit_sha: attrs[:commit_sha],
+         ref: attrs[:ref] || ""
+       }}
+    end
+  end
+
   defp validate(attrs) do
     with {:ok, action} <- one_of(attrs, :action, @actions),
          {:ok, scheme} <- value(attrs, :scheme, required: true),
@@ -509,6 +546,28 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
+  defp gradle_arguments(attrs) do
+    case attrs[:arguments] do
+      [_ | _] = arguments when length(arguments) <= @max_gradle_arguments ->
+        if Enum.all?(arguments, &valid_value?/1), do: {:ok, arguments}, else: {:error, {:invalid, "arguments"}}
+
+      _ ->
+        {:error, {:invalid, "arguments"}}
+    end
+  end
+
+  defp directory(attrs) do
+    case attrs[:directory] do
+      nil ->
+        {:ok, "."}
+
+      directory ->
+        if valid_value?(directory) and not String.starts_with?(directory, "/") and ".." not in Path.split(directory),
+          do: {:ok, directory},
+          else: {:error, {:invalid, "directory"}}
+    end
+  end
+
   defp only_testing(attrs, action) do
     case attrs[:only_testing] do
       nil ->
@@ -552,22 +611,41 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
-  defp setup(_account, _repository, config) when is_binary(config) do
-    case RepositorySetups.parse(config, :remote) do
+  defp setup_kind(%{action: "gradle"}), do: :remote_linux
+  defp setup_kind(_request), do: :remote
+
+  defp setup(_account, _repository, config, kind) when is_binary(config) do
+    case RepositorySetups.parse(config, kind) do
       {:ok, setup} -> {:ok, setup}
       {:error, _reason} -> {:error, :invalid_repository_config}
     end
   end
 
-  defp setup(account, repository, nil) do
-    case RepositorySetups.config(account, repository, :remote) do
+  defp setup(account, repository, nil, kind) do
+    case RepositorySetups.config(account, repository, kind) do
       {:ok, setup} -> {:ok, setup}
       {:error, :invalid_repository_config} -> {:error, :invalid_repository_config}
       {:error, _reason} -> {:error, :repository_config_unavailable}
     end
   end
 
-  defp profile(account, setup) do
+  # The profile `[remote.linux]` names, whatever image it runs, or else the
+  # first by name on Tuist's image: an account image may lack the Android SDK.
+  defp profile(account, setup, %{action: "gradle"}) do
+    name = setup && setup[:profile]
+
+    Profile
+    |> where([p], p.account_id == ^account.id and p.platform == :linux)
+    |> order_by([p], asc: p.name)
+    |> Repo.all()
+    |> Enum.find(&if(name, do: &1.name == name, else: is_nil(&1.account_image_id)))
+    |> case do
+      nil -> {:error, :no_linux_profile}
+      profile -> {:ok, profile}
+    end
+  end
+
+  defp profile(account, setup, _request) do
     xcode = setup && setup[:xcode]
     os = setup && setup[:os]
 
@@ -600,6 +678,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   """
 
   @doc false
+  def script(%{action: "gradle"} = request, setup, repository), do: gradle_script(request, setup, repository)
+
   def script(request, setup, repository) do
     [
       checkout_at_ci_path(repository),
@@ -732,6 +812,116 @@ defmodule Tuist.Runners.RemoteBuilds do
       rm -rf "$tuist_share_dir"
     else
       echo "The scheme built no app, so there is no Preview."
+    fi
+    """
+  end
+
+  # Where CI's gradle-cache step keeps Gradle's user home, on the `tuist-gradle`
+  # volume: its caches and wrapper distributions.
+  @gradle_cache %{key: "tuist-gradle", paths: ["~/.gradle/caches", "~/.gradle/wrapper"], size: nil}
+
+  @doc """
+  The script of a Gradle build. Like an Apple build's, it checks out at CI's
+  path and applies the patch, then attaches the `tuist-gradle` volume and the
+  `[[remote.linux.caches]]` keys read-only, installs a JDK, runs the
+  `prepare` script and, in `directory`, the Gradle wrapper with the request's
+  arguments. Tuist's Gradle plugin, when the project applies it, reads the
+  remote build cache with the job's token (whose stores Tuist refuses, which
+  the plugin tolerates) and reports the build and its tests. When the build
+  wrote one signed, non-test APK, the Tuist release that queued it shares the
+  APK as a Preview, as an Apple build's app.
+  """
+  def gradle_script(request, setup, repository) do
+    [
+      checkout_at_ci_path(repository),
+      @apply_source,
+      Enum.map_join([@gradle_cache | (setup && setup[:caches]) || []], &cache_volume/1),
+      jdk(setup && setup[:java]),
+      prepare(setup),
+      """
+      cd #{quote_arg(request.directory)}
+      if [ ! -f ./gradlew ]; then
+        echo "There is no gradlew in $PWD. Remote builds run the project's Gradle wrapper." >&2
+        exit 1
+      fi
+      [ -x ./gradlew ] || chmod +x ./gradlew
+      tuist_gradle_started=$(mktemp)
+      """,
+      Enum.join(["./gradlew" | Enum.map(request.arguments, &quote_arg/1)], " ") <> "\n",
+      if(request.preview, do: share_apk(request))
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join()
+  end
+
+  # Tuist's Linux image carries the Android SDK but no JDK, which CI jobs
+  # install themselves. Without a pin, a JDK the image has (an account image
+  # may) is used. The JDK lives outside the checkout, so a cached volume never
+  # holds it.
+  defp jdk(java) do
+    """
+    tuist_java=#{if java, do: quote_arg(java), else: "''"}
+    if [ -n "$tuist_java" ] || ! command -v java >/dev/null 2>&1; then
+      tuist_java=${tuist_java:-#{@default_java}}
+      case "$(uname -m)" in
+        aarch64 | arm64) tuist_java_arch=aarch64 ;;
+        *) tuist_java_arch=x64 ;;
+      esac
+      tuist_jdk="$HOME/.cache/tuist-remote-build/jdk-$tuist_java"
+      if [ ! -x "$tuist_jdk/bin/java" ]; then
+        echo "Installing Temurin JDK $tuist_java"
+        rm -rf "$tuist_jdk"
+        mkdir -p "$tuist_jdk"
+        curl -fsSL --retry 3 "https://api.adoptium.net/v3/binary/latest/$tuist_java/ga/linux/$tuist_java_arch/jdk/hotspot/normal/eclipse" | tar -xz -C "$tuist_jdk" --strip-components=1
+      fi
+      export JAVA_HOME="$tuist_jdk"
+      export PATH="$JAVA_HOME/bin:$PATH"
+      unset tuist_java_arch tuist_jdk
+    fi
+    unset tuist_java
+    java -version 2>&1 | head -n 1
+    """
+  end
+
+  # The APK the build wrote: Android Gradle Plugin outputs, without test and
+  # unsigned ones, which a Preview cannot install. Several (flavors, ABI
+  # splits) leave the choice to the developer. Tuist's Linux image has no
+  # Tuist, so the release that queued the build is downloaded; a development
+  # CLI sends no version, and its builds share nothing.
+  defp share_apk(request) do
+    """
+    tuist_apks=$(find . -path '*/build/outputs/apk/*' -name '*.apk' -newer "$tuist_gradle_started" ! -path '*/androidTest/*' ! -name '*-unsigned.apk' 2>/dev/null | sort)
+    tuist_apk_count=$(printf '%s' "$tuist_apks" | grep -c . || true)
+    if [ "$tuist_apk_count" = 0 ]; then
+      echo "The build wrote no APK, so there is no Preview."
+    elif [ "$tuist_apk_count" != 1 ]; then
+      echo "The build wrote $tuist_apk_count APKs, so there is no Preview. Build one variant, such as :app:assembleDebug, to share it:"
+      printf '%s\\n' "$tuist_apks"
+    else
+      tuist_apk="$PWD/${tuist_apks#./}"
+      tuist_bin=$(command -v tuist || true)
+      tuist_version=#{if request.cli_version, do: quote_arg(request.cli_version), else: "''"}
+      if [ -z "$tuist_bin" ] && [ -n "$tuist_version" ]; then
+        tuist_bin="$HOME/.cache/tuist-remote-build/tuist-$tuist_version/tuist"
+        if [ ! -x "$tuist_bin" ]; then
+          mkdir -p "$(dirname "$tuist_bin")"
+          curl -fsSL --retry 3 "https://github.com/tuist/tuist/releases/download/$tuist_version/tuist-linux-$(uname -m).tar.gz" | tar -xz -C "$(dirname "$tuist_bin")"
+        fi
+      fi
+      if [ -z "$tuist_bin" ]; then
+        echo "This Tuist CLI is not a release, so there is no Preview."
+      else
+        echo "Sharing $(basename "$tuist_apk") as a Preview"
+        tuist_share_dir=$(mktemp -d)
+        printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
+        if ! tuist_share_output=$(cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_apk" 2>&1); then
+          case "$tuist_share_output" in
+            *"already exists"*) echo "The app is unchanged since an earlier build, whose Preview it keeps." ;;
+            *) echo "$tuist_share_output"; exit 1 ;;
+          esac
+        fi
+        rm -rf "$tuist_share_dir"
+      fi
     fi
     """
   end
