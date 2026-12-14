@@ -514,8 +514,17 @@ One request per connection, a JSON line:
 
 ```
 {"op":"read","hash":"<sha256>","size":N,"offset":O,"length":L}
+{"op":"want","length":L}
 {"op":"seal"}
 ```
+
+A want is followed by `L` bytes (at most 4 MiB) listing the small inputs the
+guest read from the CAS in batches or linked from its inputs image,
+`<sha256> <size>` per line. It answers `{"ok":true}` at once: each listed blob
+counts as one request toward the scope's inputs image, and the ones the scope
+does not hold (up to 4 MiB each and 2 GiB per want) download in the background
+with the exec's credential, at most four at a time across all wants, so an
+incremental build's small inputs reach the image like its large ones.
 
 A read answers `{"ok":true}` and exactly `L` bytes of the blob from `O`, or
 `{"error":"..."}`, and the guest then reads that blob from the CAS. A miss

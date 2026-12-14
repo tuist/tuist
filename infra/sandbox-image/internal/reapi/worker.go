@@ -51,6 +51,9 @@ type Worker struct {
 	// with the same digest copy that file instead of reading it again.
 	streamedMu sync.Mutex
 	streamed   map[string]*streamedInput
+	// wanted lists the small inputs, read in batches or linked from the
+	// inputs image, for the host's want request (see CAS.WantHost).
+	wanted []*re.Digest
 }
 
 type streamedInput struct {
@@ -113,10 +116,11 @@ func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResu
 	if err = w.own(root, "."); err != nil {
 		return nil, false, err
 	}
-	w.streamed = nil
+	w.streamed, w.wanted = nil, nil
 	if err = w.materialize(ctx, root, &input); err != nil {
 		return nil, false, err
 	}
+	w.CAS.WantHost(ctx, w.wanted)
 	// Never start the command with the host's blob channel open.
 	if err = w.CAS.SealHost(ctx); err != nil {
 		return nil, false, status.Error(codes.Unavailable, "sealing host blob access")
@@ -621,8 +625,18 @@ func (w *Worker) materializeFiles(ctx context.Context, root *os.Root, files []in
 			return status.Error(codes.InvalidArgument, "invalid input digest")
 		}
 	}
-	files = w.linkInputs(files)
 	batchable := w.CAS.Blobs != nil && !w.CAS.noBatch.Load()
+	if batchable && w.CAS.Host != nil {
+		seen := map[string]bool{}
+		for _, f := range files {
+			d := f.node.Digest
+			if d.SizeBytes > 0 && d.SizeBytes <= inputBatchFileBytes && !seen[d.Hash] {
+				seen[d.Hash] = true
+				w.wanted = append(w.wanted, d)
+			}
+		}
+	}
+	files = w.linkInputs(files)
 	var small, streamed []inputFile
 	for _, f := range files {
 		if batchable && f.node.Digest.SizeBytes <= inputBatchFileBytes {

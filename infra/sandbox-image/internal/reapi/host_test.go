@@ -20,6 +20,7 @@ type fakeHost struct {
 	mu     sync.Mutex
 	blobs  map[string][]byte
 	reads  []string
+	wanted []*re.Digest
 	sealed bool
 }
 
@@ -34,6 +35,16 @@ func (h *fakeHost) ReadBlob(_ context.Context, d *re.Digest, offset, length int6
 	}
 	_, err := out.Write(b[offset : offset+length])
 	return err
+}
+
+func (h *fakeHost) Want(_ context.Context, digests []*re.Digest) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sealed {
+		return io.ErrUnexpectedEOF
+	}
+	h.wanted = append(h.wanted, digests...)
+	return nil
 }
 
 func (h *fakeHost) Seal(context.Context) error {
@@ -77,6 +88,12 @@ func TestHostServesStreamedInputsAndIsSealedBeforeTheCommand(t *testing.T) {
 	// Small files keep using batched CAS reads; only the large one is the host's.
 	if reads, _ := host.state(); len(reads) != 1 || reads[0] != large.Hash || casStreams.Load() != 0 {
 		t.Fatalf("host reads %v, CAS streams %d", reads, casStreams.Load())
+	}
+	// The host learns of the small one before the seal, for its inputs image.
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.wanted) != 1 || host.wanted[0].Hash != small.Hash {
+		t.Fatalf("host was told of %v, want only the small input", host.wanted)
 	}
 }
 

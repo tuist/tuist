@@ -1,11 +1,15 @@
 package blobcache
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,5 +169,51 @@ func TestInputsImageAfterARestartHoldsTheRestoredBlobs(t *testing.T) {
 	if len(got) != 2 || got[filepath.Join(InputsDir, first+"-"+itoa(firstSize))] != "crate read once before the restart" ||
 		got[filepath.Join(InputsDir, second+"-"+itoa(secondSize))] != "toolchain read once before the restart" {
 		t.Fatalf("first image after a restart holds %v, want both restored blobs", got)
+	}
+}
+
+// want sends one want request on the guest's socket, as the executor does
+// before it seals.
+func want(t *testing.T, socket string, list string) {
+	t.Helper()
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	line, _ := json.Marshal(Request{Op: "want", Length: int64(len(list))})
+	conn.Write(append(append(line, '\n'), list...))
+	answer, err := bufio.NewReader(conn).ReadSlice('\n')
+	if err != nil || !strings.Contains(string(answer), `"ok":true`) {
+		t.Fatalf("want answered %q, %v", answer, err)
+	}
+}
+
+func TestInputsImageHoldsSmallInputsTwoActionsWanted(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	rec := &treeRecorder{trees: map[string]map[string]string{}, modes: map[string]fs.FileMode{}}
+	c.Mkfs = rec.mkfs
+	a := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	header, headerSize := cas.put("header read by every action")
+	edited, editedSize := cas.put("source edited between actions")
+	entry := func(hash string, size int64) string { return hash + " " + itoa(size) + "\n" }
+	// Two actions read the header in batches; the edited source changed in
+	// between, so the second action read another version. Invalid lines and
+	// blobs the project cannot read are skipped.
+	for _, list := range []string{
+		entry(header, headerSize) + entry(edited, editedSize) + "not a digest\n",
+		entry(header, headerSize) + entry(strings.Repeat("c", 64), 5),
+	} {
+		socket, _ := serve(t, c, a)
+		want(t, socket, list)
+	}
+	image := waitImage(t, c, a, 64<<20)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if got := rec.trees[image]; len(got) != 1 || got[filepath.Join(InputsDir, header+"-"+itoa(headerSize))] != "header read by every action" {
+		t.Fatalf("image holds %v, want only the input both actions read", got)
+	}
+	if n := cas.readCount("a", header); n != 1 {
+		t.Fatalf("header downloaded %d times, want once", n)
 	}
 }

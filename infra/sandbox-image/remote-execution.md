@@ -331,6 +331,13 @@ without adding connections or changing the account's egress ceiling. Stored
 bytes, `sandboxd_blob_cache_fetched_bytes_total` and the action's `host` read
 totals still count uncompressed content, not network bytes.
 
+Small inputs (up to 64 KiB) are still read from Kura in batches, which is
+faster than a vsock round trip per file. Before sealing, the guest lists them
+to sandboxd, which counts them toward the project's inputs image and downloads
+the ones it lacks while the action runs. Once two actions on a node have read
+an input, the node's next inputs image holds it, so a warm incremental action
+hard-links nearly all its inputs and reads only the files that changed.
+
 The host serves only while the action exec runs, only VMs of the template the
 worker is configured with, and only until the executor seals the channel
 before the command starts, so the build cannot read the project's CAS through
