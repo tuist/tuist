@@ -811,7 +811,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-parallelism",
-        parallelizable_modules: ["ParallelTests"],
         test_suites: [
           "ParallelTests/Suite1",
           "ParallelTests/Suite2",
@@ -870,7 +869,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-parallelism-packing",
-        parallelizable_modules: ["ParallelTests"],
         test_suites: [
           "ParallelTests/Suite1",
           "ParallelTests/Suite2",
@@ -893,7 +891,7 @@ defmodule Tuist.ShardsTest do
       assert Enum.max(totals) == 25_000
     end
 
-    test "leaves a module the client did not declare parallelizable at its measured durations" do
+    test "prices every module by its measured concurrency, whether or not the client declares it" do
       project = ProjectsFixtures.project_fixture()
 
       RunsFixtures.test_fixture(
@@ -916,31 +914,61 @@ defmodule Tuist.ShardsTest do
 
       RunsFixtures.optimize_test_runs()
 
-      suites = Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end)
-
-      # History shows this module running four suites concurrently, but whether it still does is the
-      # client's to state. Without a declaration the measured concurrency is not applied at all,
-      # rather than being carried over from runs whose configuration may no longer hold.
-      undeclared =
+      # Swift Testing runs a module's suites concurrently even when the `.xctestrun` says the
+      # module isn't parallelizable, so a client's declaration can't be what turns scaling on.
+      result =
         Shards.create_shard_plan(project, %{
           reference: "undeclared",
-          test_suites: suites,
+          test_suites: Enum.map(1..4, fn index -> "ParallelTests/Suite#{index}" end),
           granularity: "suite",
           shard_total: 1
         })
 
-      assert Map.values(planned_suite_durations(undeclared.plan)) == List.duplicate(20_000, 4)
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(5_000, 4)
+    end
 
-      declared =
+    test "measures concurrency from a module's latest runs" do
+      project = ProjectsFixtures.project_fixture()
+      now = NaiveDateTime.utc_now()
+
+      module_run = fn duration, ran_at ->
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          is_ci: true,
+          git_branch: project.default_branch,
+          ran_at: ran_at,
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: duration,
+              test_cases: [],
+              test_suites:
+                Enum.map(1..4, fn index ->
+                  %{name: "Suite#{index}", status: "success", duration: 20_000}
+                end)
+            }
+          ]
+        )
+      end
+
+      # Twelve older runs overlapped the four suites in 20s; the eleven since ran them one after
+      # another. Across the whole window the median run is still a parallel one, but the module
+      # has stopped running in parallel, and the latest twenty runs say so.
+      for day <- 1..12, do: module_run.(20_000, NaiveDateTime.add(now, -day - 2, :day))
+      for hour <- 1..11, do: module_run.(80_000, NaiveDateTime.add(now, -hour, :hour))
+
+      RunsFixtures.optimize_test_runs()
+
+      result =
         Shards.create_shard_plan(project, %{
-          reference: "declared",
-          parallelizable_modules: ["ParallelTests"],
-          test_suites: suites,
+          reference: "latest-runs",
+          test_suites: Enum.map(1..4, fn index -> "AppTests/Suite#{index}" end),
           granularity: "suite",
           shard_total: 1
         })
 
-      assert Map.values(planned_suite_durations(declared.plan)) == List.duplicate(5_000, 4)
+      assert Map.values(planned_suite_durations(result.plan)) == List.duplicate(20_000, 4)
     end
 
     test "prices a partial suite inventory by what the plan actually holds" do
@@ -972,7 +1000,6 @@ defmodule Tuist.ShardsTest do
       single =
         Shards.create_shard_plan(project, %{
           reference: "partial-one",
-          parallelizable_modules: ["ParallelTests"],
           test_suites: ["ParallelTests/Suite1"],
           granularity: "suite",
           shard_total: 1
@@ -984,7 +1011,6 @@ defmodule Tuist.ShardsTest do
       pair =
         Shards.create_shard_plan(project, %{
           reference: "partial-two",
-          parallelizable_modules: ["ParallelTests"],
           test_suites: ["ParallelTests/Suite1", "ParallelTests/Suite2"],
           granularity: "suite",
           shard_total: 1
@@ -1035,7 +1061,6 @@ defmodule Tuist.ShardsTest do
       result =
         Shards.create_shard_plan(project, %{
           reference: "deduplicated",
-          parallelizable_modules: ["AppTests"],
           test_suites: [
             "AppTests/Suite1",
             "AppTests/Suite2",
@@ -1078,7 +1103,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-single",
-        parallelizable_modules: ["AppTests"],
         test_suites: ["AppTests/OnlySuite"],
         granularity: "suite",
         shard_total: 1
@@ -1117,7 +1141,6 @@ defmodule Tuist.ShardsTest do
 
       params = %{
         reference: "suite-clamped",
-        parallelizable_modules: ["AppTests"],
         test_suites: suites,
         granularity: "suite",
         shard_total: 1

@@ -30,8 +30,7 @@ without loading them, and runs test files, since that is what Mix can
 select. Each reported module carries an `execution_mode` (`parallel` for
 `async: true`, `serial` otherwise, from the test's `:async` tag). The plan
 request declares `concurrent_modules`, the units whose module says
-`use ..., async: true`, read from the same parse, as the Xcode CLI declares
-`parallelizable_modules`; the server measures how many ran at once from
+`use ..., async: true`, read from the same parse; the server measures how many ran at once from
 earlier shards' reported modes and durations, and balances the shards' wall
 clock rather than their summed module durations. The build archive materializes dependency `deps/*/priv` directories whose
 real paths stay inside the checkout, including native libraries generated in
