@@ -56,6 +56,10 @@ const (
 	// (production, 2026-12-12): the guest answered before half of them
 	// arrived, and the list named only about 40% of what it faulted on.
 	maxArchiveWorkingSet = 512
+	// maxConfigureWorkingSet is the most of those the chunks a restore's
+	// configure faulted on take (restoreWorkingSet): it faulted on 130 at
+	// the median and 350 at p90 (production, 2026-12-14).
+	maxConfigureWorkingSet = 128
 )
 
 // A whole archive (a disk snapshot's, or one without memory) is downloaded
@@ -993,6 +997,8 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	sb.mu.Lock()
 	sb.memoryLoading = nil
 	sb.memoryServer = nil
+	configureStarted := sb.configureStarted
+	sb.configureStarted = time.Time{}
 	sb.mu.Unlock()
 	if err != nil {
 		stopServing()
@@ -1045,7 +1051,11 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	log.Info("sandbox resumed from its archived memory", "restore", time.Since(started), "pid", inst.PID(),
 		"chunks", stats.Chunks, "stored_chunks", memory.StoredChunks(), "faulted", stats.Faulted, "filled", stats.Filled,
 		"prefetch", len(prefetch), "prefetched", stats.Prefetched, "touched", touched, "touched_listed", listed, "touched_unlisted", touched-listed)
-	if err := saveWorkingSet(sb.root, archiveWorkingSetFile, restoreWorkingSet(server, prefetch)); err != nil {
+	var configured []int
+	if !configureStarted.IsZero() {
+		configured = server.TouchedSince(configureStarted)
+	}
+	if err := saveWorkingSet(sb.root, archiveWorkingSetFile, restoreWorkingSet(server.WorkingSet(), configured, prefetch, server.Touched)); err != nil {
 		log.Warn("saving the restore's memory working set failed", "error", err)
 	}
 	return protocol.CreateResult{BootMs: time.Since(started).Milliseconds(), MemoryPending: true}, nil
@@ -1097,20 +1107,38 @@ func (m *Manager) memoryLoaded(sb *Sandbox, stats uffd.Stats, elapsed time.Durat
 }
 
 // restoreWorkingSet is what a restore from archive leaves for the next
-// archive to fetch first: the chunks the guest faulted on before it
-// answered, in the order it touched them, then the listed chunks it did
-// not fault on, which the prefetch fetched before the guest reached them.
-// Leaving those out would make each archive's list drop the chunks the
-// previous one named. It holds at most maxArchiveWorkingSet chunks.
-func restoreWorkingSet(server *uffd.Server, prefetch []int) []int {
-	limit := maxArchiveWorkingSet
-	set := server.WorkingSet()
-	set = set[:min(len(set), limit)]
-	for _, i := range prefetch {
-		if len(set) == limit {
+// archive to fetch first, at most maxArchiveWorkingSet chunks: the chunks
+// the guest faulted on before configure (touched, in touch order), then up
+// to maxConfigureWorkingSet it faulted on from configure on (configured),
+// then the listed chunks it did not fault on, which the prefetch fetched
+// before the guest reached them. Leaving those out would make each
+// archive's list drop the chunks the previous one named.
+//
+// Configure's chunks get room of their own: guests touched 900 to 3,500
+// chunks before answering, so a list in touch order ended before them, and
+// configure then waited on about 130 chunks at the median read from the
+// store (production, 2026-12-14).
+func restoreWorkingSet(touched, configured, prefetch []int, wasTouched func(int) bool) []int {
+	configured = configured[:min(len(configured), maxConfigureWorkingSet)]
+	inConfigure := make(map[int]bool, len(configured))
+	for _, i := range configured {
+		inConfigure[i] = true
+	}
+	set := make([]int, 0, maxArchiveWorkingSet)
+	for _, i := range touched {
+		if len(set) == maxArchiveWorkingSet-len(configured) {
 			break
 		}
-		if !server.Touched(i) {
+		if !inConfigure[i] {
+			set = append(set, i)
+		}
+	}
+	set = append(set, configured...)
+	for _, i := range prefetch {
+		if len(set) == maxArchiveWorkingSet {
+			break
+		}
+		if !wasTouched(i) {
 			set = append(set, i)
 		}
 	}

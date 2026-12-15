@@ -229,6 +229,10 @@ type Sandbox struct {
 	// memoryServer serves that restore's memory from its archive, set
 	// alongside memoryLoading, so attach can log what configure waited on.
 	memoryServer *uffd.Server
+	// configureStarted is when attach began configuring that restore's
+	// guest, so its archive list can keep room for what configure faulted
+	// on; under mu.
+	configureStarted time.Time
 	// memoryServed is the instance whose guest memory this process serves
 	// through userfaultfd: a warm restore's, until its memory is all on the
 	// node and released (uffd.Options.Release). It cannot outlive the
@@ -732,10 +736,13 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	// with the rootfs prefetched, configure still took 1.2 s at the median
 	// outside its disk waits (production, 2026-12-14).
 	var memoryBefore uffd.Stats
+	started = time.Now()
 	if memory != nil {
 		memoryBefore = memory.Stats()
+		sb.mu.Lock()
+		sb.configureStarted = started
+		sb.mu.Unlock()
 	}
-	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
 		if formatWorkspace || !rootfsFull(err) {
 			return fail(fmt.Errorf("configure: %w", err))

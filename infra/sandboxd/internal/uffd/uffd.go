@@ -274,6 +274,27 @@ func (s *Server) WorkingSet() []int {
 	return set
 }
 
+// TouchedSince lists the chunks the guest first faulted on at or after t,
+// before they were installed, in the order it touched them.
+func (s *Server) TouchedSince(t time.Time) []int {
+	type touch struct {
+		chunk int
+		at    int64
+	}
+	var touched []touch
+	for i := range s.faultedAt {
+		if at := s.faultedAt[i].Load(); at != 0 && at >= t.UnixNano() {
+			touched = append(touched, touch{i, at})
+		}
+	}
+	slices.SortFunc(touched, func(a, b touch) int { return cmp.Compare(a.at, b.at) })
+	set := make([]int, len(touched))
+	for n, t := range touched {
+		set[n] = t.chunk
+	}
+	return set
+}
+
 // Stats is a snapshot of what Serve installed so far.
 func (s *Server) Stats() Stats {
 	return Stats{

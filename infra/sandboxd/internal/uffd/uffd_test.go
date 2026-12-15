@@ -283,6 +283,7 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	}
 	// The guest touches a chunk past the rest, then one before them.
 	late, early := 8*testChunk+pageSize, 2*testChunk+3*pageSize
+	beforeTouch := time.Now()
 	want := sha256.New()
 	want.Write(src.data[late : late+pageSize])
 	want.Write(src.data[early : early+pageSize])
@@ -297,6 +298,13 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	// not carried over.
 	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2]" {
 		t.Fatalf("working set %s, expected [8 2]", got)
+	}
+	// What the guest touched from a moment on, such as its configure.
+	if got := fmt.Sprint(r.srv.TouchedSince(beforeTouch)); got != "[8 2]" {
+		t.Fatalf("touched since before the touch %s, expected [8 2]", got)
+	}
+	if got := r.srv.TouchedSince(time.Now()); len(got) != 0 {
+		t.Fatalf("touched since now %v", got)
 	}
 }
 

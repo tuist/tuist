@@ -274,8 +274,10 @@ memory image until they cold boot.
   served resume faulted on, `mem.ws`, in touch order, at most 512; a
   cold boot deletes `mem.ws`, since it names another image's chunks).
   A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
-  chunks: what it faulted on before answering, then the listed chunks
-  the prefetch served, at most 512. An archive carries the newer of the
+  chunks: what it faulted on before its configure, then up to 128 it
+  faulted on from configure on, then the listed chunks the prefetch
+  served, at most 512. Configure's chunks get room of their own because a
+  list in touch order filled up before them. An archive carries the newer of the
   two files. Local resumes never read `mem.archive.ws`; a cold boot
   deletes it too.
   The archive header's `rootfs_working_set` lists the rootfs chunks the
