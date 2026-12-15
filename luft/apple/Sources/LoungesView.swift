@@ -389,6 +389,7 @@ struct LoungeConversationView: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
         }
         .navigationTitle(Text(verbatim: lounge?.title ?? listedTitle ?? ""))
         #if os(iOS)

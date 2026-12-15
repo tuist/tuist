@@ -283,6 +283,7 @@ struct StartConversationView: View {
 
     var body: some View {
         layout
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
             .task { await mentions.load(client) }
             // People without runners see no choice; a failure to list them changes nothing.
             .task {
@@ -777,6 +778,7 @@ struct ConversationView: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
         }
         .background {
             Noora.backgroundPrimary

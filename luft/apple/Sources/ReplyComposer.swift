@@ -32,6 +32,8 @@ struct ReplyComposer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var attachmentError: String?
+    /// Counts sends people make, so the send haptic follows their action and never a re-render.
+    @State private var sent = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
@@ -195,7 +197,7 @@ struct ReplyComposer: View {
                             .textFieldStyle(.plain)
                             .padding(.vertical, 9)
                             // Typing stays open while the agent works; only sending waits for it.
-                            .onSubmit { if canSend { send() } }
+                            .onSubmit(submit)
                     }
                 }
                 // Leaves room for the overlaid microphone.
@@ -238,8 +240,14 @@ struct ReplyComposer: View {
         }
     }
 
+    private func submit() {
+        guard canSend else { return }
+        sent += 1
+        send()
+    }
+
     private var sendButton: some View {
-        Button(action: send) {
+        Button(action: submit) {
             #if os(macOS)
                 Group {
                     if sending {
@@ -274,6 +282,8 @@ struct ReplyComposer: View {
         #endif
         .disabled(!canSend)
         .keyboardShortcut(.return, modifiers: .command)
+        // A light tap as the message leaves; macOS plays no haptic for it.
+        .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .accessibilityLabel("Send")
     }
 
@@ -512,6 +522,9 @@ private enum MicrophoneCopy {
                     guard parent.enabled else { return }
                     if parent.active { parent.stop(); return }
                     holding = true
+                    // Tells the finger the hold registered, before the microphone opens and
+                    // iOS mutes haptics for the recording.
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     parent.start()
                 case .ended: endHold(cancelled: false)
                 case .cancelled, .failed: endHold(cancelled: true)

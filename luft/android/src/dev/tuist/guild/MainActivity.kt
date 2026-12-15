@@ -22,6 +22,7 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.TtsSpan
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -1910,8 +1911,13 @@ class MainActivity : Activity() {
         pending.put("failed", false)
         if (!retry) reply = ""
         scrollToLatest = true
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         call(operation, pending.getJSONObject("args"), onFailure = {
-            if (outgoing === pending) { pending.put("failed", true); render() }
+            if (outgoing === pending) {
+                pending.put("failed", true)
+                if (android.os.Build.VERSION.SDK_INT >= 30) window.decorView.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                render()
+            }
         }) { data ->
             if (outgoing !== pending) return@call
             outgoing = null
