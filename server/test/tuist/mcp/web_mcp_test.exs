@@ -6,7 +6,7 @@ defmodule Tuist.MCP.WebMCPTest do
   alias Tuist.MCP.Server
   alias Tuist.MCP.WebMCP
 
-  @pages ~w(overview builds tests remote-execution module-cache bundles previews project-settings connect projects runners webhooks sandboxes account-tokens organization pulse)
+  @pages ~w(overview builds tests remote-execution module-cache bundles previews snapshots project-settings connect projects runners webhooks sandboxes account-tokens organization pulse)
   @build_systems ~w(xcode gradle bazel cargo mix once)
 
   setup do

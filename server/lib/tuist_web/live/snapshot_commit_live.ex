@@ -35,6 +35,7 @@ defmodule TuistWeb.SnapshotCommitLive do
        :head_title,
        "#{SHA.format_commit_sha(sha)} · #{dgettext("dashboard_snapshots", "Snapshots")} · #{account.name}/#{project.name} · Tuist"
      )
+     |> assign_async(:amp_thread_id, fn -> {:ok, %{amp_thread_id: Snapshots.amp_thread_id(project, sha)}} end)
      |> assign(:can_review, Authorization.authorize(:test_update, user, project) == :ok)}
   end
 
@@ -108,6 +109,23 @@ defmodule TuistWeb.SnapshotCommitLive do
     "?" <> URI.encode_query(query)
   end
 
+  defp changes_label(%Commit{baseline_commit_sha: nil}), do: dgettext("dashboard_snapshots", "First snapshots")
+
+  defp changes_label(%Commit{} = commit) do
+    case commit.changed_count + commit.removed_count do
+      0 ->
+        dgettext("dashboard_snapshots", "No screens changed in this commit")
+
+      count ->
+        dngettext(
+          "dashboard_snapshots",
+          "%{count} screen changed in this commit",
+          "%{count} screens changed in this commit",
+          count
+        )
+    end
+  end
+
   def render(assigns) do
     ~H"""
     <div id="snapshot-commit">
@@ -153,6 +171,10 @@ defmodule TuistWeb.SnapshotCommitLive do
               <span data-part="title">{dgettext("dashboard_snapshots", "Status")}</span>
               <SnapshotBuildLive.verdict_badge status={@commit.status} />
             </div>
+            <div :if={@commit.status == "baseline"} id="snapshot-commit-changes" data-part="metadata">
+              <span data-part="title">{dgettext("dashboard_snapshots", "Changes")}</span>
+              <span data-part="label">{changes_label(@commit)}</span>
+            </div>
             <div data-part="metadata">
               <span data-part="title">{dgettext("dashboard_snapshots", "CI")}</span>
               <.badge
@@ -171,6 +193,23 @@ defmodule TuistWeb.SnapshotCommitLive do
             <div data-part="metadata">
               <span data-part="title">{dgettext("dashboard_snapshots", "Commit SHA")}</span>
               <span data-part="label">{SHA.format_commit_sha(@commit.git_commit_sha)}</span>
+            </div>
+            <div
+              :if={@amp_thread_id.ok? and @amp_thread_id.result}
+              id="snapshot-commit-amp-thread"
+              data-part="metadata"
+            >
+              <span data-part="title">{dgettext("dashboard_snapshots", "Amp thread")}</span>
+              <a
+                href={Snapshots.amp_thread_url(@amp_thread_id.result)}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-part="label"
+                data-truncate
+                title={@amp_thread_id.result}
+              >
+                {@amp_thread_id.result}
+              </a>
             </div>
             <SnapshotBuildLive.pull_request_metadata
               label={@commit.pull_request_number && "##{@commit.pull_request_number}"}
@@ -196,6 +235,7 @@ defmodule TuistWeb.SnapshotCommitLive do
               <% end %>
             </div>
             <SnapshotBuildLive.review_metadata
+              :if={@commit.status != "baseline"}
               id="snapshot-commit-reviewer"
               reviewer={SnapshotBuildLive.reviewer(@commit)}
             />

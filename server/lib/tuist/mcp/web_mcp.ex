@@ -169,6 +169,7 @@ defmodule Tuist.MCP.WebMCP do
   defp project_page(["remote-execution"]), do: "remote-execution"
   defp project_page(["bundles" | _]), do: "bundles"
   defp project_page(["previews" | _]), do: "previews"
+  defp project_page(["snapshots" | _]), do: "snapshots"
   defp project_page(["settings" | _]), do: "project-settings"
   defp project_page(["connect"]), do: "connect"
   defp project_page(_segments), do: nil
@@ -214,6 +215,8 @@ defmodule Tuist.MCP.WebMCP do
   defp page_tools("bundles", _build_system), do: [Tools.ListBundles, Tools.GetBundle, Tools.GetBundleArtifactTree]
 
   defp page_tools("previews", _build_system), do: [Tools.ListPreviews, Tools.GetPreview, Tools.GetLatestPreview]
+
+  defp page_tools("snapshots", _build_system), do: [Tools.ListSnapshotCommits, Tools.GetSnapshotCommit]
 
   defp page_tools("project-settings", _build_system), do: @project_settings_tools
 

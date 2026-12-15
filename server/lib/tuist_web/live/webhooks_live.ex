@@ -7,7 +7,6 @@ defmodule TuistWeb.WebhooksLive do
 
   alias Tuist.Authorization
   alias Tuist.Webhooks
-  alias Tuist.Webhooks.WebhookEndpoint
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
@@ -20,7 +19,7 @@ defmodule TuistWeb.WebhooksLive do
       socket
       |> assign(:selected_tab, "webhooks")
       |> assign(:head_title, "#{dgettext("dashboard_account", "Webhooks")} · #{selected_account.name} · Tuist")
-      |> assign(:event_groups, WebhookEndpoint.event_groups())
+      |> assign(:event_groups, event_groups(selected_account))
       |> assign_endpoints()
       |> reset_create_form()
       |> reset_disclosure()

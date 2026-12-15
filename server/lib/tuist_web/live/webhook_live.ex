@@ -14,7 +14,6 @@ defmodule TuistWeb.WebhookLive do
   alias Noora.Filter
   alias Tuist.Authorization
   alias Tuist.Webhooks
-  alias Tuist.Webhooks.WebhookEndpoint
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Utilities.Query
 
@@ -34,7 +33,7 @@ defmodule TuistWeb.WebhookLive do
          |> assign(:selected_tab, "webhooks")
          |> assign(:endpoint, endpoint)
          |> assign(:head_title, "#{endpoint.name} · #{dgettext("dashboard_account", "Webhooks")} · Tuist")
-         |> assign(:event_groups, WebhookEndpoint.event_groups())
+         |> assign(:event_groups, event_groups(selected_account))
          |> assign(:available_filters, available_filters(endpoint))
          |> reset_edit_form()
          |> reset_disclosure()}

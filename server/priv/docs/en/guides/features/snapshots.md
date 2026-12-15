@@ -28,7 +28,7 @@ Snapshot tests render your UI to images and compare them with reference images t
 
 | Verdict | Run | When |
 | --- | --- | --- |
-| Baseline | Passes | The build is from the default branch, so later builds compare with it. |
+| Baseline | Passes | The build is from the default branch, so later builds compare with it. Its page shows what the commit changed since the previous one. |
 | Passed | Passes | No image changed or was removed. New images need no review. |
 | Needs review | Fails | Images changed or were removed, and nobody reviewed them yet. |
 | Approved | Passes | Someone approved the changes. |

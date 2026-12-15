@@ -169,6 +169,23 @@ defmodule Tuist.Webhooks.Dispatcher do
   end
 
   @doc """
+  Dispatches a `snapshot.changed` event for a default-branch commit that
+  changed or removed snapshots. `object` is
+  `Tuist.Snapshots.webhook_object/3`.
+  """
+  def dispatch_snapshot_changed(account_id, object) do
+    case Webhooks.list_endpoints_subscribed_to(account_id, "snapshot.changed") do
+      [_ | _] = endpoints ->
+        endpoints
+        |> Stream.map(&build_job(&1, "snapshot.changed", %{"object" => object}))
+        |> insert_jobs()
+
+      [] ->
+        :ok
+    end
+  end
+
+  @doc """
   Enqueues an `automation.triggered` or `automation.recovered` delivery to
   the one endpoint a `send_webhook` automation action targets.
 

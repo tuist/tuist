@@ -63,6 +63,16 @@ defmodule Tuist.Webhooks.WebhookEndpoint do
       ]
     },
     %{
+      key: "snapshots",
+      label: "Snapshots",
+      events: [
+        %{
+          type: "snapshot.changed",
+          description: "A commit on the default branch changed or removed snapshots."
+        }
+      ]
+    },
+    %{
       key: "previews",
       label: "Previews",
       events: [

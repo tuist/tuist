@@ -6,6 +6,7 @@ defmodule Tuist.SnapshotsTest do
   alias Tuist.Snapshots
   alias Tuist.Snapshots.Build
   alias Tuist.Snapshots.Diff
+  alias Tuist.Snapshots.Workers.CommitChangedWorker
   alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -248,6 +249,71 @@ defmodule Tuist.SnapshotsTest do
       assert is_nil(build.baseline_build_id)
       assert [%{status: "added"}] = Snapshots.list_images(build)
       assert Repo.get!(Build, build.id).added_count == 1
+    end
+  end
+
+  describe "default-branch builds" do
+    test "compare with the previous commit, not the approved pull request they merge", %{project: project, user: user} do
+      previous = processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [{"a.png", png(5)}])
+
+      pr =
+        processed_build(project, %{git_branch: "feature", git_commit_sha: @b, merge_base_sha: @a}, [{"a.png", png(50)}])
+
+      {:ok, _} = Snapshots.approve_build(pr, user.account)
+
+      merged = processed_build(project, %{git_branch: "main", git_commit_sha: @c}, [{"a.png", png(50)}])
+
+      assert {merged.baseline_build_id, merged.changed_count} == {previous.id, 1}
+      assert Snapshots.status(merged, project) == "baseline"
+    end
+
+    test "a rerun compares with the commit before its own, even after later commits landed", %{project: project} do
+      previous = processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [{"a.png", png(5)}])
+      processed_build(project, %{git_branch: "main", git_commit_sha: @b}, [{"a.png", png(50)}])
+      processed_build(project, %{git_branch: "main", git_commit_sha: @c}, [{"a.png", png(70)}])
+
+      rerun = processed_build(project, %{git_branch: "main", git_commit_sha: @b}, [{"a.png", png(50)}])
+
+      assert {rerun.baseline_build_id, rerun.changed_count} == {previous.id, 1}
+      assert {:ok, %{changed_count: 1, baseline_commit_sha: @a}} = Snapshots.get_commit(project, @b)
+    end
+
+    test "compare each shard with all of the previous commit's shards", %{project: project} do
+      for sha <- [@a, @b], image <- [{"a.png", png(5)}, {"b.png", png(30)}] do
+        processed_build(project, %{git_branch: "main", git_commit_sha: sha}, [image])
+      end
+
+      assert {:ok, %{changed_count: 0, removed_count: 0, added_count: 0, unchanged_count: 2}} =
+               Snapshots.get_commit(project, @b)
+    end
+
+    test "a selective rerun keeps the images its commit already rendered for later builds", %{project: project} do
+      processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [{"a.png", png(5)}, {"b.png", png(10)}])
+      processed_build(project, %{git_branch: "main", git_commit_sha: @b}, [{"a.png", png(5)}, {"b.png", png(60)}])
+      processed_build(project, %{git_branch: "main", git_commit_sha: @b, selective: true}, [{"a.png", png(5)}])
+
+      pr =
+        processed_build(project, %{git_branch: "feature", merge_base_sha: @b}, [{"a.png", png(5)}, {"b.png", png(60)}])
+
+      assert Snapshots.status(pr, project) == "passed"
+      assert {:ok, %{changed_count: 1}} = Snapshots.get_commit(project, @b)
+    end
+
+    test "schedule one snapshot.changed event per commit that changed images", %{project: project} do
+      main = &%{git_branch: "main", git_commit_sha: &1}
+      processed_build(project, main.(@a), [{"a.png", png(5)}])
+      processed_build(project, main.(@b), [{"a.png", png(5)}, {"new.png", png(30)}])
+      processed_build(project, %{git_branch: "feature", git_commit_sha: @d}, [{"a.png", png(50)}])
+      assert all_enqueued(worker: CommitChangedWorker) == []
+
+      for _run <- 1..2, do: processed_build(project, main.(@c), [{"a.png", png(50)}])
+      assert [%{args: %{"git_commit_sha" => @c}, scheduled_at: waits_until}] = all_enqueued(worker: CommitChangedWorker)
+      assert DateTime.diff(waits_until, DateTime.utc_now()) > 200
+
+      # CI says every job reported: nothing left to wait for.
+      Snapshots.signal_complete(project, @c)
+      assert [%{scheduled_at: now}] = all_enqueued(worker: CommitChangedWorker)
+      assert DateTime.diff(now, DateTime.utc_now()) <= 1
     end
   end
 

@@ -479,6 +479,42 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
     end
 
+    test "snapshot.changed" do
+      project = [preload: [:account]] |> ProjectsFixtures.project_fixture() |> Tuist.Repo.preload(:account)
+
+      {:ok, _, _} =
+        Webhooks.create_endpoint(project.account_id, %{
+          "name" => "Hook",
+          "url" => "https://example.com/hook",
+          "event_types" => ["snapshot.changed"]
+        })
+
+      build =
+        Tuist.Repo.insert!(%Tuist.Snapshots.Build{
+          project_id: project.id,
+          set_name: "phone",
+          git_commit_sha: "abc123",
+          git_branch: "main",
+          state: "processed"
+        })
+
+      # A removed image has no content of its own.
+      Tuist.Repo.insert!(%Tuist.Snapshots.Image{
+        build_id: build.id,
+        name: "button.png",
+        status: "removed",
+        baseline_content_hash: "old"
+      })
+
+      commit = Tuist.Snapshots.refresh_commit(project, "abc123")
+      object = Tuist.Snapshots.webhook_object(project, commit, nil)
+      assert :ok = Dispatcher.dispatch_snapshot_changed(project.account_id, object)
+
+      [job] = all_enqueued(worker: DeliveryWorker)
+      assert [%{"content_hash" => nil}] = job.meta["payload"]["object"]["images"]
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookSnapshotChangedEvent")
+    end
+
     test "preview.created" do
       project = ProjectsFixtures.project_fixture()
       preview = AppBuildsFixtures.preview_fixture(project: project)

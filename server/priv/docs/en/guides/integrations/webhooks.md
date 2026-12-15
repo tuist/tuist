@@ -78,6 +78,14 @@ The `automation` field contains the automation's `id`, `name`, and `monitor_type
 
 For **Spend**, select `automation.triggered`. The rule covers the organization and has no project or recovery action. Its `object` includes `account_name`, `product`, `measure` (`actual` or `projected`), `amount_cents`, `threshold_cents`, `currency` (USD), `period_start` and `period_end`.
 
+### Snapshot events {#snapshot-events}
+
+`snapshot.changed` is sent when a commit on a project's default branch changes or removes <.localized_link href="/guides/features/snapshots">snapshots</.localized_link> compared with the previous default-branch commit that has them, whether or not a pull request reviewed it. New snapshots alone don't send it, and it never fails CI. One event covers all of the commit's sets, shards, and reruns: Tuist sends it once your CI runs `tuist coverage complete`, or five minutes after the last results when it doesn't. Rerunning CI hours later can send it again, so use `git_commit_sha` to recognize a commit you already handled.
+
+The `object` holds the `account_handle` and `project_handle`, the `git_commit_sha` and the `previous_commit_sha` it was compared with, a `url` to the commit in the dashboard, and the first 100 changed `images`. When the commit message has an `Amp-Thread-ID` trailer and the project is connected to its GitHub repository, `amp_thread_id` and `amp_thread_url` name the Amp thread that made the change, so your receiver can forward the event to it.
+
+### Request headers {#request-headers}
+
 Each request also carries these HTTP headers:
 
 | Header              | Description                                                                                   |

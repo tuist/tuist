@@ -28,8 +28,8 @@ msgstr ""
 msgid "Added"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:220
-#: lib/tuist_web/live/snapshot_commit_live.ex:226
+#: lib/tuist_web/live/snapshot_commit_live.ex:260
+#: lib/tuist_web/live/snapshot_commit_live.ex:266
 #: lib/tuist_web/live/snapshots_live.html.heex:208
 #: lib/tuist_web/live/snapshots_live.html.heex:214
 #: lib/tuist_web/live/snapshots_live.html.heex:224
@@ -49,7 +49,7 @@ msgid "Apply"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:213
-#: lib/tuist_web/live/snapshot_commit_live.ex:130
+#: lib/tuist_web/live/snapshot_commit_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Approve changes"
 msgstr ""
@@ -73,12 +73,12 @@ msgid "Baseline"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:240
-#: lib/tuist_web/live/snapshot_commit_live.ex:168
+#: lib/tuist_web/live/snapshot_commit_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:157
+#: lib/tuist_web/live/snapshot_commit_live.ex:179
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr ""
@@ -99,12 +99,12 @@ msgid "Changed"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:244
-#: lib/tuist_web/live/snapshot_commit_live.ex:172
+#: lib/tuist_web/live/snapshot_commit_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:180
+#: lib/tuist_web/live/snapshot_commit_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Compared with"
 msgstr ""
@@ -177,7 +177,7 @@ msgstr ""
 msgid "Last 7 days"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:203
+#: lib/tuist_web/live/snapshot_commit_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Last uploaded"
 msgstr ""
@@ -217,7 +217,7 @@ msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:241
 #: lib/tuist_web/live/snapshot_build_live.ex:741
-#: lib/tuist_web/live/snapshot_commit_live.ex:169
+#: lib/tuist_web/live/snapshot_commit_live.ex:191
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
@@ -232,7 +232,7 @@ msgstr ""
 msgid "Not rendered in this run; carried over from the baseline"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:192
+#: lib/tuist_web/live/snapshot_commit_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Nothing, no earlier snapshots"
 msgstr ""
@@ -254,7 +254,7 @@ msgid "Pull request"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:222
-#: lib/tuist_web/live/snapshot_commit_live.ex:139
+#: lib/tuist_web/live/snapshot_commit_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Reject changes"
 msgstr ""
@@ -290,7 +290,7 @@ msgstr ""
 msgid "Set"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:221
+#: lib/tuist_web/live/snapshot_commit_live.ex:261
 #: lib/tuist_web/live/snapshots_live.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Set:"
@@ -311,7 +311,7 @@ msgstr ""
 #: lib/tuist_web/live/snapshot_build_live.ex:201
 #: lib/tuist_web/live/snapshot_build_live.ex:290
 #: lib/tuist_web/live/snapshot_commit_live.ex:36
-#: lib/tuist_web/live/snapshot_commit_live.ex:118
+#: lib/tuist_web/live/snapshot_commit_live.ex:136
 #: lib/tuist_web/live/snapshot_history_live.ex:39
 #: lib/tuist_web/live/snapshot_history_live.ex:71
 #: lib/tuist_web/live/snapshots_live.ex:28
@@ -328,7 +328,7 @@ msgid "Snapshots in the latest run on the default branch, summed over snapshot s
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:236
-#: lib/tuist_web/live/snapshot_commit_live.ex:153
+#: lib/tuist_web/live/snapshot_commit_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
@@ -530,4 +530,31 @@ msgstr ""
 #: lib/tuist_web/live/snapshots_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "More sets or shards may still upload: CI hasn't signalled the commit complete, with `tuist coverage complete` or `./gradlew tuistCoverageComplete`."
+msgstr ""
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:120
+#, elixir-autogen, elixir-format
+msgid "%{count} screen changed in this commit"
+msgid_plural "%{count} screens changed in this commit"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:202
+#, elixir-autogen, elixir-format
+msgid "Amp thread"
+msgstr ""
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:175
+#, elixir-autogen, elixir-format
+msgid "Changes"
+msgstr ""
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:112
+#, elixir-autogen, elixir-format
+msgid "First snapshots"
+msgstr ""
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "No screens changed in this commit"
 msgstr ""

@@ -197,7 +197,7 @@ msgstr ""
 #: lib/tuist_web/live/billing_live.html.heex:181
 #: lib/tuist_web/live/images_live.html.heex:453
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:409
-#: lib/tuist_web/live/webhook_live.ex:253
+#: lib/tuist_web/live/webhook_live.ex:252
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr ""
@@ -513,7 +513,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:158
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:425
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:518
-#: lib/tuist_web/live/webhook_endpoint_form.ex:64
+#: lib/tuist_web/live/webhook_endpoint_form.ex:67
 #: lib/tuist_web/live/webhooks_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Name"
@@ -751,7 +751,7 @@ msgstr ""
 #: lib/tuist_web/live/images_live.html.heex:903
 #: lib/tuist_web/live/members_live.ex:330
 #: lib/tuist_web/live/webhook_event_live.html.heex:28
-#: lib/tuist_web/live/webhook_live.ex:265
+#: lib/tuist_web/live/webhook_live.ex:264
 #: lib/tuist_web/live/webhook_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Status"
@@ -931,8 +931,8 @@ msgstr ""
 #: lib/tuist_web/live/members_live.ex:19
 #: lib/tuist_web/live/sandbox_settings_live.ex:60
 #: lib/tuist_web/live/webhook_event_live.ex:22
-#: lib/tuist_web/live/webhook_live.ex:27
-#: lib/tuist_web/live/webhooks_live.ex:16
+#: lib/tuist_web/live/webhook_live.ex:26
+#: lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr ""
@@ -1005,7 +1005,7 @@ msgid "Add endpoint"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.ex:368
-#: lib/tuist_web/live/webhook_endpoint_form.ex:75
+#: lib/tuist_web/live/webhook_endpoint_form.ex:78
 #: lib/tuist_web/live/webhook_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Endpoint URL"
@@ -1431,8 +1431,8 @@ msgstr ""
 #: lib/tuist_web/live/images_live.ex:151
 #: lib/tuist_web/live/images_live.ex:481
 #: lib/tuist_web/live/images_live.ex:685
-#: lib/tuist_web/live/webhook_live.ex:233
-#: lib/tuist_web/live/webhook_live.ex:271
+#: lib/tuist_web/live/webhook_live.ex:232
+#: lib/tuist_web/live/webhook_live.ex:270
 #: lib/tuist_web/live/webhook_live.html.heex:134
 #: lib/tuist_web/live/webhook_live.html.heex:207
 #, elixir-autogen, elixir-format
@@ -1502,8 +1502,8 @@ msgstr ""
 msgid "Delete this endpoint? It will stop receiving events."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.ex:232
-#: lib/tuist_web/live/webhook_live.ex:270
+#: lib/tuist_web/live/webhook_live.ex:231
+#: lib/tuist_web/live/webhook_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "Delivered"
 msgstr ""
@@ -1532,7 +1532,7 @@ msgstr ""
 msgid "Endpoints"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.ex:279
+#: lib/tuist_web/live/webhook_live.ex:278
 #: lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
@@ -1565,7 +1565,7 @@ msgstr ""
 msgid "Filter"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_endpoint_form.ex:77
+#: lib/tuist_web/live/webhook_endpoint_form.ex:80
 #, elixir-autogen, elixir-format
 msgid "HTTPS only. Tuist will POST signed JSON envelopes here."
 msgstr ""
@@ -1576,24 +1576,24 @@ msgstr ""
 msgid "Headers"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_endpoint_form.ex:65
+#: lib/tuist_web/live/webhook_endpoint_form.ex:68
 #, elixir-autogen, elixir-format
 msgid "How this endpoint will be listed in the table."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.ex:250
+#: lib/tuist_web/live/webhook_live.ex:249
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
 #: lib/tuist_web/live/images_live.html.heex:445
-#: lib/tuist_web/live/webhook_live.ex:252
+#: lib/tuist_web/live/webhook_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
 #: lib/tuist_web/live/images_live.html.heex:440
-#: lib/tuist_web/live/webhook_live.ex:251
+#: lib/tuist_web/live/webhook_live.ex:250
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr ""
@@ -1618,7 +1618,7 @@ msgstr ""
 msgid "Once a matching event fires, attempts will show up here."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_endpoint_form.ex:87
+#: lib/tuist_web/live/webhook_endpoint_form.ex:90
 #, elixir-autogen, elixir-format
 msgid "Only the selected events trigger a delivery to this endpoint."
 msgstr ""
@@ -1655,7 +1655,7 @@ msgstr ""
 msgid "Search by event ID..."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_endpoint_form.ex:108
+#: lib/tuist_web/live/webhook_endpoint_form.ex:111
 #, elixir-autogen, elixir-format
 msgid "Select all %{group} events"
 msgstr ""
@@ -1716,20 +1716,20 @@ msgstr ""
 msgid "Webhook endpoint"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.ex:44
+#: lib/tuist_web/live/webhook_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "Webhook endpoint not found."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_endpoint_form.ex:67
+#: lib/tuist_web/live/webhook_endpoint_form.ex:70
 #, elixir-autogen, elixir-format
 msgid "Webhook name"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_event_live.ex:34
-#: lib/tuist_web/live/webhook_live.ex:36
+#: lib/tuist_web/live/webhook_live.ex:35
 #: lib/tuist_web/live/webhook_live.html.heex:4
-#: lib/tuist_web/live/webhooks_live.ex:22
+#: lib/tuist_web/live/webhooks_live.ex:21
 #: lib/tuist_web/live/webhooks_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Webhooks"

@@ -855,6 +855,15 @@ The code coverage tools are available to accounts with code coverage enabled.
 | `get_preview` | Get a preview and temporary download URLs for its builds. In clients that support MCP Apps, it renders an install card with a QR code. | `preview_id` |
 | `get_latest_preview` | Find the latest preview for a running app binary. In clients that support MCP Apps, it renders the same install card. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
 
+#### Snapshots
+
+These tools are available to accounts with snapshot testing. An agent can read them after pushing a commit to check which screens it changed. A default-branch commit is compared with the previous one that has snapshots.
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `list_snapshot_commits` | List commits with snapshots, newest first, with how many images each changed. | `account_handle`, `project_handle` |
+| `get_snapshot_commit` | Get a commit's verdict and its changed and removed images, with temporary URLs of each image's new content, baseline, and diff. | `account_handle`, `project_handle`, `git_commit_sha` |
+
 #### Automations
 
 For email notifications, add `{"type":"send_email","recipient":"@handle"}` to trigger or recovery actions. Use a current member's Tuist handle. Each match sends a separate email.

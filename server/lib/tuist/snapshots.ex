@@ -22,7 +22,9 @@ defmodule Tuist.Snapshots do
 
   A build on the default branch becomes a baseline once processed, so a
   change merged after review is the next build's reference without a
-  separate promotion step.
+  separate promotion step. It is itself compared with the previous
+  default-branch commit, so its counts say what its commit changed, whether
+  or not a pull request reviewed it.
 
   A run that renders only some images, such as one filtered to a few tests,
   is **selective**: the client sends the names of every image the suite
@@ -39,7 +41,11 @@ defmodule Tuist.Snapshots do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Environment
   alias Tuist.GitHistory
+  alias Tuist.GitHub.Client
+  alias Tuist.KeyValueStore
+  alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Snapshots.Build
@@ -49,10 +55,12 @@ defmodule Tuist.Snapshots do
   alias Tuist.Snapshots.RackStorage
   alias Tuist.Snapshots.Thumbnail
   alias Tuist.Snapshots.Workers.CheckRunWorker
+  alias Tuist.Snapshots.Workers.CommitChangedWorker
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
   alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Snapshots.Workers.SyncRackWorker
   alias Tuist.Storage
+  alias Tuist.VCS
 
   require Logger
 
@@ -779,23 +787,19 @@ defmodule Tuist.Snapshots do
 
   @doc """
   Compares a build with its baseline: unchanged images are those with the
-  same content hash, changed ones are diffed pixel by pixel.
+  same content hash, changed ones are diffed pixel by pixel. A default-branch
+  build is compared with the previous default-branch commit instead.
   """
   def process_build(%Build{} = build) do
     build = Repo.preload(build, project: :account)
     project = build.project
-    baseline = resolve_baseline(build)
 
     {placeholders, images} =
       from(i in Image, where: i.build_id == ^build.id)
       |> Repo.all()
       |> Enum.split_with(&(&1.status == "skipped" and is_nil(&1.content_hash)))
 
-    baseline_images =
-      if baseline,
-        do:
-          Map.new(Repo.all(from(i in Image, where: i.build_id == ^baseline.id and i.status != "removed")), &{&1.name, &1}),
-        else: %{}
+    {baseline, baseline_images, carried_images} = comparison(build, project, placeholders)
 
     # Each image's baseline is looked up before spawning: a closure over
     # `baseline_images` copied the whole map into every task, which took
@@ -815,11 +819,10 @@ defmodule Tuist.Snapshots do
     names = MapSet.new(images, & &1.name)
     not_rendered = MapSet.new(placeholders, & &1.name)
 
-    {skipped, missing} =
-      baseline_images
-      |> Map.values()
-      |> Enum.reject(&MapSet.member?(names, &1.name))
-      |> Enum.split_with(&(build.selective or MapSet.member?(not_rendered, &1.name)))
+    skipped? = &(build.selective or MapSet.member?(not_rendered, &1.name))
+    not_uploaded = fn images -> images |> Map.values() |> Enum.reject(&MapSet.member?(names, &1.name)) end
+    skipped = carried_images |> not_uploaded.() |> Enum.filter(skipped?)
+    missing = baseline_images |> not_uploaded.() |> Enum.reject(skipped?)
 
     {compared, removed} = detect_renames(compared, missing)
 
@@ -908,6 +911,50 @@ defmodule Tuist.Snapshots do
     |> Repo.transaction()
     |> tap(fn {:ok, build} -> refresh_commit(project, build.git_commit_sha) end)
   end
+
+  # The baseline, its images, and the images a run that didn't render them
+  # carries over. Without a commit there is no previous one to look for.
+  defp comparison(build, project, placeholders) do
+    if default_branch?(build, project) and is_binary(build.git_commit_sha) do
+      baseline = previous_commit_build(build, project)
+      images = images_of_commit(baseline, project)
+
+      # An image this run didn't render keeps the content of the baseline Git
+      # finds, which may be an earlier build of this commit or its approved pull
+      # request: later builds compare with it.
+      carried =
+        if build.selective or placeholders != [],
+          do: build |> resolve_baseline() |> images_by_name(),
+          else: images
+
+      {baseline, images, carried}
+    else
+      baseline = resolve_baseline(build)
+      images = images_by_name(baseline)
+      {baseline, images, images}
+    end
+  end
+
+  defp images_by_name(nil), do: %{}
+
+  defp images_by_name(%Build{id: id}),
+    do: Map.new(Repo.all(from(i in Image, where: i.build_id == ^id and i.status != "removed")), &{&1.name, &1})
+
+  # What the set looked like at a default-branch commit: its shards and reruns pooled.
+  defp images_of_commit(%Build{git_commit_sha: sha} = build, project) when is_binary(sha) do
+    from(b in Build,
+      where:
+        b.project_id == ^project.id and b.set_name == ^build.set_name and b.git_commit_sha == ^sha and
+          b.git_branch == ^project.default_branch,
+      order_by: [asc: b.inserted_at, asc: b.id]
+    )
+    |> Repo.all()
+    |> pooled_images()
+    |> Enum.reject(&(&1.status == "removed"))
+    |> Map.new(&{&1.name, &1})
+  end
+
+  defp images_of_commit(build, _project), do: images_by_name(build)
 
   # One UPDATE per thousand images rather than one per image: the transaction
   # holds its connection while it writes, and thousands of round trips took it
@@ -1214,6 +1261,32 @@ defmodule Tuist.Snapshots do
     end
   end
 
+  # The build of the default-branch commit before this build's: the nearest
+  # ancestor with a build, or else the newest. Every shard and rerun of a
+  # commit looks before the commit's first build, so they agree on it and a
+  # rerun isn't compared with the commits that landed since.
+  defp previous_commit_build(%Build{git_commit_sha: sha} = build, project) do
+    set_builds =
+      from(b in Build,
+        where: b.project_id == ^project.id and b.set_name == ^build.set_name and b.git_branch == ^project.default_branch
+      )
+
+    first =
+      Repo.one!(from(b in set_builds, where: b.git_commit_sha == ^sha, order_by: [b.inserted_at, b.id], limit: 1))
+
+    candidates =
+      Repo.all(
+        from(b in set_builds,
+          where: b.state == "processed" and fragment("? IS DISTINCT FROM ?", b.git_commit_sha, ^sha),
+          where: b.inserted_at < ^first.inserted_at or (b.inserted_at == ^first.inserted_at and b.id < ^first.id),
+          order_by: [desc: b.inserted_at, desc: b.id],
+          limit: @baseline_candidates_limit
+        )
+      )
+
+    nearest_in_history(project, build, sha, candidates) || List.first(candidates)
+  end
+
   defp nearest_in_history(project, build, sha, candidates) do
     with url when is_binary(url) <- build.git_remote_url_origin,
          repository_id when not is_nil(repository_id) <- GitHistory.existing_repository_id(project.account_id, url),
@@ -1252,6 +1325,98 @@ defmodule Tuist.Snapshots do
       _ ->
         {:error, :not_found}
     end
+  end
+
+  @doc """
+  The project's commits with snapshots, newest upload first. Options:
+  `:git_branch` and `:limit` (20, at most 100).
+  """
+  def list_commits(project, opts \\ []) do
+    limit = opts |> Keyword.get(:limit, 20) |> max(1) |> min(100)
+
+    from(c in Commit,
+      where: c.project_id == ^project.id and c.runs_count > 0,
+      order_by: [desc: c.last_uploaded_at, desc: c.id],
+      limit: ^limit
+    )
+    |> then(&if(branch = opts[:git_branch], do: where(&1, [c], c.git_branch == ^branch), else: &1))
+    |> Repo.all()
+  end
+
+  @doc "The commit's dashboard page, which pools its sets, shards and reruns."
+  def commit_url(project, sha),
+    do: Environment.app_url(path: "/#{project.account.name}/#{project.name}/snapshots/commits/#{sha}")
+
+  def amp_thread_url(nil), do: nil
+  def amp_thread_url(thread_id), do: "https://ampcode.com/threads/#{thread_id}"
+
+  @doc """
+  The Amp thread that made a commit, from the `Amp-Thread-ID` trailer of its
+  message, or nil. Asks GitHub for the message and remembers the answer for
+  ten minutes. A commit GitHub can't find, or a project without a GitHub
+  connection, has no thread.
+  """
+  def amp_thread_id(project, sha) do
+    KeyValueStore.get_or_update(["snapshot_commit_amp_thread", project.id, sha], [ttl: to_timeout(minute: 10)], fn ->
+      project = Repo.preload(project, vcs_connection: :github_app_installation)
+
+      with true <- Projects.has_vcs_connection?(project),
+           %{} = installation <- project.vcs_connection.github_app_installation,
+           %{} <- VCS.github_app_credentials(installation),
+           {:ok, %{"message" => message}} when is_binary(message) <-
+             Client.get_git_commit(%{
+               repository_full_handle: project.vcs_connection.repository_full_handle,
+               installation: installation,
+               sha: sha
+             }) do
+        amp_thread_trailer(message)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  # The last trailer wins.
+  defp amp_thread_trailer(message) do
+    ~r/^Amp-Thread-ID:\s*(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-fA-F-]{36})\s*$/mi
+    |> Regex.scan(message, capture: :all_but_first)
+    |> List.last()
+    |> then(&(&1 && hd(&1)))
+  end
+
+  @doc """
+  The `object` of a `snapshot.changed` webhook event: the default-branch
+  commit, the commit it was compared with, and the images it changed or
+  removed, at most 100.
+  """
+  def webhook_object(project, %Commit{} = commit, amp_thread_id) do
+    images = project |> commit_images(commit.git_commit_sha) |> Enum.filter(&(&1.status in ["changed", "removed"]))
+
+    %{
+      "account_handle" => project.account.name,
+      "project_handle" => project.name,
+      "project_id" => project.id,
+      "url" => commit_url(project, commit.git_commit_sha),
+      "git_commit_sha" => commit.git_commit_sha,
+      "git_branch" => commit.git_branch,
+      "previous_commit_sha" => commit.baseline_commit_sha,
+      "amp_thread_id" => amp_thread_id,
+      "amp_thread_url" => amp_thread_url(amp_thread_id),
+      "changed_count" => commit.changed_count,
+      "removed_count" => commit.removed_count,
+      "images" =>
+        images
+        |> Enum.take(100)
+        |> Enum.map(
+          &%{
+            "name" => &1.name,
+            "set_name" => &1.set_name,
+            "status" => &1.status,
+            "content_hash" => &1.content_hash,
+            "previous_content_hash" => &1.baseline_content_hash
+          }
+        )
+    }
   end
 
   @doc "A commit's builds, newest first: every set, shard and rerun uploaded for it."
@@ -1373,8 +1538,21 @@ defmodule Tuist.Snapshots do
         )
       end)
 
+    enqueue_changed_event(project, commit)
     commit
   end
+
+  # The commit's shards and sets upload apart, so the event waits for the CI's
+  # completion signal, or for five minutes without a new result when CI doesn't
+  # send one.
+  defp enqueue_changed_event(%{default_branch: branch}, %Commit{git_branch: branch, status: status} = commit)
+       when status != "processing" and commit.changed_count + commit.removed_count > 0 do
+    %{project_id: commit.project_id, git_commit_sha: commit.git_commit_sha}
+    |> CommitChangedWorker.new(schedule_in: if(Commit.completeness(commit) == :complete, do: 0, else: 300))
+    |> Oban.insert!()
+  end
+
+  defp enqueue_changed_event(_project, _commit), do: nil
 
   defp commit_attrs(project, builds, images) do
     images_by_set = Enum.group_by(images, & &1.set_name)
