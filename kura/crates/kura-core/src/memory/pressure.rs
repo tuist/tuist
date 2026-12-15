@@ -39,9 +39,7 @@ impl MemoryPressure {
 }
 
 pub(super) fn recovery_bytes(limit: u64) -> u64 {
-    limit
-        .saturating_mul(RECOVERY_NUMERATOR)
-        .saturating_div(RECOVERY_DENOMINATOR)
+    limit.saturating_mul(RECOVERY_NUMERATOR) / RECOVERY_DENOMINATOR
 }
 
 pub(super) fn transition(

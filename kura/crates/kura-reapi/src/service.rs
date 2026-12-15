@@ -226,6 +226,7 @@ impl SpliceVerificationSlots {
 }
 mod bytestream_read;
 mod on_demand_backfill;
+mod staging_plan;
 
 #[derive(Clone)]
 pub struct ReapiService {
@@ -394,7 +395,7 @@ impl std::io::Write for BoundedZstdDecoderSink {
 }
 
 fn fill_staging_window(buffer: &mut Vec<u8>, window: usize, data: &[u8]) -> usize {
-    let consumed = data.len().min(window - buffer.len());
+    let consumed = staging_plan::take_bytes(buffer.len(), window, data.len());
     buffer.extend_from_slice(&data[..consumed]);
     consumed
 }

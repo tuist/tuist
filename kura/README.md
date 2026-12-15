@@ -15,6 +15,8 @@ Kura is licensed under the GNU Affero General Public License, version 3 only. Se
 
 Contributions to Kura require signing the Kura Contributor License Agreement (CLA). Please see [CLA.md](./CLA.md) before submitting pull requests that modify Kura components.
 
+See [Kura laws](laws/README.md) for the Lean checks on production policies and transfer arithmetic.
+
 ## Summary ✨
 
 - ⚡ Hot reads come from local disk

@@ -24,6 +24,8 @@ use crate::{
     memory::MemoryController,
 };
 
+pub(crate) mod backfill_cursor;
+
 /// Byte-accounted reservation over the shared tmp-dir budget.
 ///
 /// Backfill stages every non-inline artifact it pulls from a peer into the
@@ -850,7 +852,7 @@ impl BackfillRecordKind {
 pub fn backfill_index_key(version_ms: u64, kind: BackfillRecordKind, record_id: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(BACKFILL_IDX_PREFIX.len() + 8 + 1 + record_id.len());
     key.extend_from_slice(BACKFILL_IDX_PREFIX.as_bytes());
-    key.extend_from_slice(&(!version_ms).to_be_bytes());
+    key.extend_from_slice(&backfill_cursor::version_key(version_ms).to_be_bytes());
     key.push(kind.as_byte());
     key.extend_from_slice(record_id.as_bytes());
     key

@@ -46,6 +46,9 @@ use crate::{
     utils::{blob_key, module_key},
 };
 
+#[cfg(target_os = "linux")]
+mod file_range;
+
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 // A connection on the hyper fallback path is recycled after this age: the
@@ -1890,12 +1893,22 @@ fn transfer_file(
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent: &mut u64,
 ) -> std::io::Result<()> {
+    let (start, end) = file_range::bounds(
+        file.offset,
+        range.start,
+        range.length,
+        libc::off_t::MAX as u64,
+    )
+    .ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "file range exceeds off_t")
+    })?;
+    let bounds = (start as libc::off_t, end);
     match mode {
         AcceleratedFileServingMode::Sendfile => {
-            transfer_sendfile(stream, file, chunk_bytes, range, memory, cache_drop, sent)
+            transfer_sendfile(stream, file, chunk_bytes, bounds, memory, cache_drop, sent)
         }
         AcceleratedFileServingMode::Splice => {
-            transfer_splice(stream, file, chunk_bytes, range, memory, cache_drop, sent)
+            transfer_splice(stream, file, chunk_bytes, bounds, memory, cache_drop, sent)
         }
     }
 }
@@ -1924,7 +1937,7 @@ fn transfer_sendfile(
     stream: &mut std::net::TcpStream,
     file: &AcceleratedArtifactFile,
     chunk_bytes: usize,
-    range: ServedRange,
+    (mut offset, end): (libc::off_t, u64),
     memory: &MemoryController,
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent_total: &mut u64,
@@ -1933,12 +1946,9 @@ fn transfer_sendfile(
 
     let in_fd = file.handle.as_std().as_raw_fd();
     let out_fd = stream.as_raw_fd();
-    let start = file.offset.saturating_add(range.start);
-    let mut offset = start as libc::off_t;
-    let end = start.saturating_add(range.length);
+    let length = end - offset as u64;
     while (offset as u64) < end {
-        let remaining = end - offset as u64;
-        let chunk = remaining.min(chunk_bytes as u64) as usize;
+        let chunk = file_range::chunk(offset as u64, end, chunk_bytes as u64) as usize;
         let sent = unsafe { libc::sendfile(out_fd, in_fd, &mut offset, chunk) };
         if sent < 0 {
             let error = std::io::Error::last_os_error();
@@ -1957,7 +1967,7 @@ fn transfer_sendfile(
         *sent_total += sent as u64;
         cache_drop.observe_progress(file, memory, *sent_total, false);
     }
-    ensure_complete_transfer("sendfile", *sent_total, range.length)
+    ensure_complete_transfer("sendfile", *sent_total, length)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1966,7 +1976,7 @@ fn transfer_splice(
     stream: &mut std::net::TcpStream,
     file: &AcceleratedArtifactFile,
     chunk_bytes: usize,
-    range: ServedRange,
+    (mut offset, end): (libc::off_t, u64),
     memory: &MemoryController,
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent_total: &mut u64,
@@ -1981,12 +1991,9 @@ fn transfer_splice(
     }
 
     let result = (|| {
-        let start = file.offset.saturating_add(range.start);
-        let mut offset = start as libc::off_t;
-        let end = start.saturating_add(range.length);
+        let length = end - offset as u64;
         while (offset as u64) < end {
-            let remaining = end - offset as u64;
-            let chunk = remaining.min(chunk_bytes as u64) as usize;
+            let chunk = file_range::chunk(offset as u64, end, chunk_bytes as u64) as usize;
             let spliced_in = unsafe {
                 libc::splice(
                     in_fd,
@@ -2047,7 +2054,7 @@ fn transfer_splice(
             }
             cache_drop.observe_progress(file, memory, *sent_total, false);
         }
-        ensure_complete_transfer("splice", *sent_total, range.length)
+        ensure_complete_transfer("splice", *sent_total, length)
     })();
 
     unsafe {
@@ -2394,82 +2401,168 @@ mod tests {
         assert!(other.status().is_server_error());
     }
 
-    // Accelerated transfers are sendfile/splice, so the body path only exists on
-    // Linux; off it `transfer_file` refuses up front and never reaches the peer.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn client_that_hangs_up_mid_transfer_is_not_recorded_as_a_5xx() {
-        let context = crate::test_support::test_context(|_| {}).await;
-        // Comfortably past the socket send buffer, so the transfer cannot land
-        // entirely in kernel buffers before the peer is gone.
-        let size = 64 * 1024 * 1024;
-        let path = context.state.config.tmp_dir.join("aborted-artifact");
-        let artifact = std::fs::File::create(&path).expect("create artifact");
-        artifact.set_len(size).expect("size artifact");
-        drop(artifact);
-        let file = AcceleratedArtifactFile {
-            handle: Arc::new(
-                context
-                    .state
-                    .io
-                    .open_persistent_read_file(&path)
-                    .await
-                    .expect("open accelerated artifact"),
-            ),
-            offset: 0,
-            size,
-            content_type: "application/octet-stream".into(),
-            version_ms: 1,
-            content_sha256: None,
+    async fn accelerated_download_resumes_after_a_real_disconnect() {
+        for mode in [
+            super::AcceleratedFileServingMode::Sendfile,
+            super::AcceleratedFileServingMode::Splice,
+        ] {
+            tokio::time::timeout(Duration::from_secs(10), assert_disconnect_and_resume(mode))
+                .await
+                .unwrap_or_else(|_| panic!("{} disconnect and resume timed out", mode.as_str()));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn assert_disconnect_and_resume(mode: super::AcceleratedFileServingMode) {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpSocket,
+            sync::{Semaphore, watch},
         };
-        let candidate = AcceleratedCandidate {
-            header_len: 0,
-            transfer: ArtifactRequest {
-                producer: ArtifactProducer::Module,
-                tenant_id: context.state.config.tenant_id.clone(),
-                namespace_id: "ios".into(),
-                key: "builds/hash/Module.framework".into(),
-                analytics_key: None,
-                artifact_hash: Some("hash".into()),
-                route: "/api/cache/module/{id}",
-                path: "/api/cache/module/hash".into(),
-                query: BTreeMap::new(),
+
+        async fn read_head(client: &mut BufReader<tokio::net::TcpStream>) -> String {
+            let mut headers = String::new();
+            loop {
+                let start = headers.len();
+                assert_ne!(
+                    client.read_line(&mut headers).await.unwrap(),
+                    0,
+                    "EOF in headers"
+                );
+                if &headers[start..] == "\r\n" {
+                    return headers;
+                }
             }
-            .into(),
-            file,
-            range: ServedRange::full(size),
-            origin: None,
+        }
+
+        let context = crate::test_support::test_context(|config| {
+            config.accelerated_file_serving.mode = mode;
+        })
+        .await;
+        let payload: Vec<u8> = (0..2 * 1024 * 1024_usize)
+            .map(|i| (i * 97 + (i >> 8) * 31 + (i >> 16)) as u8)
+            .collect();
+        context
+            .state
+            .store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "ios",
+                &super::blob_key("resumable"),
+                "application/octet-stream",
+                &payload,
+            )
+            .await
+            .expect("persist file-backed artifact");
+
+        let listener = TcpSocket::new_v4().unwrap();
+        // Accepted sockets inherit this limit. The full payload cannot drain
+        // into kernel buffers before the first client resets the connection.
+        listener.set_send_buffer_size(64 * 1024).unwrap();
+        listener.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = listener.listen(2).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown) = watch::channel(false);
+        let semaphore = Arc::new(Semaphore::new(1));
+        let get = async |socket: TcpSocket, range_headers: &str| {
+            let mut client = socket.connect(addr).await.expect("connect test client");
+            let (server, _) = listener.accept().await.expect("accept test client");
+            let task = tokio::spawn(super::serve_connection(
+                server,
+                axum::Router::new(), // A fallback response cannot pass this test.
+                context.state.clone(),
+                context.state.config.accelerated_file_serving.clone(),
+                semaphore.clone(),
+                |_| {},
+                tokio::time::Instant::now(),
+                shutdown.clone(),
+                shutdown.clone(),
+            ));
+            let tenant = &context.state.config.tenant_id;
+            client.write_all(format!(
+                "GET /api/cache/cas/resumable?tenant_id={tenant}&namespace_id=ios HTTP/1.1\r\n\
+                 Host: localhost\r\nConnection: close\r\n{range_headers}\r\n"
+            ).as_bytes()).await.expect("send GET");
+            (BufReader::new(client), task)
         };
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(32 * 1024).unwrap();
+        socket.set_linger(Some(Duration::ZERO)).unwrap(); // Drop sends a TCP reset.
+        let (mut client, first) = get(socket, "").await;
+        let headers = read_head(&mut client).await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+        let etag = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("etag: "))
+            .expect("first download must advertise a validator");
+        let mut downloaded = vec![0; 73_193];
+        client
+            .read_exact(&mut downloaded)
             .await
-            .expect("bind test listener");
-        let address = listener.local_addr().expect("test listener address");
-        let client = tokio::net::TcpStream::connect(address)
-            .await
-            .expect("connect test client");
-        let (server, _) = listener.accept().await.expect("accept test client");
-        drop(client);
-
-        let result = serve_accelerated(
-            server,
-            &context.state,
-            &context.state.config.accelerated_file_serving,
-            candidate,
-            test_request_context("client-aborted-test", "/api/cache/module/{id}"),
-            false,
-        )
-        .await;
-        assert!(result.is_err(), "aborted transfer should surface an error");
-
-        let rendered = context.state.metrics.render();
+            .expect("receive part of the artifact");
         assert!(
-            rendered.contains(r#"result="client_aborted""#),
-            "expected a client_aborted artifact read, got:\n{rendered}"
+            downloaded == payload[..downloaded.len()],
+            "first response must carry the prefix"
+        );
+        drop(client);
+        first
+            .await
+            .expect("first connection task")
+            .expect_err("interrupted body must fail");
+
+        let reads = "kura_artifact_reads_total_total";
+        let ok = format!(r#"{reads}{{producer="xcode",result="ok"}}"#);
+        let aborted = format!(r#"{reads}{{producer="xcode",result="client_aborted"}} 1"#);
+        let rendered = context.state.metrics.render();
+        assert!(rendered.lines().any(|line| line == aborted), "{rendered}");
+        assert!(
+            !rendered.contains(&ok),
+            "a disconnected transfer is not a success"
         );
         assert!(
             !rendered.contains(r#"status="500""#),
-            "client hangup must not be recorded as a 500, got:\n{rendered}"
+            "a disconnect is not a 5xx"
+        );
+
+        let offset = downloaded.len();
+        let range_headers = format!("Range: bytes={offset}-\r\nIf-Range: {etag}\r\n");
+        let (mut client, resumed) = get(TcpSocket::new_v4().unwrap(), &range_headers).await;
+        let headers = read_head(&mut client).await;
+        assert!(
+            headers.starts_with("HTTP/1.1 206 Partial Content\r\n"),
+            "{headers}"
+        );
+        let size = payload.len();
+        assert!(
+            headers.contains(&format!(
+                "content-range: bytes {offset}-{}/{size}\r\n",
+                size - 1
+            )),
+            "{headers}"
+        );
+        assert!(
+            headers.contains(&format!("content-length: {}\r\n", size - offset)),
+            "{headers}"
+        );
+        client
+            .read_to_end(&mut downloaded)
+            .await
+            .expect("receive remainder of artifact");
+        resumed
+            .await
+            .expect("resume connection task")
+            .expect("resume completes");
+        assert!(
+            downloaded == payload,
+            "resuming must reconstruct the original bytes"
+        );
+        let rendered = context.state.metrics.render();
+        assert!(
+            rendered.lines().any(|line| line == format!("{ok} 1")),
+            "{rendered}"
         );
     }
 
@@ -2712,7 +2805,7 @@ mod tests {
     async fn an_accelerated_ranged_read_writes_a_206_and_only_the_requested_tail() {
         let context = crate::test_support::test_context(|_| {}).await;
         let path = context.state.config.tmp_dir.join("ranged-artifact");
-        std::fs::write(&path, b"0123456789").expect("write accelerated artifact");
+        std::fs::write(&path, b"previous0123456789next").expect("write segment with neighbors");
         let file = AcceleratedArtifactFile {
             handle: Arc::new(
                 context
@@ -2722,7 +2815,7 @@ mod tests {
                     .await
                     .expect("open accelerated artifact"),
             ),
-            offset: 0,
+            offset: 8,
             size: 10,
             content_type: "application/octet-stream".into(),
             version_ms: 1,

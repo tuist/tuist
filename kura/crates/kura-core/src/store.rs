@@ -84,7 +84,7 @@ use crate::{
         BackfillRecordKind, CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
         action_cache_blob_ref_key, action_cache_blob_ref_prefix, action_cache_index_key,
         action_cache_index_key_branch, action_cache_index_prefix, action_cache_manifest_hash,
-        artifact_storage_id, artifact_storage_id_in, backfill_index_key,
+        artifact_storage_id, artifact_storage_id_in, backfill_cursor, backfill_index_key,
         backfill_index_prefix_upper_bound, backfill_index_value, backfill_meta_key,
         backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
         chunk_recipe_ref_prefix, decode_backfill_index_row, decode_backfill_watermark_value,
@@ -10331,7 +10331,7 @@ impl Store {
         // Every key with version >= from sorts below prefix ++ !(from - 1),
         // i.e. below prefix ++ (!from + 1); `from == 0` wants the whole
         // keyspace.
-        let from_start = match (!from_version_ms).checked_add(1) {
+        let from_start = match backfill_cursor::ascending_ceiling(from_version_ms) {
             Some(bound) => {
                 let mut key = prefix.to_vec();
                 key.extend_from_slice(&bound.to_be_bytes());
@@ -10361,7 +10361,7 @@ impl Store {
         for item in iter {
             let (key, value) =
                 item.map_err(|error| format!("failed to iterate backfill index: {error}"))?;
-            if after.is_some_and(|after| key.as_ref() >= after) {
+            if !backfill_cursor::before_cursor(after.map(|after| key.as_ref().cmp(after))) {
                 continue;
             }
             if !key.starts_with(prefix) {

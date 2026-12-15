@@ -138,6 +138,26 @@ does not repair embedded/native verification or qualify running processes.
 - Run the end-to-end suite with `docker compose build && mise exec -- shellspec`
 - Wait for `/ready` (`wait_for_node_ready` in `spec/e2e/support.sh`) before seeding or measuring an E2E node: the bootstrap listener answers `/up` successfully during store recovery while cache routes still return 503 and are never counted by the serving router's metrics middleware. Keep mid-backfill observations on joining nodes independent of readiness.
 
+### When to add runtime regression tests
+
+- Add or extend a runtime test when a change can lose acknowledged writes,
+  corrupt a resumed download, expose another tenant's data, or acknowledge a
+  write before a replacement peer has proved it holds the data. Use the smallest
+  test that crosses the affected boundary: a Rust test with a real socket and file
+  for transfers, or ShellSpec with real Kura processes for crashes and peer handoffs.
+  Reuse [the runtime safety suite](spec/e2e/runtime_safety_spec.sh) and its CI shard
+  for process-level cases, and exercise every affected serving mode and fallback.
+- Put the fault at the boundary the change affects. Synchronize on observable
+  state or test-only hooks, with bounded waits, rather than guessing when an
+  operation has reached a checkpoint. Check that the fault happened, then check
+  both the failure and recovery through the client interface: exact bytes,
+  status and headers, or what the peer could read at acknowledgment. Killing and
+  restarting a process tests crash recovery without simulating power loss.
+- Use unit tests for local behavior and [Lean laws](laws/README.md) for pure
+  arithmetic and policy invariants. Lean does not test kernel I/O, concurrency,
+  or process recovery. Extend existing coverage when it can catch the regression;
+  add a heavier test only when a lighter one would miss it.
+
 ## Resource Budgets
 Kura is bound by memory, disk, CPU, and egress, and each of those is a hard, shared bound on a mesh node. A change that buys latency by keeping more bytes resident, writing more segments, spending more CPU per request, or moving the same artifact across peers twice is a regression even when every test passes. Staying inside the four budgets is part of the change, not a follow-up.
 
