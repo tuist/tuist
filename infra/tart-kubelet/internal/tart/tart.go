@@ -763,7 +763,23 @@ func (c *Client) Stop(ctx context.Context, name string, gracePeriod time.Duratio
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
 	_, err := c.run(ctx, c.Binary, args...)
+	if isAlreadyStopped(err) {
+		return nil
+	}
 	return err
+}
+
+// isAlreadyStopped recognizes a `tart stop` that failed only because the VM
+// had already exited. Tart before 2.42.0 SIGKILLs the PID it last saw once the
+// grace period ends and fails with ESRCH ("No such process") when the VM shut
+// down in between, which a VM that honors the SIGINT within about the grace
+// period does; a VM that exited before the stop reads "is not running".
+func isAlreadyStopped(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "No such process") || strings.Contains(msg, "is not running")
 }
 
 // Delete removes a VM's filesystem.
