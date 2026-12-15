@@ -489,12 +489,23 @@ func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs
 		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
 		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
 		// Kata hosts too: CPU policy does not change their disk consumers.
-		// Images are at most about 2% of /data; the runner-cache image, the Kata
-		// pool and sandbox data hold these hosts at 55-75% on their own. At
-		// 70/65 GC could never reach its target, so every 5-minute pass deleted
-		// every idle runner image, and the next runner on the host pulled it
-		// again (2026-12-07). 77/74 keeps them cached until the guard is close.
+		// The runner-cache image, the Kata pool and sandbox data hold these
+		// hosts at 55-75% on their own. At 70/65 GC could never reach its
+		// target, so every 5-minute pass deleted every idle runner image, and
+		// the next runner on the host pulled it again (2026-12-07). 77/74 keeps
+		// them cached until the guard is close.
 		config += "imageGCHighThresholdPercent: 77\nimageGCLowThresholdPercent: 74\n"
+		// Superseded images go by age instead. Sandbox placement stops near
+		// 70% used (25% free after a sandbox's ceiling), below 77%, so the
+		// thresholds never run here, and a day's age kept every release in that
+		// window: on 2026-12-14 containerd grew from about 30 GB to 78 GB per
+		// host (one held five runner digests and seven sandbox template tags),
+		// which stopped Orb placements fleet-wide. Each runner image is about
+		// 2 GB compressed plus its unpacked overlayfs copy. Every default runner
+		// shape runs one digest and the template installer keeps its own
+		// image in use, so six hours drops superseded ones without re-pulling
+		// what the host runs.
+		config = strings.Replace(config, kubeletImageGCBlock, "imageMaximumGCAge: 6h\n", 1)
 	}
 	return config
 }

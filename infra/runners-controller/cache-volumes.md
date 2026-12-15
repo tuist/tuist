@@ -124,15 +124,19 @@ XFS is also supported with automatic provisioning disabled.
 
 Kata runner hosts collect unused container images at 77% host-filesystem usage,
 targeting 74%, before the disk guard stops admission at 80% (cleared at 75%).
-Images are at most about 2% of `/data`, and the cache image, Kata pool and
-sandbox data alone keep these hosts at 55-75%. A lower threshold cannot reach
-its target, so every pass deletes every idle runner image, as 70/65 did on
-every host above 70% after its 2026-12-01 rollout.
-The 24-hour image age limit alone is insufficient after kubelet restarts, which
-reset its in-memory last-use times. Kura cache hosts retain the default image-GC
-thresholds. This policy does not shrink the preallocated cache or delete active
-containers or sandboxes. Deploying the provider change uses the existing drained
-kubelet-config rollout; a live diagnostic session does not apply it.
+The cache image, Kata pool and sandbox data alone keep these hosts at 55-75%.
+A lower threshold cannot reach its target, so every pass deletes every idle
+runner image, as 70/65 did on every host above 70% after its 2026-12-01 rollout.
+Sandbox placement stops near 70% used, so the thresholds rarely run; superseded
+runner and sandbox template images leave by age instead, six hours after their
+last use (a day on other Linux hosts). With a day, containerd grew from about
+30 GB to 78 GB per host over the releases of 2026-12-14 and held every host at
+the placement line. Kubelet restarts reset its in-memory last-use times, so an
+image goes six hours after the restart at the earliest. Kura cache hosts retain
+the default image-GC thresholds. This policy does not shrink the preallocated
+cache or delete active containers or sandboxes. Deploying the provider change
+uses the existing drained kubelet-config rollout; a live diagnostic session
+does not apply it.
 
 Managed production sets `cacheVolumes.provisioning.enabled=true`. A privileged
 init container runs this same script in the host mount namespace before the
