@@ -3930,6 +3930,10 @@ runnersFleetLinux:
     # `tuist.dev/kvm-containers`, and lets the chart combine the two.
     nri:
       enabled: false
+  kataPerfAB:
+    enabled: false
+    modes: {}
+    testKernel: {}
   # Whole physical cores per runner Pod, shared by the runner and its
   # sidecars, so a job does not share cores with another job or an Orb.
   # A pool with `exclusiveCPUs: true` gives its Pods one Guaranteed

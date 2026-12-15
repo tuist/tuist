@@ -1,0 +1,78 @@
+{{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.kataPerfAB.enabled }}
+{{- /*
+Throwaway staging experiment, do not merge. On the Linux runner hosts labelled
+tuist.dev/kata-perf-ab=<mode>, installs a test Kata guest kernel at its own
+path (a RunnerPool selects it with the io.katacontainers.config.hypervisor.kernel
+annotation) and sets kvm_amd's avic to the mode's value. It leaves /dev/shm
+and the QEMU wrapper as the CAPI provider set them.
+*/}}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "kata-perf-ab") }}
+{{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $image := printf "%s:%s" .Values.runnersFleetLinux.cacheVolumes.image.repository (.Values.runnersFleetLinux.cacheVolumes.image.tag | default .Values.runnersController.image.tag) }}
+{{- $kernel := .Values.runnersFleetLinux.kataPerfAB.testKernel }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
+{{- range $mode, $avic := .Values.runnersFleetLinux.kataPerfAB.modes }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ printf "%s-%s" $name $mode }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: kata-perf-ab
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: kata-perf-ab
+      tuist.dev/kata-perf-ab: {{ $mode | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: kata-perf-ab
+        tuist.dev/kata-perf-ab: {{ $mode | quote }}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      hostPID: true
+      nodeSelector:
+        kubernetes.io/os: linux
+        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" $ | quote }}
+        tuist.dev/kata-perf-ab: {{ $mode | quote }}
+      tolerations:
+        - operator: Exists
+      initContainers:
+        - name: setup
+          image: {{ $image | quote }}
+          command: [nsenter, --target, "1", --mount, --net, --, /bin/sh, -c]
+          args:
+            - >-
+              { echo "{{ $kernel.sha256 }}  {{ $kernel.path }}" | sha256sum -c ||
+                { curl -fsSL -o {{ $kernel.path }}.partial {{ $kernel.url }} &&
+                  echo "{{ $kernel.sha256 }}  {{ $kernel.path }}.partial" | sha256sum -c &&
+                  mv {{ $kernel.path }}.partial {{ $kernel.path }}; }; } &&
+              { [ "$(cat /sys/module/kvm_amd/parameters/avic)" = {{ ternary "Y" "N" (eq (toString $avic) "1") | quote }} ] ||
+                { modprobe -r kvm_amd && modprobe kvm_amd avic={{ $avic }}; }; } &&
+              echo "kvm_amd avic=$(cat /sys/module/kvm_amd/parameters/avic) nested=$(cat /sys/module/kvm_amd/parameters/nested)" &&
+              grep ' /dev/shm ' /proc/mounts && cat /opt/kata/bin/qemu-system-x86_64-tuist | head -5
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: hold
+          image: {{ $image | quote }}
+          command: [nsenter, --target, "1", --mount, --, sleep, infinity]
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+{{- end }}
+{{- end }}
+{{- end }}
