@@ -30,7 +30,9 @@ defmodule Tuist.Images.Builds do
   @deadline_seconds @queue_seconds + @run_seconds
 
   def request(%Account{} = account, id) do
-    with {:ok, _} <- Images.get(account, id),
+    # An update's candidate builds too (`Images.update_source/3`).
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         true <- Repo.exists?(from i in Image, where: i.id == ^id and i.account_id == ^account.id) || :not_found,
          builder when is_binary(builder) <- Environment.account_image_builder(),
          true <- Regex.match?(~r/\Aghcr\.io\/tuist\/tuist-sandbox-template@sha256:[0-9a-f]{64}\z/, builder) do
       Repo.transaction(fn ->
@@ -43,7 +45,7 @@ defmodule Tuist.Images.Builds do
         end
       end)
     else
-      {:error, :not_found} = error -> error
+      result when result in [:error, :not_found] -> {:error, :not_found}
       _ -> {:error, :builds_disabled}
     end
   end
@@ -209,10 +211,18 @@ defmodule Tuist.Images.Builds do
   defp bounded?(value, max), do: is_integer(value) and value > 0 and value <= max
 
   defp finish(image, attrs) do
-    Repo.update_all(
-      from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]),
-      set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
-    )
+    {:ok, _} =
+      Repo.transaction(fn ->
+        {count, _} =
+          Repo.update_all(
+            from(i in Image,
+              where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]
+            ),
+            set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
+          )
+
+        if count == 1 and attrs.state == "converted", do: Images.record_conversion!(image.id)
+      end)
 
     cleanup_runtime(image.build_id)
   end

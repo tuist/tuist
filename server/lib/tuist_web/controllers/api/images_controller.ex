@@ -10,6 +10,8 @@ defmodule TuistWeb.API.ImagesController do
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.AccountImage
+  alias TuistWeb.API.Schemas.AccountImageUsage
+  alias TuistWeb.API.Schemas.AccountImageVersion
   alias TuistWeb.API.Schemas.Error
 
   plug TuistWeb.Plugs.LoaderPlug
@@ -42,7 +44,7 @@ defmodule TuistWeb.API.ImagesController do
     }
 
   def index(%{assigns: %{selected_account: account}} = conn, _params) do
-    json(conn, %{images: Enum.map(Images.list(account), &serialize/1)})
+    json(conn, %{images: Images.serialize_all(account)})
   end
 
   operation :create,
@@ -129,6 +131,106 @@ defmodule TuistWeb.API.ImagesController do
 
       {:error, :build_in_progress} ->
         conn |> put_status(:conflict) |> json(%{message: "An image build is already active for this account."})
+    end
+  end
+
+  operation :update,
+    summary: "Update an account image to a new source.",
+    operation_id: "updateAccountImage",
+    description:
+      "Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.",
+    parameters: @image_parameters,
+    request_body:
+      {"New source", "application/json",
+       %Schema{
+         type: :object,
+         additionalProperties: false,
+         properties: %{source: %Schema{type: :string, maxLength: 512}},
+         required: [:source]
+       }},
+    responses: %{
+      accepted: {"Image with its pending update", "application/json", AccountImage},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Image not found", "application/json", Error},
+      conflict: {"An account build is already active", "application/json", Error},
+      unprocessable_entity: {"Invalid source", "application/json", Error},
+      service_unavailable: {"Image builds are disabled", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+
+  def update(%{assigns: %{selected_account: account}, params: %{image_id: id}, body_params: body} = conn, _params) do
+    case Images.update_source(account, id, body) do
+      {:ok, image} ->
+        conn |> put_status(:accepted) |> json(serialize(image))
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{message: Images.registration_error_message(changeset), errors: Utils.errors_on(changeset)})
+
+      {:error, :not_found} ->
+        not_found(conn)
+
+      {:error, :builds_disabled} ->
+        conn |> put_status(:service_unavailable) |> json(%{message: "Image builds are not enabled."})
+
+      {:error, :build_in_progress} ->
+        conn |> put_status(:conflict) |> json(%{message: "An image build is already active for this account."})
+    end
+  end
+
+  operation :versions,
+    summary: "List an account image's versions.",
+    operation_id: "listAccountImageVersions",
+    description:
+      "Account administrators only. The sources the image converted, newest first: its first build and each update that replaced its source. `current` marks the version the image runs now. A building or failed update is not a version yet; read it from the image's `pending_update`.",
+    parameters: @image_parameters,
+    responses: %{
+      ok:
+        {"Image versions", "application/json",
+         %Schema{
+           type: :object,
+           properties: %{versions: %Schema{type: :array, items: AccountImageVersion}},
+           required: [:versions]
+         }},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Image not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+
+  def versions(%{assigns: %{selected_account: account}, params: %{image_id: id}} = conn, _params) do
+    case Images.get(account, id) do
+      {:ok, image} -> json(conn, %{versions: Images.serialize_versions(image)})
+      {:error, :not_found} -> not_found(conn)
+    end
+  end
+
+  operation :usage,
+    summary: "Show an account image's usage.",
+    operation_id: "getAccountImageUsage",
+    description:
+      "Account administrators only. Runner jobs and sandboxes started from any of the image's versions on each of the last `days` days (UTC), oldest first, their totals, and when the image was last used at any time.",
+    parameters:
+      @image_parameters ++
+        [
+          days: [
+            in: :query,
+            type: %Schema{type: :integer, minimum: 1, maximum: Images.usage_max_days(), default: 14},
+            description: "Days to report, including today."
+          ]
+        ],
+    responses: %{
+      ok: {"Image usage", "application/json", AccountImageUsage},
+      bad_request: {"Invalid days", "application/json", Error},
+      forbidden: {"Forbidden", "application/json", Error},
+      not_found: {"Image not found", "application/json", Error},
+      too_many_requests: Responses.authorization_throttled()
+    }
+
+  def usage(%{assigns: %{selected_account: account}, params: %{image_id: id} = params} = conn, _params) do
+    case Images.get(account, id) do
+      {:ok, image} -> json(conn, Images.usage_summary(image, Map.get(params, :days, 14)))
+      {:error, :not_found} -> not_found(conn)
     end
   end
 

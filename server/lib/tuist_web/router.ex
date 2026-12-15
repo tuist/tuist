@@ -1053,6 +1053,9 @@ defmodule TuistWeb.Router do
         post "/", ImagesController, :create, log: false
         get "/:image_id", ImagesController, :show
         post "/:image_id/build", ImagesController, :build, log: false
+        get "/:image_id/versions", ImagesController, :versions
+        get "/:image_id/usage", ImagesController, :usage
+        patch "/:image_id", ImagesController, :update, log: false
         delete "/:image_id", ImagesController, :delete
       end
 
@@ -2229,6 +2232,8 @@ defmodule TuistWeb.Router do
       live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
       live "/members", MembersLive
+      live "/images", ImagesLive
+      live "/images/:id", ImagesLive
       live "/webhooks", WebhooksLive
       live "/webhooks/:id", WebhookLive
       live "/webhooks/:id/events/:attempt_id", WebhookEventLive

@@ -196,4 +196,108 @@ defmodule Tuist.Images.BuildsTest do
     oom = fail_with.(second, %{"exitCode" => 137, "reason" => "OOMKilled"})
     assert %{build_error: "conversion_failed", build_message: "The build ran out of its 4 GiB of memory."} = oom
   end
+
+  test "an update builds the new source beside the image and replaces it only once it converts", %{
+    account: account,
+    image: image
+  } do
+    stub(Storage, :generate_upload_url, fn _, _, _ -> "https://storage.example.test/object" end)
+    stub(Client, :apply, fn manifest -> {:ok, manifest} end)
+    stub(Client, :delete, fn _ -> :ok end)
+
+    convert = fn image, sha ->
+      args = %{"image_id" => image.id, "build_id" => image.build_id, "builder" => @builder}
+      stub(Client, :get, fn _, _ -> {:error, :not_found} end)
+      assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
+
+      result = %{
+        "sha256" => sha,
+        "bytes" => 10,
+        "rootfs_bytes" => 20,
+        "image_digest" => "sha256:#{String.duplicate("d", 64)}"
+      }
+
+      stub(Client, :get, fn _, _ ->
+        {:ok,
+         %{"metadata" => %{"uid" => "u"}, "status" => %{"conditions" => [%{"type" => "Complete", "status" => "True"}]}}}
+      end)
+
+      stub(Client, :list_pods, fn _, _ ->
+        {:ok,
+         [
+           %{
+             "metadata" => %{"ownerReferences" => [%{"uid" => "u"}]},
+             "status" => %{
+               "containerStatuses" => [
+                 %{
+                   "name" => "builder",
+                   "state" => %{"terminated" => %{"exitCode" => 0, "message" => JSON.encode!(result)}}
+                 }
+               ]
+             }
+           }
+         ]}
+      end)
+
+      stub(Storage, :get_object_size, fn _, _ -> {:ok, 10} end)
+      assert :ok = Builds.perform(%Oban.Job{args: args})
+    end
+
+    {:ok, queued} = Builds.request(account, image.id)
+    convert.(queued, String.duplicate("1", 64))
+    old_template = "img-" <> String.duplicate("1", 64)
+
+    {:ok, environment} =
+      Tuist.Sandboxes.create_agent_environment(account, %{
+        anthropic_environment_id: "env_update",
+        environment_key: "key",
+        account_image_id: image.id
+      })
+
+    assert environment.template == old_template
+
+    new_source = "ghcr.io/acme/ci@sha256:#{String.duplicate("e", 64)}"
+    assert {:error, %Ecto.Changeset{}} = Images.update_source(account, image.id, %{source: @source})
+    assert {:ok, _} = Images.update_source(account, image.id, %{source: new_source})
+
+    # The image keeps running its source while the update builds, and the
+    # candidate is invisible to the account's lookups.
+    candidate = Images.pending_update(Repo.get!(Image, image.id))
+    assert candidate.state == "queued"
+    assert [%{id: id, source: @source}] = Images.list(account)
+    assert id == image.id
+    assert {:error, :not_found} = Images.get(account, candidate.id)
+
+    convert.(candidate, String.duplicate("2", 64))
+
+    updated = Repo.get!(Image, image.id)
+    assert %{state: "converted", source: ^new_source} = updated
+    assert updated.build_id == candidate.build_id
+    assert is_nil(Repo.get(Image, candidate.id))
+    new_template = "img-" <> String.duplicate("2", 64)
+    assert Images.sandbox_template(updated) == new_template
+    assert Repo.get!(Tuist.Sandboxes.AgentEnvironment, environment.id).template == new_template
+    assert [%{source: ^new_source}, %{source: @source}] = Images.versions(updated)
+
+    # Usage counts the jobs and sandboxes of every version, and nothing else.
+    for runner_image <- [@source, new_source, "docker.io/library/other@sha256:#{String.duplicate("f", 64)}"] do
+      Repo.insert!(%Tuist.Runners.WorkflowJob{
+        workflow_job_id: System.unique_integer([:positive]),
+        account_id: account.id,
+        fleet_name: "tuist-runner-pool-linux-4vcpu-16gb-images",
+        status: "completed",
+        platform: "linux",
+        runner_image: runner_image,
+        enqueued_at: DateTime.utc_now()
+      })
+    end
+
+    for template <- [old_template, new_template, "default"] do
+      TuistTestSupport.Fixtures.SandboxesFixtures.sandbox_fixture(account: account, template: template)
+    end
+
+    today = updated |> Images.usage() |> List.last()
+    assert today == %{date: Date.utc_today(), jobs: 2, sandboxes: 2}
+    assert length(Images.usage(updated)) == 14
+  end
 end

@@ -20,6 +20,10 @@ defmodule Tuist.Images.Image do
     field :build_error, :string
     field :build_message, :string
     field :artifact, :map
+    # Set on an update's candidate: the image whose source it replaces once it
+    # converts (`Tuist.Images.update_source/3`). Candidates are not images of
+    # their own; every account-facing lookup leaves them out.
+    field :replaces_id, UUIDv7
     belongs_to :account, Account
 
     timestamps(type: :utc_datetime)
@@ -39,7 +43,8 @@ defmodule Tuist.Images.Image do
         "must be a fully qualified docker.io or ghcr.io repository pinned with @sha256 and 64 lowercase hex digits; tags, URLs, and credentials are not accepted"
     )
     |> validate_inclusion(:target_platform, ["linux/amd64"])
-    |> unique_constraint(:name, name: :account_images_account_id_name_index)
+    |> unique_constraint(:name, name: :account_images_account_id_name_current_index)
+    |> unique_constraint(:replaces_id, name: :account_images_replaces_id_index)
     |> foreign_key_constraint(:account_id)
   end
 end

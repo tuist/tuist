@@ -84,6 +84,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)`.
     func getAccountImage(_ input: Operations.getAccountImage.Input) async throws -> Operations.getAccountImage.Output
+    /// Update an account image to a new source.
+    ///
+    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
+    func updateAccountImage(_ input: Operations.updateAccountImage.Input) async throws -> Operations.updateAccountImage.Output
     /// Delete an account image source registration.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/images/{image_id}`.
@@ -770,6 +777,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/branches`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/branches/get(listCoverageBranches)`.
     func listCoverageBranches(_ input: Operations.listCoverageBranches.Input) async throws -> Operations.listCoverageBranches.Output
+    /// List an account image's versions.
+    ///
+    /// Account administrators only. The sources the image converted, newest first: its first build and each update that replaced its source. `current` marks the version the image runs now. A building or failed update is not a version yet; read it from the image's `pending_update`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/versions`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)`.
+    func listAccountImageVersions(_ input: Operations.listAccountImageVersions.Input) async throws -> Operations.listAccountImageVersions.Output
     /// Gradle build health, duration metrics and failure tables.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/metrics`.
@@ -2043,6 +2057,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/get(getCommitCoverage)`.
     func getCommitCoverage(_ input: Operations.getCommitCoverage.Input) async throws -> Operations.getCommitCoverage.Output
+    /// Show an account image's usage.
+    ///
+    /// Account administrators only. Runner jobs and sandboxes started from any of the image's versions on each of the last `days` days (UTC), oldest first, their totals, and when the image was last used at any time.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)`.
+    func getAccountImageUsage(_ input: Operations.getAccountImageUsage.Input) async throws -> Operations.getAccountImageUsage.Output
     /// List projects the authenticated user has access to.
     ///
     /// - Remark: HTTP `GET /api/projects`.
@@ -2325,6 +2346,23 @@ extension APIProtocol {
         try await getAccountImage(Operations.getAccountImage.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Update an account image to a new source.
+    ///
+    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
+    public func updateAccountImage(
+        path: Operations.updateAccountImage.Input.Path,
+        headers: Operations.updateAccountImage.Input.Headers = .init(),
+        body: Operations.updateAccountImage.Input.Body? = nil
+    ) async throws -> Operations.updateAccountImage.Output {
+        try await updateAccountImage(Operations.updateAccountImage.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Delete an account image source registration.
@@ -3977,6 +4015,21 @@ extension APIProtocol {
         headers: Operations.listCoverageBranches.Input.Headers = .init()
     ) async throws -> Operations.listCoverageBranches.Output {
         try await listCoverageBranches(Operations.listCoverageBranches.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List an account image's versions.
+    ///
+    /// Account administrators only. The sources the image converted, newest first: its first build and each update that replaced its source. `current` marks the version the image runs now. A building or failed update is not a version yet; read it from the image's `pending_update`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/versions`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)`.
+    public func listAccountImageVersions(
+        path: Operations.listAccountImageVersions.Input.Path,
+        headers: Operations.listAccountImageVersions.Input.Headers = .init()
+    ) async throws -> Operations.listAccountImageVersions.Output {
+        try await listAccountImageVersions(Operations.listAccountImageVersions.Input(
             path: path,
             headers: headers
         ))
@@ -7047,6 +7100,23 @@ extension APIProtocol {
     ) async throws -> Operations.getCommitCoverage.Output {
         try await getCommitCoverage(Operations.getCommitCoverage.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Show an account image's usage.
+    ///
+    /// Account administrators only. Runner jobs and sandboxes started from any of the image's versions on each of the last `days` days (UTC), oldest first, their totals, and when the image was last used at any time.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)`.
+    public func getAccountImageUsage(
+        path: Operations.getAccountImageUsage.Input.Path,
+        query: Operations.getAccountImageUsage.Input.Query = .init(),
+        headers: Operations.getAccountImageUsage.Input.Headers = .init()
+    ) async throws -> Operations.getAccountImageUsage.Output {
+        try await getAccountImageUsage(Operations.getAccountImageUsage.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -16306,6 +16376,55 @@ public enum Components {
             public var inserted_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/AccountImage/name`.
             public var name: Swift.String
+            /// A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update`.
+            public struct pending_updatePayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_error`.
+                public var build_error: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_id`.
+                public var build_id: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/build_message`.
+                public var build_message: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/source`.
+                public var source: Swift.String
+                /// registered, queued, building or failed.
+                ///
+                /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update/state`.
+                public var state: Swift.String
+                /// Creates a new `pending_updatePayload`.
+                ///
+                /// - Parameters:
+                ///   - build_error:
+                ///   - build_id:
+                ///   - build_message:
+                ///   - source:
+                ///   - state: registered, queued, building or failed.
+                public init(
+                    build_error: Swift.String? = nil,
+                    build_id: Swift.String? = nil,
+                    build_message: Swift.String? = nil,
+                    source: Swift.String,
+                    state: Swift.String
+                ) {
+                    self.build_error = build_error
+                    self.build_id = build_id
+                    self.build_message = build_message
+                    self.source = source
+                    self.state = state
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case build_error
+                    case build_id
+                    case build_message
+                    case source
+                    case state
+                }
+            }
+            /// A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/pending_update`.
+            public var pending_update: Components.Schemas.AccountImage.pending_updatePayload?
             /// Template to create a Linux sandbox from this image, set while the image is converted.
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/sandbox_template`.
@@ -16331,6 +16450,7 @@ public enum Components {
             ///   - id:
             ///   - inserted_at:
             ///   - name:
+            ///   - pending_update: A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.
             ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
             ///   - source:
             ///   - state: registered, queued, building, converted, failed or expired. A converted image boots Linux sandboxes through `sandbox_template`, and Linux runner profiles can run it through `account_image_id`. Its sandbox artifact expires seven days after the build; an expired image can no longer start sandboxes but still runs on runners.
@@ -16343,6 +16463,7 @@ public enum Components {
                 id: Swift.String,
                 inserted_at: Foundation.Date,
                 name: Swift.String,
+                pending_update: Components.Schemas.AccountImage.pending_updatePayload? = nil,
                 sandbox_template: Swift.String? = nil,
                 source: Swift.String,
                 state: Swift.String,
@@ -16355,6 +16476,7 @@ public enum Components {
                 self.id = id
                 self.inserted_at = inserted_at
                 self.name = name
+                self.pending_update = pending_update
                 self.sandbox_template = sandbox_template
                 self.source = source
                 self.state = state
@@ -16368,6 +16490,7 @@ public enum Components {
                 case id
                 case inserted_at
                 case name
+                case pending_update
                 case sandbox_template
                 case source
                 case state
@@ -30261,6 +30384,57 @@ public enum Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AccountImageVersion`.
+        public struct AccountImageVersion: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/build_id`.
+            public var build_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/converted_at`.
+            public var converted_at: Foundation.Date
+            /// Whether the image runs this version now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/current`.
+            public var current: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/id`.
+            public var id: Swift.String
+            /// The template sandboxes booted while this version was current.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/sandbox_template`.
+            public var sandbox_template: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImageVersion/source`.
+            public var source: Swift.String
+            /// Creates a new `AccountImageVersion`.
+            ///
+            /// - Parameters:
+            ///   - build_id:
+            ///   - converted_at:
+            ///   - current: Whether the image runs this version now.
+            ///   - id:
+            ///   - sandbox_template: The template sandboxes booted while this version was current.
+            ///   - source:
+            public init(
+                build_id: Swift.String,
+                converted_at: Foundation.Date,
+                current: Swift.Bool,
+                id: Swift.String,
+                sandbox_template: Swift.String? = nil,
+                source: Swift.String
+            ) {
+                self.build_id = build_id
+                self.converted_at = converted_at
+                self.current = current
+                self.id = id
+                self.sandbox_template = sandbox_template
+                self.source = source
+            }
+            public enum CodingKeys: String, CodingKey {
+                case build_id
+                case converted_at
+                case current
+                case id
+                case sandbox_template
+                case source
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CreateSimulator`.
         public struct CreateSimulator: Codable, Hashable, Sendable {
             /// The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default).
@@ -44131,6 +44305,90 @@ public enum Components {
                 case pagination_metadata
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AccountImageUsage`.
+        public struct AccountImageUsage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/dailyPayload`.
+            public struct dailyPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/AccountImageUsage/dailyPayload/date`.
+                public var date: Swift.String
+                /// - Remark: Generated from `#/components/schemas/AccountImageUsage/dailyPayload/jobs`.
+                public var jobs: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/AccountImageUsage/dailyPayload/sandboxes`.
+                public var sandboxes: Swift.Int
+                /// Creates a new `dailyPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - date:
+                ///   - jobs:
+                ///   - sandboxes:
+                public init(
+                    date: Swift.String,
+                    jobs: Swift.Int,
+                    sandboxes: Swift.Int
+                ) {
+                    self.date = date
+                    self.jobs = jobs
+                    self.sandboxes = sandboxes
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case date
+                    case jobs
+                    case sandboxes
+                }
+            }
+            /// One entry per day (UTC), oldest first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/daily`.
+            public typealias dailyPayload = [Components.Schemas.AccountImageUsage.dailyPayloadPayload]
+            /// One entry per day (UTC), oldest first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/daily`.
+            public var daily: Components.Schemas.AccountImageUsage.dailyPayload
+            /// Days reported, including today.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/days`.
+            public var days: Swift.Int
+            /// Runner jobs over the reported days.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/jobs`.
+            public var jobs: Swift.Int
+            /// When a runner job or sandbox last started from the image, at any time; null if never.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/last_used_at`.
+            public var last_used_at: Foundation.Date?
+            /// Sandboxes over the reported days.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImageUsage/sandboxes`.
+            public var sandboxes: Swift.Int
+            /// Creates a new `AccountImageUsage`.
+            ///
+            /// - Parameters:
+            ///   - daily: One entry per day (UTC), oldest first.
+            ///   - days: Days reported, including today.
+            ///   - jobs: Runner jobs over the reported days.
+            ///   - last_used_at: When a runner job or sandbox last started from the image, at any time; null if never.
+            ///   - sandboxes: Sandboxes over the reported days.
+            public init(
+                daily: Components.Schemas.AccountImageUsage.dailyPayload,
+                days: Swift.Int,
+                jobs: Swift.Int,
+                last_used_at: Foundation.Date? = nil,
+                sandboxes: Swift.Int
+            ) {
+                self.daily = daily
+                self.days = days
+                self.jobs = jobs
+                self.last_used_at = last_used_at
+                self.sandboxes = sandboxes
+            }
+            public enum CodingKeys: String, CodingKey {
+                case daily
+                case days
+                case jobs
+                case last_used_at
+                case sandboxes
+            }
+        }
         /// The page number to return.
         ///
         /// - Remark: Generated from `#/components/schemas/BuildCASOutputsIndexPage`.
@@ -54531,6 +54789,517 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update an account image to a new source.
+    ///
+    /// Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)`.
+    public enum updateAccountImage {
+        public static let id: Swift.String = "updateAccountImage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.updateAccountImage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateAccountImage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateAccountImage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateAccountImage.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/json/source`.
+                    public var source: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - source:
+                    public init(source: Swift.String) {
+                        self.source = source
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case source
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.source = try container.decode(
+                            Swift.String.self,
+                            forKey: .source
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "source"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/requestBody/content/application\/json`.
+                case json(Operations.updateAccountImage.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateAccountImage.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateAccountImage.Input.Path,
+                headers: Operations.updateAccountImage.Input.Headers = .init(),
+                body: Operations.updateAccountImage.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Accepted: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/202/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/202/content/application\/json`.
+                    case json(Components.Schemas.AccountImage)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AccountImage {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.Accepted.Body
+                /// Creates a new `Accepted`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.Accepted.Body) {
+                    self.body = body
+                }
+            }
+            /// Image with its pending update
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/202`.
+            ///
+            /// HTTP response code: `202 accepted`.
+            case accepted(Operations.updateAccountImage.Output.Accepted)
+            /// The associated value of the enum case if `self` is `.accepted`.
+            ///
+            /// - Throws: An error if `self` is not `.accepted`.
+            /// - SeeAlso: `.accepted`.
+            public var accepted: Operations.updateAccountImage.Output.Accepted {
+                get throws {
+                    switch self {
+                    case let .accepted(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "accepted",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateAccountImage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateAccountImage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.updateAccountImage.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.updateAccountImage.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/409/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// An account build is already active
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.updateAccountImage.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.updateAccountImage.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid source
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.updateAccountImage.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.updateAccountImage.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateAccountImage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateAccountImage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateAccountImage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateAccountImage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateAccountImage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/PATCH/responses/503/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateAccountImage.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateAccountImage.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// Image builds are disabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/patch(updateAccountImage)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.updateAccountImage.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.updateAccountImage.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
                             response: self
                         )
                     }
@@ -112966,6 +113735,345 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List an account image's versions.
+    ///
+    /// Account administrators only. The sources the image converted, newest first: its first build and each update that replaced its source. `current` marks the version the image runs now. A building or failed update is not a version yet; read it from the image's `pending_update`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/versions`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)`.
+    public enum listAccountImageVersions {
+        public static let id: Swift.String = "listAccountImageVersions"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.listAccountImageVersions.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImageVersions.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImageVersions.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listAccountImageVersions.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listAccountImageVersions.Input.Path,
+                headers: Operations.listAccountImageVersions.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/200/content/json/versions`.
+                        public var versions: [Components.Schemas.AccountImageVersion]
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - versions:
+                        public init(versions: [Components.Schemas.AccountImageVersion]) {
+                            self.versions = versions
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case versions
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/200/content/application\/json`.
+                    case json(Operations.listAccountImageVersions.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listAccountImageVersions.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageVersions.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageVersions.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image versions
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listAccountImageVersions.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listAccountImageVersions.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageVersions.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageVersions.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listAccountImageVersions.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listAccountImageVersions.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageVersions.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImageVersions.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listAccountImageVersions.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listAccountImageVersions.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listAccountImageVersions.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/versions/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImageVersions.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listAccountImageVersions.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listAccountImageVersions.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/versions/get(listAccountImageVersions)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listAccountImageVersions.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listAccountImageVersions.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }
@@ -217974,6 +219082,399 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Show an account image's usage.
+    ///
+    /// Account administrators only. Runner jobs and sandboxes started from any of the image's versions on each of the last `days` days (UTC), oldest first, their totals, and when the image was last used at any time.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}/usage`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)`.
+    public enum getAccountImageUsage {
+        public static let id: Swift.String = "getAccountImageUsage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.getAccountImageUsage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// Days to report, including today.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/query/days`.
+                public var days: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - days: Days to report, including today.
+                public init(days: Swift.Int? = nil) {
+                    self.days = days
+                }
+            }
+            public var query: Operations.getAccountImageUsage.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImageUsage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImageUsage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getAccountImageUsage.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.getAccountImageUsage.Input.Path,
+                query: Operations.getAccountImageUsage.Input.Query = .init(),
+                headers: Operations.getAccountImageUsage.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AccountImageUsage)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AccountImageUsage {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageUsage.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageUsage.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image usage
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getAccountImageUsage.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getAccountImageUsage.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageUsage.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageUsage.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid days
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.getAccountImageUsage.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.getAccountImageUsage.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageUsage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageUsage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getAccountImageUsage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getAccountImageUsage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageUsage.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImageUsage.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getAccountImageUsage.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getAccountImageUsage.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getAccountImageUsage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/usage/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImageUsage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getAccountImageUsage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getAccountImageUsage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/usage/get(getAccountImageUsage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getAccountImageUsage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getAccountImageUsage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

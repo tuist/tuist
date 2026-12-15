@@ -35,6 +35,20 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "build_id" => nullable_string,
         "build_error" => Map.put(nullable_string, "description", "Why the last build failed, as a code."),
         "build_message" => Map.put(nullable_string, "description", "The builder's explanation of a failed build."),
+        "pending_update" => %{
+          "type" => ["object", "null"],
+          "description" =>
+            "A new source being built for the image (update_account_image). The image keeps running source until the update converts, then takes it over; a failed update stays here until the next one.",
+          "properties" => %{
+            "source" => %{"type" => "string"},
+            "state" => %{"type" => "string"},
+            "build_id" => nullable_string,
+            "build_error" => nullable_string,
+            "build_message" => nullable_string
+          },
+          "required" => ["source", "state", "build_id", "build_error", "build_message"],
+          "additionalProperties" => false
+        },
         "inserted_at" => %{"type" => "string"},
         "updated_at" => %{"type" => "string"}
       },
@@ -48,6 +62,7 @@ defmodule Tuist.MCP.Components.Tools.ImageTools do
         "build_id",
         "build_error",
         "build_message",
+        "pending_update",
         "inserted_at",
         "updated_at"
       ],
@@ -103,7 +118,7 @@ defmodule Tuist.MCP.Components.Tools.ListAccountImages do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns) do
-      MCPTool.json_response(%{images: account |> Images.list() |> Enum.map(&Images.serialize/1)}, __MODULE__)
+      MCPTool.json_response(%{images: Images.serialize_all(account)}, __MODULE__)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
@@ -307,6 +322,196 @@ defmodule Tuist.MCP.Components.Tools.DeleteAccountImage do
       {:error, :not_found} -> {:error, "Image not found."}
       {:error, :build_in_progress} -> {:error, "Wait for the image build to finish before deleting it."}
       {:error, :in_use} -> {:error, "A runner profile uses this image. Change the profile first."}
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateAccountImage do
+  @moduledoc """
+  Update an account image to a new source.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "update_account_image",
+    title: "Update Account Image",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "image_id" => Tuist.MCP.Components.Tools.ImageTools.image_id_property(),
+        "source" => %{
+          "type" => "string",
+          "description" =>
+            "The new fully qualified docker.io or ghcr.io reference with a lowercase SHA-256 digest. It must be anonymously pullable and linux/amd64."
+        }
+      },
+      "required" => ["account_handle", "image_id", "source"],
+      "additionalProperties" => false
+    },
+    output_schema: Tuist.MCP.Components.Tools.ImageTools.image_schema()
+
+  alias Tuist.Images
+  alias Tuist.MCP.Components.Tools.ImageTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Build a new digest-pinned source for an account image, keeping its name and ID. The image keeps running its current source until the new one converts; then runner profiles run it on their next job and agent environments boot it on their next session. Poll get_account_image until pending_update is gone or failed. Confirm with the user first, since it changes what their jobs and sessions run. Requires account administrator permission; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
+         {:ok, image} <- update(account, arguments) do
+      MCPTool.json_response(Images.serialize(image), __MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+
+  defp update(account, %{"image_id" => id, "source" => source}) do
+    case Images.update_source(account, id, %{source: source}) do
+      {:ok, image} -> {:ok, image}
+      {:error, %Ecto.Changeset{} = changeset} -> {:error, Images.registration_error_message(changeset)}
+      {:error, :not_found} -> {:error, "Image not found."}
+      {:error, :builds_disabled} -> {:error, "Image builds are not enabled."}
+      {:error, :build_in_progress} -> {:error, "An image build is already active for this account."}
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.ListAccountImageVersions do
+  @moduledoc """
+  List the sources an account image converted, newest first.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "list_account_image_versions",
+    title: "List Account Image Versions",
+    read_only_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "image_id" => Tuist.MCP.Components.Tools.ImageTools.image_id_property()
+      },
+      "required" => ["account_handle", "image_id"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "versions" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "id" => %{"type" => "string"},
+              "source" => %{"type" => "string"},
+              "sandbox_template" => %{"type" => ["string", "null"]},
+              "build_id" => %{"type" => "string"},
+              "current" => %{"type" => "boolean"},
+              "converted_at" => %{"type" => "string"}
+            },
+            "required" => ["id", "source", "sandbox_template", "build_id", "current", "converted_at"],
+            "additionalProperties" => false
+          }
+        }
+      },
+      "required" => ["versions"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.Images
+  alias Tuist.MCP.Components.Tools.ImageTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the sources an account image converted, newest first: its first build and each update that replaced its source. `current` marks the one it runs now. A building or failed update is the image's pending_update, not a version. Requires account administrator permission; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
+         {:ok, image} <- ImageTools.fetch(account, arguments["image_id"]) do
+      MCPTool.json_response(%{versions: Images.serialize_versions(image)}, __MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.GetAccountImageUsage do
+  @moduledoc """
+  Show how many runner jobs and sandboxes ran an account image.
+  """
+
+  use Tuist.MCP.Tool,
+    name: "get_account_image_usage",
+    title: "Get Account Image Usage",
+    read_only_hint: true,
+    schema: %{
+      "type" => "object",
+      "properties" => %{
+        "account_handle" => Tuist.MCP.Components.Tools.ImageTools.account_handle_property(),
+        "image_id" => Tuist.MCP.Components.Tools.ImageTools.image_id_property(),
+        "days" => %{
+          "type" => "integer",
+          "minimum" => 1,
+          "maximum" => 90,
+          "description" => "Days to report, including today. Default 14."
+        }
+      },
+      "required" => ["account_handle", "image_id"],
+      "additionalProperties" => false
+    },
+    output_schema: %{
+      "type" => "object",
+      "properties" => %{
+        "days" => %{"type" => "integer"},
+        "jobs" => %{"type" => "integer"},
+        "sandboxes" => %{"type" => "integer"},
+        "last_used_at" => %{"type" => ["string", "null"]},
+        "daily" => %{
+          "type" => "array",
+          "items" => %{
+            "type" => "object",
+            "properties" => %{
+              "date" => %{"type" => "string"},
+              "jobs" => %{"type" => "integer"},
+              "sandboxes" => %{"type" => "integer"}
+            },
+            "required" => ["date", "jobs", "sandboxes"],
+            "additionalProperties" => false
+          }
+        }
+      },
+      "required" => ["days", "jobs", "sandboxes", "last_used_at", "daily"],
+      "additionalProperties" => false
+    }
+
+  alias Tuist.Images
+  alias Tuist.MCP.Components.Tools.ImageTools
+  alias Tuist.MCP.Tool, as: MCPTool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Runner jobs and sandboxes started from any version of an account image on each of the last `days` days (UTC), their totals, and when it was last used at any time. Use it to find unused images before deleting them. Requires account administrator permission; early access."
+
+  @impl EMCP.Tool
+  def call(conn, arguments) do
+    with :ok <- MCPTool.validate_input(__MODULE__, arguments),
+         {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
+         {:ok, image} <- ImageTools.fetch(account, arguments["image_id"]) do
+      MCPTool.json_response(Images.usage_summary(image, Map.get(arguments, "days", 14)), __MODULE__)
+    else
+      {:error, message} -> EMCP.Tool.error(message)
     end
   end
 end

@@ -6176,6 +6176,41 @@ components:
           type: string
           x-struct:
           x-validate:
+        pending_update:
+          description: A new source being built for this image (`PATCH` the image). The image keeps running `source` until the update's state is converted, when the update replaces `source` and `sandbox_template` and disappears; a failed update stays here, with its error, until the next update.
+          nullable: true
+          properties:
+            build_error:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            build_id:
+              format: uuid
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            build_message:
+              nullable: true
+              type: string
+              x-struct:
+              x-validate:
+            source:
+              type: string
+              x-struct:
+              x-validate:
+            state:
+              description: registered, queued, building or failed.
+              type: string
+              x-struct:
+              x-validate:
+          required:
+            - source
+            - state
+          type: object
+          x-struct:
+          x-validate:
         sandbox_template:
           description: Template to create a Linux sandbox from this image, set while the image is converted.
           nullable: true
@@ -15138,6 +15173,49 @@ components:
       title: ArtifactUploadID
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactUploadId
+      x-validate:
+    AccountImageVersion:
+      properties:
+        build_id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        converted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        current:
+          description: Whether the image runs this version now.
+          type: boolean
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        sandbox_template:
+          description: The template sandboxes booted while this version was current.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        source:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - source
+        - sandbox_template
+        - build_id
+        - current
+        - converted_at
+      title: AccountImageVersion
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.AccountImageVersion
       x-validate:
     CreateSimulator:
       additionalProperties: false
@@ -24175,6 +24253,67 @@ components:
       type: object
       x-struct:
       x-validate:
+    AccountImageUsage:
+      properties:
+        daily:
+          description: One entry per day (UTC), oldest first.
+          items:
+            properties:
+              date:
+                format: date
+                type: string
+                x-struct:
+                x-validate:
+              jobs:
+                type: integer
+                x-struct:
+                x-validate:
+              sandboxes:
+                type: integer
+                x-struct:
+                x-validate:
+            required:
+              - date
+              - jobs
+              - sandboxes
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        days:
+          description: Days reported, including today.
+          type: integer
+          x-struct:
+          x-validate:
+        jobs:
+          description: Runner jobs over the reported days.
+          type: integer
+          x-struct:
+          x-validate:
+        last_used_at:
+          description: When a runner job or sandbox last started from the image, at any time; null if never.
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        sandboxes:
+          description: Sandboxes over the reported days.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - days
+        - jobs
+        - sandboxes
+        - last_used_at
+        - daily
+      title: AccountImageUsage
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.AccountImageUsage
+      x-validate:
     BuildCASOutputsIndexPage:
       default: 1
       description: The page number to return.
@@ -29080,6 +29219,106 @@ paths:
                 x-validate:
               style: simple
       summary: Get an account image source registration.
+      tags:
+        - Images
+    patch:
+      callbacks: {}
+      description: Account administrators only. Builds a new digest-pinned source for the image under the same name and ID, with the same rules as registration. The image keeps running its current source while the update builds; once it converts, runner profiles run the new source on their next job and agent environments boot its sandbox template. A failed update leaves the image as it was and is reported in `pending_update`. Starting another update replaces a failed one. Poll the image until `pending_update` is gone or failed.
+      operationId: updateAccountImage
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: image_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                source:
+                  maxLength: 512
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - source
+              type: object
+              x-struct:
+              x-validate:
+        description: New source
+        required: false
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountImage'
+          description: Image with its pending update
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: An account build is already active
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Invalid source
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image builds are disabled
+      summary: Update an account image to a new source.
       tags:
         - Images
   /api/cache/endpoints:
@@ -48315,6 +48554,82 @@ paths:
       summary: List the branches with code coverage.
       tags:
         - Tests
+  /api/accounts/{account_handle}/images/{image_id}/versions:
+    get:
+      callbacks: {}
+      description: "Account administrators only. The sources the image converted, newest first: its first build and each update that replaced its source. `current` marks the version the image runs now. A building or failed update is not a version yet; read it from the image's `pending_update`."
+      operationId: listAccountImageVersions
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: image_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  versions:
+                    items:
+                      $ref: '#/components/schemas/AccountImageVersion'
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - versions
+                type: object
+                x-struct:
+                x-validate:
+          description: Image versions
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List an account image's versions.
+      tags:
+        - Images
   /api/projects/{account_handle}/{project_handle}/gradle/builds/metrics:
     get:
       callbacks: {}
@@ -85013,6 +85328,88 @@ paths:
       summary: Get the code coverage of a commit.
       tags:
         - Tests
+  /api/accounts/{account_handle}/images/{image_id}/usage:
+    get:
+      callbacks: {}
+      description: Account administrators only. Runner jobs and sandboxes started from any of the image's versions on each of the last `days` days (UTC), oldest first, their totals, and when the image was last used at any time.
+      operationId: getAccountImageUsage
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: image_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Days to report, including today.
+          in: query
+          name: days
+          required: false
+          schema:
+            default: 14
+            maximum: 90
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountImageUsage'
+          description: Image usage
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Invalid days
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Image not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Show an account image's usage.
+      tags:
+        - Images
   /api/projects:
     get:
       callbacks: {}

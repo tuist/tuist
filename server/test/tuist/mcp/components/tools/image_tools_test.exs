@@ -8,8 +8,11 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
   alias Tuist.MCP.Components.Tools.BuildAccountImage
   alias Tuist.MCP.Components.Tools.DeleteAccountImage
   alias Tuist.MCP.Components.Tools.GetAccountImage
+  alias Tuist.MCP.Components.Tools.GetAccountImageUsage
   alias Tuist.MCP.Components.Tools.ListAccountImages
+  alias Tuist.MCP.Components.Tools.ListAccountImageVersions
   alias Tuist.MCP.Components.Tools.RegisterAccountImage
+  alias Tuist.MCP.Components.Tools.UpdateAccountImage
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
   alias Tuist.Runners.Profiles
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -61,6 +64,54 @@ defmodule Tuist.MCP.Components.Tools.ImageToolsTest do
 
     assert error_text(BuildAccountImage.call(user_conn(admin), %{"account_handle" => handle, "image_id" => image.id})) ==
              "Image builds are not enabled."
+  end
+
+  test "an admin updates an image's source and sees it pending", %{admin: admin, account: account, handle: handle} do
+    stub(Environment, :account_image_builder, fn ->
+      "ghcr.io/tuist/tuist-sandbox-template@sha256:#{String.duplicate("b", 64)}"
+    end)
+
+    {:ok, image} = Images.register(account, %{name: "ubuntu", source: @source})
+    args = %{"account_handle" => handle, "image_id" => image.id}
+    new_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
+
+    assert error_text(UpdateAccountImage.call(user_conn(admin), Map.put(args, "source", @source))) =~ "source"
+
+    updated = UpdateAccountImage.call(user_conn(admin), Map.put(args, "source", new_source))["structuredContent"]
+    assert %{"id" => id, "source" => @source, "pending_update" => %{"source" => ^new_source}} = updated
+    assert id == image.id
+
+    assert [%{"pending_update" => %{"state" => "queued"}}] =
+             ListAccountImages.call(user_conn(admin), %{"account_handle" => handle})["structuredContent"]["images"]
+  end
+
+  test "lists an image's versions and reports its usage", %{admin: admin, account: account, handle: handle} do
+    {:ok, image} = Images.register(account, %{name: "ubuntu", source: @source})
+    build = Ecto.UUID.generate()
+
+    image
+    |> Ecto.Changeset.change(state: "converted", build_id: build, artifact: %{"sha256" => String.duplicate("cd", 32)})
+    |> Tuist.Repo.update!()
+
+    Tuist.Repo.insert!(%Tuist.Images.Version{
+      image_id: image.id,
+      account_id: account.id,
+      source: @source,
+      sandbox_template: "img-#{String.duplicate("cd", 32)}",
+      build_id: build,
+      inserted_at: DateTime.utc_now(:second)
+    })
+
+    args = %{"account_handle" => handle, "image_id" => image.id}
+
+    assert %{"versions" => [%{"source" => @source, "current" => true}]} =
+             ListAccountImageVersions.call(user_conn(admin), args)["structuredContent"]
+
+    assert %{"days" => 3, "jobs" => 0, "last_used_at" => nil, "daily" => daily} =
+             GetAccountImageUsage.call(user_conn(admin), Map.put(args, "days", 3))["structuredContent"]
+
+    assert length(daily) == 3
+    assert error_text(GetAccountImageUsage.call(user_conn(admin), Map.put(args, "days", 0))) =~ "schema"
   end
 
   test "members and other accounts' images are refused", %{member: member, admin: admin, handle: handle} do

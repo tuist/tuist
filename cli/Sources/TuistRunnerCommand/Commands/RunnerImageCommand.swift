@@ -11,6 +11,9 @@ public struct RunnerImageCommand: AsyncParsableCommand {
                 RunnerImageShowCommand.self,
                 RunnerImageRegisterCommand.self,
                 RunnerImageBuildCommand.self,
+                RunnerImageUpdateCommand.self,
+                RunnerImageVersionsCommand.self,
+                RunnerImageUsageCommand.self,
                 RunnerImageDeleteCommand.self,
             ]
         )
