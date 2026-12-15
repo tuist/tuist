@@ -291,6 +291,12 @@ variable "stacked" {
   default = false
 }
 
+variable "sip_enabled" {
+  type        = bool
+  default     = false
+  description = "Build on a SIP-on base (shared simulator VMs). SIP blocks writes to the system TCC.db, so the build grants no Screen Recording or guest-agent approvals, warns instead of failing when runner's own TCC rows cannot be seeded, and asserts SIP is still on at the end."
+}
+
 variable "profile" {
   type        = string
   default     = ""
@@ -994,7 +1000,7 @@ build {
     inline = [
       "set -euo pipefail",
       "sudo install -m 0755 -o root -g wheel /tmp/tcc-approvals.sh /opt/tuist/tcc-approvals.sh",
-      "sudo /opt/tuist/tcc-approvals.sh guest-agent \"$(cat /var/tmp/tuist-base-guest-agent-path)\"",
+      var.sip_enabled ? "echo 'SIP is on: the guest agent keeps no system TCC grants'" : "sudo /opt/tuist/tcc-approvals.sh guest-agent \"$(cat /var/tmp/tuist-base-guest-agent-path)\"",
       "rm -f /tmp/tcc-approvals.sh /var/tmp/tuist-base-guest-agent-path"
     ]
   }
@@ -1015,7 +1021,7 @@ build {
       "[ \"$(sysctl -n kern.boottime)\" != \"$(cat /var/tmp/tuist-boottime-before-reboot)\" ] || { echo 'connected before the reboot; raise pause_before' >&2; exit 1; }",
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
-      "sudo -u runner /opt/tuist/tcc-approvals.sh seed"
+      "sudo -u runner /opt/tuist/tcc-approvals.sh seed${var.sip_enabled ? " || echo 'WARNING: SIP is on and runner TCC approvals could not be seeded'" : ""}"
     ]
   }
 
@@ -1023,7 +1029,8 @@ build {
   provisioner "shell-local" {
     environment_vars = [
       "TUIST_GUEST_VM=${var.output_image}",
-      "TUIST_GUEST_EXEC_TEST=${abspath(path.root)}/guest-rpc-exec_test.py"
+      "TUIST_GUEST_EXEC_TEST=${abspath(path.root)}/guest-rpc-exec_test.py",
+      "TUIST_GUEST_SIP_ENABLED=${var.sip_enabled}"
     ]
     inline = [
       <<-SCRIPT
@@ -1070,6 +1077,10 @@ build {
       # runner's desktop is: one capture failed with "could not create image
       # from display" 24 s after login (runner-image-release 47700282094).
       # Retry while the desktop settles, then show what held it up.
+      # With SIP on the image grants no Screen Recording, so there is no capture to check.
+      if os.environ['TUIST_GUEST_SIP_ENABLED'] == 'true':
+          print('SIP is on: skipping the screen capture check', flush=True)
+          raise SystemExit(0)
       capture = command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"']
       started = time.monotonic()
       while True:
@@ -1103,7 +1114,7 @@ build {
       "set -euo pipefail",
       "sudo bash /tmp/setup-assistant.sh",
       "rm -f /tmp/setup-assistant.sh",
-      "sudo /opt/tuist/tcc-approvals.sh screen-capture"
+      var.sip_enabled ? "echo 'SIP is on: no Screen Recording grants'" : "sudo /opt/tuist/tcc-approvals.sh screen-capture"
     ]
   }
 
@@ -1160,8 +1171,8 @@ build {
       "[ \"$(sysctl -n kern.boottime)\" != \"$(cat /var/tmp/tuist-boottime-before-reboot)\" ] || { echo 'connected before the reboot; raise pause_before' >&2; exit 1; }",
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
-      "sudo -u runner /opt/tuist/tcc-approvals.sh check",
-      "sudo /opt/tuist/tcc-approvals.sh screen-capture-check",
+      "sudo -u runner /opt/tuist/tcc-approvals.sh check${var.sip_enabled ? " || echo 'WARNING: SIP is on and runner TCC approvals are missing'" : ""}",
+      var.sip_enabled ? "csrutil status | grep -q 'status: enabled' || { csrutil status >&2; echo 'SIP is not enabled on a sip_enabled build' >&2; exit 1; }" : "sudo /opt/tuist/tcc-approvals.sh screen-capture-check",
       "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
     ]
   }

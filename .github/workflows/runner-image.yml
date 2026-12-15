@@ -36,6 +36,10 @@ on:
         description: "Build the runner layer as a stacked image on the macOS 27 builder (`macos-27` label) and push it as `:macos-<dashes>-<git-sha>-stacked`. Only macOS 27 hosts with Tart 2.36 or newer can run it."
         type: boolean
         default: false
+      sip:
+        description: "Build a macOS 27 profile on its SIP-on Xcode base (`macos-golden-gate-xcode:<xcode>-sip-on`) for shared simulator VMs, and push it as `:macos-<dashes>-<git-sha>-sip-on`. No release uses these tags."
+        type: boolean
+        default: false
 
 concurrency:
   group: runner-image
@@ -80,9 +84,14 @@ jobs:
           XCODE: ${{ inputs.xcode_version }}
           RUNNER_VERSION_OVERRIDE: ${{ inputs.runner_version }}
           STACKED: ${{ inputs.stacked }}
+          SIP: ${{ inputs.sip }}
         run: |
           set -euo pipefail
           BASE_IMAGE="$(../../.github/scripts/runner-image-base.sh "$XCODE" base-xcode-versions.json)"
+          if [ "$SIP" = "true" ]; then
+            case "$XCODE" in *-macos-27) ;; *) echo "sip needs a macOS 27 profile, not ${XCODE}" >&2; exit 1 ;; esac
+            BASE_IMAGE="${BASE_IMAGE}-sip-on"
+          fi
           PROFILE="macos-${XCODE//./-}"
           echo "Xcode:      ${XCODE}"
           echo "Base image: ${BASE_IMAGE}"
@@ -102,6 +111,7 @@ jobs:
             -var "output_image=tuist-runner" \
             -var "profile=${XCODE}" \
             -var "stacked=${STACKED}" \
+            -var "sip_enabled=${SIP}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
             runner.pkr.hcl
@@ -144,10 +154,12 @@ jobs:
         id: image-tag
         env:
           STACKED: ${{ inputs.stacked }}
+          SIP: ${{ inputs.sip }}
         run: |
           set -euo pipefail
           suffix=""
           if [ "$STACKED" = "true" ]; then suffix="-stacked"; fi
+          if [ "$SIP" = "true" ]; then suffix="${suffix}-sip-on"; fi
           echo "value=${GITHUB_SHA::8}${suffix}" >> "$GITHUB_OUTPUT"
 
       - name: Mount the base's layers into tuist-runner
