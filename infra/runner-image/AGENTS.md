@@ -868,7 +868,7 @@ profile of its own: the chart renders no catalog pool for it, and only its
 `-macos-<major>` twin stays in `profiles.json`. A bundle marked `flagged`
 routes only accounts on the server's `runner_xcode_bundle_rollout` flag, so
 its Xcodes keep their own profiles and pools until the flag is dropped.
-Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.2), bundle-26 (26.0.1,
+Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.3), bundle-26 (26.0.1,
 26.1.1, 26.3, 26.5, 26.6; five Xcodes on a 330 GB disk) and
 bundle-pre (betas and RCs of any major). While bundle-pre
 holds one Xcode, `base-xcode-versions.json` builds it on that Xcode's own
