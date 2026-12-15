@@ -2434,6 +2434,17 @@ rackFleet:
     guestShapes: {}
     #   8vcpu-24gb: { vcpus: 10, memoryGb: 30 }
     #   16vcpu-48gb: { vcpus: 16, memoryGb: 48, diskGb: 400 }
+    # A shape trial for a line, keyed by its `xcodeVersion` or bundle name: a
+    # second pool on the line's image and default shape, `…-trial-<vcpus>vcpu`,
+    # whose guest is bigger (`vcpus`, and `memoryGb`, which defaults to the
+    # line's guest). Only accounts on `runner_shape_trial` dispatch to it; their
+    # jobs keep the profile's shape for billing and limits, and the line's own
+    # pool also claims and counts them, so they never wait for a trial runner.
+    # `autoscaling.maxReplicas` is required and caps it; `minWarmPoolFloor` is
+    # at most 1 and the trial learns no floor. Size the hosts' `machine` so the
+    # guest fits beside the line's.
+    trialPools: {}
+    #   bundle-27-macos-27: { vcpus: 9, autoscaling: { minWarmPoolFloor: 1, maxReplicas: 4 } }
     # Non-default catalog shapes this fleet runs, keyed `<vcpus>vcpu-<gb>gb`,
     # each with its `autoscaling` (and optional `rollout`). A shape not named
     # here gets no pool on this fleet. Its `maxReplicas` is the hosts that fit
