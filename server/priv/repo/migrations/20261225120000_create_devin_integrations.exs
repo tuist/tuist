@@ -39,11 +39,25 @@ defmodule Tuist.Repo.Migrations.CreateDevinIntegrations do
                          )
 
     alter table(:sandboxes) do
-      add_if_not_exists :devin_integration_id,
-                        references(:devin_integrations, type: :uuid, on_delete: :nothing)
-
+      add_if_not_exists :devin_integration_id, :uuid
       add_if_not_exists :devin_session_id, :string
     end
+
+    # ADD COLUMN IF NOT EXISTS still adds an inline REFERENCES constraint when
+    # the column exists, so the foreign key is added on its own.
+    execute("""
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'sandboxes_devin_integration_id_fkey'
+      ) THEN
+        ALTER TABLE sandboxes
+          ADD CONSTRAINT sandboxes_devin_integration_id_fkey
+          FOREIGN KEY (devin_integration_id) REFERENCES devin_integrations(id);
+      END IF;
+    END
+    $$;
+    """)
 
     create_if_not_exists unique_index(:sandboxes, [:devin_integration_id, :devin_session_id],
                            concurrently: true,
