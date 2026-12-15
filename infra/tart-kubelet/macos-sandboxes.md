@@ -319,9 +319,9 @@ boots arrive in, as for CI jobs (`Tuist.Runners.LearnedWarmFloors`), so the
 controller keeps that many VMs while the pool had a boot in the last hour, one
 while it had one in the last day, and none after a quiet day. `hours_with_jobs`
 and `cold_jobs` rank its floor against idle CI pools on a full rack. Queued CI
-jobs still take its slot. Production learns a floor of at most 2 for 8, 16 and
-24 GiB on the default image (bundle-26) and bundle-27 on the BER1 rack: a cold
-create there takes 14 to 19 s, and a claim about 1.3 s, skipping the CI slot
+jobs still take its slot. Production lets each pool learn a floor of up to 8,
+so it follows customers' bursts as they grow: a cold create takes 12 to 22 s,
+and a claim under 1 s, skipping the CI slot
 wait, the clone and the boot (`macOS sandbox boot phases` and `claim phases` in
 the kubelet log time each step). On a 16 vCPU / 48 GiB rack host every warm VM
 takes one of the host's two 8 vCPU slots whatever its memory, so a larger warm

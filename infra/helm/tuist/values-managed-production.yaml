@@ -2941,8 +2941,12 @@ sandboxes:
     # One pool per image (the default's, bundle-27-macos-27, and bundle-26,
     # the default until the runner catalog's became the sandboxes') and
     # shape. Each pool learns its floor from its own boots: their burst (at
-    # most 2) while used in the last hour, one while used in the last day,
-    # none after a quiet day. The default's pools keep one VM each while the
+    # most 8) while used in the last hour, one while used in the last day,
+    # none after a quiet day. The cap leaves the floor room to follow demand:
+    # at 2, MobileNext's bursts of 3 to 4 creates on `macos` 16 GiB in
+    # December 2026 booted 9 of their 35 creates cold. Idle warm VMs give
+    # their slot to queued CI jobs, so a higher floor does not starve CI.
+    # The default's pools keep one VM each while the
     # creates that named no Xcode, which booted bundle-26 until then, teach
     # them a floor of their own.
     warm:
@@ -2952,8 +2956,8 @@ sandboxes:
       memoryMB: [8192, 16384, 24576]
       minWarmPoolFloor: 0
       defaultMinWarmPoolFloor: 1
-      maxLearnedWarmPoolFloor: 2
-      maxReplicas: 2
+      maxLearnedWarmPoolFloor: 8
+      maxReplicas: 8
 
 # Account images: the no-exec OCI-to-ext4 builder (a non-root Kata Job) and
 # sandboxd installing converted images as `img-<sha256>` templates, qualified
