@@ -269,7 +269,12 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   runs its installation callback.
   `maintainMaster` asks for the HEAD before taking it. Never hold a scope lock
   across a network call: APFS jobs clone under that lock. With `Replace` set, maintenance keeps a superseded master
-  used in the last day while its successor is queued, instead of removing it.
+  until its successor is local, as the lineage's older copy a job mounts
+  instead of starting empty, and asks `Replace` for the successor only for a
+  master used in the last day; expiry and pressure eviction still remove it.
+  Evicting it once idle for a day, or when the queue was full, sent 411 of 437
+  superseded macOS cold attaches in the week to 2026-12-15 to a host that had
+  used the lineage within seven days.
   As with Linux refreshes, a speculative or refreshed master is not replaced
   until a job clones it, and a spare prefetch installed beside a used older
   master is marked refreshed and inherits that master's last use. Without

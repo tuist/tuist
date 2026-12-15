@@ -1189,16 +1189,22 @@ func (b *LocalImages) maintainMaster(path string, heads HeadReader) error {
 	if b.Replace != nil {
 		next := slot.Identity
 		next.BaseGeneration, next.ImageDigest, next.ContentDigest = head.BaseGeneration, head.ImageDigest, head.ContentDigest
-		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && time.Since(info.ModTime()) < 24*time.Hour && !b.HasMaster(next) {
-			// As in queueRefresh: a master no job here cloned since it was fetched
-			// in the background stays as the lineage's older copy, or every host
-			// that used a lineage once follows each generation it publishes.
-			if slot.Kind != KindDocker && (speculative(path) || refreshed(path)) {
-				return nil
+		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && !b.HasMaster(next) {
+			// Until its successor is local, a superseded master stays as the
+			// lineage's older copy, which a job mounts instead of starting empty;
+			// expiry and pressure eviction still remove it. Removing it once its
+			// last use was a day old, or when its successor could not be queued,
+			// sent 411 of 437 superseded cold attaches in the week to 2026-12-15
+			// to a host that had used the lineage within seven days.
+			//
+			// Only a master used in the last day asks for its successor. As in
+			// queueRefresh, a master no job here cloned since it was fetched in
+			// the background is not followed either, or every host that used a
+			// lineage once follows each generation it publishes.
+			if time.Since(info.ModTime()) < 24*time.Hour && (slot.Kind == KindDocker || !(speculative(path) || refreshed(path))) {
+				b.Replace(next)
 			}
-			if b.Replace(next) {
-				return nil
-			}
+			return nil
 		}
 		return b.evictMaster(path, EvictSuperseded, "head_generation", head.BaseGeneration)
 	}
