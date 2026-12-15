@@ -103,25 +103,41 @@ defmodule Tuist.Runners.RemoteBuilds do
   """
 
   # Tuist's own volumes, as the module-cache and xcode-cache actions attach
-  # them. A cache problem never fails the build.
+  # them, start attaching beside the repository's volumes (`attach_caches/1`):
+  # a host answers each request in about a second, but a macOS 27 guest can
+  # wait most of its 30 seconds for a hot-plugged disk to appear, and attaching
+  # one after another added those waits up. A cache problem never fails the
+  # build.
   @runner_caches """
+  tuist_cache_envs=$(mktemp -d)
   if command -v tuist-runner-cache >/dev/null 2>&1; then
     for tuist_cache_kind in xcode module; do
-      if tuist_cache_env=$(tuist-runner-cache activate "$tuist_cache_kind"); then
-        while IFS= read -r tuist_cache_line; do
-          case "$tuist_cache_line" in
-            [A-Z_]*=*) export "$tuist_cache_line" ;;
-          esac
-        done <<TUIST_RUNNER_CACHE_ENV
-  $tuist_cache_env
-  TUIST_RUNNER_CACHE_ENV
-        echo "Attached the $tuist_cache_kind cache"
-      else
-        echo "Warning: the $tuist_cache_kind cache could not be attached; building without it." >&2
-      fi
+      (
+        if tuist-runner-cache activate "$tuist_cache_kind" >"$tuist_cache_envs/$tuist_cache_kind"; then
+          echo "Attached the $tuist_cache_kind cache"
+        else
+          rm -f "$tuist_cache_envs/$tuist_cache_kind"
+          echo "Warning: the $tuist_cache_kind cache could not be attached; building without it." >&2
+        fi
+      ) &
     done
-    unset tuist_cache_kind tuist_cache_env tuist_cache_line
+    unset tuist_cache_kind
   fi
+  """
+
+  # Waits for every attach and exports the runner caches' environment.
+  @export_runner_caches """
+  wait
+  for tuist_cache_file in "$tuist_cache_envs"/*; do
+    [ -f "$tuist_cache_file" ] || continue
+    while IFS= read -r tuist_cache_line; do
+      case "$tuist_cache_line" in
+        [A-Z_]*=*) export "$tuist_cache_line" ;;
+      esac
+    done <"$tuist_cache_file"
+  done
+  rm -rf "$tuist_cache_envs"
+  unset tuist_cache_envs tuist_cache_file tuist_cache_line
   """
 
   # The uploaded working-tree patch, a binary `git diff` against the commit.
@@ -136,6 +152,9 @@ defmodule Tuist.Runners.RemoteBuilds do
     rm -f "$tuist_patch"
     unset tuist_patch
   fi
+  # A new presigned URL every job; left set, it would key Tuist's manifest
+  # caches to this job alone.
+  unset TUIST_REMOTE_BUILD_SOURCE_URL
   """
 
   @doc """
@@ -724,8 +743,7 @@ defmodule Tuist.Runners.RemoteBuilds do
     [
       checkout_at_ci_path(repository),
       @apply_source,
-      @runner_caches,
-      Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
+      attach_caches((setup && setup[:caches]) || []),
       @mise_shims,
       prepare(setup),
       @skip_fingerprint_validation,
@@ -757,6 +775,10 @@ defmodule Tuist.Runners.RemoteBuilds do
     fi
     unset tuist_checkout
     """
+  end
+
+  defp attach_caches(caches) do
+    Enum.join([@runner_caches, Enum.map_join(caches, &"(\n#{cache_volume(&1)}) &\n"), @export_runner_caches])
   end
 
   defp cache_volume(%{key: key, paths: paths, size: size}) do
