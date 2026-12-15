@@ -2490,6 +2490,8 @@ mod tests {
 
         let socket = TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(32 * 1024).unwrap();
+        // Zero linger resets immediately; only a positive timeout can block on drop.
+        #[allow(deprecated)]
         socket.set_linger(Some(Duration::ZERO)).unwrap(); // Drop sends a TCP reset.
         let (mut client, first) = get(socket, "").await;
         let headers = read_head(&mut client).await;
