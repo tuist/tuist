@@ -347,6 +347,11 @@ environment.
             - name: TUIST_SANDBOXES_BILLING_STARTS_AT
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.simulatorsBillingStartsAt }}
+            # When cloud simulator and emulator hosts start being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SIMULATORS_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).

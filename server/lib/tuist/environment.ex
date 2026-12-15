@@ -2771,8 +2771,19 @@ defmodule Tuist.Environment do
   unset, is covered as early access: it is not reported to Stripe and does
   not spend the free runner minutes.
   """
-  def sandboxes_billing_starts_at do
-    case DateTime.from_iso8601(System.get_env("TUIST_SANDBOXES_BILLING_STARTS_AT", "")) do
+  def sandboxes_billing_starts_at, do: datetime_env("TUIST_SANDBOXES_BILLING_STARTS_AT")
+
+  @doc """
+  When the hosts of cloud simulators and emulators
+  (`Tuist.Sandboxes.Simulators`) start being billed, as an ISO 8601
+  datetime: set it when they are generally available. Until then, and while
+  it is unset, their usage is early access, as all sandbox usage is before
+  `sandboxes_billing_starts_at/0`.
+  """
+  def simulators_billing_starts_at, do: datetime_env("TUIST_SIMULATORS_BILLING_STARTS_AT")
+
+  defp datetime_env(name) do
+    case DateTime.from_iso8601(System.get_env(name, "")) do
       {:ok, starts_at, _offset} -> starts_at
       _ -> nil
     end

@@ -320,7 +320,7 @@ defmodule Tuist.Sandboxes.Simulators do
         attrs = Map.put(host_shape(platform), :lifetime_seconds, Sandbox.max_lifetime_seconds())
         wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
 
-        with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait) do
+        with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait, simulator_host: true) do
           take_slot(account, platform, device_type, host)
         end
     end

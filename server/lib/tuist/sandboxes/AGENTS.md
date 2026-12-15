@@ -1602,7 +1602,9 @@ socket, the poller and the caller share a replica:
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
   and all of it while that is unset, is early access: never reported,
-  spends no free minutes, and refuses no create. Setting it is what turns
+  spends no free minutes, and refuses no create. Simulator and emulator
+  hosts' usage stays early access until `TUIST_SIMULATORS_BILLING_STARTS_AT`
+  as well (see Simulators below). Setting it is what turns
   billing on; the nightly meter sync reports the previous UTC day, so set
   it no earlier than the deploy.
 - `TuistWeb.API.AgentSessionsController`: account-admin API under
@@ -1692,7 +1694,13 @@ socket, the poller and the caller share a replica:
   and a fourth restarted the guest); a create past that boots another. Never put two accounts'
   simulators on one Mac: simulators are processes of the VM's macOS, and the
   VM is the boundary. The Macs are ordinary `purpose: :agent` sandboxes so
-  they keep counting against the account's macOS limit and billing. A host
+  they keep counting against the account's macOS limit, marked
+  `simulator_host` (set by the server, never cast from a caller), so their
+  events carry source `simulator`. Billing skips their usage until
+  `TUIST_SIMULATORS_BILLING_STARTS_AT` (Helm `sandboxes.simulatorsBillingStartsAt`,
+  unset everywhere until simulators and emulators are generally available),
+  and the allowance refuses them only from then; the Usage page shows it as
+  early access. A host
   slot is taken under an advisory lock per account (namespace 7304), never
   across the Mac's boot; the Mac goes with its last simulator, marked with
   `delete_requested_at` under the same lock so no create takes a slot on it

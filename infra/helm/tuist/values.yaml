@@ -3490,6 +3490,10 @@ sandboxes:
   # ISO 8601 (such as "2026-12-07T00:00:00Z"). Empty covers all of it as
   # early access. Tuist.Sandboxes.Pricing.
   billingStartsAt: ""
+  # The instant the hosts of cloud simulators and emulators start being
+  # billed, in ISO 8601. Set it when they are generally available. Empty
+  # covers their usage as early access. Tuist.Sandboxes.Pricing.
+  simulatorsBillingStartsAt: ""
   # Hours an Amp Orb stays paused on its node before the server archives its
   # kernel, rootfs and workspace (not its memory image) to the account's
   # object storage and deletes the node copy, releasing its disk reservation.

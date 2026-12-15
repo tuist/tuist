@@ -18,10 +18,12 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
   setup do
     # Every Mac `create_sandbox/3` boots is a fixture of the caller's account.
-    stub(Sandboxes, :create_sandbox, fn account, attrs, _opts ->
+    stub(Sandboxes, :create_sandbox, fn account, attrs, opts ->
       # Pinned to the tested image, not the sandbox default.
       assert %{platform: :darwin, vcpus: 8, memory_mb: 24_576, xcode_version: "27.2", os_version: "macos-27"} = attrs
-      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+      # Billed only once simulators are (`Pricing.simulators_billing_started?/0`).
+      assert opts[:simulator_host]
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)}
     end)
 
     # The create script answers the clone's UDID, then the session's devices.
@@ -116,7 +118,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
                where: e.account_id == ^account.id and e.event == "simulator_app_launched",
                select: {e.sandbox_id, e.source}
              )
-           ) == [{simulator.sandbox_id, "api"}]
+           ) == [{simulator.sandbox_id, "simulator"}]
   end
 
   test "logs and crash reports are read from the simulator's own device, whatever device the caller names" do
@@ -204,8 +206,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
       account, %{platform: :darwin}, _opts ->
         {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
 
-      account, attrs, _opts ->
+      account, attrs, opts ->
         assert %{platform: :linux, template: "android", vcpus: 8, memory_mb: 16_384} = attrs
+        assert opts[:simulator_host]
         {:ok, sandbox_fixture(account: account, platform: :linux, template: "android")}
     end)
 

@@ -117,6 +117,10 @@ defmodule Tuist.Sandboxes.Events do
   defp transition_event(:error), do: "failed"
   defp transition_event(_state), do: nil
 
+  # A simulator host's usage is billed on its own date
+  # (`Tuist.Sandboxes.Pricing.simulators_billing_started?/0`), so its
+  # events say so.
+  def source(%Sandbox{simulator_host: true}), do: "simulator"
   def source(%Sandbox{amp_orb_id: orb_id}) when is_binary(orb_id), do: "amp"
   def source(%Sandbox{agent_environment_id: id}) when not is_nil(id), do: "claude"
   def source(%Sandbox{}), do: "api"

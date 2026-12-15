@@ -987,12 +987,19 @@ defmodule Tuist.Sandboxes do
     with {:ok, attrs} <- boot_template(account, attrs, Keyword.get(opts, :from_disk_snapshot)),
          # The id is set before admission so the request keeps one identity
          # across the limit's retries (`Concurrency.recorded/3`).
-         changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs),
+         changeset =
+           Sandbox.create_changeset(
+             %Sandbox{
+               id: Keyword.get(opts, :id) || Ecto.UUID.generate(),
+               simulator_host: Keyword.get(opts, :simulator_host, false)
+             },
+             attrs
+           ),
          {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
-         true <- not allowance_exhausted?(account) || {:error, :allowance_exhausted},
+         true <- not allowance_exhausted?(account, requested) || {:error, :allowance_exhausted},
          {:ok, sandbox} <-
            Concurrency.retry_at_limit(deadline, fn ->
              Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end)
@@ -1018,7 +1025,12 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp allowance_exhausted?(account), do: Pricing.billing_started?() and Allowance.exhausted?(account)
+  # A simulator host spends nothing until simulators are billed, so the
+  # allowance refuses it only from then.
+  defp allowance_exhausted?(account, %Sandbox{simulator_host: true}),
+    do: Pricing.simulators_billing_started?() and Allowance.exhausted?(account)
+
+  defp allowance_exhausted?(account, _sandbox), do: Pricing.billing_started?() and Allowance.exhausted?(account)
 
   # The template the create boots: an Xcode's moves to the image that holds
   # it, on the macOS release `os_version` names when there is one

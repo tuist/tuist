@@ -189,6 +189,10 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The account token that created it when no user did, which alone
     # reaches inside under creator-only access (`Tuist.Sandboxes.creator_access?/2`).
     field :created_by_account_token_id, Ecto.UUID
+    # A Mac or Android host of the account's cloud simulators
+    # (`Tuist.Sandboxes.Simulators`), set by the server and never cast, so a
+    # caller cannot take its own sandbox off billing.
+    field :simulator_host, :boolean, default: false
 
     timestamps(type: :utc_datetime)
   end
