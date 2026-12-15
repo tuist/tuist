@@ -296,7 +296,7 @@ func (c *Client) ResizeDisk(ctx context.Context, name string, sizeGB int) error 
 
 // SetDisplay sets a stopped VM's display (`tart set --display`), such as
 // "2560x1600px@220". The @PPI suffix needs the macOS sandbox runtime's Tart
-// (macosandbox/runtime/tart.patch backports it); upstream 2.41.1 rejects it.
+// (macosandbox/runtime/tart.patch backports it); upstream 2.42.0 rejects it.
 func (c *Client) SetDisplay(ctx context.Context, name, display string) error {
 	ctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
