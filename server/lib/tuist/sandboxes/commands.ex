@@ -41,6 +41,8 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Sandboxes.Workers.EndLeaseWorker
   alias Tuist.Tasks
 
+  require Logger
+
   @residency "commands"
   @lease_seconds 600
   @host_hold_slack_seconds 120
@@ -61,6 +63,9 @@ defmodule Tuist.Sandboxes.Commands do
   @invalid_cwd_exit_code 46
   @list_limit 100
   @finished_retention_days 7
+  # A start this slow logs how long each of its steps took.
+  @slow_start_ms 500
+  @steps {__MODULE__, :steps}
   @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
 
   # How long a start with a wait blocks on the command's exit before the
@@ -328,16 +333,50 @@ defmodule Tuist.Sandboxes.Commands do
     with {:ok, script} <- script(params),
          {:ok, env} <- validate_env(Map.get(params, :env) || %{}),
          {:ok, id} <- command_id(Map.get(params, :id)) do
+      started = System.monotonic_time(:millisecond)
+      Process.put(@steps, [])
+
       # A request sent again with the same `id`, such as after a gateway
       # error hid the answer, gets the command the first one started.
-      case id && get(sandbox, id) do
-        {:ok, command} ->
-          {:ok, serialize(command)}
+      result =
+        case id && step(:lookup, fn -> get(sandbox, id) end) do
+          {:ok, command} ->
+            {:ok, serialize(command)}
 
-        _ ->
-          deadline = System.monotonic_time(:millisecond) + @host_wait_ms
-          start_admitted(sandbox, id || Ecto.UUID.generate(), params, script, env, deadline)
-      end
+          _ ->
+            deadline = System.monotonic_time(:millisecond) + @host_wait_ms
+            start_admitted(sandbox, id || Ecto.UUID.generate(), params, script, env, deadline)
+        end
+
+      log_slow_start(sandbox, started, Process.delete(@steps))
+      result
+    end
+  end
+
+  # Times one step of a start, for `log_slow_start/3`.
+  defp step(name, fun) do
+    started = System.monotonic_time(:millisecond)
+    result = fun.()
+
+    with steps when is_list(steps) <- Process.get(@steps),
+         do: Process.put(@steps, [{name, System.monotonic_time(:millisecond) - started} | steps])
+
+    result
+  end
+
+  # Slow starts showed up only as a total in the ingress logs (Sydney,
+  # December 2026), with no way to tell a slow query from a slow Mac.
+  defp log_slow_start(sandbox, started, steps) do
+    duration_ms = System.monotonic_time(:millisecond) - started
+
+    if duration_ms >= @slow_start_ms do
+      steps = steps |> Enum.reverse() |> Enum.map_join(" ", fn {name, ms} -> "#{name}_ms=#{ms}" end)
+
+      Logger.info("sandboxes: slow command start #{steps}",
+        sandbox_id: sandbox.id,
+        node: sandbox.node_name,
+        duration_ms: duration_ms
+      )
     end
   end
 
@@ -380,9 +419,9 @@ defmodule Tuist.Sandboxes.Commands do
   defp host_busy?(_reason), do: false
 
   defp start_new(sandbox, id, params, script, env) do
-    with {:ok, running} <- Sandboxes.ensure_running(sandbox) do
+    with {:ok, running} <- step(:ensure_running, fn -> Sandboxes.ensure_running(sandbox) end) do
       timeout_ms = params |> Map.get(:timeout_ms, @default_timeout_ms) |> max(1) |> min(@max_timeout_ms)
-      prune_finished(running)
+      step(:prune, fn -> prune_finished(running) end)
 
       case start_on(running, id, params, script, env, timeout_ms) do
         # The pause can also land on the row first, such as a new Mac's idle
@@ -422,7 +461,7 @@ defmodule Tuist.Sandboxes.Commands do
     }
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.unique_constraint(:id, name: :sandbox_commands_pkey)
-    |> Repo.insert()
+    |> then(&step(:insert, fn -> Repo.insert(&1) end))
     |> case do
       {:ok, command} ->
         launch_started(sandbox, command, env, params)
@@ -450,10 +489,10 @@ defmodule Tuist.Sandboxes.Commands do
               deadline_ms: DateTime.to_unix(command.deadline_at, :millisecond)
             }
             |> CommandWatchWorker.new(schedule_in: 15)
-            |> Oban.insert()
+            |> then(&step(:watch, fn -> Oban.insert(&1) end))
         end
 
-        {:ok, with_read(held, command, read)}
+        {:ok, step(:record, fn -> with_read(held, command, read) end)}
 
       {:error, reason} ->
         Repo.delete!(command)
@@ -469,14 +508,15 @@ defmodule Tuist.Sandboxes.Commands do
 
     # A host whose hello sets `exec_holds` takes the hold with the exec,
     # which saves a round trip to the Mac.
-    with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
+    with {:ok, held} <- step(:residency, fn -> Sandboxes.begin_shared_residency(sandbox, residency) end),
          exec_hold = if(Sandboxes.exec_holds?(held), do: residency),
-         :ok <- if(exec_hold, do: :ok, else: Sandboxes.hold_host_residency(held, residency)),
+         :ok <- if(exec_hold, do: :ok, else: step(:hold, fn -> Sandboxes.hold_host_residency(held, residency) end)),
+         command_env = step(:credentials, fn -> tuist_env(held, command, params) end),
          {:ok, read} <-
            launch(
              held,
              command,
-             held |> tuist_env(command, params) |> Map.merge(env) |> Map.merge(deadline_env(params)),
+             command_env |> Map.merge(env) |> Map.merge(deadline_env(params)),
              await_setup?(held, command, params),
              inline_wait(params),
              exec_hold
@@ -547,7 +587,7 @@ defmodule Tuist.Sandboxes.Commands do
       hold: exec_hold
     ]
 
-    case Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", guest_script], exec_opts) do
+    case step(:exec, fn -> Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", guest_script], exec_opts) end) do
       {:ok, %{exit_code: 0}} when is_nil(wait) -> {:ok, nil}
       # The command started either way; a read that fails leaves its output to `GET .../logs`.
       {:ok, %{exit_code: 0} = result} -> {:ok, with_ok(parse(result, 0, 0))}
@@ -863,10 +903,10 @@ defmodule Tuist.Sandboxes.Commands do
     case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
       {1, [updated]} ->
         if updated.track_activation and status == :exited and exit_code == 0 do
-          record_api_success(sandbox)
+          step(:activation, fn -> record_api_success(sandbox) end)
         end
 
-        release_if_idle(sandbox)
+        step(:release, fn -> release_if_idle(sandbox) end)
         updated
 
       {0, []} ->
