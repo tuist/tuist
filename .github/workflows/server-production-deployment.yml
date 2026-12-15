@@ -384,12 +384,13 @@ jobs:
   # (server-release-stage.yml), under the release-lane lock. Builds run beside
   # it. It runs whenever check-releases did: its own check decides what to
   # release, and the deploy legs need its tags. It waits for
-  # build-capi-operator before taking the lock, so the lock covers tagging
-  # that image, not its 5-12 minute build; a failed or skipped build only
-  # means the stage builds the image itself.
+  # build-capi-operator and build-xcresult-processor-image before taking the
+  # lock, so the lock covers tagging those images, not their builds (5-12 and
+  # 30-40 minutes); a failed or skipped build only means the stage builds the
+  # image itself.
   release:
     name: Release
-    needs: [check-releases, build-capi-operator]
+    needs: [check-releases, build-capi-operator, build-xcresult-processor-image]
     if: >-
       !cancelled() &&
       needs.check-releases.result == 'success' &&
@@ -834,6 +835,66 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
           cache-from: type=registry,ref=${{ env.CACHE }}
           cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+
+  # Builds this commit's xcresult processor Tart image as sha-<12> before the
+  # release lock, like build-capi-operator: the Packer build and the push
+  # take 30-40 minutes, and inside the lock they held every later run's
+  # release (2026-12-15: 42 minutes). The release stage only retags it.
+  build-xcresult-processor-image:
+    name: Build xcresult processor image
+    needs: [check-releases]
+    if: >-
+      needs.check-releases.outputs.superseded != 'true' &&
+      needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
+    runs-on: [self-hosted, macos, bare-metal, vm-image-builder]
+    timeout-minutes: 150
+    env:
+      PATH: /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      TART_REGISTRY_HOSTNAME: ghcr.io
+      TART_REGISTRY_USERNAME: tuist-bot
+      TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tag
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      # Before Packer, so Tart's clone of the private base authenticates
+      # (server-release-stage.yml's release job explains).
+      - name: Log in to GHCR (crane)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | crane auth login --username tuist-bot --password-stdin ghcr.io
+      - name: Initialize Packer
+        working-directory: infra/xcresult-processor-image
+        run: packer init -upgrade xcresult-processor.pkr.hcl
+      - uses: ./.github/actions/reclaim-tart-disk
+      - name: Build image
+        working-directory: infra/xcresult-processor-image
+        run: |
+          set -euo pipefail
+          XCODE_VERSION="$(tr -d '[:space:]' < xcode-version)"
+          BASE_IMAGE="ghcr.io/tuist/macos-tahoe-xcode:${XCODE_VERSION//./-}"
+          echo "Base image: ${BASE_IMAGE}"
+          env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
+            -var "base_image=${BASE_IMAGE}" \
+            -var "output_image=tuist-xcresult-processor" \
+            xcresult-processor.pkr.hcl
+      - name: Push image to GHCR
+        timeout-minutes: 90
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: tuist-xcresult-processor
+          concurrency: "8"
+          remote-names: ghcr.io/tuist/tuist-xcresult-processor:${{ steps.tag.outputs.image_tag }}
+      - name: Cleanup
+        if: always()
+        run: tart delete tuist-xcresult-processor 2>/dev/null || true
 
   # Builds the macOS server release the xcresult processor boots and publishes
   # it to GHCR as an OCI artifact tagged like the server image. The processor's
