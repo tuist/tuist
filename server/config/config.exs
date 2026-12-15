@@ -443,6 +443,10 @@ config :logger, :console,
     :restore_ms,
     :admit_ms,
     :node_call_ms,
+    # A slow call to a node and its round trip (`Tuist.Sandboxes.Nodes`)
+    :node_op,
+    :round_trip_ms,
+    :node_ms,
     :placement_ms,
     # Each connected macOS host's warm VM and why it was or was not chosen
     :shape,
@@ -654,8 +658,9 @@ config :tuist, :runner_macos_shapes, [
 # in step with that catalog. Exactly one entry should carry
 # `default: true`.
 config :tuist, :runner_macos_xcode_versions, [
-  %{xcode_version: "27.3-beta"},
-  %{xcode_version: "27.2", default: true},
+  %{xcode_version: "27.3", default: true},
+  %{xcode_version: "27.3-rc"},
+  %{xcode_version: "27.2"},
   %{xcode_version: "27.1"},
   %{xcode_version: "27.0"},
   %{xcode_version: "26.6"},

@@ -302,15 +302,25 @@ class TokenProviderTest {
         assertFailsWith<TokenProvider.NotAuthenticatedException> { provider.getToken() }
     }
 
-    @Test
-    fun `expired token without refresh token throws NotAuthenticatedException`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `expired token without refresh token is not authenticated without taking the refresh lock`(forceRefresh: Boolean) {
         val store = createCredentialStore()
         writeCredentials(store, expiredJwt(), null)
-        val provider = createProvider(credentialStore = store)
+        val lockFile = File(tempDir, "refresh.lock")
+        val provider = TokenProvider(
+            serverURL = serverURL,
+            credentialStore = store,
+            envProvider = { null },
+            tokenCacheFactory = { CachedValueStore(lockFilePath = lockFile) }
+        )
 
         assertFailsWith<TokenProvider.NotAuthenticatedException> {
-            provider.getToken()
+            provider.getToken(forceRefresh = forceRefresh)
         }
+        // With nothing to refresh, the lock's JNA load (`ldconfig -p` on Linux) would discard the
+        // configuration cache of a build that looks up the build cache while it configures.
+        assertTrue(!lockFile.exists(), "An expired session without a refresh token took the refresh lock")
     }
 
     @Test

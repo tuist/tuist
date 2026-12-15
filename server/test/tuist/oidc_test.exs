@@ -297,13 +297,10 @@ defmodule Tuist.OIDCTest do
       for override <- [
             %{"iss" => "https://attacker.example"},
             %{"aud" => "another-audience"},
-            %{"sub" => "user:someone-else:thread:#{base["thread_id"]}"},
-            %{"sub" => "user:user_creator"},
-            %{"sub" => nil, "workspace_id" => "invalid"},
-            %{"workspace_id" => "invalid"},
-            %{"project_id" => "invalid"},
             %{"thread_id" => nil},
+            %{"thread_id" => "not-a-thread"},
             %{"user_id" => nil},
+            %{"user_id" => "someone else"},
             %{"token_use" => "request"},
             %{"exp" => System.os_time(:second) - 10},
             %{"nbf" => System.os_time(:second) + 3600}
@@ -316,26 +313,25 @@ defmodule Tuist.OIDCTest do
       assert {:error, :invalid_token} = OIDC.amp_creator("malformed", "https://tuist.dev")
     end
 
-    test "supports workspace creators and rejects mismatched workspace or project subjects" do
+    test "takes the creator from the signed claims whatever the thread's workspace and project" do
       workspace = Ecto.UUID.generate()
       project = Ecto.UUID.generate()
       base = amp_creator_claims()
+      thread = base["thread_id"]
 
-      claims =
-        Map.merge(base, %{
-          "workspace_id" => workspace,
-          "project_id" => project,
-          "sub" => "workspace:#{workspace}:project:#{project}:user:user_creator:thread:#{base["thread_id"]}"
-        })
-
-      {token, jwks} = generate_test_token_and_jwks(claims: claims)
-      stub(Req, :get, fn _, _ -> {:ok, %{status: 200, body: jwks}} end)
-      assert {:ok, %{user_id: "user_creator"}} = OIDC.amp_creator(token, "https://tuist.dev")
-
-      for key <- ["workspace_id", "project_id"] do
-        {token, jwks} = generate_test_token_and_jwks(claims: Map.put(claims, key, Ecto.UUID.generate()))
+      # Workspace, personal-project and personal threads, and broader scopes.
+      for {claims, subject} <- [
+            {%{"workspace_id" => workspace, "project_id" => project},
+             "workspace:#{workspace}:project:#{project}:user:user_creator:thread:#{thread}"},
+            {%{"workspace_id" => workspace}, "workspace:#{workspace}:user:user_creator:thread:#{thread}"},
+            {%{"project_id" => project}, "project:#{project}:user:user_creator:thread:#{thread}"},
+            {%{"project_id" => project}, "user:user_owner:project:#{project}:user:user_creator:thread:#{thread}"},
+            {%{"workspace_id" => workspace, "project_id" => project}, "workspace:#{workspace}"}
+          ] do
+        {token, jwks} = generate_test_token_and_jwks(claims: base |> Map.merge(claims) |> Map.put("sub", subject))
         stub(Req, :get, fn _, _ -> {:ok, %{status: 200, body: jwks}} end)
-        assert {:error, :invalid_token} = OIDC.amp_creator(token, "https://tuist.dev")
+
+        assert {:ok, %{user_id: "user_creator", thread_id: ^thread}} = OIDC.amp_creator(token, "https://tuist.dev")
       end
     end
 
@@ -345,9 +341,14 @@ defmodule Tuist.OIDCTest do
       stub(Req, :get, fn _, _ -> {:ok, %{status: 200, body: jwks}} end)
       assert {:ok, %{name: "user_creator", username: nil}} = OIDC.amp_creator(token, "https://tuist.dev")
 
+      # Unlike a token that verifies but proves no creator, these can pass once
+      # Amp's current keys are fetched.
       {_, other_keys} = generate_test_token_and_jwks()
       stub(Req, :get, fn _, _ -> {:ok, %{status: 200, body: other_keys}} end)
-      assert {:error, :invalid_token} = OIDC.amp_creator(token, "https://tuist.dev")
+      assert {:error, :invalid_signature} = OIDC.amp_creator(token, "https://tuist.dev")
+
+      stub(Req, :get, fn _, _ -> {:ok, %{status: 503, body: ""}} end)
+      assert {:error, :jwks_unavailable} = OIDC.amp_creator(token, "https://tuist.dev")
     end
   end
 

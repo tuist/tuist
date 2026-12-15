@@ -10,10 +10,12 @@ on:
     paths:
       - .github/**
       - renovate.json
+      - mise.toml
   pull_request:
     paths:
       - .github/**
       - renovate.json
+      - mise.toml
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ jobs:
           sparse-checkout: |
             /.github/
             /renovate.json
+            /mise.toml
           sparse-checkout-cone-mode: false
       - run: python3 -m pip install PyYAML==6.0.3
       - run: python3 .github/scripts/action-pins-check.py

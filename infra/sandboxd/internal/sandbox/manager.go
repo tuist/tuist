@@ -226,6 +226,13 @@ type Sandbox struct {
 	// memoryLoading is closed once a warm restore's memory is all on the
 	// node; set only while that restore waits for its guest agent.
 	memoryLoading chan struct{}
+	// memoryServer serves that restore's memory from its archive, set
+	// alongside memoryLoading, so attach can log what configure waited on.
+	memoryServer *uffd.Server
+	// configureStarted is when attach began configuring that restore's
+	// guest, so its archive list can keep room for what configure faulted
+	// on; under mu.
+	configureStarted time.Time
 	// memoryServed is the instance whose guest memory this process serves
 	// through userfaultfd: a warm restore's, until its memory is all on the
 	// node and released (uffd.Options.Release). It cannot outlive the
@@ -719,12 +726,23 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	// waits on from them.
 	sb.mu.Lock()
 	lazy := sb.lazy
+	memory := sb.memoryServer
 	sb.mu.Unlock()
 	var disksBefore []diskFaults
 	if lazy != nil {
 		disksBefore = lazy.faults()
 	}
+	// And what it waits on from its memory, still arriving from the archive:
+	// with the rootfs prefetched, configure still took 1.2 s at the median
+	// outside its disk waits (production, 2026-12-14).
+	var memoryBefore uffd.Stats
 	started = time.Now()
+	if memory != nil {
+		memoryBefore = memory.Stats()
+		sb.mu.Lock()
+		sb.configureStarted = started
+		sb.mu.Unlock()
+	}
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
 		if formatWorkspace || !rootfsFull(err) {
 			return fail(fmt.Errorf("configure: %w", err))
@@ -743,7 +761,18 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	configure := lap()
 	var configureDisks []any
 	if lazy != nil {
-		configureDisks = lazy.faultsSince("configure", disksBefore)
+		configureDisks = append(lazy.faultsSince("configure", disksBefore), "rootfs_prefetched", lazy.rootfsPrefetched())
+		// What this restore faulted on, for the next archive to fetch first.
+		if err := saveWorkingSet(sb.root, rootfsWorkingSetFile, lazy.rootfsWorkingSet()); err != nil {
+			m.log.Warn("saving the rootfs working set failed", "sandbox", meta.ID, "error", err)
+		}
+	}
+	if memory != nil {
+		// A chunk's wait counts once it is installed, from the guest's
+		// first fault on it, which may predate configure.
+		now := memory.Stats()
+		configureDisks = append(configureDisks, "configure_memory_faults", now.Faulted-memoryBefore.Faulted,
+			"configure_memory_wait", now.FaultWait-memoryBefore.FaultWait, "configure_memory_queue", now.FaultQueue-memoryBefore.FaultQueue)
 	}
 	m.useKVMClock(ctx, agent, meta.ID)
 	kvmClock := lap()
@@ -826,8 +855,15 @@ const (
 	resumeChunkSize = 64 << 10
 	// A resume waits on about 9,000 faults at the median (production,
 	// 2026-12-08 to 12-10), from guests of up to 16 vCPUs faulting at once;
-	// two workers left them queued behind each other.
-	resumeFaultWorkers = 8
+	// two workers left them queued behind each other, and with eight the
+	// slowest overnight resumes still spent most of their fault wait queued
+	// (2026-12-15).
+	resumeFaultWorkers = 16
+	// A fault reads ahead at most 8 chunks (512 KiB) after its own, growing
+	// to it only while the guest faults on what it read ahead: 61% of the
+	// chunks a resume faulted on lay within 1 MiB of an earlier fault
+	// (production, 2026-12-14).
+	resumeFaultReadahead = 8
 	resumeFillWorkers  = 4
 	// The prefetch installs the working set while the guest boots, taking
 	// the guest's faults first like the fill.
@@ -950,6 +986,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
+			FaultReadahead: resumeFaultReadahead,
 			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
@@ -992,7 +1029,8 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
 		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
-		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed,
+		"readahead", stats.Readahead, "fault_readahead", stats.FaultReadahead, "fault_readahead_read", stats.FaultReadaheadRead)
 	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}

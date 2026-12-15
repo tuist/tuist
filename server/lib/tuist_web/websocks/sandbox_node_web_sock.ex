@@ -50,6 +50,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
        id_prefix: "",
        unclaimed: %{},
        pending: %{},
+       # When each command went out, to log the slow round trips.
+       sent: %{},
        next_id: 1,
        info: empty_info()
      }}
@@ -84,7 +86,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
       cache_grants: false,
       cache_drive_in_template: false,
       cache_grants_from_archive: false,
-      account_images: false
+      account_images: false,
+      exec_holds: false
     }
   end
 
@@ -141,7 +144,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
       {{ref, from}, pending} ->
         send(from, {:sandbox_result, ref, result(frame)})
-        state = %{state | pending: pending}
+        state = %{state | pending: pending, sent: log_slow_round_trip(state, id, frame)}
 
         if state.superseded? and pending == %{},
           do: {:stop, :normal, {1000, "superseded"}, state},
@@ -194,7 +197,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
         id = "#{state.id_prefix}c#{state.next_id}"
         frame = JSON.encode!(%{type: "command", id: id, op: op, args: args})
         pending = Map.put(state.pending, id, {ref, from})
-        {:push, {:text, frame}, %{state | next_id: state.next_id + 1, pending: pending}}
+        sent = Map.put(state.sent, id, {op, args[:sandbox_id] || args["sandbox_id"], System.monotonic_time(:millisecond)})
+        {:push, {:text, frame}, %{state | next_id: state.next_id + 1, pending: pending, sent: sent}}
 
       _superseded_or_untracked ->
         {:ok, state}
@@ -362,6 +366,33 @@ defmodule TuistWeb.SandboxNodeWebSock do
 
   defp ready_templates(templates), do: templates |> Enum.filter(& &1.ready) |> Enum.map(& &1.name) |> Enum.sort()
 
+  # The round trip runs from pushing the command to reading its result, so
+  # less the node's own `elapsed_ms` it is the connection's share: this
+  # server's socket, the proxies in front of it and the network to the
+  # node. `Nodes.call/4` logs the caller's total next to it.
+  defp log_slow_round_trip(state, id, frame) do
+    case Map.pop(state.sent, id) do
+      {{op, sandbox_id, sent_at}, sent} ->
+        round_trip_ms = System.monotonic_time(:millisecond) - sent_at
+
+        if round_trip_ms >= Nodes.slow_call_ms() do
+          Logger.info("sandboxes: slow node round trip",
+            node: state.node_name,
+            node_op: op,
+            sandbox_id: sandbox_id,
+            command_id: id,
+            round_trip_ms: round_trip_ms,
+            node_ms: frame["elapsed_ms"]
+          )
+        end
+
+        sent
+
+      {nil, sent} ->
+        sent
+    end
+  end
+
   defp result(%{"ok" => true} = frame), do: {:ok, Map.get(frame, "data") || %{}}
   defp result(%{"ok" => false} = frame), do: {:error, Map.get(frame, "error") || "unknown node error"}
   defp result(frame), do: {:error, "malformed result frame: #{inspect(Map.delete(frame, "data"))}"}
@@ -406,6 +437,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:cache_drive_in_template, frame["cache_drive_in_template"], &(&1 == true))
     |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
     |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
+    |> maybe_merge(:exec_holds, frame["exec_holds"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
     |> maybe_merge(:port_relay_endpoint, frame["port_relay_endpoint"], &port_relay_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
@@ -469,7 +501,9 @@ defmodule TuistWeb.SandboxNodeWebSock do
       sandboxes_bytes: disk["sandboxes_bytes"],
       templates_bytes: disk["templates_bytes"],
       snapshots_bytes: disk["snapshots_bytes"],
-      budget_bytes: disk["budget_bytes"]
+      budget_bytes: disk["budget_bytes"],
+      host_total_bytes: disk["host_total_bytes"],
+      host_available_bytes: disk["host_available_bytes"]
     }
   end
 

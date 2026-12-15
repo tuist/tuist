@@ -31,6 +31,7 @@
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir cache" },
       "entire": { "text": "Entire" },
+      "gemini": { "text": "Gemini" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
@@ -67,6 +68,7 @@
       "supported-types": { "text": "Supported types" },
       "testing": { "text": "Testing" },
       "vercel-ai-sdk": { "text": "Vercel AI SDK" },
+      "openai-agents-sdk": { "text": "OpenAI Agents SDK" },
       "langchain-deep-agents": { "text": "LangChain Deep Agents" },
       "webhooks": { "text": "Webhooks" },
       "xcodegen-project": { "text": "XcodeGen project" },
@@ -533,6 +535,9 @@
                   "text": "Generated Xcode project"
                 }
               }
+            },
+            "remote-builds": {
+              "text": "Remote"
             },
             "insights": {
               "text": "Insights",

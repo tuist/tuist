@@ -213,7 +213,9 @@ jobs:
           verify "tuist/tuist-remote-execution:$TEMPLATE_IMAGE_TAG" sandbox-image.yml "$TEMPLATE_IMAGE_TAG"
           verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
           if [ "$failed" = 1 ] && [ "$ENFORCE" = true ]; then exit 1; fi
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}

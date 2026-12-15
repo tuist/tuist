@@ -204,7 +204,8 @@ JAIL_UID_BASE (the jails of handed-over VMs keep their UIDs).
   "PREBUILD_SHAPES" "1x2048,2x4096,4x8192,8x2048,8x4096"
   "TEMPLATE_WORKSPACE_GB" "30"
   "DISK_BUDGET_GIB" (.Values.workers.diskGiB | toString)
-  "BLOB_CACHE_GIB" (.Values.workers.blobCacheGiB | toString) }}
+  "BLOB_CACHE_GIB" (.Values.workers.blobCacheGiB | toString)
+  "EMBEDDED_EXECUTOR" (.Values.workers.embeddedExecutor | toString) }}
 {{- if $serverTLS }}
 {{- /* server-ca.crt sits beside config.env in /etc/sandboxd; Go skips the
 non-PEM file. */}}
@@ -383,6 +384,7 @@ spec:
             - {name: TEMPLATE_NAME, value: bazel}
             - {name: TEMPLATE_TAG, value: {{ .Values.workers.templateTag | quote }}}
             - {name: EXECUTION_SLOTS, value: {{ $slots | quote }}}
+            - {name: EMBEDDED_EXECUTOR, value: {{ .Values.workers.embeddedExecutor | toString | quote }}}
             - {name: NETWORK_BACKEND, value: {{ .Values.workers.networkBackend | quote }}}
             # The VM sizes the tuist-memory-gb execution property selects
             # (Tuist.RemoteExecution.Settings), and the same sizes with 8

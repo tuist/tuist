@@ -173,6 +173,16 @@ type RunnerPoolSpec struct {
 	// +optional
 	LargeShapeHosts bool `json:"largeShapeHosts,omitempty"`
 
+	// PairOnHost steers a Linux pool's Pods onto hosts that already run a
+	// Pod of the same shape, so a shape that takes half a host (8 vCPU on a
+	// RISE-L) fills hosts two at a time instead of leaving the other half to
+	// small runners. Other Linux pools prefer hosts without such a Pod. The
+	// match is by shape (CPU and memory), so a rollout's `-candidate` pool
+	// pairs with its line's pool. Preferences only: a Pod still lands
+	// wherever it fits.
+	// +optional
+	PairOnHost bool `json:"pairOnHost,omitempty"`
+
 	// ExclusiveCPUs gives each runner Pod whole physical cores to itself.
 	// The Pod carries one Guaranteed Pod-level budget (`spec.resources`,
 	// requests equal to limits at podCPUMilli and podMemoryMB) instead of

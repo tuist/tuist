@@ -22,6 +22,7 @@ enum RunnerImageOutput {
         ]
         if let template = image.sandbox_template { lines.append("Sandbox template: \(template)") }
         if let error = image.build_error { lines.append("Build error: \(error)") }
+        if let message = image.build_message { lines.append("Build message: \(message)") }
         lines.append("Updated: \(Formatters.formatDate(image.updated_at))")
         return lines.joined(separator: "\n")
     }
@@ -236,7 +237,9 @@ struct RunnerImageBuildCommandService: RunnerImageBuildCommandServicing {
         }
         if json {
             try Noora.current.json(image)
-            if image.state == "failed" { throw RunnerImageError.buildFailed(name: image.name, reason: image.build_error) }
+            if image.state == "failed" {
+                throw RunnerImageError.buildFailed(name: image.name, reason: image.build_message ?? image.build_error)
+            }
             return
         }
         switch image.state {
@@ -251,7 +254,7 @@ struct RunnerImageBuildCommandService: RunnerImageBuildCommandServicing {
                 )
             )
         case "failed":
-            throw RunnerImageError.buildFailed(name: image.name, reason: image.build_error)
+            throw RunnerImageError.buildFailed(name: image.name, reason: image.build_message ?? image.build_error)
         default:
             Noora.current.success(
                 .alert(

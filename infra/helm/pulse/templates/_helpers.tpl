@@ -44,6 +44,31 @@
 {{- fail "tls.mode moves from only to off, which would refuse every client already on https://. Deploy serve first and move the clients back." }}
 {{- end }}
 {{- end }}
+{{- $kafkaMode := include "pulse.kafkaTlsOverlay" . }}
+{{- if not (has $kafkaMode (list "off" "serve" "use")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve or use, got %q" .Values.environment $kafkaMode) }}
+{{- end }}
+{{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
+{{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- $cap := include "pulse.kafkaTlsCap" . }}
+{{- if not (has $cap (list "" "off" "serve")) }}
+{{- fail (printf "PULSE_KAFKA_TLS_CAP in ConfigMap pulse-kafka-tls-override must be off or serve, got %q" $cap) }}
+{{- end }}
+{{- /* One step per deploy, compared with what the brokers run (the
+annotation, which the cap script also lowers): off to use would restart the
+clients onto a listener the brokers may not have yet. */}}
+{{- $kafka := lookup "apps/v1" "StatefulSet" .Release.Namespace "pulse-kafka" }}
+{{- if $kafka }}
+{{- $liveKafka := get ($kafka.metadata.annotations | default dict) "tuist.dev/kafka-tls-mode" | default "off" }}
+{{- $nextKafka := include "pulse.kafkaTlsMode" . }}
+{{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
+{{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first (or cap it: mise run k8s:pulse-kafka-tls-cap <env> serve)." }}
+{{- end }}
+{{- if and (eq $liveKafka "use") (eq $nextKafka "off") }}
+{{- fail "cluster.kafka.tls.mode moves from use to off, which would stop the brokers' SSL listener while the WAL clients may still use it. Deploy serve first." }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/* This environment's TLS mode on the frontends: off, serve or only. */}}
@@ -67,6 +92,56 @@ creates to revert a step without a deploy.
 cert_path = "/etc/pulse/tls/tls.crt"
 key_path = "/etc/pulse/tls/tls.key"
 watch = true
+{{- end }}
+
+{{/* This environment's Kafka TLS mode in the values: off, serve or use. */}}
+{{- define "pulse.kafkaTlsOverlay" -}}
+{{- get (.Values.cluster.kafka.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/* The operator's runtime cap on the Kafka TLS mode (off, serve, or empty),
+from ConfigMap `pulse-kafka-tls-override`, which the chart never renders. The
+pods read the same key through envFrom when they start, so a cap applies
+without a deploy (mise run k8s:pulse-kafka-tls-cap) and every later deploy
+keeps it. Empty under `helm template`, which has no cluster. */}}
+{{- define "pulse.kafkaTlsCap" -}}
+{{- $override := lookup "v1" "ConfigMap" .Release.Namespace "pulse-kafka-tls-override" -}}
+{{- if $override }}{{ get ($override.data | default dict) "PULSE_KAFKA_TLS_CAP" }}{{ end -}}
+{{- end }}
+
+{{/* The Kafka TLS mode this deploy renders: the values' mode, lowered to the cap. */}}
+{{- define "pulse.kafkaTlsMode" -}}
+{{- $mode := include "pulse.kafkaTlsOverlay" . -}}
+{{- $cap := include "pulse.kafkaTlsCap" . -}}
+{{- if eq $cap "off" }}off
+{{- else if and (eq $cap "serve") (eq $mode "use") }}serve
+{{- else }}{{ $mode }}
+{{- end -}}
+{{- end }}
+
+{{/* Where the WAL clients find the CA; only `ca.crt` of Secret pulse-tls-ca is mounted. */}}
+{{- define "pulse.kafkaCaPath" -}}
+/etc/pulse/kafka-ca/ca.crt
+{{- end }}
+
+{{- define "pulse.kafkaCaVolume" -}}
+- name: kafka-ca
+  secret:
+    secretName: pulse-tls-ca
+    # Only the CA certificate, never its key.
+    items: [{key: ca.crt, path: ca.crt}]
+    defaultMode: 0444
+    optional: false
+{{- end }}
+
+{{/* A WAL client's config.toml moved to the SSL listener (cluster.kafka.tls
+mode use). The plaintext file stays beside it as config.toml; a pod starts
+on it instead when PULSE_KAFKA_TLS_CAP is set. TOML lets [wal.tls] follow
+the other tables. */}}
+{{- define "pulse.kafkaTlsClientConfig" -}}
+{{ replace ".pulse-kafka.observability.svc.cluster.local:9092\"" ".pulse-kafka.observability.svc.cluster.local:9094\"" . }}
+[wal.tls]
+server_ca_cert_path = "{{ include "pulse.kafkaCaPath" nil }}"
 {{- end }}
 
 {{/* Management shares production's bucket under its own root, which its

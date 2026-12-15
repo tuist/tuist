@@ -23,6 +23,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [opencode-sandbox/](opencode-sandbox/AGENTS.md) | OpenCode plugin that runs its tools in Tuist sandboxes |
 | [smolagents-sandbox/](smolagents-sandbox/AGENTS.md) | smolagents code executor for Tuist sandboxes (Python) |
 | [mastra-sandbox/](mastra-sandbox/AGENTS.md) | Mastra workspace sandbox provider for Tuist sandboxes |
+| [openai-agents-sandbox/](openai-agents-sandbox/AGENTS.md) | OpenAI Agents SDK sandbox client for Tuist sandboxes |
 | [claude-agent-sdk-sandbox/](claude-agent-sdk-sandbox/AGENTS.md) | Claude Agent SDK tools for Tuist sandboxes |
 | [deepagents-sandbox/](deepagents-sandbox/AGENTS.md) | LangChain Deep Agents sandbox backends (Python and JS) for Tuist sandboxes |
 | [tuist_common/](tuist_common/AGENTS.md) | Shared Elixir utilities |
@@ -70,7 +71,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 Use conventional commits with the affected subsystem as scope, for example
 `fix(cli): resolve cache artifact upload issue`. Established scopes are `app`,
 `android`, `server`, `atlas`, `codebase-search`, `registry`, `code`,
-`slack`, `pulse`, `kura`, `luft-server`, `rex`, `cli`, `tuist-ex`, `noora`, `condukt`, `ai-sdk-sandbox`, `opencode-sandbox`, `mastra-sandbox`, `smolagents-sandbox`, `claude-agent-sdk-sandbox`, `deepagents-sandbox`, `skills`, `search`, `status`,
+`slack`, `pulse`, `kura`, `luft-server`, `rex`, `cli`, `tuist-ex`, `noora`, `condukt`, `ai-sdk-sandbox`, `opencode-sandbox`, `mastra-sandbox`, `openai-agents-sandbox`, `smolagents-sandbox`, `claude-agent-sdk-sandbox`, `deepagents-sandbox`, `skills`, `search`, `status`,
 `grafana-datasource`, `docs`, and `handbook`.
 
 PR descriptions must explain what changed, why, the root cause for fixes, relevant

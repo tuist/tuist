@@ -26,7 +26,17 @@ defmodule TuistWeb.API.Schemas.AccountImage do
         description: "Template to create a Linux sandbox from this image, set while the image is converted."
       },
       build_id: %Schema{type: :string, format: :uuid, nullable: true},
-      build_error: %Schema{type: :string, nullable: true},
+      build_error: %Schema{
+        type: :string,
+        nullable: true,
+        description: "Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded."
+      },
+      build_message: %Schema{
+        type: :string,
+        nullable: true,
+        description:
+          "The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one."
+      },
       inserted_at: %Schema{type: :string, format: :"date-time"},
       updated_at: %Schema{type: :string, format: :"date-time"}
     },

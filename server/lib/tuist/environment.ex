@@ -360,6 +360,18 @@ defmodule Tuist.Environment do
     tuist_hosted?() and turnstile_enabled?()
   end
 
+  @doc """
+  The comma-separated account IDs in `TUIST_LEGACY_BITRISE_ACCOUNT_IDS` that
+  may still use the retiring Bitrise repository mapping (`Tuist.OIDC`).
+  Entries that aren't account IDs are ignored, so a typo grants nobody.
+  """
+  def legacy_bitrise_account_ids(value \\ System.get_env("TUIST_LEGACY_BITRISE_ACCOUNT_IDS")) do
+    for entry <- String.split(value || "", ","),
+        {id, ""} <- [Integer.parse(String.trim(entry))],
+        id > 0,
+        do: id
+  end
+
   def turnstile_site_key(secrets \\ secrets()) do
     System.get_env("TUIST_TURNSTILE_SITE_KEY") || get([:turnstile, :site_key], secrets)
   end
@@ -2699,6 +2711,13 @@ defmodule Tuist.Environment do
   def runner_cache_volumes_enabled?(:linux), do: Application.get_env(:tuist, :runner_linux_cache_volumes, false)
   def runner_cache_volumes_enabled?(:macos), do: Application.get_env(:tuist, :runner_macos_cache_volumes, false)
 
+  def struo_dependency_reporting do
+    %{
+      inventory: Application.get_env(:tuist, :advertise_dependency_inventory, false),
+      declared_license: Application.get_env(:tuist, :advertise_dependency_inventory_declared_license, false)
+    }
+  end
+
   @doc """
   Kubernetes namespace customer runner Pods live in. The
   webhook handler writes RunnerAssignment CRs into this
@@ -2789,7 +2808,8 @@ defmodule Tuist.Environment do
   @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
-  disables pressure archiving. Requires the archive tier to be enabled.
+  disables this trigger, not the one on the host's /data free space
+  (`Tuist.Sandboxes.Archives`). Requires the archive tier to be enabled.
   """
   def sandbox_archive_disk_high_water_percent do
     case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT", "85")) do
@@ -2877,6 +2897,28 @@ defmodule Tuist.Environment do
       value when is_binary(value) and value != "" -> String.trim_trailing(value, "/")
       _ -> "https://api.devin.ai"
     end
+  end
+
+  @doc """
+  Base URL override for the Gemini Managed Agents self-hosted environment
+  poller and in-guest worker, or `nil` to use the public Gemini API. Set
+  `TUIST_GEMINI_API_URL` to point both at a stub.
+  """
+  def gemini_api_url_override do
+    case System.get_env("TUIST_GEMINI_API_URL") do
+      value when is_binary(value) ->
+        case value |> String.trim() |> String.trim_trailing("/") do
+          "" -> nil
+          url -> url
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def gemini_api_url do
+    gemini_api_url_override() || "https://generativelanguage.googleapis.com"
   end
 
   @doc """
@@ -3120,9 +3162,9 @@ defmodule Tuist.Environment do
   def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
 
   @doc """
-  The Xcode bundles macOS sandboxes serve, as `[%{name:, xcode_versions:}]`,
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, os_version:, xcode_versions:}]`,
   from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
-  chart). Each of a bundle's Xcodes is a rack template
+  chart: every runner bundle but a flagged one). Each of a bundle's Xcodes is a rack template
   (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
   """
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
@@ -3198,7 +3240,7 @@ defmodule Tuist.Environment do
   @doc """
   The Xcodes macOS sandboxes serve, the default first, from
   `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
-  renders from `sandboxes.macos.xcodeVersion` and `xcodeVersions`. Empty
+  renders from the runner catalog: its default Xcode, then its Tahoe images. Empty
   when unset: sandboxes then boot only the `macos` template's Xcode.
   `Tuist.Sandboxes.Xcode` validates `xcode_version` against it.
   """

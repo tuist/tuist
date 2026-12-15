@@ -56,6 +56,21 @@ log node-1 "HEARD node-10" DONE
 log node-10 "HEARD node-100" DONE
 check "names match exactly" 1 "node-1 -> node-10"
 
+# wg-port: a node whose tunnel leaves from its own address rather than its
+# InternalIP fails, whether conntrack or the route said so; one whose host
+# NAT puts it on the InternalIP (a rack storage node) passes.
+reset "store 149.6.170.31" "ovh 51.0.0.2" "plain 10.0.0.3"
+log store "HEARD ovh" "HEARD plain" DONE
+log ovh "HEARD store" "HEARD plain" DONE
+log plain "HEARD store" "HEARD ovh" DONE
+printf '%s\n' "SRC ovh 10.10.0.11" "VXLANSRC ovh 149.6.170.31 conntrack" "VXLANSRC plain 149.6.170.31 conntrack" > "$work/case/send-store.txt"
+printf '%s\n' "VXLANSRC store 51.0.0.2 route" "VXLANSRC plain 51.0.0.2 conntrack" > "$work/case/send-ovh.txt"
+check "tunnel from the InternalIP after NAT passes" 0 ""
+printf '%s\n' "VXLANSRC ovh 10.10.0.11 route" "VXLANSRC plain 10.10.0.11 route" > "$work/case/send-store.txt"
+printf '%s\n' "VXLANSRC store 10.0.0.9 conntrack" "VXLANSRC plain 51.0.0.2 conntrack" > "$work/case/send-plain.txt"
+check "tunnel from another address fails" 1 "store: sends VXLAN from 10.10.0.11 (route), not its InternalIP 149.6.170.31
+plain: sends VXLAN from 10.0.0.9 (conntrack), 51.0.0.2 (conntrack), not its InternalIP 10.0.0.3"
+
 # The probe's own sender and listener over loopback, in both modes, from a
 # node with a long name (the OVH and Robot nodes' names are 48+ bytes): the
 # listener must accept each datagram as the size it claims.
@@ -81,6 +96,13 @@ for mode in wg-port full-size; do
     echo "ok   $mode unreachable peer is reported, not fatal"
   else
     echo "FAIL $mode unreachable peer is reported, not fatal:"; cat "$work/sent-$mode.txt"
+    fail=1
+  fi
+  want=0; [ "$mode" = wg-port ] && want=1
+  if [ "$(grep -c '^VXLANSRC peer 127\.0\.0\.1 \(conntrack\|route\)$' "$work/sent-$mode.txt")" = "$want" ]; then
+    echo "ok   $mode reports the tunnel's source only in wg-port"
+  else
+    echo "FAIL $mode reports the tunnel's source only in wg-port:"; cat "$work/sent-$mode.txt"
     fail=1
   fi
 done

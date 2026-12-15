@@ -204,6 +204,76 @@ func TestChecksOutACommitBehindTheRefTip(t *testing.T) {
 	}
 }
 
+// sourceBundle bundles commit alone the way `tuist xcodebuild --remote`
+// uploads it: fetched at depth 1 into a scratch repository, under bundleRef.
+func sourceBundle(t *testing.T, repo, commit string) []byte {
+	t.Helper()
+	scratch := t.TempDir()
+	path := filepath.Join(t.TempDir(), "source.bundle")
+	for _, args := range [][]string{
+		{"init", "--quiet", scratch},
+		{"-C", scratch, "fetch", "--quiet", "--no-tags", "--depth=1", "file://" + repo, commit},
+		{"-C", scratch, "update-ref", bundleRef, commit},
+		{"-C", scratch, "bundle", "create", path, bundleRef},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+func TestChecksOutTheUploadedBundleWithoutCloning(t *testing.T) {
+	repo, first, _ := repository(t)
+	bundle := sourceBundle(t, repo, first)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bundle)
+	}))
+	defer source.Close()
+
+	f := &fakeServer{}
+	_, result := runJob(t, f, job{
+		// Unreachable, as a private repository is to a runner without a clone token.
+		RepositoryURL: "https://tuist.invalid/acme/private.git",
+		CommitSHA:     first,
+		SourceURL:     source.URL + "/source.bundle?signature=secret",
+		Script:        "git rev-parse HEAD; cat file.txt; git remote get-url origin; git rev-parse --is-shallow-repository",
+	})
+
+	log := f.log()
+	if result != "succeeded" {
+		t.Fatalf("result = %q\n%s", result, log)
+	}
+	for _, want := range []string{first, "first", "https://tuist.invalid/acme/private.git", "true"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "signature=secret") {
+		t.Errorf("the presigned URL reached the log:\n%s", log)
+	}
+}
+
+func TestABundleWithoutTheJobsCommitFailsTheJob(t *testing.T) {
+	repo, first, second := repository(t)
+	bundle := sourceBundle(t, repo, second)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bundle)
+	}))
+	defer source.Close()
+
+	f := &fakeServer{}
+	_, result := runJob(t, f, job{RepositoryURL: "https://tuist.invalid/acme/private.git", CommitSHA: first, SourceURL: source.URL, Script: "echo never"})
+
+	if result != "failed" || strings.Contains(f.log(), "never") {
+		t.Errorf("result = %q\n%s", result, f.log())
+	}
+}
+
 func TestAMissingCommitFailsTheJob(t *testing.T) {
 	repo, _, _ := repository(t)
 	f := &fakeServer{}

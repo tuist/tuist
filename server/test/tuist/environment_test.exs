@@ -116,6 +116,13 @@ defmodule Tuist.EnvironmentTest do
     end
   end
 
+  describe "legacy_bitrise_account_ids/1" do
+    test "reads account IDs and ignores anything that isn't one" do
+      assert Environment.legacy_bitrise_account_ids(" 3279, 5330,,12abc, -4, 0 ,8643 ") == [3279, 5330, 8643]
+      assert Environment.legacy_bitrise_account_ids(nil) == []
+    end
+  end
+
   describe "kura_thin_region_ids/0" do
     test "reads the trimmed region IDs enrolled in thin Kura volumes" do
       stub(System, :get_env, fn

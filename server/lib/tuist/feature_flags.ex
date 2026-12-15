@@ -197,6 +197,14 @@ defmodule Tuist.FeatureFlags do
       FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
   end
 
+  @doc """
+  Whether the account may create Android emulators
+  (`Tuist.Sandboxes.Simulators`). Off for every account in every environment
+  until the `android` sandbox template is installed on its region's nodes;
+  enable it per account with the `:android_emulators` flag.
+  """
+  def android_emulators_enabled?(account), do: FunWithFlags.enabled?(:android_emulators, for: account)
+
   defp sandbox_platform_flag(:linux), do: :linux_sandboxes
   defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 
@@ -356,6 +364,20 @@ defmodule Tuist.FeatureFlags do
       :runner_image_candidate_rollout,
       account,
       flag_enabled?(:runner_image_candidate_rollout, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's macOS profiles on a line with a shape trial pool
+  (`<pool>-trial-<n>vcpu`, `rackFleet.runners.trialPools`) run there, on a
+  bigger guest billed as the profile's shape, instead of the line's own pool.
+  Lines without a trial pool are unaffected.
+  """
+  def runner_shape_trial_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_shape_trial,
+      account,
+      flag_enabled?(:runner_shape_trial, account, flags)
     )
   end
 

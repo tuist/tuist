@@ -186,13 +186,18 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
+    # before this deploys; remove after 2027-01-01.
+    legacyBitriseAccounts:
+      enabled: true
     # Only production: the Claude Console's federation trusts the
     # https://tuist.dev/oidc/claude-linked-billing issuer alone.
     claudeLinkedBilling:
       enabled: true
-    # Sign in with ChatGPT (Zero to Bazel): CHATGPT/client_id in this env's vault.
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
     chatgpt:
-      enabled: true
+      enabled: false
     # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
     zeroToBazelGithubApp:
       enabled: true
@@ -329,7 +334,7 @@ server:
     # TLS distribution, one step per deploy: off -> accept -> on -> only.
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
-      mode: "accept"
+      mode: "on"
   # TLS for the internal API's in-cluster callers, one step per deploy:
   # off -> serve -> use. Back the same way. See "Encrypting internal links"
   # in README.md.
@@ -474,12 +479,16 @@ server:
         {"keys":[{"use":"sig","kty":"RSA","kid":"RlVpaMmFrqqIHY46_HT42inm4mfvqBKfwLVJiPCcl7g","alg":"RS256","n":"urnlzTgGSYHPHyc-sjXI7lzdx3ChfMpqUMpwuj1vgBMywpvdjFEKZ-5xWBBfS_GIna4q--YBau4zo21xFw0Jd-Ye8l4daXozFTwB1oOv-xOoIL7YITR8dtXsXzqeGIKx1rt90jE2vgvYQDBnkIf9ohgDIApbLICYGSAko5MfdypYhiO52KOxum8nB5dwIaKhr2-DiLQtFQbl__c6Uk2dFpW0_5u4d-uO6yspp5iVo54sc7XIlFNxPBlx2uVQZe8tvTH9Ipc_sovDjMfoKH7g0fG14q6xQU5CkQD1pNS__6J3xFvFYQEp3wXu4i_Rin65EI9GvNKtbZkH-sQ5e8jzLw","e":"AQAB"}]}
 
   # At 5 the HPA sat at its maximum while CPU ran at ~135% of target, and the
-  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). md-0 in
-  # infra/k8s/clusters/workloads/production/cluster.yaml is sized for 7.
+  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). At 7 it
+  # sat at its maximum again with CPU at 104-139% of a 1 CPU request
+  # (2026-12-14). md-0 in infra/k8s/clusters/workloads/production/cluster.yaml
+  # is sized for 10 plus rollout surge and one lost node, but Postgres's
+  # max_connections (400) holds 8: a rollout can keep two web pools per
+  # replica open (infra/mise/tasks/helm/server-rollout.sh checks the budget).
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 7
+    maxReplicas: 8
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
@@ -527,12 +536,15 @@ server:
     enabled: true
 
   # Full prod resource envelope — sized against the ccx23 worker. Replicas
-  # use 1–1.3 cores, but 1500m left only one md-0 node with room for a
-  # rollout's new pod and production deploys stalled on "Insufficient cpu"
-  # (2026-12-03). Raise this only together with md-0 capacity.
+  # use 1.1–1.3 cores. At a 1000m request the scheduler placed one on a node
+  # whose real usage reached 98%, and its requests ran up to 18 times slower
+  # than the other replicas' (2026-12-14), so the request now covers real use.
+  # 1500m stalled deploys on "Insufficient cpu" with 11 md-0 nodes
+  # (2026-12-03); md-0 grew to 15 for it. Change this only together with
+  # md-0 capacity.
   resources:
     requests:
-      cpu: "1000m"
+      cpu: "1500m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
@@ -709,19 +721,21 @@ kuraVolumesCSI:
   # gnbzx-gmn2k and gnbzx-d5ltg, us-central 9bg76-5kr98 and 9bg76-9rhgh, every
   # us-east host (converted 2026-11-11 to 11-13 through the landing box
   # 5764k-5p29k), every us-west host, the eu-east landing box nh9pb-7bnjr
-  # (lvm-v1 since 2026-11-13), and both ap-southeast hosts.
+  # (lvm-v1 since 2026-11-13), both ap-southeast hosts, and the racks' storage
+  # nodes alder-store-a and larch-store-a (pools prepared 2026-12-11 and 12-13).
   # Only accounts on the kura_thin_volumes flag move; listing a region changes
   # no other manifest.
-  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  thinRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
   # Every account in these regions is on thin. sa-west and us-central were
   # converted host by host (2026-11-09), us-east, us-west and ap-southeast the
   # same way (2026-11-13 and 11-14); eu-east is converting through its landing
   # box, and eu-west host by host through ndgzl (wise and bumble moved to
   # eu-east meanwhile). New instances land only on thin-ready nodes.
   #
-  # ber1-runners stays off thin until both its storage nodes, alder-store-a
-  # and larch-store-a, are lvm-v1 and enrolled.
-  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast]
+  # ber1-runners has one storage node per site, so each site converts in place:
+  # mark its node tuist.dev/kura-lvm-migrate=in-place (not cordoned) after
+  # moving every primary to the other site (kura-controller/thin-migration.md).
+  thinEnrolledRegions: [eu-west, sa-west, us-central, us-east, eu-east, us-west, ap-southeast, ber1-runners]
 
 # CloudNativePG cluster — production shape. 3 instances (primary + 2
 # sync replicas), 100Gi per instance. Each instance is a streaming
@@ -2118,13 +2132,21 @@ rackFleet:
         outlet: "10"
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
-    # `guestShapes` below), both dimensions binding at the same count, and 2 of
-    # the 18 cores and 16 of the 64 GB left to the host. Apple's licence caps a
-    # host at two macOS guests. Benchmarked on ber1-runner-b01 in October 2026:
-    # two 8 vCPU guests built about 10% faster than two 6 vCPU guests and a host
-    # finished about 12% more builds an hour; a ninth vCPU per guest and more
-    # memory per vCPU changed nothing.
-    hostCPU: 16
+    # `guestShapes` below): memory and Apple's two-guest cap (`guestCapacity`,
+    # tart-kubelet's `tuist.dev/macos-vm`) bind those, with 16 of the 64 GB
+    # left to the host. The M5 Pro has 18 cores (6 at the top performance
+    # level, 12 below), all advertised: a guest's vCPUs are host threads macOS
+    # schedules on any core, so nothing ever reserved cores for the host, and
+    # with 8 vCPU guests the 2 unclaimed cores still absorb its work. The 18
+    # let a 9 vCPU guest (`trialPools` below) sit beside an 8 or a 9.
+    # Benchmarked on ber1-runner-b01 in October 2026: two 8 vCPU guests built
+    # about 10% faster than two 6 vCPU guests and a host finished about 12%
+    # more builds an hour; a ninth vCPU per guest and more memory per vCPU
+    # changed nothing for builds. On 2026-12-15 runnersbench's CI total ran
+    # 30.4 s on a 9 vCPU guest against 32.0 s on 8 with the host idle, and
+    # 35.7 s against 37.1 s with 9 or 8 busy threads standing in for the other
+    # guest.
+    hostCPU: 18
     hostMemoryMB: 49152
     guestCapacity: 2
     # guests x 2 + 1: a Pod stays bound to its Node after it finishes, so each
@@ -2184,7 +2206,8 @@ rackFleet:
   #
   # bundle-26 and bundle-27 also keep one runner each whatever their history.
   # `tuist-macos` resolves to 26.6 for the accounts created before 27.2
-  # became the catalog default, and a new account's first job lands on 27.2.
+  # became the catalog default, and a new account's first job lands on the
+  # default, 27.3 since 2026-12-14.
   #
   runners:
     enabled: true
@@ -2206,7 +2229,7 @@ rackFleet:
       maxLearnedWarmPoolFloor: 8
       maxReplicas: 82
     xcodeOverrides:
-      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
+      # The Tahoe Xcode 27 bundle (27.0 to 27.3). Every account's Tahoe
       # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
       # no Tahoe image of their own. Its image ranks in the golden budget by demand
       # and staging places it only where it fits, so it keeps one runner, as
@@ -2247,10 +2270,15 @@ rackFleet:
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
       # that moves to Golden Gate keeps the warm runners it had (Qonto's
       # fan-outs reached 14 at once).
+      # It keeps three, not one, because the learned spare drops to one an
+      # hour after the pool's last job (`LearnedSpare`): on 2026-12-13 it held
+      # 1 from 16:20, so a 3-job fan-out at 16:47 started one job in 2 s and
+      # booted two cold (32 and 33 s). Three covers small fan-outs on a quiet
+      # pool for two more idle 8 vCPU runners.
       "bundle-27-macos-27":
         autoscaling:
           enabled: true
-          minWarmPoolFloor: 1
+          minWarmPoolFloor: 3
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 82
         shapes:
@@ -2292,6 +2320,22 @@ rackFleet:
         vcpus: 16
         memoryGb: 48
         diskGb: 400
+    # A 9 vCPU guest for the Golden Gate line's 8 vCPU / 24 GB jobs, for the
+    # accounts on `runner_shape_trial` (Tuist's own to start), billed as 8 vCPU.
+    # A busy trial runner holds the slot the same job would have held on the
+    # line. The trial adds at most one warm runner on top of the line's,
+    # funded after pools with cold jobs, and idle it yields to any pool's
+    # queued job like other warm capacity. The line's pool claims and counts
+    # its jobs too, so they wait no longer than they did on the line. Over the
+    # 7 days to 2026-12-15 running macOS jobs peaked at 56 of the rack's 76
+    # guest slots (p99 39).
+    trialPools:
+      "bundle-27-macos-27":
+        vcpus: 9
+        memoryGb: 24
+        autoscaling:
+          minWarmPoolFloor: 1
+          maxReplicas: 4
   # The fleet's sites other than ber1 (`site`). While a site's runners are off,
   # its minis register with their own fleet, tuist-tuist-rack-fleet-<site>, and
   # run nothing. Turning them on moves the minis onto the rack fleet, so the
@@ -2335,6 +2379,11 @@ rackLinuxFleet:
     externalSecret:
       enabled: true
       item: TAILSCALE_RACK_NODES
+    # The releases the nodes ran before any pin (2026-12-04), the revert
+    # targets in infra/cluster-api-provider-tuist/AGENTS.md, and 1.106.4, the
+    # first release with post-quantum key exchange, which a node runs only
+    # once its RackLinuxMachine carries tuist.dev/tailscale-version=1.106.4.
+    allowedVersions: ["1.104.5", "1.104.7", "1.106.4"]
   amt:
     provisioningExternalSecret:
       enabled: true
@@ -2480,6 +2529,12 @@ rackLinuxFleet:
       # back on the old install too: this firmware ignores a one-time boot
       # set from the running system. Generation 3 goes through the BMC,
       # which sets the one-time network boot with the host off.
+      # Generation 4 set the BMC's one-time boot to the boot MAC's PXE
+      # entry, and the firmware ignored that too (13 Dec). Generation 5 boots
+      # the installer partition through GRUB, which the firmware cannot skip.
+      # It did, but the partition's vendor-written installer predates forcing
+      # 25G on the N225P and never reached the network. Generation 6 boots
+      # it with today's resident seed.
       # The BMC's address is the lease it holds in larch's provisioning
       # range, on-link on the active edge, until larch.json reserves
       # 192.168.60.23 for it; drop this entry then.
@@ -2488,7 +2543,7 @@ rackLinuxFleet:
         mac: "a0:ad:9f:25:c5:21"
       kuraStorageLayout: lvm-v1
       kuraDataLVSize: 6656G
-      reinstallGeneration: 4
+      reinstallGeneration: 6
   authorizedKeys:
     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB/Y8pQ/HHZ1BKE+DILq/gE7cd8tSiGHcT8pj5wR2f4W marek@tuist.dev"
   preinstall:
@@ -2891,12 +2946,11 @@ sandboxes:
     archiveStoreEgress: true
     rustfsNamespace: rustfs-production
   macos:
-    # Every Xcode is served from a bundle: the default 26.6 boots bundle-26,
-    # whose default it is, and the other Xcode 26 and 27 minors boot their
-    # bundle's templates. Both images rank first in the golden budget, so
-    # every rack host keeps them for sandboxes and CI alike.
-    xcodeVersions: []
-    bundles: ["bundle-27", "bundle-26"]
+    # Sandboxes serve every runner image (`runnersFleet` in
+    # values-managed-common.yaml): the default, Xcode 27.3 on macOS 27, boots
+    # bundle-27-macos-27, and every other Xcode the template of its bundle
+    # on the release asked for. The four images rank first in the golden
+    # budget, so every rack host keeps them for sandboxes and CI alike.
     # The runners-controller converts the rack hosts to the encrypted
     # sandbox store one at a time, emptiest first, without a cordon.
     encryptedStore:
@@ -2908,27 +2962,33 @@ sandboxes:
     # of the 14 to 19 s clone and boot. Each holds one of a rack host's two
     # 8 vCPU slots and gives it up to CI like an idle warm runner.
     #
-    # One pool per image (bundle-26, the default's, and bundle-27) and shape.
-    # On 2026-12-08 the one 8 GiB bundle-26 VM served 89 of the 14 days'
-    # 333 8 GiB template boots: every Xcode 27 create boots bundle-27, and 71
-    # 16 and 24 GiB boots had no pool. Each pool now learns its floor from its
-    # own boots: their burst (at most 2) while used in the last hour, one
-    # while used in the last day, none after a quiet day.
+    # One pool per image (the default's, bundle-27-macos-27, and bundle-26,
+    # the default until the runner catalog's became the sandboxes') and
+    # shape. Each pool learns its floor from its own boots: their burst (at
+    # most 8) while used in the last hour, one while used in the last day,
+    # none after a quiet day. The cap leaves the floor room to follow demand:
+    # at 2, MobileNext's bursts of 3 to 4 creates on `macos` 16 GiB in
+    # December 2026 booted 9 of their 35 creates cold. Idle warm VMs give
+    # their slot to queued CI jobs, so a higher floor does not starve CI.
+    # The default's pools keep one VM each while the
+    # creates that named no Xcode, which booted bundle-26 until then, teach
+    # them a floor of their own.
     warm:
       enabled: true
       fleetSelector: tuist-tuist-rack-fleet
-      bundles: ["bundle-27"]
+      bundles: ["bundle-26"]
       memoryMB: [8192, 16384, 24576]
       minWarmPoolFloor: 0
-      maxLearnedWarmPoolFloor: 2
-      maxReplicas: 2
+      defaultMinWarmPoolFloor: 1
+      maxLearnedWarmPoolFloor: 8
+      maxReplicas: 8
 
 # Account images: the no-exec OCI-to-ext4 builder (a non-root Kata Job) and
 # sandboxd installing converted images as `img-<sha256>` templates, qualified
 # end to end on staging and canary. Same builder digest as canary.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:789e9018c7ce66d2cc512676a38ae1d52a8d0bda95a875cfbc5fc8b1ddb91729
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
@@ -3167,16 +3227,24 @@ runnersFleetLinux:
       # no seat from 14:03 to 15:18 (113 jobs that day, 12 the day before).
       # At 7 it requests 14, and two seat on one host.
       guestVCPUs: 7
+      # Two per host only happens when the second lands beside the first and
+      # small runners leave that half free; by chance they rarely did. On
+      # 2026-12-14 Fitify's bursts of 10 to 21 jobs saw 11 Pods wait for a
+      # host and a queue p90 of 154 s. With pairing the 13 hosts this shape
+      # may use seat about 23 instead of about 13.
+      pairOnHost: true
       # Two protected warm runners (protectFloorFromSandboxes), so a burst's
       # first jobs start warm instead of waiting for 14 free CPUs on a shared
       # host. After the 2026-12-10 21:20 changes the scheduler refused this
       # pool 84 times against 33 seats, and its queue p90 was 117 s while
       # 16vcpu-32gb, 4vcpu-16gb and 2vcpu-8gb met 10 s. Sandboxes cannot
       # reclaim them; together they hold 28 CPUs, about one host.
+      # Up to 6 learned spares while the pool is in use: paired, they hold
+      # 3 hosts, and cover most of Fitify's 10-job bursts warm.
       autoscaling:
         minWarmPoolFloor: 2
         protectFloorFromSandboxes: true
-        maxLearnedWarmPoolFloor: 2
+        maxLearnedWarmPoolFloor: 6
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
     # so each Pod reserves 37 GiB instead of 35.5 GiB.
     - vcpus: 16

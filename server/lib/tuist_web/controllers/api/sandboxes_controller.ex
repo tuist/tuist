@@ -19,6 +19,8 @@ defmodule TuistWeb.API.SandboxesController do
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.SandboxError, as: Error
 
+  require Logger
+
   plug(TuistWeb.Plugs.LoaderPlug)
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -35,7 +37,12 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_launch,
     :simulator_open_url,
     :simulator_install,
-    :simulator_upload
+    :simulator_upload,
+    :simulator_logs,
+    :simulator_crashes,
+    :simulator_crash,
+    :start_simulator_recording,
+    :stop_simulator_recording
   ]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
@@ -121,11 +128,19 @@ defmodule TuistWeb.API.SandboxesController do
   @agent_environment_schema %Schema{
     title: "SandboxAgentEnvironment",
     description:
-      "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment.",
+      "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment.",
     type: :object,
     properties: %{
       id: %Schema{type: :integer},
-      kind: %Schema{type: :string, enum: ["managed_agents", "claude_code"], default: "managed_agents"},
+      kind: %Schema{
+        type: :string,
+        description: "The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.",
+        default: "managed_agents"
+      },
+      environment_id: %Schema{
+        type: :string,
+        description: "The provider's environment identifier."
+      },
       anthropic_environment_id: %Schema{type: :string},
       name: %Schema{type: :string, nullable: true},
       platform: %Schema{type: :string, enum: ["linux", "darwin"], default: "linux"},
@@ -383,7 +398,7 @@ defmodule TuistWeb.API.SandboxesController do
 
   operation(:create_agent_environment,
     tags: ["Sandbox agent environments"],
-    summary: "Connect an Anthropic environment.",
+    summary: "Connect a self-hosted agent environment.",
     description:
       "Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.",
     operation_id: "createSandboxAgentEnvironment",
@@ -399,30 +414,42 @@ defmodule TuistWeb.API.SandboxesController do
            |> Map.merge(%{
              kind: %Schema{
                type: :string,
-               enum: ["managed_agents", "claude_code"],
+               enum: ["managed_agents", "claude_code", "gemini_managed_agents"],
                default: "managed_agents",
                description:
-                 "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+                 "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment."
+             },
+             environment_id: %Schema{
+               type: :string,
+               description:
+                 "The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`)."
              },
              anthropic_environment_id: %Schema{
                type: :string,
-               description: "The Anthropic environment identifier: env_... or, for claude_code, ccpool_..."
+               description:
+                 "The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents."
              },
              environment_key: %Schema{
                type: :string,
                description:
-                 "The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned."
+                 "The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned."
+             },
+             gemini_api_key: %Schema{
+               type: :string,
+               description:
+                 "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
              },
              name: %Schema{type: :string, maxLength: 100, nullable: true},
              max_idle_seconds: %Schema{type: :integer, minimum: 1, maximum: 3600},
              pause_grace_seconds: %Schema{type: :integer, minimum: 0, maximum: 3600}
            }),
-         required: [:anthropic_environment_id, :environment_key]
+         required: []
        }},
     responses:
       Map.merge(@error_responses, %{
         created: {"Agent environment", "application/json", @agent_environment_schema},
-        bad_request: {"Invalid params", "application/json", Error}
+        bad_request: {"Invalid params", "application/json", Error},
+        bad_gateway: {"Upstream provider error", "application/json", Error}
       })
   )
 
@@ -432,6 +459,7 @@ defmodule TuistWeb.API.SandboxesController do
         :kind,
         :anthropic_environment_id,
         :environment_key,
+        :gemini_api_key,
         :anthropic_api_key,
         :agent_model,
         :agent_system_prompt,
@@ -453,10 +481,30 @@ defmodule TuistWeb.API.SandboxesController do
         :pause_grace_seconds
       ])
 
+    attrs =
+      case Map.get(body_params, :environment_id) do
+        id when is_binary(id) and id != "" -> Map.put_new(attrs, :anthropic_environment_id, id)
+        _ -> attrs
+      end
+
     case Sandboxes.create_agent_environment(account, attrs) do
       {:ok, agent_environment} ->
         log_setup_scripts(conn, agent_environment, attrs)
         conn |> put_status(:created) |> json(serialize_agent_environment(agent_environment))
+
+      {:error, {:gemini_create_failed, :unauthorized}} ->
+        conn |> put_status(:bad_request) |> json(%{message: "Gemini rejected the provided gemini_api_key."})
+
+      {:error, {:gemini_create_failed, reason}} ->
+        Logger.warning(
+          "sandboxes: failed to create Gemini self-hosted environment",
+          account_id: account.id,
+          reason: inspect(reason)
+        )
+
+        conn
+        |> put_status(:bad_gateway)
+        |> json(%{message: "Failed to create a Gemini self-hosted environment. Try again."})
 
       {:error, %Ecto.Changeset{} = changeset} ->
         sandbox_error(conn, changeset)
@@ -842,7 +890,11 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def update_settings(%{assigns: %{selected_account: account}, body_params: body} = conn, _params),
-    do: respond(conn, Query.run(:update_settings, account, string_keys(body)))
+    do:
+      respond(
+        conn,
+        Query.run(:update_settings, account, string_keys(body), TuistWeb.Authentication.authenticated_subject(conn))
+      )
 
   operation(:create,
     tags: ["Sandboxes"],
@@ -1059,6 +1111,92 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def simulator_open_url(conn, params), do: simulator_action(conn, :open_url, params)
+
+  operation(:simulator_logs,
+    tags: ["Sandbox simulators"],
+    summary: "Read an app's log on a simulator.",
+    description:
+      "Returns the last `since_seconds` (default 60, at most 600) of the log of the installed app with `app_id`, in `log`'s compact style, cut to its newest lines past about 900 KB (`truncated`). Only one app's log is read: the whole simulator logs tens of MB a second.",
+    operation_id: "getSimulatorLogs",
+    parameters: SandboxSchemas.parameters(:simulator_logs),
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Log", "application/json", SandboxSchemas.response(:simulator_logs)})
+  )
+
+  def simulator_logs(conn, params), do: simulator_action(conn, :logs, params)
+
+  operation(:simulator_crashes,
+    tags: ["Sandbox simulators"],
+    summary: "List a simulator's crash reports.",
+    description:
+      "Lists the newest 50 crash reports of apps on the simulator. A report appears about 15 seconds after the crash.",
+    operation_id: "listSimulatorCrashes",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Crash reports", "application/json", SandboxSchemas.response(:simulator_crashes)}
+      )
+  )
+
+  def simulator_crashes(conn, params), do: simulator_action(conn, :crashes, params)
+
+  operation(:simulator_crash,
+    tags: ["Sandbox simulators"],
+    summary: "Get a simulator's crash report.",
+    operation_id: "getSimulatorCrash",
+    parameters:
+      @simulator_parameters ++
+        [
+          name: [
+            in: :path,
+            type: :string,
+            required: true,
+            description: "The report's `name`, as `listSimulatorCrashes` gives it."
+          ]
+        ],
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Crash report", "application/json", SandboxSchemas.response(:simulator_crash)}
+      )
+  )
+
+  def simulator_crash(conn, params), do: simulator_action(conn, :crash, params)
+
+  operation(:start_simulator_recording,
+    tags: ["Sandbox simulators"],
+    summary: "Start recording a simulator's screen.",
+    description:
+      "Starts recording the simulator's screen as an H.264 video and answers at once. The recording stops by itself after 5 minutes; stop it with `stopSimulatorRecording` to get the video. Starting while recording keeps the running recording.",
+    operation_id: "startSimulatorRecording",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Recording", "application/json", SandboxSchemas.response(:start_simulator_recording)}
+      )
+  )
+
+  def start_simulator_recording(conn, params), do: simulator_action(conn, :record_start, params)
+
+  operation(:stop_simulator_recording,
+    tags: ["Sandbox simulators"],
+    summary: "Stop recording a simulator's screen.",
+    description:
+      "Stops the recording, or takes one that reached its 5-minute limit, and returns a URL to download the MP4 from until `expires_at`, an hour from now.",
+    operation_id: "stopSimulatorRecording",
+    parameters: @simulator_parameters,
+    responses:
+      @simulator_error_responses
+      |> Map.put(:ok, {"Recording", "application/json", SandboxSchemas.response(:stop_simulator_recording)})
+      |> Map.put(:conflict, {"The simulator is not recording, or not ready", "application/json", Error})
+  )
+
+  def stop_simulator_recording(conn, params), do: simulator_action(conn, :record_stop, params)
 
   defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
     body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}
@@ -1503,7 +1641,10 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def index_commands(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, fn sandbox -> json(conn, %{commands: Commands.list(sandbox)}) end)
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "list commands")
+      json(conn, %{commands: Commands.list(sandbox)})
+    end)
   end
 
   operation(:show_command,
@@ -1531,6 +1672,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   def show_command(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id} = params} = conn, _params) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "show command")
+
       case Commands.wait(sandbox, params.command_id, Map.get(params, :wait_seconds, 0)) do
         {:ok, command} -> json(conn, command)
         {:error, :not_found} -> not_found(conn, "Command not found.")
@@ -1576,6 +1719,7 @@ defmodule TuistWeb.API.SandboxesController do
         _params
       ) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "stream command logs")
       offsets = {Map.get(params, :stdout_offset, 0), Map.get(params, :stderr_offset, 0)}
 
       # The first read answers before the response starts, so an unknown
@@ -1702,6 +1846,8 @@ defmodule TuistWeb.API.SandboxesController do
     data = Map.get(body_params, :data) || ""
 
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "write command stdin")
+
       case Commands.write_stdin(
              sandbox,
              params.command_id,
@@ -1733,6 +1879,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   def cancel_command(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id} = params} = conn, _params) do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "cancel command")
+
       case Commands.cancel(sandbox, params.command_id) do
         {:ok, command} -> json(conn, command)
         {:error, :not_found} -> not_found(conn, "Command not found.")
@@ -1767,7 +1915,10 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_upload(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, &json(conn, Map.delete(Uploads.create(account, &1), :id)))
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "create upload")
+      json(conn, Map.delete(Uploads.create(account, sandbox), :id))
+    end)
   end
 
   # The ingress takes request bodies up to 50 MiB (`proxy-body-size` in
@@ -2270,6 +2421,7 @@ defmodule TuistWeb.API.SandboxesController do
       :inserted_at,
       :updated_at
     ])
+    |> Map.put(:environment_id, agent_environment.anthropic_environment_id)
     |> Map.put(:has_api_key, is_binary(agent_environment.anthropic_api_key))
     |> Map.put(:federation_issuer_url, Federation.issuer(agent_environment.account_id))
     |> Map.put(:federation_subject, Federation.subject(agent_environment))

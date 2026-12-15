@@ -3,8 +3,25 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
   # reaches it, so these cover the transport and not only the service functions.
   # Not async: the listener's processes use the shared database sandbox.
   use TuistTestSupport.Cases.DataCase, async: false
+  use Mimic
 
+  alias Once.Events.V1.BatchAck
+  alias Once.Events.V1.DependencyInventoryChunk
+  alias Once.Events.V1.DependencyInventoryCompleted
+  alias Once.Events.V1.DependencyInventoryCoverage
+  alias Once.Events.V1.GetRunAckRequest
+  alias Once.Events.V1.ResolvedDependency
+  alias Once.Events.V1.RunCompleted
+  alias Once.Events.V1.RunEvent
+  alias Once.Events.V1.RunEventAck
+  alias Once.Events.V1.RunEventBatch
+  alias Once.Events.V1.RunEventService.Stub
+  alias Once.Events.V1.RunStarted
+  alias Tuist.Environment
+  alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.GRPCEndpoint
+  alias Tuist.OnceEvents.RunEventService
   alias Tuist.Projects
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -15,6 +32,21 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
     options = GRPCEndpoint.server_options(port)
     start_supervised!({GRPC.Server.Supervisor, options})
     %{port: port, max_body_size: options[:max_body_size]}
+  end
+
+  test "license support is only advertised when both rollout flags are enabled" do
+    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: true, declared_license: false} end)
+    assert RunEventService.get_server_capabilities(nil, nil).supported_features == ["dependency_inventory.v1"]
+
+    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: true, declared_license: true} end)
+
+    assert RunEventService.get_server_capabilities(nil, nil).supported_features == [
+             "dependency_inventory.v1",
+             "dependency_inventory.declared_license.v1"
+           ]
+
+    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: false, declared_license: true} end)
+    assert RunEventService.get_server_capabilities(nil, nil).supported_features == []
   end
 
   test "a stream whose body ends inside a message ends the call", %{port: port} do
@@ -39,6 +71,57 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
 
     assert call(port, "GetArgvHashKey", body, []) ==
              {:ok, Integer.to_string(GRPC.Status.resource_exhausted())}
+  end
+
+  test "an authenticated client can reconnect and replay an inventory over gRPC", %{port: port} do
+    project = ProjectsFixtures.project_fixture()
+    metadata = %{"authorization" => "Bearer " <> Projects.create_project_token(project)}
+    run_id = "wire-inventory"
+
+    completion = %DependencyInventoryCompleted{
+      scope_id: "build://demo:smoke",
+      chunk_count: 1,
+      dependency_count: 1,
+      state: :INVENTORY_STATE_COMPLETE,
+      coverage: [%DependencyInventoryCoverage{resolver_family: "go.v1", resolver_id: String.duplicate("a", 64)}]
+    }
+
+    chunk = %DependencyInventoryChunk{
+      scope_id: completion.scope_id,
+      dependencies: [%ResolvedDependency{namespace: "go", name: "fixture.test/component", source_id: <<1::256>>}]
+    }
+
+    batch = %RunEventBatch{
+      run_id: run_id,
+      batch_id: "wire-inventory-1",
+      seq_from: 1,
+      events: [
+        %RunEvent{seq: 1, payload: {:run_started, %RunStarted{}}},
+        %RunEvent{seq: 2, payload: {:dependency_inventory_chunk, chunk}},
+        %RunEvent{seq: 3, payload: {:dependency_inventory_completed, completion}},
+        %RunEvent{seq: 4, payload: {:run_completed, %RunCompleted{}}}
+      ]
+    }
+
+    for _attempt <- 1..2 do
+      assert {:ok, channel} = GRPC.Stub.connect("localhost:#{port}", adapter: GRPC.Client.Adapters.Mint)
+
+      try do
+        stream = channel |> Stub.publish_run_events(metadata: metadata) |> GRPC.Stub.send_request(batch, end_stream: true)
+        assert {:ok, replies} = GRPC.Stub.recv(stream)
+        assert [{:ok, %BatchAck{acked_seq: 4, disposition: :ACK_DISPOSITION_ACCEPTED}}] = Enum.to_list(replies)
+
+        assert {:ok, %RunEventAck{acked_seq: 4, expected_next_seq: 5}} =
+                 Stub.get_run_ack(channel, %GetRunAckRequest{run_id: run_id}, metadata: metadata)
+      after
+        GRPC.Stub.disconnect(channel)
+      end
+    end
+
+    run = OnceEvents.get_run(project.id, run_id)
+    assert {[scope], false} = DependencyInventory.list_scopes(run, 1)
+    assert %{complete?: true, dependencies: 1} = DependencyInventory.coverage(run, scope)
+    assert {[%{name: "fixture.test/component", scan: nil}], false} = DependencyInventory.list_dependencies(scope, 1)
   end
 
   defp call(port, rpc, body, headers) do

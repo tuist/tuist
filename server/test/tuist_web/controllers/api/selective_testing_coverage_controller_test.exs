@@ -297,6 +297,28 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert json_response(conn, :not_found)["message"] == "Test impact analysis isn't enabled for this project."
     end
 
+    test "rejects more, or longer, client globs than it matches", %{conn: conn, user: user, project: project} do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      for {key, patterns} <- [
+            paths: Enum.map(1..1001, &"Module#{&1}/**"),
+            tracked_files: Enum.map(1..1001, &"Module#{&1}/**"),
+            paths: [String.duplicate("a", 255) <> "**"],
+            tracked_files: [String.duplicate("a", 255) <> "**"]
+          ] do
+        assert conn |> post(url, Map.put(@run_params, key, patterns)) |> json_response(:bad_request), "#{key}"
+      end
+
+      # A large umbrella's generated paths, two per path dependency, stay accepted.
+      umbrella = for i <- 1..300, sub <- ["lib", "priv"], do: "apps/app_#{i}/#{sub}/**"
+
+      assert %{"outcome" => _} =
+               conn
+               |> post(url, @run_params |> Map.put(:paths, umbrella) |> Map.put(:tracked_files, umbrella))
+               |> json_response(:ok)
+    end
+
     test "records a fallback without a baseline", %{conn: conn, user: user, project: project} do
       stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
 
@@ -314,6 +336,52 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       refute Map.has_key?(response, "skipped_tests")
       assert_schema(response, "TestImpactRun", Spec.spec())
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
+    end
+
+    test "records who created a dirty run and keeps at most 100 of its uncommitted files", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      uncommitted =
+        for index <- 1..101, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
+
+      response =
+        conn
+        |> post(~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: uncommitted
+        })
+        |> json_response(:ok)
+
+      assert {:ok, run} = Storage.get_run(project.id, response["id"])
+      assert {run.auth_subject, run.actor_account_id, run.auth_token_id} == {"user", user.account.id, ""}
+      assert %{complete: false, files: files} = Storage.checkouts(project.id, [run.id])[run.id]
+      assert length(files) == 100
+    end
+
+    test "refuses uncommitted files with a path longer than a file system allows", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      conn =
+        post(conn, ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs", %{
+          build_system: "xcode",
+          head_sha: "head",
+          modules: [%{name: "AppTests"}],
+          dirty: true,
+          uncommitted_files: [%{path: String.duplicate("a", 4_097), status: "M", blob: "w", head_blob: "h"}]
+        })
+
+      assert json_response(conn, :bad_request)
     end
 
     test "falls back with the client's reason when it can't diff the stored files itself", %{

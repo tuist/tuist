@@ -156,11 +156,13 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
           {:cancel, {:creator_unavailable, reason}}
         end
 
+      # A verified token that proves no creator, or proves another thread's,
+      # fails the same way on every retry.
       {:error, :invalid_token} ->
-        {:error, :invalid_creator_proof}
+        give_up(sandbox, :invalid_creator_proof)
 
       false ->
-        {:error, :creator_thread_mismatch}
+        give_up(sandbox, :creator_thread_mismatch)
 
       {:error, reason} ->
         {:error, {:creator_unavailable, reason}}
@@ -168,5 +170,14 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
       _ ->
         {:error, :creator_unavailable}
     end
+  end
+
+  defp give_up(sandbox, reason) do
+    Sentry.capture_message("Amp Orb creator proof was rejected",
+      level: :warning,
+      extra: %{sandbox_id: sandbox.id, reason: reason}
+    )
+
+    {:cancel, reason}
   end
 end

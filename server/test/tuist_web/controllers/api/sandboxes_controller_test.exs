@@ -143,6 +143,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   end
 
   test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
+    # Creator-only access leaves simulators' Macs, which no one creates, to the whole account.
+    account = account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
     udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
     devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
     image = Base.encode64("jpeg")
@@ -160,6 +162,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         cond do
           env["TUIST_INPUT"] -> udid
           env["TUIST_TARGET"] -> "390 844\n" <> image
+          env["TUIST_SINCE"] -> "0\nApp[42:1] launched\n"
+          env["TUIST_CRASH"] -> ~s({"app_name":"App"})
           true -> udid <> "\n" <> JSON.encode!(devices)
         end
 
@@ -195,6 +199,28 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
 
     assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_TARGET" => "device"}}
+
+    assert %{"logs" => "App[42:1] launched\n", "truncated" => false, "since_seconds" => 30} =
+             ci
+             |> get(
+               ~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/logs?app_id=dev.tuist.App&since_seconds=30"
+             )
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{
+                       "TUIST_SESSION" => ^id,
+                       "TUIST_DEVICE" => ^udid,
+                       "TUIST_APP_ID" => "dev.tuist.App",
+                       "TUIST_SINCE" => "30"
+                     }}
+
+    assert %{"name" => "App-2026-12-14-120000.ips", "report" => ~s({"app_name":"App"})} =
+             ci
+             |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/crashes/App-2026-12-14-120000.ips")
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => ^udid, "TUIST_CRASH" => "App-2026-12-14-120000.ips"}}
 
     # The body cannot point the action at another session or Mac.
     ci
@@ -663,6 +689,103 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         |> json_response(:bad_request)
 
       assert response["message"] =~ "does not name a claude_code environment"
+    end
+
+    test "connects a Gemini Managed Agents environment with environment_id and rejects invalid ids", %{
+      conn: conn,
+      account: account
+    } do
+      response =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "2d08f6d4-gemini-env",
+          environment_key: "ek_live_gemini_secret",
+          name: "Gemini Linux",
+          platform: "linux"
+        })
+        |> json_response(:created)
+
+      assert %{
+               "kind" => "gemini_managed_agents",
+               "environment_id" => "2d08f6d4-gemini-env",
+               "anthropic_environment_id" => "2d08f6d4-gemini-env",
+               "platform" => "linux",
+               "enabled" => true
+             } = response
+
+      refute Map.has_key?(response, "environment_key")
+      refute inspect(response) =~ "ek_live_gemini_secret"
+
+      invalid =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          environment_id: "environments/2d08f6d4",
+          environment_key: "ek_live_gemini_secret"
+        })
+        |> json_response(:bad_request)
+
+      assert invalid["message"] =~ "does not name a gemini_managed_agents environment"
+    end
+
+    test "provisions a Gemini Managed Agents environment in one step using a one-time gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_one_time" ->
+        {:ok, %{environment_id: "gem-auto-1", environment_key: "ek_auto_secret"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_one_time",
+          name: "Gemini One Step"
+        })
+        |> json_response(:created)
+
+      assert body["kind"] == "gemini_managed_agents"
+      assert body["environment_id"] == "gem-auto-1"
+      assert body["name"] == "Gemini One Step"
+      refute Map.has_key?(body, "environment_key")
+      refute Map.has_key?(body, "gemini_api_key")
+    end
+
+    test "does not call Google when local attributes are invalid alongside gemini_api_key", %{
+      conn: conn,
+      account: account
+    } do
+      reject(Tuist.Sandboxes.Gemini.Client, :create_environment, 1)
+
+      conn
+      |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+        kind: "gemini_managed_agents",
+        gemini_api_key: "AIza_never_called",
+        setup_script: "echo nope"
+      })
+      |> json_response(:bad_request)
+    end
+
+    test "returns a generic 502 message without leaking upstream details on Gemini provisioning failure", %{
+      conn: conn,
+      account: account
+    } do
+      expect(Tuist.Sandboxes.Gemini.Client, :create_environment, fn "AIza_boom" ->
+        {:error, {:http, 500, "internal upstream stack trace"}}
+      end)
+
+      body =
+        conn
+        |> post("/api/accounts/#{account.name}/sandboxes/agent-environments", %{
+          kind: "gemini_managed_agents",
+          gemini_api_key: "AIza_boom"
+        })
+        |> json_response(:bad_gateway)
+
+      assert body["message"] == "Failed to create a Gemini self-hosted environment. Try again."
+      refute body["message"] =~ "stack trace"
     end
 
     test "a Claude Code environment selects and clears an account image", %{conn: conn, account: account} do
@@ -1294,7 +1417,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert get_resp_header(conn, "retry-after") == ["300"]
     end
 
-    test "limits how fast an account creates sandboxes", %{conn: conn, account: account} do
+    test "does not rate-limit creates that succeed", %{conn: conn, account: account} do
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1000, sandbox_memory_gb_limit: 1000})
+      stub(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      until_next_window = 60_000 - rem(System.system_time(:millisecond), 60_000)
+      if until_next_window < 10_000, do: Process.sleep(until_next_window + 50)
+
+      for _ <- 1..12 do
+        assert %{"id" => _} =
+                 conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created)
+      end
+    end
+
+    test "limits how often an account's creates are refused", %{conn: conn, account: account} do
       stub(Capacity, :place, fn _ -> {:error, :no_node} end)
 
       # The limit is a fixed one-minute window aligned to the clock, which a
@@ -1829,6 +1966,35 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn
       |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands/#{Ecto.UUID.generate()}/logs")
       |> json_response(:not_found)
+    end
+
+    test "reading, driving and uploading to a sandbox's commands log their caller", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      member = conn.assigns.current_user
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Nodes, :call, fn _node, _op, _args, _opts -> {:error, :not_connected} end)
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+      command = Ecto.UUID.generate()
+
+      for {kind, method, path, body} <- [
+            {"list commands", :get, "commands", %{}},
+            {"show command", :get, "commands/#{command}", %{}},
+            {"stream command logs", :get, "commands/#{command}/logs", %{}},
+            {"write command stdin", :post, "commands/#{command}/stdin", %{data: Base.encode64("secret")}},
+            {"cancel command", :post, "commands/#{command}/cancel", %{}},
+            {"create upload", :post, "uploads", %{}}
+          ] do
+        log =
+          capture_log([level: :info], fn ->
+            conn
+            |> put_req_header("content-type", "application/json")
+            |> dispatch(@endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/#{path}", body)
+          end)
+
+        assert log =~ "sandboxes: #{kind} in #{sandbox.id} of account #{account.id} by user #{member.id}"
+        refute log =~ "secret"
+      end
     end
 
     # Every request that reaches inside a sandbox: runs a command in it,

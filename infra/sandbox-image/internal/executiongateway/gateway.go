@@ -399,7 +399,7 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 					}
 				}
 				if record != nil && !response.CachedResult && response.Result != nil {
-					g.metrics.observePhases(response.Result.ExecutionMetadata, op.QueueWaitsMS)
+					g.metrics.observePhases(account+"/"+project, response.Result.ExecutionMetadata, op.QueueWaitsMS)
 				}
 				// The operation itself succeeded, so the Execute call counts
 				// as OK; only the response says the executor gave up on it.
@@ -437,6 +437,13 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 		started := time.Now()
 		next, err := g.call(ctx, http.MethodGet, account, project, "/operations/"+op.ID+"?after="+url.QueryEscape(op.State), auth, nil)
 		if err != nil {
+			// The credential authorized this operation, so a refusal now means
+			// it expired while the action ran. Clients retry Unavailable with
+			// WaitExecution and a current credential; a revoked one is refused
+			// again there.
+			if c := status.Code(err); c == codes.PermissionDenied || c == codes.Unauthenticated {
+				err = status.Error(codes.Unavailable, "credential refused while waiting; reconnect with WaitExecution")
+			}
 			return codes.Unknown, err
 		}
 		// During a rolling upgrade an older server may ignore the cursor.

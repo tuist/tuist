@@ -62,6 +62,41 @@ struct CargoTestReportTests {
         #expect(cases.allSatisfy { $0["duration"] as? Int == 0 })
     }
 
+    @Test func reportsTheTimesTheRunnerPrintsForTestsItRanOneProcessEach() throws {
+        let report = try #require(read(summary("""
+        test a::slow ... ok <1.250s>
+        test a::fast ... FAILED <0.004s>
+        test b::only ... ok <0.031s>
+        test b::instant ... ok <0.000s>
+        test b::untimed ... ok
+        test b::ignored ... ignored, flaky
+        """, passed: 4, failed: 1, ignored: 1), """
+             Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+        """))
+        #expect(report.modules[0]["duration"] as? Int == 250)
+        let cases = try #require(report.modules[0]["test_cases"] as? [[String: Any]])
+        #expect(cases.map { $0["name"] as? String } == ["slow", "fast", "only", "instant", "untimed", "ignored"])
+        #expect(cases.map { $0["duration"] as? Int } == [1250, 4, 31, 1, 0, 0])
+        let suites = try #require(report.modules[0]["test_suites"] as? [[String: Any]])
+        #expect(suites.map { $0["name"] as? String } == ["a", "b"])
+        #expect(suites.map { $0["duration"] as? Int } == [1254, 32])
+    }
+
+    @Test func runDurationIsTheWallTimeOfBinariesThatRanAtOnce() throws {
+        let report = try #require(read(
+            summary("test unit ... ok", passed: 1) + summary("test api ... ok", passed: 1),
+            """
+                 Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+                 Running tests/api.rs (target/debug/deps/api-0123456789abcdef)
+            """
+        ))
+        #expect(report.duration == 500)
+        let overlapping = report.ran(for: 0.3)
+        #expect(overlapping.duration == 300)
+        #expect(overlapping.modules.map { $0["duration"] as? Int } == [250, 250])
+        #expect(report.ran(for: 2).duration == 2000)
+    }
+
     @Test(arguments: [("ok", 1, 0, 0), ("FAILED", 0, 1, 0), ("ignored", 0, 0, 1)])
     func validatesSummariesWithOnlyOneOutcome(status: String, passed: Int, failed: Int, ignored: Int) throws {
         let report = try #require(read(

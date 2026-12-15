@@ -328,8 +328,11 @@ func main() {
 	// virtio-pmem device the guest mounts with DAX, for templates whose
 	// initramfs takes one. Changing it rebuilds those shape snapshots.
 	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
+	// Remote execution only: template snapshots boot the guest agent in
+	// embedded executor mode. Changing it rebuilds the shape snapshots.
+	embeddedExecutor := os.Getenv("EMBEDDED_EXECUTOR") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem, embeddedExecutor); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -394,10 +397,11 @@ func main() {
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, FirecrackerVersion: fcVersion, WorkspaceGB: templateWorkspaceGB,
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
-		CacheDrive: cacheDriveInTemplate,
-		Balloon:    balloon,
-		ToolsDrive: toolsDrive,
-		ToolsPmem:  toolsPmem,
+		CacheDrive:       cacheDriveInTemplate,
+		Balloon:          balloon,
+		ToolsDrive:       toolsDrive,
+		ToolsPmem:        toolsPmem,
+		EmbeddedExecutor: embeddedExecutor,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
@@ -672,7 +676,7 @@ func main() {
 
 	disk := diskusage.Accounter{
 		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
-		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
+		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), HostDataDir: os.Getenv("HOST_DATA_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
 	}
 	diskReport := func() protocol.DiskReport {
 		report, err := disk.Report()

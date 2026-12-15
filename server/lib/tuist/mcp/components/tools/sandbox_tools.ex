@@ -11,6 +11,16 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The command actions run the caller's own commands and read what they printed.
   @command_actions [:start_command, :run_command, :list_commands, :read_command, :cancel_command]
 
+  # A cloud simulator's tools that read what its app did; each runs a fixed
+  # script on the simulator's Mac (`Query.run({:simulator, action}, ...)`).
+  @simulator_tools %{
+    simulator_logs: :logs,
+    simulator_crashes: :crashes,
+    simulator_crash: :crash,
+    start_simulator_recording: :record_start,
+    stop_simulator_recording: :record_stop
+  }
+
   # Guest actions reach inside the sandbox: the command actions, and the device
   # actions, which run fixed commands.
   @guest_actions @command_actions ++
@@ -29,7 +39,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :delete_device,
                      :install_simulator_app,
                      :create_snapshot
-                   ]
+                   ] ++ Map.keys(@simulator_tools)
 
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
@@ -105,6 +115,14 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
   end
 
+  defp run(action, account, args, _conn) when is_map_key(@simulator_tools, action) do
+    Query.run({:simulator, @simulator_tools[action]}, account, args)
+  end
+
+  defp run(:update_settings, account, args, conn) do
+    Query.run(:update_settings, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
   defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # Who a command runs as, as on the HTTP API: the user when a user signed in,
@@ -163,9 +181,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     end
   end
 
-  # Installing runs a script on the simulator's Mac, judged like that Mac's own device actions.
-  # Its schema has no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
-  defp guest_access(:install_simulator_app = action, conn, account, %{"simulator_id" => id} = args) do
+  # A simulator's tools run scripts on its Mac, judged like that Mac's own device actions.
+  # Their schemas have no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
+  defp guest_access(action, conn, account, %{"simulator_id" => id} = args)
+       when action == :install_simulator_app or is_map_key(@simulator_tools, action) do
     case Simulators.get(account, id) do
       {:ok, simulator} -> guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
       _ -> :ok
@@ -490,10 +509,16 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.sandbox())
 
+  alias Tuist.Sandboxes.Xcode
+
   @impl EMCP.Tool
   def description,
     do: """
-    Boot a Linux or macOS sandbox from a template, a macOS one from its repository's ready snapshot, or any sandbox from one of the account's snapshots (`snapshot_id`, from `create_sandbox_snapshot`), and return it once it runs. With `snapshot_id`, leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`: the snapshot fixes them. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
+    Boot a Linux or macOS sandbox from a template, a macOS one from its repository's ready snapshot, or any sandbox from one of the account's snapshots (`snapshot_id`, from `create_sandbox_snapshot`), and return it once it runs.
+
+    Create one when the user asks for a sandbox, a remote machine or a cloud simulator, or when the task needs what the machine you run on lacks, such as Xcode on Linux. When the user asks to build, test or run a project that the machine you run on can build, run it there instead: a sandbox bills the account while it runs, and it starts without the user's local changes. When you are unsure, ask the user before creating one.
+
+    With `snapshot_id`, leave out `platform`, `template`, `xcode_version`, `os_version`, `workspace_gb` and `repository`: the snapshot fixes them. Linux sandboxes take 2x4096, 4x8192 or 8x16384 vCPUs x memory MB (default 2x4096); macOS sandboxes take 8x8192, 8x16384 or 8x24576 (default 8x8192). It counts toward the account's sandbox limits. Requires an account member.
 
     #{xcode_guidance()}
 
@@ -510,13 +535,19 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
 
   # The served Xcodes are this server's, so the agent sees what it can pick.
   defp xcode_guidance do
-    case Tuist.Sandboxes.Xcode.versions() do
+    case Xcode.versions() do
       [] ->
         "macOS sandboxes boot one Xcode; `xcode_version` is not available on this server."
 
-      [default | _] = versions ->
-        "For a macOS sandbox, first read the `tuist.toml` at the repository's root: when its `[sandbox.macos]` table pins `xcode` or `os`, pass `repository` and omit `xcode_version` and `os_version`, and the sandbox boots that Xcode and macOS, the pair its ready snapshot was built on. Otherwise find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served: #{Enum.join(versions, ", ")}. Only when the repository names no Xcode, omit it and the sandbox boots #{default}. A version not served is refused; then pick the nearest served one and tell the user which you used and why. Pass `os_version` (such as `macos-27`) only when the repository or the user names a macOS release; a pair not served is refused with the served ones. A sandbox keeps its Xcode and macOS; another one needs a new sandbox."
+      [default | _] ->
+        "For a macOS sandbox, first read the `tuist.toml` at the repository's root: when its `[sandbox.macos]` table pins `xcode` or `os`, pass `repository` and omit `xcode_version` and `os_version`, and the sandbox boots that Xcode and macOS, the pair its ready snapshot was built on. Otherwise find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served, by macOS release: #{served_releases()}. Only when the repository names no Xcode, omit it and the sandbox boots #{default} on #{Xcode.default_os_version()}, the runner default. A version not served is refused; then pick the nearest served one and tell the user which you used and why. Pass `os_version` (such as `macos-26`) only when the repository or the user names a macOS release; without it a sandbox runs the default release when that serves its Xcode. A pair not served is refused with the served ones. A sandbox keeps its Xcode and macOS; another one needs a new sandbox."
     end
+  end
+
+  defp served_releases do
+    Enum.map_join(Xcode.os_versions(), "; ", fn %{os_version: os_version, xcode_versions: xcodes} ->
+      "#{os_version}: #{Enum.join(xcodes, ", ")}"
+    end)
   end
 end
 
@@ -822,7 +853,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSimulator do
   @impl EMCP.Tool
   def description,
     do:
-      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Install your app with `install_simulator_app` from a Preview. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
+      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). With `platform: android` it is an Android emulator instead, `device` a hardware profile such as `pixel_7`, on a Linux sandbox shared by up to 3; it cold boots in about 25 seconds, coordinates are pixels, and its crashes are in `simulator_logs`. Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Install your app with `install_simulator_app` from a Preview. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_simulator, conn, args)
 end
@@ -861,6 +892,96 @@ defmodule Tuist.MCP.Components.Tools.DeleteSimulator do
       "Delete a cloud simulator `create_simulator` made, by its `id`. The Mac it ran on is deleted with the last simulator on it. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorLogs do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_logs",
+    title: "Get Simulator App Logs",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_logs)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_logs))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read the log of an installed app on a cloud simulator `create_simulator` made, by its `simulator_id` and the app's bundle identifier `app_id`: the last `since_seconds` (default 60, at most 600), in `log`'s compact style, keeping the newest lines past about 900 KB (`truncated`). Use it to see why the app misbehaved after driving it. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_logs, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulatorCrashes do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulator_crashes",
+    title: "List Simulator Crash Reports",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_crashes)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_crashes))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the newest 50 crash reports of apps on a cloud simulator, by its `simulator_id`, each with the `name` `get_simulator_crash` takes. A report appears about 15 seconds after the crash. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crashes, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSimulatorCrash do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_simulator_crash",
+    title: "Get Simulator Crash Report",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulator_crash)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulator_crash))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read one crash report of a cloud simulator, by its `simulator_id` and the report's `name` from `list_simulator_crashes`: the .ips text, a JSON header line and a JSON body with the exception and each thread's frames. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crash, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.StartSimulatorRecording do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "start_simulator_recording",
+    title: "Start Simulator Recording",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:start_simulator_recording)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:start_simulator_recording))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start recording a cloud simulator's screen, by its `simulator_id`, and answer at once. It stops by itself after 5 minutes; `stop_simulator_recording` returns the video. Starting while recording keeps the running recording. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:start_simulator_recording, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.StopSimulatorRecording do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "stop_simulator_recording",
+    title: "Stop Simulator Recording",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:stop_simulator_recording)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:stop_simulator_recording))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Stop the recording `start_simulator_recording` started on a cloud simulator, by its `simulator_id`, and return a `url` to download the MP4 from for an hour, to show the user what happened. Fails with `not_recording` when no recording is running or kept. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:stop_simulator_recording, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.StartSandboxCommand do

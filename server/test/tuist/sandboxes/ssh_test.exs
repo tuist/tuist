@@ -36,6 +36,17 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :unauthorized} = SSH.authenticate(@line)
   end
 
+  # Finding: `connect` looked sandboxes up by bare id, without the API's
+  # purpose and legacy-thread filters, so an account admin's key reached
+  # remote-execution VMs the API never exposes.
+  test "connect and keepalive reach only the sandboxes the API exposes", %{user: user, key: key} do
+    executor = SandboxesFixtures.sandbox_fixture(account: user.account, purpose: :remote_execution, state: :running)
+    reject(&Sandboxes.open_pty/1)
+
+    assert {:error, :not_found} = SSH.connect(key, executor.id)
+    assert {:error, :not_found} = SSH.keepalive(key, executor.id)
+  end
+
   test "an account handle attaches to its newest running sandbox, else a paused one", %{user: user, key: key} do
     handle = user.account.name
     assert {:none, %{id: account_id}} = SSH.resolve(key, String.upcase(handle))
@@ -170,7 +181,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert %{last_active_at: %DateTime{}} = Repo.get!(Sandboxes.Sandbox, linux.id)
   end
 
-  test "a repository picks the account that connects it, and one none connects makes no Mac", %{user: user, key: key} do
+  test "a repository picks the account that connects it, and one none connects makes no sandbox", %{user: user, key: key} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
     :ok = Accounts.add_user_to_organization(user, organization, role: :user)
     ProjectsFixtures.project_fixture(account: organization.account, vcs_connection: [repository_full_handle: "acme/app"])

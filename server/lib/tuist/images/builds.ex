@@ -130,7 +130,7 @@ defmodule Tuist.Images.Builds do
 
     cond do
       Enum.any?(conditions, &(&1["type"] == "Failed" and &1["status"] == "True")) ->
-        finish(image, %{state: "failed", build_error: "conversion_failed"})
+        finish(image, %{state: "failed", build_error: "conversion_failed", build_message: failure_message(image, job)})
 
       Enum.any?(conditions, &(&1["type"] == "Complete" and &1["status"] == "True")) ->
         complete(image, job)
@@ -159,6 +159,39 @@ defmodule Tuist.Images.Builds do
       _ -> {:snooze, 15}
     end
   end
+
+  # The builder writes `{"error": message}` to its termination message when it
+  # fails. Pods the kernel or kubelet stopped leave none, so say why instead.
+  defp failure_message(image, job) do
+    with {:ok, pods} <- Client.list_pods(@namespace, "job-name=#{job_name(image.build_id)}"),
+         [pod] <- Enum.filter(pods, &owned_by?(&1, job)) do
+      terminated =
+        Enum.find_value(get_in(pod, ["status", "containerStatuses"]) || [], %{}, fn status ->
+          status["name"] == "builder" && get_in(status, ["state", "terminated"])
+        end)
+
+      cond do
+        message = builder_message(terminated["message"]) -> message
+        terminated["reason"] == "OOMKilled" -> "The build ran out of its 4 GiB of memory."
+        get_in(pod, ["status", "reason"]) == "DeadlineExceeded" -> "The build ran longer than 20 minutes."
+        true -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp builder_message(message) when is_binary(message) and byte_size(message) <= 4096 do
+    with {:ok, %{"error" => error}} when is_binary(error) <- JSON.decode(message),
+         error = String.trim(Regex.replace(~r{[a-zA-Z][a-zA-Z0-9+.-]*://\S+}, error, "<url>")),
+         true <- String.valid?(error) and error != "" do
+      String.slice(error, 0, 1024)
+    else
+      _ -> nil
+    end
+  end
+
+  defp builder_message(_), do: nil
 
   defp owned_by?(pod, job) do
     uid = get_in(job, ["metadata", "uid"])

@@ -21,6 +21,8 @@ defmodule TuistWeb.API.OIDCController do
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.RemoteIp
 
+  require Logger
+
   plug(
     TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -30,6 +32,9 @@ defmodule TuistWeb.API.OIDCController do
   tags(["OIDC Authentication"])
 
   @token_ttl_seconds 3600
+  # What agent environments an account connected (Amp workspaces, Claude Code
+  # environments) get besides CI access.
+  @agent_scopes ["ci", "account:sandboxes:write", "account:remote_builds:write"]
 
   operation(:exchange_token,
     summary: "Exchange an OIDC identity token for a Tuist access token.",
@@ -217,13 +222,13 @@ defmodule TuistWeb.API.OIDCController do
     case result do
       # An Orb of a connected workspace works like a member of the account, so
       # it can also start sandboxes and run commands in them, such as a Mac to
-      # build on. Custom Amp trust policies stay CI-only, like other workload
-      # policies.
+      # build on, and start remote builds, which reach no more than that.
+      # Custom Amp trust policies stay CI-only, like other workload policies.
       {:ok, account, connection_id} ->
         {:ok, account,
          %{
            "all_projects" => true,
-           "scopes" => ["ci", "account:sandboxes:write"],
+           "scopes" => @agent_scopes,
            "amp_workspace_connection_id" => connection_id
          }}
 
@@ -243,11 +248,10 @@ defmodule TuistWeb.API.OIDCController do
   # A session of a connected Claude Code environment runs on the account's
   # sandboxes, and gets CI access like a build would, for its cache. Like an
   # Amp Orb, it can also start sandboxes and run commands in them, such as a
-  # Mac to build on.
+  # Mac to build on, and start remote builds.
   defp authorized_account(%{claude_code_environment_id: environment_id}, _token, _account_handle) do
     with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id) do
-      {:ok, account,
-       %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"], "agent_environment_id" => id}}
+      {:ok, account, %{"all_projects" => true, "scopes" => @agent_scopes, "agent_environment_id" => id}}
     end
   end
 
@@ -262,6 +266,29 @@ defmodule TuistWeb.API.OIDCController do
     with {:ok, account} <- Accounts.oidc_account_by_grants(identity) do
       {:ok, account, %{"all_projects" => true}}
     end
+  end
+
+  # The retiring Bitrise repository mapping: only allowlisted accounts get
+  # it, and every attempt is logged so its use can be reviewed.
+  defp authorized_account(%{legacy_bitrise: bitrise} = identity) do
+    result = identity |> Map.delete(:legacy_bitrise) |> authorized_account()
+
+    allowed? =
+      case result do
+        {:ok, account, _grant} -> account.id in OIDC.legacy_bitrise_account_ids()
+        _error -> false
+      end
+
+    # The slugs and repository come from Bitrise app settings, so they're
+    # inspected to keep them on one log line.
+    Logger.warning(
+      "Legacy Bitrise OIDC exchange: issuer=https://token.builds.bitrise.io " <>
+        "app_slug=#{inspect(bitrise.app_slug)} workspace_slug=#{inspect(bitrise.workspace_slug)} " <>
+        "repository=#{inspect(identity.repository)} #{legacy_bitrise_account(result)} " <>
+        "outcome=#{if allowed?, do: "granted", else: "denied"}"
+    )
+
+    if allowed?, do: result, else: {:error, :bitrise_policy_required}
   end
 
   defp authorized_account(%{repository: repository} = identity) do
@@ -280,6 +307,9 @@ defmodule TuistWeb.API.OIDCController do
         end
     end
   end
+
+  defp legacy_bitrise_account({:ok, account, _grant}), do: "account_id=#{account.id} account=#{account.name}"
+  defp legacy_bitrise_account(_error), do: "account_id=none"
 
   # A token is scoped to one account, and project access requires the
   # token's account to own the project. If the identity maps to projects in

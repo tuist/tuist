@@ -170,6 +170,9 @@ defmodule Tuist.Runners do
   @max_claim_attempts_per_dispatch 16
   @mint_hold_ttl to_timeout(minute: 1)
   @dispatch_hold_ttl to_timeout(minute: 30)
+  # GitHub cancels a job that stays queued for a day, so no refused job
+  # outlives this.
+  @allowance_refusal_ttl to_timeout(day: 1)
 
   # Dispatch-time volume affinity. `pick_queued` fetches the K
   # oldest queued jobs; the server hands the polling runner the oldest one
@@ -752,6 +755,78 @@ defmodule Tuist.Runners do
     }
     |> Map.merge(macos_sandbox_warm_signals(fleet_name))
     |> Map.merge(image_pool_signals(fleet_name, queued))
+    |> linux_candidate_signals()
+  end
+
+  # A Linux runner image rollout's candidate (`<pool>-candidate`) must never
+  # take a host seat a customer job is waiting for: Linux hosts have none
+  # spare at weekday peak. It asks only for its pinned jobs (the line probe,
+  # which names the candidate's own label and which only it can run), and
+  # none while a customer job waits on the line, its own or routed here (the
+  # peak guard). The routed customer jobs are the line pool's demand: its
+  # runners claim them (`Catalog.claimable_fleet_names/1`), and it counts them
+  # (`dispatchable_queued_count/1`), so its scale-up, preemption and host
+  # reservations serve them. Counted here instead, as they were until
+  # 2026-12-14, they reached neither pool whenever the line had Pods still
+  # waiting for a host: two of Fitify's 8×32 jobs waited 132 and 180 s with
+  # both pools reporting nothing queued. Nothing keeps the candidate warm. The
+  # controller sets no Pod priority, so a Pod it already asked for can still
+  # take a seat before the guard turns.
+  defp linux_candidate_signals(%{fleet: fleet} = signals) do
+    with true <- String.ends_with?(fleet, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet) do
+      line_pool = String.replace_suffix(fleet, "-candidate", "")
+
+      demand =
+        if signals.queued == 0 or line_queued?(line_pool) or routed_queued?(fleet),
+          do: 0,
+          else: min(Jobs.queued_pinned_count(fleet), signals.queued)
+
+      Map.merge(signals, %{
+        queued: demand,
+        withheld: 0,
+        p95_concurrent_last_hour: 0,
+        learned_warm_floor: 0,
+        cold_jobs: 0,
+        hours_with_jobs: 0,
+        remote_execution_floor_slots: 0
+      })
+    else
+      _ -> signals
+    end
+  end
+
+  defp line_queued?(line_pool) do
+    line_pool |> Jobs.queued_count_by_fleet_and_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  defp routed_queued?(candidate_pool) do
+    candidate_pool |> Jobs.queued_routed_count_by_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  # The jobs routed to a Linux line pool's open candidate, by account: the
+  # line's runners take them, so they are the line's demand
+  # (`linux_candidate_signals/1`). Empty for every other pool.
+  defp routed_to_candidate(fleet_name) do
+    with false <- String.ends_with?(fleet_name, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet_name),
+         candidate when is_binary(candidate) <- Catalog.candidate_pool_name(fleet_name) do
+      Jobs.queued_routed_count_by_account(candidate)
+    else
+      _ -> %{}
+    end
+  end
+
+  # The jobs routed to a line pool's shape trial pool, by account. The line's
+  # runners take them too, so they are also the line's demand: the line scales
+  # for them as it did before they were routed, and a routed job waits no
+  # longer than it would have on the line. The trial pool counts them as well,
+  # capped by its `maxReplicas`. Empty for a pool without a trial.
+  defp routed_to_trial(fleet_name) do
+    case Catalog.trial_pool_name(fleet_name) do
+      nil -> %{}
+      trial -> Jobs.queued_routed_count_by_account(trial)
+    end
   end
 
   # An image pool's runner Pods each run one job's image, so the controller
@@ -891,7 +966,15 @@ defmodule Tuist.Runners do
   # silently report zero demand and scale itself to nothing. Nothing was
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
-    queued_by_account = Jobs.queued_count_by_fleet_and_account(fleet_name)
+    queued_by_account =
+      Enum.reduce(
+        [routed_to_candidate(fleet_name), routed_to_trial(fleet_name)],
+        Jobs.queued_count_by_fleet_and_account(fleet_name),
+        fn routed, acc ->
+          Map.merge(acc, routed, fn _account_id, own, extra -> own + extra end)
+        end
+      )
+
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
     {dispatchable, withheld} =
@@ -1101,6 +1184,10 @@ defmodule Tuist.Runners do
   # `Allowance.minutes_used/1` is cached for 30 seconds, which bounds the
   # overshoot to what the account starts in that time. An account that no
   # longer loads is left to the claim, which refuses it.
+  #
+  # A drained connection pool or an unreachable ClickHouse makes the check
+  # raise. Raising failed the whole poll with a 500 after the runner had
+  # waited on it; the poll now ends empty and the runner asks again.
   defp check_allowance(%{account_id: account_id} = candidate) do
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          true <- Allowance.exhausted?(account) do
@@ -1109,11 +1196,45 @@ defmodule Tuist.Runners do
         workflow_job_id: candidate.workflow_job_id
       )
 
-      Dispatch.report_refused(provider(candidate), :allowance_exhausted)
+      report_allowance_refusal(candidate)
       {:error, :allowance_exhausted}
     else
       _ -> :ok
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: could not check the free runner allowance; not claiming this poll",
+        account_id: account_id,
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(error.reason)
+      )
+
+      {:error, :allowance_unavailable}
+  end
+
+  # Every idle runner's poll reaches the same queued job until it times
+  # out on GitHub, so the refusal is counted once per job rather than once
+  # per poll. Redis makes that once across server instances; without it,
+  # once per instance.
+  defp report_allowance_refusal(candidate) do
+    key = [__MODULE__, :allowance_refused, candidate.workflow_job_id]
+    token = :crypto.strong_rand_bytes(8)
+
+    first? =
+      case KeyValueStore.put_new(key, token, persist_across_deployments: true, ttl: @allowance_refusal_ttl) do
+        {:ok, stored} ->
+          stored == token
+
+        {:error, _reason} ->
+          if KeyValueStore.get(key) do
+            false
+          else
+            KeyValueStore.put(key, true, ttl: @allowance_refusal_ttl)
+            true
+          end
+      end
+
+    if first?, do: Dispatch.report_refused(provider(candidate), :allowance_exhausted)
   end
 
   # A mint that failed for the account or repository (the GitHub App lacks a
@@ -1531,7 +1652,8 @@ defmodule Tuist.Runners do
   # claim loop: the failed job is requeued and this poll tries the next
   # eligible job, repository, or account, so one broken installation cannot
   # monopolize every idle runner.
-  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use], do: {:error, :no_work_yet}
+  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use, :allowance_unavailable],
+    do: {:error, :no_work_yet}
 
   defp to_caller_result(result), do: result
 
@@ -2032,7 +2154,11 @@ defmodule Tuist.Runners do
     # `["self-hosted", "Linux", "X64"]` for the Hetzner Cloud
     # fleet); `dispatch_label` is appended so the customer's
     # `runs-on` matches and GitHub binds the workflow_job to this
-    # specific pool's runner.
+    # specific pool's runner. `tuist-env-<environment>` names the
+    # deployment that minted it: staging and production dispatch the
+    # same pool labels for the same organization, so a job that must run
+    # on one environment's image (runner-image-line-probes.yml) adds it
+    # to `runs-on`.
     # Match GitHub-hosted's workspace path so on-disk artifacts
     # that bake absolute paths (SwiftPM `.build/checkouts/`,
     # DerivedData, `actions/cache` payloads) work interchangeably
@@ -2055,7 +2181,7 @@ defmodule Tuist.Runners do
          {:ok, %{encoded_jit_config: jit, runner_name: runner_name}} <-
            GitHubClient.generate_jit_config(installation, github_org, %{
              name: runner_name,
-             labels: runner_labels ++ [dispatch_label],
+             labels: runner_labels ++ [dispatch_label, "tuist-env-#{Tuist.Environment.deploy_env_name()}"],
              work_folder: work_folder,
              repository_full_handle: Map.get(candidate, :repository)
            }) do

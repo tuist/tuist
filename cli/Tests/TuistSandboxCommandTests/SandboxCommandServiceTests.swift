@@ -227,6 +227,39 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(ui().contains("Launched dev.tuist.app."))
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func anAndroidAPKIsUploadedAsItIs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let apk = directory.appendingPathComponent("app-debug.apk")
+        try Data("PK apk".utf8).write(to: apk)
+        given(simulatorsService).uploadSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            file: .value(apk)
+        ).willReturn("upload-1")
+        given(simulatorsService).installSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            previewID: .value(nil),
+            uploadID: .value("upload-1"),
+            launch: .value(false)
+        ).willReturn(try Self.decode(#"{"app_id":"dev.tuist.android","device":"emulator-5554","launched":false}"#))
+
+        try await subject().installSimulatorApp(
+            options: Self.values(),
+            simulatorID: Self.id,
+            previewID: nil,
+            localPath: apk.path,
+            launch: false
+        )
+
+        #expect(ui().contains("Installed dev.tuist.android."))
+    }
+
     @Test
     func simulatorTapTakesExactlyOneTarget() throws {
         #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id, "--x", "10"]) }

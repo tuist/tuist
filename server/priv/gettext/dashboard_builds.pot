@@ -99,7 +99,7 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:231
 #: lib/tuist_web/live/cargo_build_live.html.heex:47
 #: lib/tuist_web/live/mix_build_live.html.heex:383
-#: lib/tuist_web/live/once_run_live.ex:298
+#: lib/tuist_web/live/once_run_live.ex:357
 #, elixir-autogen, elixir-format
 msgid "Build Details"
 msgstr ""
@@ -132,7 +132,7 @@ msgstr ""
 #: lib/tuist_web/live/cargo_builds_live.html.heex:302
 #: lib/tuist_web/live/cargo_builds_live.html.heex:332
 #: lib/tuist_web/live/mix_build_live.html.heex:420
-#: lib/tuist_web/live/once_run_live.ex:332
+#: lib/tuist_web/live/once_run_live.ex:391
 #: lib/tuist_web/live/once_runs_live.ex:667
 #: lib/tuist_web/live/once_runs_live.ex:679
 #: lib/tuist_web/live/xcode_builds_live.html.heex:653
@@ -187,7 +187,7 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:298
 #: lib/tuist_web/live/cargo_build_live.html.heex:87
 #: lib/tuist_web/live/mix_build_live.html.heex:427
-#: lib/tuist_web/live/once_run_live.ex:338
+#: lib/tuist_web/live/once_run_live.ex:397
 #, elixir-autogen, elixir-format
 msgid "Built at"
 msgstr ""
@@ -375,7 +375,7 @@ msgstr ""
 #: lib/tuist_web/live/mix_build_live.html.heex:391
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:20
 #: lib/tuist_web/live/mix_builds_live.html.heex:658
-#: lib/tuist_web/live/once_run_live.ex:306
+#: lib/tuist_web/live/once_run_live.ex:365
 #: lib/tuist_web/live/run_detail_live.html.heex:115
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:284
 #, elixir-autogen, elixir-format
@@ -610,7 +610,7 @@ msgstr ""
 #: lib/tuist_web/live/generate_runs_live.html.heex:82
 #: lib/tuist_web/live/mix_build_live.html.heex:409
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:31
-#: lib/tuist_web/live/once_run_live.ex:1287
+#: lib/tuist_web/live/once_run_live.ex:1601
 #: lib/tuist_web/live/run_detail_live.html.heex:144
 #: lib/tuist_web/live/xcode_build_runs_live.ex:227
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:88
@@ -1015,7 +1015,7 @@ msgstr ""
 #: lib/tuist_web/live/generate_runs_live.html.heex:80
 #: lib/tuist_web/live/mix_build_live.html.heex:402
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:26
-#: lib/tuist_web/live/once_run_live.ex:1281
+#: lib/tuist_web/live/once_run_live.ex:1595
 #: lib/tuist_web/live/once_runs_live.ex:883
 #: lib/tuist_web/live/once_runs_live.ex:1352
 #: lib/tuist_web/live/run_detail_live.html.heex:137
@@ -1162,7 +1162,7 @@ msgstr ""
 #: lib/tuist_web/live/cargo_build_live.html.heex:277
 #: lib/tuist_web/live/mix_build_live.html.heex:214
 #: lib/tuist_web/live/mix_build_live.html.heex:592
-#: lib/tuist_web/live/once_run_live.ex:767
+#: lib/tuist_web/live/once_run_live.ex:826
 #: lib/tuist_web/live/xcode_builds_live.html.heex:31
 #, elixir-autogen, elixir-format
 msgid "Search..."
@@ -1246,7 +1246,7 @@ msgstr ""
 #: lib/tuist_web/live/generate_runs_live.ex:277
 #: lib/tuist_web/live/mix_build_live.html.heex:399
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:23
-#: lib/tuist_web/live/once_run_live.ex:319
+#: lib/tuist_web/live/once_run_live.ex:378
 #: lib/tuist_web/live/remote_execution_live.ex:710
 #: lib/tuist_web/live/run_detail_live.html.heex:134
 #: lib/tuist_web/live/xcode_build_runs_live.ex:221

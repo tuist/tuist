@@ -425,6 +425,20 @@ REAPI module-cache traffic uses the same action cache and content-addressed blob
 
 The configured tenant remains the permanent storage and peer identity across account renames. A separate atomic snapshot of the current authorization handle, retained aliases and ready endpoint targets is refreshed by enrollment, heartbeat and managed discovery. HTTP and REAPI use current grants while retaining the original key namespace. With the default-off per-account endpoint-migration gate enabled, regional client hostnames follow the current name after DNS/HTTPS activation; historical client names remain covered by DNS, TLS and ingress for 90 days after renaming away from them. Name reservations and analytics attribution survive URL expiry. Only explicitly capable HTTP clients receive non-cacheable 307 redirects, while gRPC uses routing aliases. The control plane reserves historical handles against reuse. See [account renames](account-renames.md) for compatibility, migration audits and rollout gates.
 
+### Primary demotion connection handoff
+
+Moving the client Services to another primary does not move connections opened
+before the move, so until Kura ages them out after five minutes those clients
+read a replica that lacks blobs uploaded to the new primary since. The
+controller marks a primary before moving the Services off it and, once the
+Service endpoints lead elsewhere, calls `POST /_internal/connections/retire-demoted`
+with the process incarnation and the demotion's name. Kura retires the
+connections open at that demotion the same way as below (GOAWAY for HTTP/2,
+close after the response for HTTP/1) and leaves later connections alone, since
+the pod keeps serving and may become primary again. One accepted call ends the
+controller's part; runtimes that do not advertise `demoted_connection_retirement`
+keep the five-minute age limit.
+
 ### Planned thin-storage connection handoff
 
 After the controller observes Service and peer endpoint handoff, it calls the

@@ -95,6 +95,11 @@ const (
 	// would take the CPU the worker grows its VMs into.
 	RemoteExecutionHostLabel = "tuist.dev/remote-execution-host"
 
+	// PairShapeLabel marks the Pods of a pool with spec.pairOnHost with its
+	// shape (pairShape), which the same shape's Pods prefer to sit beside
+	// and every other Linux runner prefers to avoid.
+	PairShapeLabel = "tuist.dev/pair-shape"
+
 	// KVMNodeLabel marks a Kata host the CAPI provider has proven can run
 	// nested guests: the KVM-enabled guest kernel is installed, the Kata
 	// configuration accepts it per Pod, and host KVM runs with nesting on.
@@ -973,6 +978,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		pod.Spec.DNSConfig = &corev1.PodDNSConfig{
 			Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: ptr("1")}},
 		}
+		if pool.Spec.PairOnHost {
+			pod.Labels[PairShapeLabel] = pairShape(pool)
+		}
 	}
 	if IsMacosSandboxWarm(pool) {
 		// A warm sandbox VM is booted by tart-kubelet's sandbox service,
@@ -1115,15 +1123,47 @@ func GoldenNodeAffinityKey(image string) string {
 // host, so the fullest host that still fits wins.
 func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 	if pool.Spec.OS == "linux" {
-		affinity := &corev1.Affinity{PodAffinity: &corev1.PodAffinity{
-			PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
-				Weight: 100,
-				PodAffinityTerm: corev1.PodAffinityTerm{
-					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"tuist.dev/runner": "true"}},
-					TopologyKey:   "kubernetes.io/hostname",
-				},
-			}},
-		}}
+		affinity := &corev1.Affinity{}
+		if pool.Spec.PairOnHost {
+			// A half-host shape prefers only a host holding one of its
+			// own shape, so the second fills the half the first left.
+			// With none, every host scores equal here and the scheduler's
+			// default least-allocated scoring puts the first on the
+			// emptiest host, which keeps room for its pair.
+			affinity.PodAffinity = &corev1.PodAffinity{
+				PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
+					Weight: 100,
+					PodAffinityTerm: corev1.PodAffinityTerm{
+						LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{PairShapeLabel: pairShape(pool)}},
+						TopologyKey:   "kubernetes.io/hostname",
+					},
+				}},
+			}
+		} else {
+			// Pack onto hosts with other runners, but not beside a
+			// half-host shape's Pod, whose other half its pair needs.
+			affinity.PodAffinity = &corev1.PodAffinity{
+				PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
+					Weight: 100,
+					PodAffinityTerm: corev1.PodAffinityTerm{
+						LabelSelector: &metav1.LabelSelector{
+							MatchLabels:      map[string]string{"tuist.dev/runner": "true"},
+							MatchExpressions: []metav1.LabelSelectorRequirement{{Key: PairShapeLabel, Operator: metav1.LabelSelectorOpDoesNotExist}},
+						},
+						TopologyKey: "kubernetes.io/hostname",
+					},
+				}},
+			}
+			affinity.PodAntiAffinity = &corev1.PodAntiAffinity{
+				PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
+					Weight: 100,
+					PodAffinityTerm: corev1.PodAffinityTerm{
+						LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: PairShapeLabel, Operator: metav1.LabelSelectorOpExists}}},
+						TopologyKey:   "kubernetes.io/hostname",
+					},
+				}},
+			}
+		}
 		if pool.Spec.CacheVolumeRoot != "" && pool.Spec.CacheVolumeURL != "" {
 			affinity.NodeAffinity = &corev1.NodeAffinity{
 				PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
@@ -1178,6 +1218,12 @@ func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 		})
 	}
 	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{PreferredDuringSchedulingIgnoredDuringExecution: terms}}
+}
+
+// pairShape names a pool's shape for PairShapeLabel. It names the shape,
+// not the pool, so a rollout's `-candidate` copy pairs with its line's Pods.
+func pairShape(pool *tuistv1.RunnerPool) string {
+	return fmt.Sprintf("%dm-%dMi", pool.Spec.PodCPUMilli, pool.Spec.PodMemoryMB)
 }
 
 // MacosSandboxSessionsLabel is advertised by a tart-kubelet whose host holds

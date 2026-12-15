@@ -26,6 +26,12 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   require Logger
 
   @request_timeout_ms 10_000
+  # `receive_timeout` bounds each read, not the delivery. The receiver is
+  # account-chosen, so without a total deadline it can hold a webhooks queue
+  # slot indefinitely by trickling bytes or by sending endless 1xx responses,
+  # whose headers Finch merges into the final response and Req collects in
+  # time quadratic in the number of values that share a name.
+  @delivery_deadline_ms Application.compile_env(:tuist, [__MODULE__, :delivery_deadline_ms], 15_000)
   @user_agent "Tuist-Webhooks/1.0"
 
   # Stripped from persisted request rows because the value is a valid HMAC
@@ -95,20 +101,30 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
     {result, response} =
       case SSRFGuard.pin(endpoint.url) do
         {:ok, pinned_url, hostname} ->
+          task =
+            Task.async(fn ->
+              Req.post(pinned_url,
+                headers: headers,
+                body: body,
+                receive_timeout: @request_timeout_ms,
+                retry: false,
+                # SSRFGuard.pin/1 only validates the first hop. Following
+                # a 3xx would bypass the guard if the upstream redirects
+                # to a private / metadata address, so we treat redirects
+                # as a failed delivery and let the receiver land on the
+                # canonical URL themselves.
+                redirect: false,
+                connect_options: SSRFGuard.connect_options(hostname)
+              )
+            end)
+
+          # Killing the task stops the request; Finch discards a connection
+          # whose caller died.
           resp =
-            Req.post(pinned_url,
-              headers: headers,
-              body: body,
-              receive_timeout: @request_timeout_ms,
-              retry: false,
-              # SSRFGuard.pin/1 only validates the first hop. Following
-              # a 3xx would bypass the guard if the upstream redirects
-              # to a private / metadata address, so we treat redirects
-              # as a failed delivery and let the receiver land on the
-              # canonical URL themselves.
-              redirect: false,
-              connect_options: SSRFGuard.connect_options(hostname)
-            )
+            case Task.yield(task, @delivery_deadline_ms) || Task.shutdown(task, :brutal_kill) do
+              {:ok, resp} -> resp
+              nil -> {:error, %Req.TransportError{reason: :timeout}}
+            end
 
           {classify(resp, attempt), resp}
 

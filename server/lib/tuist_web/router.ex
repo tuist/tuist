@@ -1086,6 +1086,9 @@ defmodule TuistWeb.Router do
         post "/profiles", RunnersController, :create_profile
         patch "/profiles/:profile_name", RunnersController, :update_profile
         delete "/profiles/:profile_name", RunnersController, :delete_profile
+        get "/secrets", RunnersController, :index_secrets
+        put "/secrets/:name", RunnersController, :put_secret
+        delete "/secrets/:name", RunnersController, :delete_secret
         get "/volumes", RunnerVolumesController, :list
         get "/volumes/analytics", RunnerVolumesController, :analytics
         get "/volumes/:volume_id", RunnerVolumesController, :show
@@ -1158,6 +1161,11 @@ defmodule TuistWeb.Router do
         post "/simulators/:simulator_id/open-url", SandboxesController, :simulator_open_url
         post "/simulators/:simulator_id/install", SandboxesController, :simulator_install
         post "/simulators/:simulator_id/uploads", SandboxesController, :simulator_upload
+        get "/simulators/:simulator_id/logs", SandboxesController, :simulator_logs
+        get "/simulators/:simulator_id/crashes", SandboxesController, :simulator_crashes
+        get "/simulators/:simulator_id/crashes/:name", SandboxesController, :simulator_crash
+        post "/simulators/:simulator_id/recording", SandboxesController, :start_simulator_recording
+        delete "/simulators/:simulator_id/recording", SandboxesController, :stop_simulator_recording
         get "/settings", SandboxesController, :show_settings
         patch "/settings", SandboxesController, :update_settings
         get "/", SandboxesController, :index
@@ -1674,6 +1682,8 @@ defmodule TuistWeb.Router do
     get "/atlas/kura/rollout", AtlasKuraRolloutsController, :show
     post "/atlas/kura/rollout/:id/resume", AtlasKuraRolloutsController, :resume
 
+    get "/atlas/runners/image-rollout", AtlasRunnerImageRolloutsController, :show
+
     post "/atlas/db/query", AtlasDatabaseController, :query
     get "/atlas/db/tables", AtlasDatabaseController, :tables
     get "/atlas/db/tables/:schema/:name", AtlasDatabaseController, :describe
@@ -1715,6 +1725,16 @@ defmodule TuistWeb.Router do
     get "/connect", BazelChatGPTController, :connect
     get "/callback", BazelChatGPTController, :callback
     delete "/", BazelChatGPTController, :disconnect
+  end
+
+  # The model access Zero to Bazel's agent runs on: Sign in with OpenRouter or
+  # a pasted API key, billed to the user's own account.
+  scope "/zero-to-bazel", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/openrouter/connect", BazelModelKeysController, :openrouter
+    get "/openrouter/callback", BazelModelKeysController, :openrouter_callback
+    post "/model-key", BazelModelKeysController, :key
+    delete "/model-key", BazelModelKeysController, :disconnect
   end
 
   # Zero to Bazel: the indexable landing page, then the signed-in flow.
@@ -2294,6 +2314,9 @@ defmodule TuistWeb.Router do
       get "/once/runs", RedirectPlug, to: "/once/build-runs"
       live "/once/runs/:once_run_id", OnceRunLive, :overview, metadata: @public_project_route_metadata
       live "/once/runs/:once_run_id/cache", OnceRunLive, :cache, metadata: @public_project_route_metadata
+
+      live "/once/runs/:once_run_id/dependencies", OnceRunLive, :dependencies, metadata: @public_project_route_metadata
+
       live "/once/builds", OnceRunsLive, :builds, metadata: @public_project_route_metadata
       live "/once/build-runs", OnceRunsLive, :build_runs, metadata: @public_project_route_metadata
       live "/once/tests", OnceTestsLive, metadata: @public_project_route_metadata

@@ -61,6 +61,7 @@ defmodule Atlas.Connections.Provider do
     # of a LinkedIn Page administrator and reads that Page's posts and their
     # statistics (Community Management API). LinkedIn's standard web flow uses
     # no PKCE, and the Page is found through the admin's roles, not a profile.
+    # A personal account asks only for `SocialAccounts.linkedin_personal_scopes/0`.
     "linkedin" => %{
       name: "LinkedIn",
       authorize_url: "https://www.linkedin.com/oauth/v2/authorization",
@@ -124,7 +125,7 @@ defmodule Atlas.Connections.Provider do
             Map.put(params, "user_scope", Enum.join(config.scopes, ","))
 
           "linkedin" ->
-            Map.put(params, "scope", Enum.join(config.scopes, " "))
+            Map.put(params, "scope", Enum.join(Keyword.get(opts, :scopes, config.scopes), " "))
 
           _ ->
             challenge = :sha256 |> :crypto.hash(verifier) |> Base.url_encode64(padding: false)

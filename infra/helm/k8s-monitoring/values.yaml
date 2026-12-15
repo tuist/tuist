@@ -2181,6 +2181,71 @@ k8s-monitoring:
           }
         }
 
+        // Frontend process FD headroom, PostgreSQL connections and auth
+        // failures, so FD exhaustion and connection spikes are visible per pod.
+        // Kept narrow like tuist_pulse_datanode; pulse-private already admits
+        // pods in observability to TCP 4000, and /metrics is unauthenticated.
+        discovery.kubernetes "tuist_pulse_frontend" {
+          role = "pod"
+          namespaces {
+            names = ["observability"]
+          }
+          selectors {
+            role = "pod"
+            label = "app.kubernetes.io/instance=pulse,app.kubernetes.io/component=frontend"
+          }
+        }
+
+        discovery.relabel "tuist_pulse_frontend" {
+          targets = discovery.kubernetes.tuist_pulse_frontend.targets
+          rule {
+            source_labels = ["__meta_kubernetes_pod_phase"]
+            regex = "Running"
+            action = "keep"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_port_name"]
+            regex = "http"
+            action = "keep"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label = "namespace"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label = "pod"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_node_name"]
+            target_label = "node"
+          }
+        }
+
+        prometheus.scrape "tuist_pulse_frontend" {
+          targets = discovery.relabel.tuist_pulse_frontend.output
+          forward_to = [prometheus.relabel.tuist_pulse_frontend.receiver]
+          job_name = "pulse-frontend"
+          metrics_path = "/metrics"
+          scrape_interval = "60s"
+          scrape_timeout = "10s"
+
+          clustering {
+            enabled = true
+          }
+        }
+
+        prometheus.relabel "tuist_pulse_frontend" {
+          forward_to = [prometheus.remote_write.pulse_metrics.receiver]
+          rule {
+            source_labels = ["__name__"]
+            // None of these carry the request-supplied `db` label; keep it that
+            // way so unauthenticated requests cannot add series.
+            regex = "process_open_fds|process_max_fds|pulse_servers_postgres_connection_count|pulse_servers_auth_failure_count|up"
+            action = "keep"
+          }
+        }
+
         // Hubble exposes per-agent counters. Service discovery samples only
         // one backend, so discover each Cilium pod's named port instead.
         discovery.kubernetes "tuist_hubble" {

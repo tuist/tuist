@@ -114,7 +114,7 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 	at := func(s float64) *timestamppb.Timestamp {
 		return timestamppb.New(time.Unix(1_000, 0).Add(time.Duration(s * float64(time.Second))))
 	}
-	m.observePhases(&re.ExecutedActionMetadata{
+	m.observePhases("acme/app", &re.ExecutedActionMetadata{
 		QueuedTimestamp:                at(0),
 		WorkerStartTimestamp:           at(2),
 		InputFetchStartTimestamp:       at(2),
@@ -124,9 +124,12 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 		OutputUploadStartTimestamp:     at(177),
 		OutputUploadCompletedTimestamp: at(176), // reversed: skipped
 	}, map[string]int64{"vm_preparing": 1500, "account_limit": 500})
-	m.observePhases(nil, nil)
+	m.observePhases("acme/app", nil, nil)
 	if got, want := strings.TrimSpace(out.String()), "waits=account_limit:500,vm_preparing:1500"; !strings.HasSuffix(got, want) {
 		t.Fatalf("phase line %q; want it to end with %q", got, want)
+	}
+	if got := out.String(); !strings.Contains(got, "action phases: project=acme/app queued=2s") {
+		t.Fatalf("phase line %q; want it to name the project first", got)
 	}
 
 	for phase, want := range map[string]float64{"queued": 2, "input_fetch": 170, "execution": 3.5} {
@@ -155,7 +158,7 @@ func TestPhaseLogIncludesCASReadsOnlyForSlowInputFetches(t *testing.T) {
 	start := time.Unix(1_000, 0)
 	for _, fetch := range []time.Duration{slowInputFetch - time.Millisecond, slowInputFetch} {
 		out.Reset()
-		newMetrics(prometheus.NewRegistry()).observePhases(&re.ExecutedActionMetadata{
+		newMetrics(prometheus.NewRegistry()).observePhases("acme/app", &re.ExecutedActionMetadata{
 			InputFetchStartTimestamp: timestamppb.New(start), InputFetchCompletedTimestamp: timestamppb.New(start.Add(fetch)),
 			AuxiliaryMetadata: []*anypb.Any{otherAny, readsAny},
 		}, nil)

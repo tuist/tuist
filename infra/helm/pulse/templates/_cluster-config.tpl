@@ -107,6 +107,7 @@ max_in_flight_write_bytes = "64MB"
 [http]
 addr = "0.0.0.0:4000"
 timeout = "30s"
+max_connections = 512
 {{- if ne (include "pulse.tlsMode" .) "off" }}
 [http.tls]
 {{ include "pulse.tlsOption" . }}
@@ -175,6 +176,21 @@ log.retention.ms=-1
 # default 1 GiB segment keeps all its pruned records until the segment fills,
 # and 16 topics of that outgrow the volume, so roll at 128 MiB instead.
 log.segment.bytes=134217728
+{{- end }}
+
+{{/* The SSL listener (cluster.kafka.tls serve and use), appended to
+server.properties at start unless PULSE_KAFKA_TLS_CAP is off; the later keys
+win. Inter-broker and controller traffic stay on PLAINTEXT 9092 and 9093.
+Kafka reads the PEM key unencrypted only as PKCS#8, which the Certificate
+asks cert-manager for, and loads the file once: see README.md for renewals. */}}
+{{- define "pulse.kafkaSslProperties" -}}
+listeners=PLAINTEXT://:9092,CONTROLLER://:9093,SSL://:9094
+listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SSL:SSL
+ssl.keystore.type=PEM
+ssl.keystore.location=/tmp/kafka-tls/keystore.pem
+ssl.client.auth=none
+ssl.enabled.protocols=TLSv1.3
+ssl.protocol=TLSv1.3
 {{- end }}
 
 {{- define "pulse.kafkaLog4j" -}}

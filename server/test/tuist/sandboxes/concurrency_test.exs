@@ -221,10 +221,11 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
   describe "per-member limits" do
     defp limit_members(account, limit),
       do:
-        Concurrency.update_member_limits(account, %{
-          sandbox_member_limit_enabled: true,
-          sandbox_member_running_limit: limit
-        })
+        Concurrency.update_member_limits(
+          account,
+          %{sandbox_member_limit_enabled: true, sandbox_member_running_limit: limit},
+          user_fixture()
+        )
 
     test "a member runs at most the limit, Linux and macOS together; others and unattributed sandboxes don't count" do
       account = account_fixture()
@@ -270,7 +271,7 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       request = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, created_by_user_id: alice.id}
       assert {:error, :sandbox_member_concurrency_limit} = Concurrency.check(account.id, request)
 
-      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false})
+      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false}, user_fixture())
       assert account.sandbox_member_running_limit == 1
       assert :ok = Concurrency.check(account.id, request)
     end
@@ -318,19 +319,22 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       assert {:error, changeset} = limit_members(account, 0)
       assert %{sandbox_member_running_limit: [_]} = errors_on(changeset)
 
-      assert {:error, changeset} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: true})
+      assert {:error, changeset} =
+               Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: true}, user_fixture())
+
       assert %{sandbox_member_running_limit: ["is required while the limit is on"]} = errors_on(changeset)
 
       {:ok, account} = limit_members(account, 3)
 
       assert {:error, _} =
-               Concurrency.update_member_limits(account, %{"sandbox_member_running_limit" => ""})
+               Concurrency.update_member_limits(account, %{"sandbox_member_running_limit" => ""}, user_fixture())
 
       {:ok, account} =
-        Concurrency.update_member_limits(account, %{
-          "sandbox_member_limit_enabled" => "false",
-          "sandbox_member_running_limit" => ""
-        })
+        Concurrency.update_member_limits(
+          account,
+          %{"sandbox_member_limit_enabled" => "false", "sandbox_member_running_limit" => ""},
+          user_fixture()
+        )
 
       assert {account.sandbox_member_limit_enabled, account.sandbox_member_running_limit} == {false, nil}
     end

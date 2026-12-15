@@ -164,6 +164,13 @@ type DiskReport struct {
 	TemplatesBytes uint64 `json:"templates_bytes"`
 	SnapshotsBytes uint64 `json:"snapshots_bytes"`
 	BudgetBytes    uint64 `json:"budget_bytes"`
+	// HostTotalBytes and HostAvailableBytes measure the host filesystem the
+	// data directory's volume sits on (HOST_DATA_DIR), when that is another
+	// filesystem: an encrypted sandbox volume is a sparse file on /data, which
+	// it shares with the runner cache and Kata, and the kubelet evicts on
+	// /data, not on the volume. Absent without HOST_DATA_DIR.
+	HostTotalBytes     uint64 `json:"host_total_bytes,omitempty"`
+	HostAvailableBytes uint64 `json:"host_available_bytes,omitempty"`
 	// Jails is SandboxesBytes per sandbox ID; it travels as each
 	// sandbox's SandboxInfo.DiskBytes.
 	Jails map[string]uint64 `json:"-"`
@@ -317,6 +324,11 @@ type Hello struct {
 	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
 	// the server can place a create of an "img-<sha256>" template here.
 	AccountImages bool `json:"account_images,omitempty"`
+	// ExecHolds: a macOS host's exec takes ExecArgs.WorkID and holds the
+	// sandbox for it before the command runs, saving the server a separate
+	// hold_residency call, and a hold_residency carrying issued_at_ms is
+	// dropped when a newer one already reached the sandbox.
+	ExecHolds bool `json:"exec_holds,omitempty"`
 }
 
 type Result struct {
@@ -325,6 +337,9 @@ type Result struct {
 	OK    bool   `json:"ok"`
 	Data  any    `json:"data,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ElapsedMs is how long the node spent handling the command, so the
+	// server can tell node time from the connection's in its round trip.
+	ElapsedMs int64 `json:"elapsed_ms,omitempty"`
 }
 
 type Stream struct {
@@ -604,6 +619,11 @@ type ExecArgs struct {
 	// runs: a remote execution VM is prepared before its action is known, and
 	// the guarantee is the action's.
 	CPUGuaranteeMilli uint64 `json:"cpu_guarantee_milli,omitempty"`
+	// WorkID, on a host whose hello sets ExecHolds, holds the sandbox for
+	// that work, with no expiry, before the command runs, as hold_residency
+	// does. IssuedAtMs orders it against other holds (Hello.ExecHolds).
+	WorkID     string `json:"work_id,omitempty"`
+	IssuedAtMs int64  `json:"issued_at_ms,omitempty"`
 }
 
 // ClaimArgs: the exec runs only once a caller presents the nonce whose

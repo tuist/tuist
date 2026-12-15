@@ -28,8 +28,8 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   created for the repository without naming an Xcode, a macOS or a template
   boots that pair, and so does a prebuild started without one
   (`ClaudeCodeSnapshots.mac_source/3`). Either can be left out: a missing
-  `xcode` is the default Xcode, a missing `os` whichever release the Xcode's
-  image runs. A pair the server does not serve refuses those creates and
+  `xcode` is the default Xcode, a missing `os` the default release when that
+  serves the Xcode, else `macos-26` (`Xcode.template_for/3`). A pair the server does not serve refuses those creates and
   prebuilds with the served ones, rather than booting another toolchain.
 
   The file holds the scripts and the toolchain only. How often the snapshot is rebuilt on its
@@ -65,6 +65,10 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   @config_path "tuist.toml"
   @script_path ~r"\A[A-Za-z0-9_.][A-Za-z0-9_./-]*\z"
   @config_ttl to_timeout(minute: 1)
+  # `[remote.linux]`'s runner profile name (`Tuist.Runners.Profile`) and JDK
+  # feature release.
+  @profile_name ~r"\A[a-z][a-z0-9-]{0,31}\z"
+  @java_version ~r"\A[1-9][0-9]?\z"
 
   @doc """
   The account's repositories with a committed `prebuild`, as the server
@@ -191,11 +195,27 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   # to attach read-only.
   def parse(content, :remote) do
     with {:ok, macos} <- parse(content, :macos),
-         {:ok, remote} <- remote_table(content),
+         {:ok, remote} <- remote_table(content, "macos"),
          {:ok, prepare} <- script_path(remote["prepare"]),
          {:ok, caches} <- remote_caches(remote["caches"]) do
       macos = macos || %{prebuild: nil, boot: nil, xcode: nil, os: nil}
       {:ok, Map.merge(macos, %{prepare: prepare || macos.boot, caches: caches})}
+    end
+  end
+
+  # What Gradle remote builds read: the `[sandbox.linux]` setup merged with
+  # the `[remote.linux]` table, which names the `prepare` script (`boot` by
+  # default), the CI cache volumes to attach read-only, the Linux runner
+  # `profile` to build on and the `java` feature release the job installs.
+  def parse(content, :remote_linux) do
+    with {:ok, linux} <- parse(content, :linux),
+         {:ok, remote} <- remote_table(content, "linux"),
+         {:ok, prepare} <- script_path(remote["prepare"]),
+         {:ok, caches} <- remote_caches(remote["caches"]),
+         {:ok, profile} <- version(remote["profile"], @profile_name),
+         {:ok, java} <- version(remote["java"], @java_version) do
+      linux = linux || %{prebuild: nil, boot: nil}
+      {:ok, Map.merge(linux, %{prepare: prepare || linux.boot, caches: caches, profile: profile, java: java})}
     end
   end
 
@@ -208,20 +228,30 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     end
   end
 
-  defp remote_table(content) do
+  defp remote_table(content, platform) do
     case Toml.decode(content) do
-      {:ok, %{"remote" => %{"macos" => %{} = table}}} -> {:ok, table}
-      {:ok, %{"remote" => %{"macos" => _table}}} -> {:error, :invalid_repository_config}
-      {:ok, %{"remote" => remote}} when not is_map(remote) -> {:error, :invalid_repository_config}
-      {:ok, _config} -> {:ok, %{}}
-      {:error, _reason} -> {:error, :invalid_repository_config}
+      {:ok, %{"remote" => %{} = remote}} ->
+        case remote[platform] do
+          nil -> {:ok, %{}}
+          %{} = table -> {:ok, table}
+          _table -> {:error, :invalid_repository_config}
+        end
+
+      {:ok, %{"remote" => _remote}} ->
+        {:error, :invalid_repository_config}
+
+      {:ok, _config} ->
+        {:ok, %{}}
+
+      {:error, _reason} ->
+        {:error, :invalid_repository_config}
     end
   end
 
   @max_remote_caches 16
   @cache_size ~r"\A[1-9][0-9]{0,3}(gb|mb)\z"
 
-  # `[[remote.macos.caches]]`: the keys CI's cache-volume steps use, each with
+  # `[[remote.macos.caches]]` and `[[remote.linux.caches]]`: the keys CI's cache-volume steps use, each with
   # the paths it holds, relative to the checkout or under `~/`. `tuist-`
   # keys are Tuist's own volumes, which every remote build attaches.
   defp remote_caches(nil), do: {:ok, []}

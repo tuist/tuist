@@ -16,14 +16,35 @@ defmodule LuftServer.AISubscriptions.Inference do
 
   def default_model(:chatgpt), do: "gpt-6-sol"
 
-  @doc "Fresh account-scoped provider catalog; credentials and upstream instructions never leave this boundary."
-  def models(user_sub, authorized? \\ fn -> true end) do
+  @efforts ~w(minimal low medium high xhigh)
+
+  @doc """
+  The models and efforts one subscription can run: `subscription` is a
+  subscription ID, or nil for the first connected ChatGPT subscription.
+  """
+  def subscription_models(user_sub, subscription) do
+    with {:ok, %{provider: :chatgpt, access_token: token}} <-
+           AISubscriptions.credentials(user_sub, subscription || :chatgpt),
+         {:ok, models} <- catalog(token) do
+      {:ok, models}
+    else
+      _ -> {:error, :models_unavailable}
+    end
+  end
+
+  @doc """
+  Fresh account-scoped provider catalog, read from `subscription` (nil for
+  the first connected ChatGPT subscription); credentials and upstream
+  instructions never leave this boundary.
+  """
+  def models(user_sub, authorized? \\ fn -> true end, subscription \\ nil) do
     {:ok, subscriptions} = AISubscriptions.list(%{user_sub: user_sub})
 
     Enum.reduce(subscriptions, %{models: [], errors: []}, fn
       %{"provider" => "chatgpt", "connected" => true}, catalog ->
         result =
-          with {:ok, %{access_token: token}} <- AISubscriptions.credentials(user_sub, :chatgpt),
+          with {:ok, %{provider: :chatgpt, access_token: token}} <-
+                 AISubscriptions.credentials(user_sub, subscription || :chatgpt),
                true <- authorized?.(),
                do: catalog(token)
 
@@ -87,7 +108,20 @@ defmodule LuftServer.AISubscriptions.Inference do
         end)
         |> Enum.uniq_by(& &1["slug"])
         |> Enum.take(31)
-        |> Enum.map(&%{"provider" => "chatgpt", "id" => &1["slug"], "name" => &1["display_name"]})
+        |> Enum.map(
+          &%{
+            "provider" => "chatgpt",
+            "id" => &1["slug"],
+            "name" => &1["display_name"],
+            "efforts" =>
+              for(
+                %{"effort" => effort} <- &1["supported_reasoning_levels"],
+                effort in @efforts,
+                uniq: true,
+                do: effort
+              )
+          }
+        )
 
       {:ok, choices}
     else
@@ -95,15 +129,22 @@ defmodule LuftServer.AISubscriptions.Inference do
     end
   end
 
-  defp valid_model_id?(id) when is_binary(id),
+  def valid_model_id?(id) when is_binary(id),
     do: Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}\z/, id)
 
-  defp valid_model_id?(_), do: false
+  def valid_model_id?(_), do: false
 
   @doc "Checks the request before credentials are loaded or any provider is contacted."
   def validate_request(params) when is_map(params) do
     with true <- byte_size(Jason.encode!(params)) <= @max_request_bytes,
-         true <- Map.keys(params) -- ["provider", "model", "messages", "tools", "stream"] == [],
+         true <-
+           Map.keys(params) --
+             ["provider", "model", "effort", "subscription_id", "messages", "tools", "stream"] ==
+             [],
+         true <- params["effort"] in [nil | @efforts],
+         true <-
+           is_nil(params["subscription_id"]) or
+             match?({:ok, _}, Ecto.UUID.cast(params["subscription_id"])),
          true <- params["provider"] in [nil, "chatgpt", "claude"],
          true <- valid_model_id?(params["model"]),
          true <- params["stream"] in [nil, false],
@@ -127,10 +168,10 @@ defmodule LuftServer.AISubscriptions.Inference do
   def personal_completion(user_sub, params, authorized?) do
     with :ok <- validate_request(params),
          :ok <- supported_provider(params["provider"] || "chatgpt"),
-         {:ok, %{access_token: token}} <- credentials(user_sub),
+         {:ok, %{access_token: token}} <- credentials(user_sub, params["subscription_id"]),
          :ok <- authorize(authorized?),
          {:ok, choices} <- catalog(token),
-         :ok <- listed_model(choices, params["model"]),
+         :ok <- listed_model(choices, params["model"], params["effort"]),
          :ok <- authorize(authorized?) do
       complete(:chatgpt, token, params)
     else
@@ -143,18 +184,30 @@ defmodule LuftServer.AISubscriptions.Inference do
     if authorized?.(), do: :ok, else: {:error, 403, :forbidden}
   end
 
-  defp listed_model(choices, model) do
-    if Enum.any?(choices, &(&1["id"] == model)),
-      do: :ok,
-      else: {:error, 400, :model_unavailable}
+  # The subscription's own catalog decides, so a model or effort one account
+  # can't run is refused before anything is sent.
+  defp listed_model(choices, model, effort) do
+    case Enum.find(choices, &(&1["id"] == model)) do
+      nil ->
+        {:error, 400, :model_unavailable}
+
+      _found when is_nil(effort) ->
+        :ok
+
+      found ->
+        if effort in found["efforts"], do: :ok, else: {:error, 400, :unsupported_reasoning_effort}
+    end
   end
 
   defp supported_provider("chatgpt"), do: :ok
   defp supported_provider(_), do: {:error, 403, :unsupported_subscription}
 
-  defp credentials(user_sub) do
-    case AISubscriptions.credentials(user_sub, :chatgpt) do
-      {:ok, credentials} -> {:ok, credentials}
+  # A named subscription, or the first connected ChatGPT one. A subscription
+  # that was disconnected fails rather than falling back to another.
+  defp credentials(user_sub, subscription) do
+    case AISubscriptions.credentials(user_sub, subscription || :chatgpt) do
+      {:ok, %{provider: :chatgpt} = credentials} -> {:ok, credentials}
+      {:ok, _other} -> {:error, 403, :unsupported_subscription}
       {:error, :not_connected} -> {:error, 503, :not_connected}
       _ -> {:error, 502, :provider_auth}
     end
@@ -286,6 +339,11 @@ defmodule LuftServer.AISubscriptions.Inference do
 
   def complete(:claude, _token, _params), do: {:error, 403, :unsupported_subscription}
 
+  # Higher effort reasons longer before the response completes.
+  defp timeout(%{"reasoning" => %{"effort" => "xhigh"}}), do: 300_000
+  defp timeout(%{"reasoning" => %{"effort" => "high"}}), do: 150_000
+  defp timeout(_body), do: 45_000
+
   defp request(url, headers, body) do
     opts =
       Keyword.merge(Config.openai_req_options(),
@@ -294,7 +352,7 @@ defmodule LuftServer.AISubscriptions.Inference do
         json: body,
         retry: false,
         redirect: false,
-        receive_timeout: 45_000,
+        receive_timeout: timeout(body),
         connect_options: [timeout: 5_000]
       )
 
@@ -350,7 +408,7 @@ defmodule LuftServer.AISubscriptions.Inference do
   defp responses_request(params) do
     %{
       "model" => params["model"] || default_model(:chatgpt),
-      "reasoning" => %{"effort" => "low"},
+      "reasoning" => %{"effort" => params["effort"] || "low"},
       "include" => ["reasoning.encrypted_content"],
       "store" => false,
       "stream" => true,

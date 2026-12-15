@@ -58,7 +58,7 @@ defmodule Tuist.Images do
   @doc "An image as the REST API and the MCP tools return it."
   def serialize(%Image{} = image) do
     image
-    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error])
+    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error, :build_message])
     |> Map.merge(%{
       sandbox_template: sandbox_template(image),
       inserted_at: DateTime.to_iso8601(image.inserted_at),

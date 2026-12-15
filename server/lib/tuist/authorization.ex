@@ -455,6 +455,12 @@ defmodule Tuist.Authorization do
       )
 
       allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to build a project it can access, when the user it was issued to, if any, administers the account."
+      )
+
+      allow([:authenticated_as_account, issuer_role: :admin, scopes_permit: "account:remote_builds:write"])
     end
 
     action :delete do
@@ -585,6 +591,12 @@ defmodule Tuist.Authorization do
       desc("Allows an account token with account:runners:read or account:runners:write scope to read runner state.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc(
+        "Allows an account token with account:remote_builds:write scope to read runner state, so it can follow the builds it starts."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
     end
 
     # A remote build runs a working tree's uncommitted changes, so its job and
@@ -606,6 +618,28 @@ defmodule Tuist.Authorization do
       desc("Allows an account token with account:runners:read or account:runners:write scope to read remote builds.")
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
       allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+
+      desc("Allows an account token with account:remote_builds:write scope to read remote builds.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # Starting and cancelling remote builds, without the rest of :update
+    # (runner profiles, other API jobs, volumes, secrets). Agents get this
+    # through account:remote_builds:write; the project's :remote_build check
+    # still applies to every build.
+    action :remote_build_write do
+      desc("Allows the admin of an account to start and cancel its remote builds.")
+      allow([:authenticated_as_user, user_role: :admin])
+
+      desc("Allows users with ops write access to start and cancel any account's remote builds.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows an account token with account:runners:write or account:remote_builds:write scope to start and cancel the account's remote builds."
+      )
+
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:remote_builds:write"])
     end
 
     action :update do

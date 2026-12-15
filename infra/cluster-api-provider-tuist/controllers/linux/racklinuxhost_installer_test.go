@@ -202,3 +202,138 @@ func TestBootInstallerOnceBootsTheInstallerPartition(t *testing.T) {
 		t.Errorf("output %q", out)
 	}
 }
+
+// grubHost fakes what the GRUB installer-boot script reads on a running host:
+// its /boot/grub, the block device under it, and the installer partition's
+// own GRUB config, as the preinstall writes it.
+type grubHost struct {
+	bin, grub, part, calls, medium string
+}
+
+func newGRUBHost(t *testing.T, bootDevType string) grubHost {
+	t.Helper()
+	dir := t.TempDir()
+	medium := filepath.Join(dir, "medium")
+	h := grubHost{bin: filepath.Join(dir, "bin"), grub: filepath.Join(dir, "boot", "grub"), part: filepath.Join(dir, "TUISTINST"), calls: filepath.Join(dir, "calls"), medium: medium}
+	for name, content := range map[string]string{
+		filepath.Join(medium, "nocloud", "user-data"): "the vendor's seed\n",
+		// Ubuntu's 00_header and 41_custom.
+		filepath.Join(h.grub, "grub.cfg"): "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nfi\nmenuentry 'Ubuntu' {\n}\nif [ -f  ${config_directory}/custom.cfg ]; then\n  source ${config_directory}/custom.cfg\nfi\n",
+		h.part:                            "",
+		filepath.Join(medium, "boot", "grub", "grub.cfg"): "set timeout=30\nmenuentry \"Try or Install Ubuntu Server\" {\n\tset gfxpayload=keep\n\tlinux\t/casper/vmlinuz  autoinstall \"ds=nocloud;s=/cdrom/nocloud/\" console=ttyS1,115200n8 console=tty0 live-media=/dev/disk/by-label/TUISTINST nopersistent toram ---\n\tinitrd\t/casper/initrd\n}\nmenuentry \"Ubuntu Server with the HWE kernel\" {\n\tlinux\t/casper/hwe-vmlinuz  ---\n\tinitrd\t/casper/hwe-initrd\n}\n",
+		filepath.Join(medium, "casper", "vmlinuz"):        "kernel",
+		filepath.Join(medium, "casper", "initrd"):         "initrd",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(h.bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"findmnt":      `echo /dev/nvme0n1p3`,
+		"lsblk":        `echo ` + bootDevType,
+		"mount":        `echo "mount $2" >>"` + h.calls + `"; cp -R "` + medium + `/." "$4"`,
+		"umount":       `rm -rf "` + medium + `" && mkdir "` + medium + `" && cp -R "$1/." "` + medium + `" && rm -rf "$1"/*`,
+		"grub-editenv": `echo "grub-editenv $*" >>"` + h.calls + `"`,
+		"systemctl":    `echo "systemctl $*" >>"` + h.calls + `"`,
+		"sleep":        `:`,
+	} {
+		if err := os.WriteFile(filepath.Join(h.bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+func (h grubHost) run(t *testing.T) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	script := strings.NewReplacer("part=/dev/disk/by-label/TUISTINST", "part="+h.part, "grub=/boot/grub", "grub="+h.grub).Replace(renderBootInstallerThroughGRUBScript(todaysSeed))
+	cmd := exec.Command(bash, "-s")
+	cmd.Stdin = strings.NewReader(script)
+	cmd.Env = append(os.Environ(), "PATH="+h.bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// The one-time entry boots the kernel and initrd of the installer partition's
+// first entry, with its options, quotes included, as the firmware would.
+func TestBootInstallerThroughGRUBBootsTheInstallerPartitionOnce(t *testing.T) {
+	h := newGRUBHost(t, "part")
+	out := h.run(t)
+	calls := installerHost{calls: h.calls}.rebooted(t, out)
+
+	custom, _ := os.ReadFile(filepath.Join(h.grub, "custom.cfg"))
+	want := "# tuist installer: booted once by the operator for a reinstall\n" +
+		"menuentry 'tuist installer' --id tuist-installer {\n" +
+		"\tsearch --no-floppy --label --set=root TUISTINST\n" +
+		"\tlinux\t/casper/vmlinuz  autoinstall \"ds=nocloud;s=/cdrom/nocloud/\" console=ttyS1,115200n8 console=tty0 live-media=/dev/disk/by-label/TUISTINST nopersistent toram ---\n" +
+		"\tinitrd\t/casper/initrd\n" +
+		"}\n"
+	if string(custom) != want {
+		t.Errorf("custom.cfg\n%s\nwant\n%s", custom, want)
+	}
+	if !strings.Contains(calls, "grub-editenv "+h.grub+"/grubenv set next_entry=tuist-installer\n") {
+		t.Errorf("calls %q, want the one-time entry set", calls)
+	}
+	if !strings.Contains(out, "tuist-grub: next_entry=tuist-installer, the installer partition "+h.part+" with today's resident seed") {
+		t.Errorf("output %q", out)
+	}
+	if seed, _ := os.ReadFile(filepath.Join(h.medium, "nocloud", "user-data")); string(seed) != todaysSeed {
+		t.Errorf("the partition's resident seed is %q, want today's %q", seed, todaysSeed)
+	}
+	if !strings.Contains(calls, "mount rw\n") {
+		t.Errorf("calls %q, want the partition mounted writable", calls)
+	}
+}
+
+// todaysSeed stands for the resident seed the operator renders; its quote and
+// newlines have to survive the script.
+const todaysSeed = "#cloud-config\nservers='http://192.168.50.1:8480'\n"
+
+// A partition without a resident seed is not the preinstall's, so neither it
+// nor GRUB is touched.
+func TestBootInstallerThroughGRUBLeavesAPartitionWithoutASeed(t *testing.T) {
+	h := newGRUBHost(t, "part")
+	if err := os.Remove(filepath.Join(h.medium, "nocloud", "user-data")); err != nil {
+		t.Fatal(err)
+	}
+	out := h.run(t)
+	if !strings.Contains(out, "tuist-grub: skip: the installer partition lacks /nocloud/user-data") {
+		t.Fatalf("output %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(h.medium, "nocloud", "user-data")); err == nil {
+		t.Error("wrote a seed")
+	}
+	if _, err := os.Stat(filepath.Join(h.grub, "custom.cfg")); err == nil {
+		t.Error("wrote custom.cfg")
+	}
+}
+
+// Where /boot/grub is on LVM, GRUB could not clear the one-time entry, and a
+// handover would boot the installer again forever, so nothing is changed.
+func TestBootInstallerThroughGRUBLeavesAHostWhoseGRUBCannotClearIt(t *testing.T) {
+	h := newGRUBHost(t, "lvm")
+	out := h.run(t)
+	if !strings.Contains(out, "tuist-grub: skip: "+h.grub+" is on /dev/nvme0n1p3, where GRUB cannot clear a one-time entry") {
+		t.Fatalf("output %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(h.grub, "custom.cfg")); err == nil {
+		t.Error("wrote custom.cfg")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if calls, _ := os.ReadFile(h.calls); len(calls) != 0 {
+		t.Errorf("calls %q, want none", calls)
+	}
+}

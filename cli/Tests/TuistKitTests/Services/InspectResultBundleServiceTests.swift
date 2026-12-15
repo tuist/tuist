@@ -490,6 +490,45 @@ struct UploadResultBundleServiceTests {
     }
 
     @Test(.withMockedEnvironment())
+    func uploadTestSummary_reportsAnEmptyPartialCoverageForARunSelectionSkippedEntirely() async throws {
+        // Given
+        let mockedEnvironment = try #require(Environment.mocked)
+        mockedEnvironment.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let currentWorkingDirectory = try await mockedEnvironment.currentWorkingDirectory()
+        gitController.reset()
+        given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
+        given(gitController).topLevelGitDirectory(workingDirectory: .any).willReturn(currentWorkingDirectory)
+        given(gitController).gitInfo(workingDirectory: .any).willReturn(.test())
+        let storage = RunMetadataStorage()
+        await storage.update(testImpactRunId: "impact-run")
+
+        // When: `tuist xcodebuild test` ran nothing because coverage-based test selection skipped every target.
+        try await RunMetadataStorage.$current.withValue(storage) {
+            _ = try await subject.uploadTestSummary(
+                testSummary: TestSummary(testPlanName: "App", status: .passed, duration: 0, testModules: []),
+                projectDerivedDataDirectory: nil,
+                config: .test(fullHandle: "tuist/tuist"),
+                shardPlanId: nil,
+                shardIndex: nil
+            )
+        }
+
+        // Then: the server folds the commit with the skipped tests carried.
+        verify(createTestService).createTest(
+            fullHandle: .any, serverURL: .any, id: .any, testSummary: .any,
+            buildRunId: .any, gitBranch: .any, gitCommitSHA: .any,
+            gitRef: .any, gitRemoteURLOrigin: .any, isCI: .any,
+            modelIdentifier: .any, macOSVersion: .any, xcodeVersion: .any,
+            ciRunId: .any, ciProjectHandle: .any, ciHost: .any, ciProvider: .any,
+            shardPlanId: .any, shardIndex: .any, onlyTestIdentifiers: .any,
+            skipTestIdentifiers: .any, stressNewTests: .any, gitHistory: .any,
+            coverage: .matching { $0?.tool == "xccov" && $0?.partial == true && $0?.files?.isEmpty == true },
+            coverageEnabled: .value(true),
+            testImpactRunId: .value("impact-run")
+        ).called(1)
+    }
+
+    @Test(.withMockedEnvironment())
     func inspectResultBundle_passesCIMetadata() async throws {
         // Given
         let mockedEnvironment = try #require(Environment.mocked)

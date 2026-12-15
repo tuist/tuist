@@ -13,12 +13,18 @@ struct RunnerImageCommandTests {
     private static let id = "01a25f81-3ec3-75c8-9e4b-8d52bff50f5e"
     private static let source = "docker.io/library/ubuntu@sha256:\(String(repeating: "ab", count: 32))"
 
-    private static func image(state: String, template: String? = nil, error: String? = nil) throws -> ServerAccountImage {
+    private static func image(
+        state: String,
+        template: String? = nil,
+        error: String? = nil,
+        message: String? = nil
+    ) throws -> ServerAccountImage {
         let template = template.map { "\"\($0)\"" } ?? "null"
         let error = error.map { "\"\($0)\"" } ?? "null"
+        let message = message.map { "\"\($0)\"" } ?? "null"
         return try RunnerVolumeTestData.decode("""
         {"id":"\(id)","name":"ubuntu","source":"\(source)","target_platform":"linux/amd64","state":"\(state)",
-         "sandbox_template":\(template),"build_id":null,"build_error":\(error),
+         "sandbox_template":\(template),"build_id":null,"build_error":\(error),"build_message":\(message),
          "inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"}
         """)
     }
@@ -82,7 +88,7 @@ struct RunnerImageCommandTests {
     func reportsAFailedBuildAsAnError() async throws {
         let build = MockBuildAccountImageServicing()
         given(build).buildAccountImage(accountHandle: .any, serverURL: .any, imageID: .any)
-            .willReturn(try Self.image(state: "failed", error: "the image has no /bin/sh"))
+            .willReturn(try Self.image(state: "failed", error: "conversion_failed", message: "missing /bin/sh"))
         let subject = RunnerImageBuildCommandService(
             configLoader: try await RunnerVolumeTestData.configLoader(),
             serverEnvironmentService: RunnerVolumeTestData.serverEnvironmentService(),
@@ -91,7 +97,7 @@ struct RunnerImageCommandTests {
             sleep: { _ in }
         )
 
-        await #expect(throws: RunnerImageError.buildFailed(name: "ubuntu", reason: "the image has no /bin/sh")) {
+        await #expect(throws: RunnerImageError.buildFailed(name: "ubuntu", reason: "missing /bin/sh")) {
             try await subject.run(imageID: Self.id, wait: true, account: "acme", path: "/project", json: false)
         }
     }

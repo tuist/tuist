@@ -1099,6 +1099,13 @@ server:
       item: ORIGIN_APP
       appIdField: app_id
       field: private_key
+    # Accounts still allowed the retiring Bitrise repository mapping until
+    # 2027-01-01 (TUIST-X1-03): comma-separated account IDs in this env's
+    # vault. Remove after the cutoff together with the code path.
+    legacyBitriseAccounts:
+      enabled: false
+      item: LEGACY_BITRISE_ACCOUNTS
+      field: account_ids
     # Organization private_key_jwt SSO. Enable only after an independent RSA
     # PEM bundle exists in this environment's vault. First key signs; all
     # keys are published for rotation. See infra/credential-rotation.md.
@@ -2427,6 +2434,17 @@ rackFleet:
     guestShapes: {}
     #   8vcpu-24gb: { vcpus: 10, memoryGb: 30 }
     #   16vcpu-48gb: { vcpus: 16, memoryGb: 48, diskGb: 400 }
+    # A shape trial for a line, keyed by its `xcodeVersion` or bundle name: a
+    # second pool on the line's image and default shape, `…-trial-<vcpus>vcpu`,
+    # whose guest is bigger (`vcpus`, and `memoryGb`, which defaults to the
+    # line's guest). Only accounts on `runner_shape_trial` dispatch to it; their
+    # jobs keep the profile's shape for billing and limits, and the line's own
+    # pool also claims and counts them, so they never wait for a trial runner.
+    # `autoscaling.maxReplicas` is required and caps it; `minWarmPoolFloor` is
+    # at most 1 and the trial learns no floor. Size the hosts' `machine` so the
+    # guest fits beside the line's.
+    trialPools: {}
+    #   bundle-27-macos-27: { vcpus: 9, autoscaling: { minWarmPoolFloor: 1, maxReplicas: 4 } }
     # Non-default catalog shapes this fleet runs, keyed `<vcpus>vcpu-<gb>gb`,
     # each with its `autoscaling` (and optional `rollout`). A shape not named
     # here gets no pool on this fleet. Its `maxReplicas` is the hosts that fit
@@ -2555,6 +2573,12 @@ rackLinuxFleet:
     # and the kubelet). Annotate one RackLinuxMachine
     # `tuist.dev/tailscale-version=<version>` to move it ahead of the rest.
     version: ""
+    # The other releases that annotation may pin, such as the previous
+    # release to roll back to. A pin outside this list (and not `version`) is
+    # ignored with a TailscaleVersionNotAllowed event: the write tier can set
+    # the annotation, and the node installs a pin with --allow-downgrades, so
+    # an open pin would reach any release ever published, known CVEs included.
+    allowedVersions: []
 
   #   edge:
   #     tailnetTags: [tag:tuist-rack-edge]   # its hosts' tags, unless a host sets its own
@@ -3233,41 +3257,40 @@ sandboxes:
       # tart-kubelet to convert the store in place. Needs enabled.
       rollout:
         enabled: false
-    # The default Xcode, which `templateName` boots.
-    xcodeVersion: "26.6"
-    # More Xcodes sandboxes can be created with (`xcode_version`), each from
-    # `runnersFleet.xcodeVersions`. Only the rack serves them: their images
-    # rank first in `rackFleet.runners.goldenBudget`, which must hold the
-    # default and all of these, so a template never costs disk of its own.
-    xcodeVersions: []
-    # Xcode bundles (`runnersFleet.bundles`) sandboxes serve on a stacked
-    # rack. Each of a bundle's Xcodes is a template cloned from the bundle's
-    # image, which a create for that Xcode boots. An Xcode a bundle holds has
-    # no image of its own, so it cannot be listed above. The bundle counts against
-    # `rackFleet.runners.goldenBudget` with the Xcodes above.
-    bundles: []
+    # Sandboxes serve the images runners run, with the same defaults: the
+    # `templateName` template, and so a create without `xcode_version` or
+    # `os_version`, boots the runner catalog's default Xcode
+    # (`runnersFleet.xcodeVersions`) on its default macOS release
+    # (`runnersFleet.macosVersions`). Every other catalog image and every
+    # `runnersFleet.bundles` image is a template too (`tuist.macosSandboxDefault`
+    # and the helpers after it); there is no list of their own. Their images
+    # rank first in `rackFleet.runners.goldenBudget`, which, when set, must
+    # hold them all.
     # Empty follows the same released, digest-pinned image as the CI pool.
     image: ""
     # Pre-booted 8 vCPU sandbox VMs that a create of the same image and shape
     # claims instead of cold-booting. Each image and entry of `memoryMB`
     # (8192, 16384 or 24576) is a RunnerPool on `fleetSelector` (default: the
     # macOS runner fleet) sharing its warm-pool budget with CI. The images are
-    # the default Xcode's and those of the `bundles` listed, which must be
-    # `sandboxes.macos.bundles` other than the default Xcode's. Bundle pools
-    # render only on a rack running stacked images, the one fleet with bundle
-    # templates.
+    # the default's and those of the `bundles` listed, which must be
+    # `runnersFleet.bundles` keys (`bundle-26`, `bundle-27-macos-27`) other
+    # than the default's. Bundle pools render only on a rack running stacked
+    # images, the one fleet with bundle templates.
     #
     # Each pool keeps `minWarmPoolFloor` VMs, or more when it learns a floor:
     # the server reports the burst its image and shape's template boots
     # arrive in, and the controller keeps that many (at most
     # `maxLearnedWarmPoolFloor`) while the pool had a boot in the last hour
     # and one while it had one in the last day. 0 turns learning off.
+    # `defaultMinWarmPoolFloor` overrides the floor of the default image's
+    # pools, such as to keep a new default warm before it has learned one.
     warm:
       enabled: false
       fleetSelector: ""
       bundles: []
       memoryMB: [8192]
       minWarmPoolFloor: 0
+      defaultMinWarmPoolFloor: ~
       maxLearnedWarmPoolFloor: 0
       maxReplicas: 1
   namespace: tuist-sandboxes

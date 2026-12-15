@@ -279,6 +279,16 @@ covered by this list.
   it. Keep those versions when importing upstream's lockfile;
   `prom_store.rs`'s `test_zstd_decoder_includes_the_cve_2026_124851_fix` fails
   below libzstd 1.6.0.
+- **serde_json 1.0.157** (`Cargo.lock`). `axum` and `vrl` compile in
+  serde_json's `raw_value` feature, and before 1.0.157 (RUSTSEC-2026-0650)
+  parsing into `serde_json::Value` restarted the 128-level depth limit inside
+  each `"$serde_json::private::RawValue"` key. A Sentry envelope header under
+  the 1 MiB limit then overflowed an 8 MiB worker stack and aborted the
+  frontend. The same release fixes RUSTSEC-2026-0649 (a `RawValue` built
+  from a map skipped validation), and 1.0.156 fixed RUSTSEC-2026-0659 (bool
+  map keys). Keep 1.0.157 or later
+  when importing upstream's lockfile; `sentry.rs`'s
+  `rejects_headers_nesting_raw_values` aborts below it.
 - **TLS on the HTTP port** ([`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
   `[http.tls]` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
   Upstream's HTTP server only spoke plaintext; collectors and the server
@@ -303,6 +313,26 @@ covered by this list.
   range windows, so results match an unsplit query. Queries using
   `@ start()` or `@ end()`, which depend on the whole range, and aliased or
   wrapped statements run unsplit. Instant queries and SQL `TQL` are unchanged.
+- **Cached `schema_exists` lookups**
+  ([`src/catalog/src/kvbackend/manager.rs`](src/catalog/src/kvbackend/manager.rs)).
+  `KvBackendCatalogManager::schema_exists` reads `SchemaCache` from
+  `cache_registry` before falling back to an uncached `SchemaManager::exists`
+  RPC. PostgreSQL handshakes on `:4003` validate the database on every
+  connection; reading `SchemaCache` (already invalidated on
+  `CacheIdent::SchemaName`) keeps existing-database handshakes working through
+  brief `metasrv` / `etcd` leader elections.
+- **Bounded HTTP connections with keep-alive shedding**
+  ([`src/servers/src/http/bounded_listener.rs`](src/servers/src/http/bounded_listener.rs),
+  [`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
+  `http.max_connections` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
+  When `http.max_connections > 0` (default `0`, set to `512` on managed
+  frontends), a shared semaphore bounds accepted HTTP connections across both
+  plaintext and `MaybeTlsListener` paths so connection bursts from resharding
+  collectors cannot exhaust file descriptors (`EMFILE`), and each bounded
+  connection enforces a 60-second idle read timeout so stalled pre-auth or idle
+  keep-alive peers cannot pin slots indefinitely. Once active connections reach
+  75% of the cap, HTTP/1.x responses include `Connection: close` so idle
+  keep-alive peers release slots instead of holding them open across probes.
 
 ## Build, release and deploy
 

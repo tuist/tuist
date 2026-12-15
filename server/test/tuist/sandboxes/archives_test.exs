@@ -559,6 +559,46 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert Repo.reload!(sandbox).state == :paused
     end
 
+    test "archives a paused Orb when its host's /data falls below 23% free, whatever its budget", %{account: account} do
+      sandbox = paused_orb(account, paused_at: hours_ago(1))
+      # The budget holds the Orb far below the high-water mark.
+      host = fn available ->
+        [
+          Map.put(@node, :disk, %{
+            budget_bytes: 1000 * @gib,
+            host_total_bytes: 100 * @gib,
+            host_available_bytes: available
+          })
+        ]
+      end
+
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib) end)
+      Archives.run()
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+
+      # The /data line holds even with the budget mark turned off.
+      stub(Environment, :sandbox_archive_disk_high_water_percent, fn -> nil end)
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib - 1) end)
+      Archives.run()
+      assert [job] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert job.args == %{"disk_pressure" => true, "node_names" => ["node-a"]}
+
+      # A host that recovered before the job ran keeps its Orb.
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib) end)
+      assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
+      assert Repo.reload!(sandbox).state == :paused
+
+      stub(Nodes, :connected_nodes, fn -> host.(23 * @gib - 1) end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      sandbox_id = sandbox.id
+      expect(Nodes, :call, fn "node-a", "archive", %{sandbox_id: ^sandbox_id}, _opts -> archive_result() end)
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
+      assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
+      assert Repo.reload!(sandbox).state == :archived
+    end
+
     test "disabling pressure or the archive tier leaves recent Orbs alone", %{account: account} do
       for _ <- 1..3, do: paused_orb(account, paused_at: hours_ago(1))
       stub(Environment, :sandbox_archive_disk_high_water_percent, fn -> nil end)
@@ -1766,6 +1806,43 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} =
                AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+    end
+
+    # A deploy replaced the daemon's Pod mid-restore; the new Pod came back
+    # at its 1 GiB floor and the restore sent to it again OOM-killed its vmm
+    # container (production, 2026-12-14).
+    test "a lost restore is not sent again to a replaced daemon that cannot hold it", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms ->
+        {:ok, self(),
+         %{
+           name: "node-b",
+           capacity: %{memory_bytes: 1024 * 1024 * 1024, cpus: 16},
+           elastic: %{
+             pod_name: "sandboxd-new",
+             memory_floor_bytes: 1024 * 1024 * 1024,
+             memory_ceiling_bytes: 64 * 1024 * 1024 * 1024
+           }
+         }}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "status", _args, _opts -> {:error, "sandbox not found: #{sandbox.id}"} end)
+      reject(&Storage.delete_object/2)
+
+      assert {:error, :node_disconnected} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
     end
 
     test "a restore whose node does not come back keeps the Orb archived", %{account: account} do

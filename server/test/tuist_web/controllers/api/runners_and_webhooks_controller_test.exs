@@ -12,6 +12,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Secrets
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -90,6 +91,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       assert {:ok, _} = Ecto.UUID.cast(response["source_id"])
       assert response["upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.patch"
+      assert response["bundle_upload_url"] =~ "runner-remote-builds/#{account.id}/#{response["source_id"]}.bundle"
     end
 
     test "a token restricted to one project cannot queue a build of another, and the build records who queued it", %{
@@ -169,6 +171,89 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       assert member |> queue.() |> json_response(:forbidden)
       assert admin |> queue.() |> json_response(:created)
+    end
+
+    test "an agent's account:remote_builds:write token queues, follows and cancels remote builds, and administers nothing else",
+         %{conn: conn, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      stub_remote_build_queue(account)
+
+      # What the OIDC exchange gives an Amp orb or a Claude Code session.
+      agent_conn =
+        assign(conn, :current_subject, %AuthenticatedAccount{
+          account: account,
+          all_projects: true,
+          scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+        })
+
+      post_json = fn conn, path, body ->
+        conn |> put_req_header("content-type", "application/json") |> post(path, body)
+      end
+
+      %{"workflow_job_id" => job_id} =
+        agent_conn
+        |> post_json.(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "build",
+          scheme: "App",
+          commit_sha: String.duplicate("a", 40)
+        })
+        |> json_response(:created)
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
+             |> json_response(:created)
+
+      assert agent_conn
+             |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{job_id}")
+             |> json_response(:ok)
+
+      assert agent_conn |> get(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/logs") |> json_response(:ok)
+
+      {:ok, plain_job, :created} =
+        Tuist.Runners.APIJobs.create_job(account, %{
+          profile: "remote-macos",
+          repository: "acme/a",
+          repository_url: "https://github.com/acme/a.git",
+          commit_sha: String.duplicate("b", 40),
+          name: "plain",
+          script: "true"
+        })
+
+      assert agent_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{plain_job.workflow_job_id}/cancel")
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/jobs", %{
+               profile: "remote-macos",
+               repository: "acme/a",
+               repository_url: "https://github.com/acme/a.git",
+               commit_sha: String.duplicate("b", 40),
+               script: "true"
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> post_json.(~p"/api/accounts/#{account.name}/runners/profiles", %{
+               name: "agent",
+               platform: "linux",
+               vcpus: 4,
+               memory_gb: 16
+             })
+             |> json_response(:forbidden)
+
+      assert agent_conn
+             |> put_req_header("content-type", "application/json")
+             |> put(~p"/api/accounts/#{account.name}/runners/secrets/TOKEN", %{value: "x"})
+             |> json_response(:forbidden)
+
+      assert %{"status" => _} =
+               agent_conn
+               |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/cancel")
+               |> json_response(:ok)
     end
 
     test "a public account's remote builds are readable by its members only", %{conn: conn, user: user, account: account} do
@@ -499,6 +584,50 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     end
   end
 
+  describe "build secrets" do
+    test "stores, lists without values, replaces and deletes a secret", %{conn: conn, user: user, account: account} do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      assert %{"name" => "NPM_TOKEN"} = conn |> put("#{path}/NPM_TOKEN", %{value: "first"}) |> json_response(:ok)
+      conn |> put("#{path}/NPM_TOKEN", %{value: "second"}) |> json_response(:ok)
+
+      assert %{"secrets" => [listed]} = conn |> get(path) |> json_response(:ok)
+      assert Map.keys(listed) == ["name", "updated_at"]
+      assert Secrets.values(account.id) == %{"NPM_TOKEN" => "second"}
+
+      conn |> delete("#{path}/NPM_TOKEN") |> response(:no_content)
+      conn |> delete("#{path}/NPM_TOKEN") |> json_response(:not_found)
+      assert %{"secrets" => []} = conn |> get(path) |> json_response(:ok)
+    end
+
+    test "refuses names that aren't variable names or that Tuist sets itself", %{
+      conn: conn,
+      user: user,
+      account: account
+    } do
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      for name <- ["NPM-TOKEN", "1TOKEN", "TUIST_TOKEN", "tuist_url"] do
+        assert %{"message" => "name " <> _} = conn |> put("#{path}/#{name}", %{value: "x"}) |> json_response(422)
+      end
+    end
+
+    test "only the account's admins can write them", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(user, organization, role: :user)
+
+      conn
+      |> Authentication.put_current_user(user)
+      |> put_req_header("content-type", "application/json")
+      |> put(~p"/api/accounts/#{organization.account.name}/runners/secrets/NPM_TOKEN", %{value: "x"})
+      |> json_response(:forbidden)
+
+      assert Secrets.values(organization.account.id) == %{}
+    end
+  end
+
   describe "runner profiles" do
     setup %{user: user, account: account} do
       Tuist.Repo.insert!(%Profile{account_id: account.id, name: "ci", platform: :linux, vcpus: 7, memory_gb: 13})
@@ -572,7 +701,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         |> json_response(:ok)
 
       assert %{"platform" => "linux", "vcpus" => 4, "memory_gb" => 8, "default" => false} in response["shapes"]
-      assert %{"xcode_version" => "27.2", "default" => true} in response["xcode_versions"]
+      assert %{"xcode_version" => "27.3", "default" => true} in response["xcode_versions"]
     end
 
     test "creates, resizes, and deletes a profile", %{conn: conn, user: user, account: account} do

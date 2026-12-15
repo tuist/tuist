@@ -276,8 +276,12 @@ these schemas persist volume identities and per-job uses.
   (`/runners/cache-volumes/docker-seen`) inserts the row, with no use, when a job
   without a data root reports that it used Docker, and it binds through the open
   runner session whatever the job's status, since the report comes after the job.
-  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Publication
-  follows the profile's writer policy like any custom volume. A report for a
+  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Only `trusted`
+  (default-branch) jobs publish it, and only when their profile's writer policy
+  saves the default branch; every other job reads it. Never widen this to writer
+  branches: the job is root over the dockerd that writes the data root (it can
+  bind-mount `/var/lib/docker` into a container), so a job that publishes can
+  rewrite an image's layers under unchanged IDs and digests. A report for a
   `docker` use may carry `docker` (`images`, `build_cache_bytes`): the guest-written
   inventory is validated and stored on the use as `docker_images`, describes the
   volume page's Images tab on the dashboard (`Tuist.Runners.DockerCache`) and

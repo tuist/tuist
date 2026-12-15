@@ -361,7 +361,6 @@
 "Not sent. Sends when you're back online." = "Not sent. Sends when you're back online.";
 "Couldn't send" = "Couldn't send";
 "AI Subscriptions" = "AI Subscriptions";
-"Threads run on your ChatGPT subscription. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet." = "Threads run on your ChatGPT subscription. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet.";
 "AI subscriptions are not available for this account." = "AI subscriptions are not available for this account.";
 "Not connected" = "Not connected";
 "Unavailable" = "Unavailable";
@@ -703,6 +702,11 @@
 "Disconnect %@?" = "Disconnect %@?";
 "Threads stop running on this subscription until you connect it again." = "Threads stop running on this subscription until you connect it again.";
 "Connect…" = "Connect…";
+"Add Subscription" = "Add Subscription";
+"Not Used" = "Not Used";
+"Run Here" = "Run Here";
+"Shown in place of %@ so you can tell your subscriptions apart." = "Shown in place of %@ so you can tell your subscriptions apart.";
+"%@…" = "%@…";
 "%@ Connected" = "%@ Connected";
 "Not Connected" = "Not Connected";
 "Subscription Token" = "Subscription Token";
@@ -808,3 +812,11 @@
 "Update Available" = "Update Available";
 "Welcome Back" = "Welcome Back";
 "Worth Knowing" = "Worth Knowing";
+"Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet." = "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet.";
+"Model Routing" = "Model Routing";
+"Connect a ChatGPT subscription to choose the models Luft uses." = "Connect a ChatGPT subscription to choose the models Luft uses.";
+"Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another." = "Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another.";
+"Change %@" = "Change %@";
+"Subscription disconnected" = "Subscription disconnected";
+"Subscription" = "Subscription";
+"Reasoning Effort" = "Reasoning Effort";

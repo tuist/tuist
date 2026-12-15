@@ -62,7 +62,7 @@ upload = true
 scope = "run"
 ```
 
-A run scoped to tests runs each test in a process of its own; a run scoped to the run doesn't need to. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever the configuration says, so your CI can record on the default branch only:
+Either scope runs each test in a process of its own; the run scope only stops recording what each test executed. `TUIST_TEST_COVERAGE` (`1`/`0`) turns coverage on or off and `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`) sets its scope for one run, whatever the configuration says, so your CI can record on the default branch only:
 
 | What the run does | Command |
 | --- | --- |
@@ -89,7 +89,7 @@ tracked_files = ["tests/fixtures/**", "!**/*.md"]
 > [!NOTE]
 > **Defaults match anywhere, your patterns match in your workspace**
 >
-> - **Tuist's defaults** match at any depth of the repository: `Cargo.toml`, `Cargo.lock`, build scripts (`build.rs`), Cargo configuration files (`.cargo/config`, `.cargo/config.toml`) and toolchain pins (`rust-toolchain`, `rust-toolchain.toml`, `.tool-versions`, `mise.toml`). `**/Cargo.lock` matches the lockfile of your workspace, of any directory above it and of every other project in the repository.
+> - **Tuist's defaults** match at any depth of the repository: `Cargo.toml`, `Cargo.lock`, build scripts (`build.rs`), Cargo configuration files (`.cargo/config`, `.cargo/config.toml`) and toolchain pins (`rust-toolchain`, `rust-toolchain.toml`, `.tool-versions`, `mise.toml`, `.mise.toml`). `**/Cargo.lock` matches the lockfile of your workspace, of any directory above it and of every other project in the repository.
 > - **Your patterns**, exclusions included, are relative to your workspace root. With the workspace at `cli/`, `tests/fixtures/**` tracks `cli/tests/fixtures/**`, and `!**/*.md` stops tracking Markdown files under `cli/` only.
 >
 > So an exclusion can't stop another project's files from matching a default. Use [coverage paths](#monorepos) for that.
@@ -118,7 +118,7 @@ The `src` directories of your workspace's `path` dependencies inside the reposit
 
 ## How it works {#how-it-works}
 
-With coverage on, `tuist cargo test` runs each test of a test binary in a process of its own, so the coverage it records belongs to that one test. Before running them, it asks Tuist which tests your change can affect, and prints what it decided:
+`tuist cargo test` runs your test binaries through a test runner of its own. With coverage on, or when selection skips some of a binary's tests, it runs each test of that binary in a process of its own, so the coverage it records belongs to that one test. Before running them, it asks Tuist which tests your change can affect, and prints what it decided:
 
 ```text
 Tuist: coverage-based test selection: 12 of 340 tests selected, 328 skipped
@@ -133,14 +133,22 @@ Tuist: coverage-based test selection: 12 of 340 tests selected, 328 skipped
 - With <.localized_link href="/guides/features/test-sharding/rust">test sharding</.localized_link>, the planning command (`tuist cargo test --no-run --shard-*`) selects once and plans only the test targets with something selected, and every shard skips the rest.
 - <.localized_link href="/guides/features/test-insights/flaky-tests/rust#quarantining">Quarantined tests</.localized_link> keep being muted or skipped as before.
 
-Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline, when the change touches more than 5,000 files, or when a file that can affect any test changed, such as a `Cargo.toml`, `Cargo.lock`, a build script or one of your [tracked files](#tracked-files). A changed file that no test's coverage includes and no pattern tracks selects no tests, and an uncommitted change makes the run fall back to every test. Selection never fails your run: if Tuist can't be reached, every test runs.
+Sometimes coverage isn't applied: every test runs, and a warning at the end of the run says why. That happens without a recent baseline, when a file that can affect any test changed, such as a `Cargo.toml`, `Cargo.lock`, a build script or one of your [tracked files](#tracked-files), or when Tuist doesn't have the files of the checked-out commit or the baseline to compare them (`commit_files_pending`, `commit_files_unavailable`, `diff_unavailable`):
+
+```text
+Coverage-based test selection not applied: tracked_file_changed (Cargo.lock). Every test ran.
+```
+
+Uncommitted changes in your checkout count as changes too, and when they make every test run, the warning lists up to five of them. A changed file that no test's coverage includes and no pattern tracks selects no tests. Selection never fails your run: if Tuist can't be reached, every test runs, with a warning.
+
+A test run's **Selective Testing** tab on the dashboard shows each test's decision and why, and the changed files.
 
 > [!NOTE]
 > **Limitations**
 >
 > - Selection applies only to commands whose test output Tuist can read: quiet (`-q`), verbose (`-v`), alternate formats (`--format json`, `--message-format`), uncaptured output (`--nocapture`, `--show-output`) and options of the test harness other than filters, `--skip`, `--exact`, `--ignored`, `--include-ignored`, `--test-threads` and `--color` run every test. A target with a custom test harness (`harness = false`) always runs whole.
 > - A target runner of your own, set in a Cargo configuration file (`target.<triple>.runner`) or through `CARGO_TARGET_<TRIPLE>_RUNNER`, takes the place of Tuist's, and every test runs.
-> - Each test runs in a process of its own when coverage is on, as it would with `--exact` per test. A test that relies on state another test of the same binary left in its process, such as a static counter, behaves as if it ran alone.
+> - Each test runs in a process of its own when coverage is on or selection skips some of its binary's tests, as it would with `--exact` per test. A test that relies on state another test of the same binary left in its process, such as a static counter, behaves as if it ran alone.
 > - Coverage only sees the code a test executes, including programs it starts from your package, such as `CARGO_BIN_EXE_<name>`. A test whose real inputs are fixtures, resources, the network or the environment can break without any covered code changing, which is why full runs on your default branch matter.
 
 > [!TIP]

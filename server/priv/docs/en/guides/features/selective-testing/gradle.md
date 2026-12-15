@@ -95,7 +95,7 @@ tuist {
 > [!NOTE]
 > **Defaults match anywhere, your patterns match in your build**
 >
-> - **Tuist's defaults** match at any depth of the repository: build scripts (`*.gradle`, `*.gradle.kts`), `gradle.properties`, version catalogs, `gradle.lockfile`, the Gradle wrapper's properties, `buildSrc/**`, `build-logic/**` and toolchain pins (`.java-version`, `.sdkmanrc`, `.tool-versions`, `mise.toml`). `**/gradle.properties` matches the file in your build, in any directory above it and in every other project in the repository.
+> - **Tuist's defaults** match at any depth of the repository: build scripts (`*.gradle`, `*.gradle.kts`), `gradle.properties`, version catalogs, `gradle.lockfile`, the Gradle wrapper's properties, `buildSrc/**`, `build-logic/**` and toolchain pins (`.java-version`, `.sdkmanrc`, `.tool-versions`, `mise.toml`, `.mise.toml`). `**/gradle.properties` matches the file in your build, in any directory above it and in every other project in the repository.
 > - **Your patterns**, exclusions included, are relative to your root project's directory. With the root project at `android/`, `app/src/test/resources/**` tracks `android/app/src/test/resources/**`, and `!**/*.md` stops tracking Markdown files under `android/` only.
 >
 > So an exclusion can't stop another project's files from matching a default. Use [coverage paths](#monorepos) for that.
@@ -140,7 +140,13 @@ Tuist: No test selected in :feature:settings, so their test tasks are skipped.
 - With <.localized_link href="/guides/features/test-sharding/gradle">test sharding</.localized_link>, `tuistPrepareTestShards` selects once and plans only the selected tests, and every shard skips the rest.
 - Quarantined tests keep being skipped as before.
 
-Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline, when the change touches more than 5,000 files, or when a file that can affect any test changed, such as a build script, a version catalog, `gradle.properties`, the Gradle wrapper or one of your [tracked files](#tracked-files). A changed file that no test's coverage includes and no pattern tracks selects no tests, and an uncommitted change makes the run fall back to every test. Selection never fails your build: if Tuist can't be reached, every test runs.
+Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline, when a file that can affect any test changed, such as a build script, a version catalog, `gradle.properties`, the Gradle wrapper or one of your [tracked files](#tracked-files), or when Tuist doesn't have the files of the checked-out commit or the baseline to compare them (`commit_files_pending`, `commit_files_unavailable`, `diff_unavailable`):
+
+```text
+Tuist: Coverage-based test selection not applied: tracked_file_changed (gradle/libs.versions.toml); every test runs.
+```
+
+Uncommitted changes to files Git tracks count as changes too, and when they make every test run, the warning lists up to five of them. Untracked files, such as what a CI job wrote, don't count. A changed file that no test's coverage includes and no pattern tracks selects no tests. Selection never fails your build: if Tuist can't be reached, every test runs.
 
 > [!NOTE]
 > **Limitations**

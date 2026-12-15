@@ -62,6 +62,23 @@ spec:
   egressDeny:
     - toEntities:
         - kube-apiserver
+    {{- if $f.nodeAddresses.restrict }}
+    # Node addresses carry peer traffic on the peer port only: the regional
+    # peer demux and public peer hosts that resolve to a box. The NodePort
+    # range (the API server default; no cluster sets
+    # --service-node-port-range) stays open for peers in NodePort regions.
+    # This keeps the kubelet, node-exporter and the control plane's own ports
+    # out of reach. Host and remote-node are two identities, so the ranges
+    # cost the policy map little.
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - {port: "1", endPort: {{ sub (int $f.nodeAddresses.peerPort) 1 }}}
+            - {port: {{ add (int $f.nodeAddresses.peerPort) 1 | quote }}, endPort: 29999}
+            - {port: "32768", endPort: 65535}
+    {{- end }}
     - toCIDR:
         - 0.0.0.0/8
         - 10.0.0.0/8

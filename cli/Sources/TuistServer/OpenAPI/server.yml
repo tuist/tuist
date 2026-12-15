@@ -1265,12 +1265,12 @@ components:
           x-validate:
       required:
         - page
+        - end_at
         - page_size
         - total_count
         - total_pages
-        - has_previous_page
         - has_next_page
-        - end_at
+        - has_previous_page
       title: PulsePagination
       type: object
       x-struct:
@@ -3311,6 +3311,10 @@ components:
       x-validate:
     RemoteBuildSource:
       properties:
+        bundle_upload_url:
+          type: string
+          x-struct:
+          x-validate:
         source_id:
           format: uuid
           type: string
@@ -3323,6 +3327,7 @@ components:
       required:
         - source_id
         - upload_url
+        - bundle_upload_url
       title: RemoteBuildSource
       type: object
       x-struct:
@@ -3627,6 +3632,45 @@ components:
       required:
         - token
       title: OIDCTokenExchangeRequest
+      type: object
+      x-struct:
+      x-validate:
+    PutRunnerSecret:
+      properties:
+        value:
+          maxLength: 32768
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - value
+      title: PutRunnerSecret
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorRecording:
+      additionalProperties: false
+      properties:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        max_seconds:
+          description: The recording stops by itself after this many seconds.
+          type: integer
+          x-struct:
+          x-validate:
+        recording:
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - device
+        - max_seconds
+        - recording
+      title: SimulatorRecording
       type: object
       x-struct:
       x-validate:
@@ -6101,6 +6145,13 @@ components:
     AccountImage:
       properties:
         build_error:
+          description: Why the last build failed, as a stable code such as conversion_failed or build_deadline_exceeded.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        build_message:
+          description: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
           nullable: true
           type: string
           x-struct:
@@ -7753,8 +7804,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -8100,12 +8151,12 @@ components:
               x-validate:
           required:
             - page
+            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -10683,7 +10734,7 @@ components:
       x-struct:
       x-validate:
     SandboxAgentEnvironment:
-      description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+      description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
       properties:
         account_image_id:
           description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -10735,6 +10786,11 @@ components:
           type: boolean
           x-struct:
           x-validate:
+        environment_id:
+          description: The provider's environment identifier.
+          type: string
+          x-struct:
+          x-validate:
         federation_issuer_url:
           description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
           type: string
@@ -10761,9 +10817,7 @@ components:
           x-validate:
         kind:
           default: managed_agents
-          enum:
-            - managed_agents
-            - claude_code
+          description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
           type: string
           x-struct:
           x-validate:
@@ -11234,11 +11288,13 @@ components:
           x-struct:
           x-validate:
         paths:
-          description: "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository."
+          description: "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
@@ -11476,7 +11532,7 @@ components:
       additionalProperties: false
       properties:
         os_version:
-          description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+          description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -11942,6 +11998,42 @@ components:
       type: integer
       x-struct:
       x-validate:
+    SimulatorLogs:
+      additionalProperties: false
+      properties:
+        app_id:
+          type: string
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        logs:
+          description: "The app's log lines in `log`'s compact style."
+          type: string
+          x-struct:
+          x-validate:
+        since_seconds:
+          type: integer
+          x-struct:
+          x-validate:
+        truncated:
+          description: Whether the log was cut to its newest lines.
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - device
+        - logs
+        - since_seconds
+        - truncated
+      title: SimulatorLogs
+      type: object
+      x-struct:
+      x-validate:
     WebhookRunnerJob:
       description: Snapshot of the runner job, created through the runners API, that triggered the webhook event.
       properties:
@@ -12131,6 +12223,31 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Tests.Test
       x-validate:
+    SimulatorCrash:
+      additionalProperties: false
+      properties:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          type: string
+          x-struct:
+          x-validate:
+        report:
+          description: "The .ips report: a JSON header line, then the JSON body with the exception and each thread's frames."
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - device
+        - name
+        - report
+      title: SimulatorCrash
+      type: object
+      x-struct:
+      x-validate:
     CreateSandboxAgentEnvironment:
       properties:
         account_image_id:
@@ -12160,7 +12277,7 @@ components:
           x-struct:
           x-validate:
         anthropic_environment_id:
-          description: 'The Anthropic environment identifier: env_... or, for claude_code, ccpool_...'
+          description: 'The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.'
           type: string
           x-struct:
           x-validate:
@@ -12188,17 +12305,28 @@ components:
           type: string
           x-struct:
           x-validate:
+        environment_id:
+          description: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+          type: string
+          x-struct:
+          x-validate:
         environment_key:
-          description: 'The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.'
+          description: 'The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.'
+          type: string
+          x-struct:
+          x-validate:
+        gemini_api_key:
+          description: "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
           type: string
           x-struct:
           x-validate:
         kind:
           default: managed_agents
-          description: "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+          description: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
           enum:
             - managed_agents
             - claude_code
+            - gemini_managed_agents
           type: string
           x-struct:
           x-validate:
@@ -12276,9 +12404,6 @@ components:
           type: string
           x-struct:
           x-validate:
-      required:
-        - anthropic_environment_id
-        - environment_key
       title: CreateSandboxAgentEnvironment
       type: object
       x-struct:
@@ -12289,6 +12414,7 @@ components:
           enum:
             - build
             - test
+            - gradle
           type: string
           x-struct:
           x-validate:
@@ -12426,6 +12552,7 @@ components:
           x-struct:
           x-validate:
         scheme:
+          description: The scheme, or a Gradle build's arguments.
           type: string
           x-struct:
           x-validate:
@@ -13045,6 +13172,7 @@ components:
               - account:pulse:write
               - account:registry:read
               - account:registry:write
+              - account:remote_builds:write
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
@@ -15015,14 +15143,20 @@ components:
       additionalProperties: false
       properties:
         device:
-          description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+          description: "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
           maxLength: 200
           minLength: 1
           type: string
           x-struct:
           x-validate:
-      required:
-        - device
+        platform:
+          description: '`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.'
+          enum:
+            - ios
+            - android
+          type: string
+          x-struct:
+          x-validate:
       title: CreateSimulator
       type: object
       x-struct:
@@ -16354,12 +16488,12 @@ components:
               x-validate:
           required:
             - page
+            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_previous_page
             - has_next_page
-            - end_at
+            - has_previous_page
           title: PulsePagination
           type: object
           x-struct:
@@ -17536,6 +17670,36 @@ components:
       type: object
       x-struct:
       x-validate:
+    RunnerSecrets:
+      properties:
+        secrets:
+          items:
+            properties:
+              name:
+                type: string
+                x-struct:
+                x-validate:
+              updated_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - name
+              - updated_at
+            title: RunnerSecret
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - secrets
+      title: RunnerSecrets
+      type: object
+      x-struct:
+      x-validate:
     UploadCommitFilesResponse:
       properties:
         reason:
@@ -17823,7 +17987,7 @@ components:
           x-struct:
           x-validate:
         os_version:
-          description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+          description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
           nullable: true
           pattern: ^macos-[0-9]+$
           type: string
@@ -17838,7 +18002,7 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+          description: "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
           maxLength: 500
           minLength: 3
           type: string
@@ -18757,7 +18921,7 @@ components:
       additionalProperties: false
       properties:
         device_id:
-          description: The simulator's UDID once created.
+          description: "The simulator's UDID, or the emulator's adb serial, once created."
           nullable: true
           type: string
           x-struct:
@@ -18781,13 +18945,18 @@ components:
           type: string
           x-struct:
           x-validate:
+        platform:
+          description: '`ios` or `android`; an open string.'
+          type: string
+          x-struct:
+          x-validate:
         runtime:
           nullable: true
           type: string
           x-struct:
           x-validate:
         sandbox_id:
-          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
           format: uuid
           type: string
           x-struct:
@@ -19035,8 +19204,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -19154,7 +19323,7 @@ components:
             additionalProperties: false
             properties:
               device_id:
-                description: The simulator's UDID once created.
+                description: "The simulator's UDID, or the emulator's adb serial, once created."
                 nullable: true
                 type: string
                 x-struct:
@@ -19178,13 +19347,18 @@ components:
                 type: string
                 x-struct:
                 x-validate:
+              platform:
+                description: '`ios` or `android`; an open string.'
+                type: string
+                x-struct:
+                x-validate:
               runtime:
                 nullable: true
                 type: string
                 x-struct:
                 x-validate:
               sandbox_id:
-                description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                 format: uuid
                 type: string
                 x-struct:
@@ -20775,45 +20949,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - errors
-        - timeout_ms
-        - environment
-        - tool_version
-        - queue_ms
-        - queued_at
-        - duration_ms
-        - stdout_size_bytes
-        - tool_name
-        - worker
-        - configuration_id
-        - platform
-        - stderr_truncated
-        - memory_gb
-        - stderr
-        - stderr_size_bytes
+        - mnemonic
         - arguments
-        - target
-        - output_paths
+        - worker
         - stdout_truncated
         - sandbox_id
-        - execution_ms
-        - arguments_truncated
-        - action_digest
-        - stdout
-        - status_message
-        - input_fetch_ms
-        - status_code
-        - mnemonic
-        - output_count
-        - id
         - invocation_id
-        - execution_path
+        - platform
+        - status_code
         - working_directory
-        - cached_result
-        - timestamps
-        - do_not_cache
-        - exit_code
         - output_upload_ms
+        - stderr
+        - stdout_size_bytes
+        - status_message
+        - environment
+        - duration_ms
+        - timestamps
+        - input_fetch_ms
+        - execution_path
+        - stderr_size_bytes
+        - tool_name
+        - stdout
+        - queued_at
+        - exit_code
+        - queue_ms
+        - output_paths
+        - id
+        - output_count
+        - errors
+        - timeout_ms
+        - configuration_id
+        - target
+        - stderr_truncated
+        - cached_result
+        - arguments_truncated
+        - memory_gb
+        - do_not_cache
+        - action_digest
+        - tool_version
+        - execution_ms
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -21367,6 +21541,46 @@ components:
       type: object
       x-struct:
       x-validate:
+    SimulatorCrashReport:
+      additionalProperties: false
+      properties:
+        app_name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        bug_type:
+          description: 309 for a crash, 298 for a hang.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        bundle_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          description: Pass it to read the report.
+          type: string
+          x-struct:
+          x-validate:
+        timestamp:
+          description: When the app crashed, as the report states it.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - app_name
+        - bug_type
+        - bundle_id
+        - name
+        - timestamp
+      title: SimulatorCrashReport
+      type: object
+      x-struct:
+      x-validate:
     GenerationsIndexPageSize:
       default: 20
       description: The maximum number of generations to return in a single page.
@@ -21435,6 +21649,7 @@ components:
                     - account:pulse:write
                     - account:registry:read
                     - account:registry:write
+                    - account:remote_builds:write
                     - account:runners:read
                     - account:runners:write
                     - account:sandboxes:write
@@ -22763,14 +22978,33 @@ components:
     CreateRemoteBuild:
       properties:
         action:
+          description: An xcodebuild action, or `gradle` for a Gradle build.
           enum:
             - build
             - test
+            - gradle
           type: string
+          x-struct:
+          x-validate:
+        arguments:
+          description: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 100
+          minItems: 1
+          type: array
           x-struct:
           x-validate:
         commit_sha:
           description: The full commit SHA to build.
+          type: string
+          x-struct:
+          x-validate:
+        config:
+          description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
+          maxLength: 65536
           type: string
           x-struct:
           x-validate:
@@ -22781,6 +23015,11 @@ components:
           x-validate:
         destination:
           description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+          type: string
+          x-struct:
+          x-validate:
+        directory:
+          description: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
           type: string
           x-struct:
           x-validate:
@@ -22800,7 +23039,7 @@ components:
           x-struct:
           x-validate:
         preview:
-          description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+          description: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
           type: boolean
           x-struct:
           x-validate:
@@ -22820,7 +23059,13 @@ components:
           x-struct:
           x-validate:
         scheme:
+          description: The scheme to build or test. Required unless `action` is `gradle`.
           type: string
+          x-struct:
+          x-validate:
+        source_bundle:
+          description: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+          type: boolean
           x-struct:
           x-validate:
         source_id:
@@ -22837,9 +23082,67 @@ components:
       required:
         - project
         - action
-        - scheme
         - commit_sha
       title: CreateRemoteBuild
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorCrashes:
+      additionalProperties: false
+      properties:
+        crashes:
+          items:
+            additionalProperties: false
+            properties:
+              app_name:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              bug_type:
+                description: 309 for a crash, 298 for a hang.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              bundle_id:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              name:
+                description: Pass it to read the report.
+                type: string
+                x-struct:
+                x-validate:
+              timestamp:
+                description: When the app crashed, as the report states it.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - app_name
+              - bug_type
+              - bundle_id
+              - name
+              - timestamp
+            title: SimulatorCrashReport
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - crashes
+        - device
+      title: SimulatorCrashes
       type: object
       x-struct:
       x-validate:
@@ -24308,6 +24611,7 @@ components:
               - account:pulse:write
               - account:registry:read
               - account:registry:write
+              - account:remote_builds:write
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
@@ -24455,6 +24759,42 @@ components:
         - not_measured
       title: CoverageCommitsStatus
       type: string
+      x-struct:
+      x-validate:
+    SimulatorRecorded:
+      additionalProperties: false
+      properties:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        expires_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        mime_type:
+          type: string
+          x-struct:
+          x-validate:
+        size_bytes:
+          type: integer
+          x-struct:
+          x-validate:
+        url:
+          description: Where to download the recording until `expires_at`.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - device
+        - expires_at
+        - mime_type
+        - size_bytes
+        - url
+      title: SimulatorRecorded
+      type: object
       x-struct:
       x-validate:
     RunnerVNCSession:
@@ -24638,6 +24978,24 @@ components:
       type: object
       x-struct:
       x-validate:
+    RunnerSecret:
+      properties:
+        name:
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - name
+        - updated_at
+      title: RunnerSecret
+      type: object
+      x-struct:
+      x-validate:
     AppBuild:
       properties:
         binary_id:
@@ -24723,6 +25081,7 @@ components:
                 x-validate:
               blob:
                 description: The file's blob in the checkout. Required except for deleted files.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
@@ -24733,6 +25092,7 @@ components:
                 x-validate:
               path:
                 description: The repository-relative path.
+                maxLength: 4096
                 type: string
                 x-struct:
                 x-validate:
@@ -24747,6 +25107,7 @@ components:
             type: object
             x-struct:
             x-validate:
+          maxItems: 5000
           type: array
           x-struct:
           x-validate:
@@ -24848,11 +25209,13 @@ components:
           x-struct:
           x-validate:
         paths:
-          description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+          description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
@@ -24874,35 +25237,41 @@ components:
           x-struct:
           x-validate:
         tracked_files:
-          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run."
           items:
+            maxLength: 256
             type: string
             x-struct:
             x-validate:
+          maxItems: 1000
           type: array
           x-struct:
           x-validate:
         uncommitted_files:
-          description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
+          description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.'
           items:
             properties:
               blob:
                 description: The working tree's blob, empty or absent when deleted.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
               head_blob:
                 description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                maxLength: 64
                 type: string
                 x-struct:
                 x-validate:
               path:
                 description: The repository-relative path.
+                maxLength: 4096
                 type: string
                 x-struct:
                 x-validate:
               status:
                 description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                maxLength: 1
                 type: string
                 x-struct:
                 x-validate:
@@ -24912,6 +25281,7 @@ components:
             type: object
             x-struct:
             x-validate:
+          maxItems: 5000
           type: array
           x-struct:
           x-validate:
@@ -26811,7 +27181,7 @@ paths:
                       additionalProperties: false
                       properties:
                         device_id:
-                          description: The simulator's UDID once created.
+                          description: "The simulator's UDID, or the emulator's adb serial, once created."
                           nullable: true
                           type: string
                           x-struct:
@@ -26835,13 +27205,18 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        platform:
+                          description: '`ios` or `android`; an open string.'
+                          type: string
+                          x-struct:
+                          x-validate:
                         runtime:
                           nullable: true
                           type: string
                           x-struct:
                           x-validate:
                         sandbox_id:
-                          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                          description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                           format: uuid
                           type: string
                           x-struct:
@@ -26930,14 +27305,20 @@ paths:
               additionalProperties: false
               properties:
                 device:
-                  description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                  description: "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
                   maxLength: 200
                   minLength: 1
                   type: string
                   x-struct:
                   x-validate:
-              required:
-                - device
+                platform:
+                  description: '`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator.'
+                  enum:
+                    - ios
+                    - android
+                  type: string
+                  x-struct:
+                  x-validate:
               title: CreateSimulator
               type: object
               x-struct:
@@ -26952,7 +27333,7 @@ paths:
                 additionalProperties: false
                 properties:
                   device_id:
-                    description: The simulator's UDID once created.
+                    description: "The simulator's UDID, or the emulator's adb serial, once created."
                     nullable: true
                     type: string
                     x-struct:
@@ -26976,13 +27357,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  platform:
+                    description: '`ios` or `android`; an open string.'
+                    type: string
+                    x-struct:
+                    x-validate:
                   runtime:
                     nullable: true
                     type: string
                     x-struct:
                     x-validate:
                   sandbox_id:
-                    description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                    description: The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`.
                     format: uuid
                     type: string
                     x-struct:
@@ -28220,7 +28606,7 @@ paths:
                   x-struct:
                   x-validate:
                 os_version:
-                  description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+                  description: 'macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -28235,7 +28621,7 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+                  description: "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
                   maxLength: 500
                   minLength: 3
                   type: string
@@ -35784,7 +36170,7 @@ paths:
               additionalProperties: false
               properties:
                 os_version:
-                  description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+                  description: '`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`.'
                   nullable: true
                   pattern: ^macos-[0-9]+$
                   type: string
@@ -36530,8 +36916,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -40150,6 +40536,159 @@ paths:
       summary: 'Create a new run. DEPRECATED: Use POST /builds or POST /tests instead.'
       tags:
         - Runs
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/logs:
+    get:
+      callbacks: {}
+      description: "Returns the last `since_seconds` (default 60, at most 600) of the log of the installed app with `app_id`, in `log`'s compact style, cut to its newest lines past about 900 KB (`truncated`). Only one app's log is read: the whole simulator logs tens of MB a second."
+      operationId: getSimulatorLogs
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: app_id
+          required: true
+          schema:
+            description: The bundle identifier of the installed app whose log to read.
+            maxLength: 255
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: since_seconds
+          required: false
+          schema:
+            description: How far back to read, in seconds. Defaults to 60.
+            maximum: 600
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  app_id:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  logs:
+                    description: "The app's log lines in `log`'s compact style."
+                    type: string
+                    x-struct:
+                    x-validate:
+                  since_seconds:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  truncated:
+                    description: Whether the log was cut to its newest lines.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - app_id
+                  - device
+                  - logs
+                  - since_seconds
+                  - truncated
+                title: SimulatorLogs
+                type: object
+                x-struct:
+                x-validate:
+          description: Log
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Read an app's log on a simulator.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/cargo/crates/{crate_id}/compilations:
     get:
       callbacks: {}
@@ -45604,12 +46143,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -48310,45 +48849,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - errors
-                  - timeout_ms
-                  - environment
-                  - tool_version
-                  - queue_ms
-                  - queued_at
-                  - duration_ms
-                  - stdout_size_bytes
-                  - tool_name
-                  - worker
-                  - configuration_id
-                  - platform
-                  - stderr_truncated
-                  - memory_gb
-                  - stderr
-                  - stderr_size_bytes
+                  - mnemonic
                   - arguments
-                  - target
-                  - output_paths
+                  - worker
                   - stdout_truncated
                   - sandbox_id
-                  - execution_ms
-                  - arguments_truncated
-                  - action_digest
-                  - stdout
-                  - status_message
-                  - input_fetch_ms
-                  - status_code
-                  - mnemonic
-                  - output_count
-                  - id
                   - invocation_id
-                  - execution_path
+                  - platform
+                  - status_code
                   - working_directory
-                  - cached_result
-                  - timestamps
-                  - do_not_cache
-                  - exit_code
                   - output_upload_ms
+                  - stderr
+                  - stdout_size_bytes
+                  - status_message
+                  - environment
+                  - duration_ms
+                  - timestamps
+                  - input_fetch_ms
+                  - execution_path
+                  - stderr_size_bytes
+                  - tool_name
+                  - stdout
+                  - queued_at
+                  - exit_code
+                  - queue_ms
+                  - output_paths
+                  - id
+                  - output_count
+                  - errors
+                  - timeout_ms
+                  - configuration_id
+                  - target
+                  - stderr_truncated
+                  - cached_result
+                  - arguments_truncated
+                  - memory_gb
+                  - do_not_cache
+                  - action_digest
+                  - tool_version
+                  - execution_ms
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -50508,6 +51047,7 @@ paths:
                               - account:pulse:write
                               - account:registry:read
                               - account:registry:write
+                              - account:remote_builds:write
                               - account:runners:read
                               - account:runners:write
                               - account:sandboxes:write
@@ -50627,6 +51167,7 @@ paths:
                       - account:pulse:write
                       - account:registry:read
                       - account:registry:write
+                      - account:remote_builds:write
                       - account:runners:read
                       - account:runners:write
                       - account:sandboxes:write
@@ -53473,9 +54014,11 @@ paths:
     post:
       callbacks: {}
       description: |
-        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit from the project's connected GitHub repository, runs the repository's `[sandbox.macos] boot` script, `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`.
+        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
 
-        The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the repository's `[sandbox.macos]` table, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+        The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
+
+        With `action` `gradle`, what `tuist gradle --remote` submits, it runs the Gradle wrapper in `directory` with `arguments` instead, on the account's Linux profile the `[remote.linux]` table names, or the first by name that runs Tuist's image, which carries the Android SDK. The job attaches the repository's `tuist-gradle` CI cache volume read-only, installs a Temurin JDK (`[remote.linux] java`, 17 by default) unless the image has one, runs the `[remote.linux] prepare` script (`[sandbox.linux] boot` by default), and shares the one signed APK the build wrote as a Preview with the Tuist release that queued it.
       operationId: createRemoteBuild
       parameters:
         - description: The account handle.
@@ -53492,14 +54035,33 @@ paths:
             schema:
               properties:
                 action:
+                  description: An xcodebuild action, or `gradle` for a Gradle build.
                   enum:
                     - build
                     - test
+                    - gradle
                   type: string
+                  x-struct:
+                  x-validate:
+                arguments:
+                  description: Gradle only. The tasks and options the job passes to the Gradle wrapper, such as `:app:assembleDebug`.
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 100
+                  minItems: 1
+                  type: array
                   x-struct:
                   x-validate:
                 commit_sha:
                   description: The full commit SHA to build.
+                  type: string
+                  x-struct:
+                  x-validate:
+                config:
+                  description: "The repository's tuist.toml, whose `[sandbox.macos]` and `[remote.macos]` tables (`[sandbox.linux]` and `[remote.linux]` for Gradle) configure the build. Read from the repository's default branch when absent."
+                  maxLength: 65536
                   type: string
                   x-struct:
                   x-validate:
@@ -53510,6 +54072,11 @@ paths:
                   x-validate:
                 destination:
                   description: An xcodebuild destination. Builds default to generic/platform=iOS Simulator; tests to the newest iOS runtime's first iPhone.
+                  type: string
+                  x-struct:
+                  x-validate:
+                directory:
+                  description: Gradle only. The directory with the Gradle wrapper, relative to the repository root. Defaults to the root.
                   type: string
                   x-struct:
                   x-validate:
@@ -53529,7 +54096,7 @@ paths:
                   x-struct:
                   x-validate:
                 preview:
-                  description: Builds only. False skips sharing the app as a Preview. Defaults to true.
+                  description: Builds only. False skips sharing the app or APK as a Preview. Defaults to true.
                   type: boolean
                   x-struct:
                   x-validate:
@@ -53549,7 +54116,13 @@ paths:
                   x-struct:
                   x-validate:
                 scheme:
+                  description: The scheme to build or test. Required unless `action` is `gradle`.
                   type: string
+                  x-struct:
+                  x-validate:
+                source_bundle:
+                  description: True when a Git bundle of `commit_sha` alone, with the ref refs/tuist/remote-build, was uploaded to the source's `bundle_upload_url`. The job checks it out instead of cloning the repository.
+                  type: boolean
                   x-struct:
                   x-validate:
                 source_id:
@@ -53566,7 +54139,6 @@ paths:
               required:
                 - project
                 - action
-                - scheme
                 - commit_sha
               title: CreateRemoteBuild
               type: object
@@ -53838,7 +54410,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: The project has no connected GitHub repository or the account no macOS profile, or a field is invalid
+          description: The project has no connected GitHub repository or the account no matching runner profile, or a field is invalid
         '429':
           content:
             application/json:
@@ -53866,7 +54438,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The repository's tuist.toml could not be read
-      summary: Build or test an Apple project on a macOS runner.
+      summary: Build or test a project on a runner.
       tags:
         - Runners
   /api/accounts/{account_handle}/ai/default-model:
@@ -55426,7 +55998,7 @@ paths:
                 properties:
                   agent_environments:
                     items:
-                      description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                      description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                       properties:
                         account_image_id:
                           description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -55478,6 +56050,11 @@ paths:
                           type: boolean
                           x-struct:
                           x-validate:
+                        environment_id:
+                          description: The provider's environment identifier.
+                          type: string
+                          x-struct:
+                          x-validate:
                         federation_issuer_url:
                           description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                           type: string
@@ -55504,9 +56081,7 @@ paths:
                           x-validate:
                         kind:
                           default: managed_agents
-                          enum:
-                            - managed_agents
-                            - claude_code
+                          description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                           type: string
                           x-struct:
                           x-validate:
@@ -55683,7 +56258,7 @@ paths:
                   x-struct:
                   x-validate:
                 anthropic_environment_id:
-                  description: 'The Anthropic environment identifier: env_... or, for claude_code, ccpool_...'
+                  description: 'The environment identifier: env_... for managed_agents, ccpool_... for claude_code, or the Gemini environment id for gemini_managed_agents.'
                   type: string
                   x-struct:
                   x-validate:
@@ -55711,17 +56286,28 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                environment_id:
+                  description: The provider environment identifier (alias for `anthropic_environment_id`; preferred for `gemini_managed_agents`).
+                  type: string
+                  x-struct:
+                  x-validate:
                 environment_key:
-                  description: 'The environment key: the Managed Agents environment key, or the Claude Code environment secret. Never returned.'
+                  description: 'The environment key: the Managed Agents environment key, Claude Code environment secret, or Gemini self-hosted environment_key. Required unless `gemini_api_key` is provided for `gemini_managed_agents`. Never returned.'
+                  type: string
+                  x-struct:
+                  x-validate:
+                gemini_api_key:
+                  description: "For `gemini_managed_agents`: a one-time Gemini API key used only to create a new `self_hosted` environment on Google's API and capture its `environment_id` and `environment_key`. Never stored or returned."
                   type: string
                   x-struct:
                   x-validate:
                 kind:
                   default: managed_agents
-                  description: "managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...), whose sessions started from Claude Code on the web, desktop, mobile or CLI run in the account's sandboxes on the environment's platform."
+                  description: managed_agents connects a Claude Managed Agents environment (env_...); claude_code connects a Claude Code cloud environment (ccpool_...); gemini_managed_agents connects a Gemini Managed Agents self-hosted environment.
                   enum:
                     - managed_agents
                     - claude_code
+                    - gemini_managed_agents
                   type: string
                   x-struct:
                   x-validate:
@@ -55799,9 +56385,6 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
-              required:
-                - anthropic_environment_id
-                - environment_key
               title: CreateSandboxAgentEnvironment
               type: object
               x-struct:
@@ -55813,7 +56396,7 @@ paths:
           content:
             application/json:
               schema:
-                description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                 properties:
                   account_image_id:
                     description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -55865,6 +56448,11 @@ paths:
                     type: boolean
                     x-struct:
                     x-validate:
+                  environment_id:
+                    description: The provider's environment identifier.
+                    type: string
+                    x-struct:
+                    x-validate:
                   federation_issuer_url:
                     description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                     type: string
@@ -55891,9 +56479,7 @@ paths:
                     x-validate:
                   kind:
                     default: managed_agents
-                    enum:
-                      - managed_agents
-                      - claude_code
+                    description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                     type: string
                     x-struct:
                     x-validate:
@@ -56020,7 +56606,13 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Connect an Anthropic environment.
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Upstream provider error
+      summary: Connect a self-hosted agent environment.
       tags:
         - Sandbox agent environments
   /api/projects/{account_handle}/{project_handle}/tests/git-history/commits:
@@ -56587,12 +57179,12 @@ paths:
                         x-validate:
                     required:
                       - page
+                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_previous_page
                       - has_next_page
-                      - end_at
+                      - has_previous_page
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -61817,6 +62409,91 @@ paths:
       summary: List the files that changed since a test run's selection baseline.
       tags:
         - Tests
+  /api/accounts/{account_handle}/runners/secrets:
+    get:
+      callbacks: {}
+      description: The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
+      operationId: listRunnerSecrets
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  secrets:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - updated_at
+                      title: RunnerSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - secrets
+                title: RunnerSecrets
+                type: object
+                x-struct:
+                x-validate:
+          description: Build secrets
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List the account's build secrets.
+      tags:
+        - Runners
   /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}:
     get:
       callbacks: {}
@@ -61902,6 +62579,158 @@ paths:
       summary: Get a single bundle by ID
       tags:
         - Bundles
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes:
+    get:
+      callbacks: {}
+      description: Lists the newest 50 crash reports of apps on the simulator. A report appears about 15 seconds after the crash.
+      operationId: listSimulatorCrashes
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  crashes:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        app_name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        bug_type:
+                          description: 309 for a crash, 298 for a hang.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        bundle_id:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          description: Pass it to read the report.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        timestamp:
+                          description: When the app crashed, as the report states it.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - app_name
+                        - bug_type
+                        - bundle_id
+                        - name
+                        - timestamp
+                      title: SimulatorCrashReport
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - crashes
+                  - device
+                title: SimulatorCrashes
+                type: object
+                x-struct:
+                x-validate:
+          description: Crash reports
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: List a simulator's crash reports.
+      tags:
+        - Sandbox simulators
   /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/logs:
     get:
       callbacks: {}
@@ -62954,7 +63783,7 @@ paths:
           content:
             application/json:
               schema:
-                description: "An Anthropic self-hosted environment served by the account's sandboxes: a Claude Managed Agents environment or a Claude Code cloud environment."
+                description: "A self-hosted agent environment served by the account's sandboxes: a Claude Managed Agents environment, a Claude Code cloud environment, or a Gemini Managed Agents environment."
                 properties:
                   account_image_id:
                     description: "The account image a Linux environment's sessions boot instead of the default template: one of the account's converted images, whose sandbox template `template` then names. null boots the default template. The image keeps its artifact while an environment selects it, and cannot be deleted. Sessions that already have a sandbox keep theirs."
@@ -63006,6 +63835,11 @@ paths:
                     type: boolean
                     x-struct:
                     x-validate:
+                  environment_id:
+                    description: The provider's environment identifier.
+                    type: string
+                    x-struct:
+                    x-validate:
                   federation_issuer_url:
                     description: The account's OpenID Connect issuer to register as a Custom OIDC federation issuer in the Claude Console.
                     type: string
@@ -63032,9 +63866,7 @@ paths:
                     x-validate:
                   kind:
                     default: managed_agents
-                    enum:
-                      - managed_agents
-                      - claude_code
+                    description: 'The environment kind: `managed_agents`, `claude_code`, or `gemini_managed_agents`.'
                     type: string
                     x-struct:
                     x-validate:
@@ -64910,6 +65742,7 @@ paths:
                     enum:
                       - build
                       - test
+                      - gradle
                     type: string
                     x-struct:
                     x-validate:
@@ -65047,6 +65880,7 @@ paths:
                     x-struct:
                     x-validate:
                   scheme:
+                    description: The scheme, or a Gradle build's arguments.
                     type: string
                     x-struct:
                     x-validate:
@@ -67771,7 +68605,7 @@ paths:
   /api/accounts/{account_handle}/runners/remote-builds/sources:
     post:
       callbacks: {}
-      description: Returns a `source_id` to pass to `createRemoteBuild` and a URL that takes one `PUT` of the patch, a binary `git diff` against the build's commit, for ten minutes.
+      description: "Returns a `source_id` to pass to `createRemoteBuild` and two URLs that each take one `PUT` for ten minutes: `upload_url` the working-tree patch, a binary `git diff` against the build's commit, and `bundle_upload_url` a Git bundle of the commit."
       operationId: createRemoteBuildSource
       parameters:
         - description: The account handle.
@@ -67788,6 +68622,10 @@ paths:
             application/json:
               schema:
                 properties:
+                  bundle_upload_url:
+                    type: string
+                    x-struct:
+                    x-validate:
                   source_id:
                     format: uuid
                     type: string
@@ -67800,6 +68638,7 @@ paths:
                 required:
                   - source_id
                   - upload_url
+                  - bundle_upload_url
                 title: RemoteBuildSource
                 type: object
                 x-struct:
@@ -67838,7 +68677,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Reserve the upload of a remote build's working-tree patch.
+      summary: Reserve the upload of a remote build's source.
       tags:
         - Runners
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete_artifacts_uploads:
@@ -68472,6 +69311,7 @@ paths:
                         x-validate:
                       blob:
                         description: The file's blob in the checkout. Required except for deleted files.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
@@ -68482,6 +69322,7 @@ paths:
                         x-validate:
                       path:
                         description: The repository-relative path.
+                        maxLength: 4096
                         type: string
                         x-struct:
                         x-validate:
@@ -68496,6 +69337,7 @@ paths:
                     type: object
                     x-struct:
                     x-validate:
+                  maxItems: 5000
                   type: array
                   x-struct:
                   x-validate:
@@ -68597,11 +69439,13 @@ paths:
                   x-struct:
                   x-validate:
                 paths:
-                  description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+                  description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. At most 1,000 patterns of at most 256 bytes. Absent or empty means the whole repository. Recorded on the impact run."
                   items:
+                    maxLength: 256
                     type: string
                     x-struct:
                     x-validate:
+                  maxItems: 1000
                   type: array
                   x-struct:
                   x-validate:
@@ -68623,35 +69467,41 @@ paths:
                   x-struct:
                   x-validate:
                 tracked_files:
-                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. At most 1,000 patterns of at most 256 bytes. Recorded on the impact run."
                   items:
+                    maxLength: 256
                     type: string
                     x-struct:
                     x-validate:
+                  maxItems: 1000
                   type: array
                   x-struct:
                   x-validate:
                 uncommitted_files:
-                  description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
+                  description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines. The run keeps at most the first 100 in path order; one that sent more never becomes a baseline.'
                   items:
                     properties:
                       blob:
                         description: The working tree's blob, empty or absent when deleted.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
                       head_blob:
                         description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                        maxLength: 64
                         type: string
                         x-struct:
                         x-validate:
                       path:
                         description: The repository-relative path.
+                        maxLength: 4096
                         type: string
                         x-struct:
                         x-validate:
                       status:
                         description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                        maxLength: 1
                         type: string
                         x-struct:
                         x-validate:
@@ -68661,6 +69511,7 @@ paths:
                     type: object
                     x-struct:
                     x-validate:
+                  maxItems: 5000
                   type: array
                   x-struct:
                   x-validate:
@@ -72552,6 +73403,7 @@ paths:
                         - account:pulse:write
                         - account:registry:read
                         - account:registry:write
+                        - account:remote_builds:write
                         - account:runners:read
                         - account:runners:write
                         - account:sandboxes:write
@@ -81817,6 +82669,171 @@ paths:
       summary: Get a Bazel remote-cache event by its identifier.
       tags:
         - Bazel
+  /api/accounts/{account_handle}/runners/secrets/{name}:
+    delete:
+      callbacks: {}
+      operationId: deleteRunnerSecret
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, an environment variable name.
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: The secret was deleted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such secret, or runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a build secret.
+      tags:
+        - Runners
+    put:
+      callbacks: {}
+      description: Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
+      operationId: putRunnerSecret
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, an environment variable name.
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                value:
+                  maxLength: 32768
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - value
+              title: PutRunnerSecret
+              type: object
+              x-struct:
+              x-validate:
+        description: Secret
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - updated_at
+                title: RunnerSecret
+                type: object
+                x-struct:
+                x-validate:
+          description: The stored secret
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The name or value is invalid, or the account has 100 secrets
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create or replace a build secret.
+      tags:
+        - Runners
   /api/me/push-devices/{installation_id}:
     delete:
       callbacks: {}
@@ -82003,6 +83020,252 @@ paths:
       summary: Registers this app installation for push notifications
       tags:
         - Push devices
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/recording:
+    delete:
+      callbacks: {}
+      description: Stops the recording, or takes one that reached its 5-minute limit, and returns a URL to download the MP4 from until `expires_at`, an hour from now.
+      operationId: stopSimulatorRecording
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  expires_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  mime_type:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  size_bytes:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  url:
+                    description: Where to download the recording until `expires_at`.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - expires_at
+                  - mime_type
+                  - size_bytes
+                  - url
+                title: SimulatorRecorded
+                type: object
+                x-struct:
+                x-validate:
+          description: Recording
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator is not recording, or not ready
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Stop recording a simulator's screen.
+      tags:
+        - Sandbox simulators
+    post:
+      callbacks: {}
+      description: Starts recording the simulator's screen as an H.264 video and answers at once. The recording stops by itself after 5 minutes; stop it with `stopSimulatorRecording` to get the video. Starting while recording keeps the running recording.
+      operationId: startSimulatorRecording
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  max_seconds:
+                    description: The recording stops by itself after this many seconds.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  recording:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - max_seconds
+                  - recording
+                title: SimulatorRecording
+                type: object
+                x-struct:
+                x-validate:
+          description: Recording
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Start recording a simulator's screen.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tokens:
     get:
       callbacks: {}
@@ -84106,6 +85369,131 @@ paths:
       summary: Send a Sentry envelope to the account's Pulse errors.
       tags:
         - Pulse
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/crashes/{name}:
+    get:
+      callbacks: {}
+      operationId: getSimulatorCrash
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The report's `name`, as `listSimulatorCrashes` gives it.
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  report:
+                    description: "The .ips report: a JSON header line, then the JSON body with the exception and each thread's frames."
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - device
+                  - name
+                  - report
+                title: SimulatorCrash
+                type: object
+                x-struct:
+                x-validate:
+          description: Crash report
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Get a simulator's crash report.
+      tags:
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/bazel/invocations:
     get:
       callbacks: {}

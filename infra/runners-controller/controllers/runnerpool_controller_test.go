@@ -672,6 +672,44 @@ func TestReconcile_DrainsStaleMacOSPodOnlyAfterItsFirstPoll(t *testing.T) {
 	}
 }
 
+// A warm sandbox VM never polls dispatch, so a drain-eligible label never
+// retires it: on 2026-12-15 the default image's warm pools kept a stale VM
+// for about six hours after a roll and creates booted cold. The roll reaps
+// it and creates a current one, even when an earlier controller labelled it.
+func TestReconcile_ReplacesStaleWarmSandboxPod(t *testing.T) {
+	scheme := mustScheme(t)
+	now := time.Date(2026, 12, 15, 9, 10, 0, 0, time.UTC)
+	pool := newPool("p", "ghcr.io/tuist/tuist-runner@sha256:new", 1)
+	pool.Spec.OS = "darwin"
+	t.Cleanup(func() { metrics.ClearRunnerPool(pool.Name) })
+	pool.Labels = map[string]string{podtemplate.MacosSandboxWarmLabel: "true"}
+	stale := newRunnerPod("p-runner-stale", "ghcr.io/tuist/tuist-runner@sha256:old", corev1.PodRunning, "p")
+	stale.Labels[drainEligibleLabel] = "true"
+	stale.Spec.NodeName = "mini-0"
+	stale.Spec.NodeSelector = map[string]string{"kubernetes.io/os": "darwin"}
+	startedAt := metav1.NewTime(now.Add(-4 * time.Hour))
+	stale.Status.StartTime = &startedAt
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(pool, stale).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		Build()
+
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", Now: func() time.Time { return now }}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	pods := &corev1.PodList{}
+	if err := c.List(context.Background(), pods); err != nil {
+		t.Fatalf("list pods: %v", err)
+	}
+	if len(pods.Items) != 1 || pods.Items[0].Name == "p-runner-stale" || pods.Items[0].Spec.Containers[0].Image != pool.Spec.Image {
+		t.Fatalf("expected the stale warm pod replaced by one on the pool's image, got %v", podNames(pods.Items))
+	}
+}
+
 // TestReconcile_NoDeletionWhenImageMatches is the regression test
 // for the obvious worry: the new stale-image branch should be a
 // no-op when the Pod's image already matches the pool's image.

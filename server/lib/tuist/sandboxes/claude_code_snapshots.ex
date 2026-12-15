@@ -161,12 +161,19 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # and searches `~/Library/Developer/Toolchains` before the mount, so a link
   # there, refreshed once per boot before anything builds, gives every boot the
   # same commands. Xcode then warns that the mount's copy is already registered.
-  # Finding the mount (`xcodebuild -showComponent`) takes seconds, so a Mac
-  # starts it at create (`Devices.boot_in_background/2`) and a command that
-  # arrives meanwhile waits for that run instead of starting its own.
+  # The link names the asset's disk image attached at Xcode's own fixed mount
+  # point (`DVTDownloads/MetalToolchain/mounts/<asset>`), so each boot attaches
+  # the same asset's image again with `hdiutil` (0.6 s on a cold guest), or the
+  # newest installed asset on a disk linked elsewhere. Asking Xcode for the
+  # mount (`xcodebuild -showComponent`), now the fallback when no image
+  # attaches, took 12 s on a cold boot, most of a repository Mac's first
+  # command (production, Xcode 27.2, 2026-12-13). A Mac starts the link at
+  # create (`Devices.boot_in_background/2`) and a command that arrives meanwhile
+  # waits for that run instead of starting its own.
   @link_metal_toolchain """
   __tuist_link_metal_toolchain() {
     local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount holder i=0
+    local mounts="$HOME/Library/Developer/DVTDownloads/MetalToolchain/mounts" assets=/System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain target id= image
     [ ! -d "$link" ] || return 0
     booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
     [ "$(cat "$marker" 2> /dev/null)" != "$booted" ] || return 0
@@ -179,7 +186,16 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     done
     echo $$ > "$marker.lock/pid"
     if [ ! -d "$link" ] && [ "$(cat "$marker" 2> /dev/null)" != "$booted" ]; then
-      mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
+      target=$(readlink "$link" 2> /dev/null) || target=
+      case "$target" in "$mounts"/*/Metal.xctoolchain) id=${target#"$mounts"/}; id=${id%/Metal.xctoolchain} ;; esac
+      [ -n "$id" ] && [ -d "$assets/$id.asset" ] || id=$(ls -t "$assets" 2> /dev/null | sed -nE 's/^([0-9a-f]+)\\.asset$/\\1/p' | head -1)
+      image=$(ls "$assets/$id.asset/AssetData/Restore/"*.dmg 2> /dev/null | head -1) || image=
+      mount=
+      if [ -n "$id" ] && [ -n "$image" ] && mkdir -p "$mounts/$id"; then
+        [ -d "$mounts/$id/Metal.xctoolchain" ] || hdiutil attach -quiet -nobrowse -readonly -noverify -noautofsck -mountpoint "$mounts/$id" "$image" > /dev/null 2>&1 || true
+        [ ! -d "$mounts/$id/Metal.xctoolchain" ] || mount="$mounts/$id"
+      fi
+      [ -n "$mount" ] || mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
       if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
         mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
       fi
@@ -1070,18 +1086,26 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       {:error, reason} when reason in @retryable_errors ->
         {:snooze, @retry_seconds}
 
-      # A Mac's idle pause can beat the first command, and CI can take the
-      # slot it freed before the command resumes it. The builder has done
-      # nothing yet: drop it, and the next step places a new one on a host
-      # with an idle slot.
-      {:error, {:host_busy, _why}} ->
-        _ = Sandboxes.delete(sandbox)
-        {:snooze, @retry_seconds}
-
       {:error, reason} ->
-        fail(build, sandbox, reason)
+        if replace_builder?(reason, sandbox) do
+          _ = Sandboxes.delete(sandbox)
+          {:snooze, @retry_seconds}
+        else
+          fail(build, sandbox, reason)
+        end
     end
   end
+
+  # Builders whose first command could not start, having done nothing yet:
+  # the next step places a new one. A Mac's idle pause can beat the first
+  # command, and CI can take the slot it freed before the command resumes
+  # it. A step rescued after its pod went away resumes the paused builder,
+  # and the restored guest can fail the first exec (on 2026-12-14, "guest
+  # returned no completion proof" 80 ms after the restore); a fresh
+  # builder's failure fails the build.
+  defp replace_builder?({:host_busy, _why}, _sandbox), do: true
+  defp replace_builder?(reason, %Sandbox{state: :paused}) when is_binary(reason), do: true
+  defp replace_builder?(_reason, _sandbox), do: false
 
   defp build_script(build, agent_environment, sandbox) do
     cond do

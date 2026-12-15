@@ -79,12 +79,27 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert payload["github_clone"]["repository"] == "app"
     assert payload["script"] =~ "./'sandbox/macos-boot'\n"
     # The prepare script's mise tools, tuist among them, reach the commands after it.
-    assert payload["script"] =~ ~s|eval "$(mise activate bash --shims)"\nfi\n./'sandbox/macos-boot'|
+    assert payload["script"] =~
+             ~s|eval "$(mise activate bash --shims)"\nfi\nexport PATH="$PATH:/opt/tuist/cli/bin"\n./'sandbox/macos-boot'|
+
     assert payload["script"] =~ "tuist_project_dir='.'\n"
-    assert payload["script"] =~ ~s|(cd "$tuist_project_dir" && tuist install && tuist generate --no-open)|
+    # The Xcode cache proxy runs before generation wires the compilation cache to it.
+    assert payload["script"] =~
+             ~s|(cd "$tuist_project_dir" && { tuist setup cache \|\| echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist_install && tuist_generate)|
+
+    # A .build from tuist/install's cache volume installs with the action's flags, which its links need.
+    assert payload["script"] =~
+             ~s|tuist install --force-resolved-versions --scratch-path "$tuist_scratch" --cache-path "$tuist_scratch/dependency-cache" --cached-directory-materialization=symlink|
+
+    # Focused on the scheme's target, as CI generates, so other targets come from the module cache.
+    assert payload["script"] =~ "tuist generate 'App' --no-open"
 
     assert payload["script"] =~
              "tuist xcodebuild build -scheme 'App' -configuration 'Debug' -destination 'generic/platform=iOS Simulator' -derivedDataPath \"$tuist_derived_data\"\n"
+
+    # Packages' macros and plugins run without someone trusting them in Xcode first.
+    assert payload["script"] =~
+             ~r/IDESkipMacroFingerprintValidation -bool YES\n.*IDESkipPackagePluginFingerprintValidation -bool YES\n.*tuist xcodebuild build/s
 
     # Checked out where GitHub's macOS runners check the repository out.
     assert payload["script"] =~ ~S(tuist_checkout="$HOME/work/"'app'/'app')
@@ -130,6 +145,81 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert {:error, {:invalid, "workspace"}} = RemoteBuilds.create(project, attrs(%{workspace: "../x.xcworkspace"}))
     assert {:error, {:invalid, "only_testing"}} = RemoteBuilds.create(project, attrs(%{only_testing: ["A"]}))
     assert {:error, {:invalid, "scheme"}} = RemoteBuilds.create(project, attrs(%{scheme: "A\nB"}))
+  end
+
+  describe "Gradle builds" do
+    # Organizations come with a default "linux" profile; a second one makes the choice observable.
+    setup %{account: account} do
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "linux-large",
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16,
+        os_version: "ubuntu-24.04"
+      })
+
+      :ok
+    end
+
+    defp gradle_attrs(overrides \\ %{}),
+      do:
+        Map.merge(
+          %{action: "gradle", arguments: [":app:assembleDebug"], commit_sha: @sha, cli_version: "4.221.0"},
+          overrides
+        )
+
+    test "runs the wrapper on the first Linux profile, reads the Gradle cache and shares the APK", %{project: project} do
+      stub(RepositorySetups, :config, fn _, "acme/app", :remote_linux -> {:ok, nil} end)
+
+      assert {:ok, job, :created} = RemoteBuilds.create(project, gradle_attrs(%{directory: "android"}))
+      assert job.name == "gradle :app:assembleDebug"
+      script = payload(job)["script"]
+
+      assert script =~
+               ~S(tuist-cache-volume --key 'tuist-gradle' --path "$HOME"/'.gradle/caches' --path "$HOME"/'.gradle/wrapper')
+
+      assert script =~ "tuist_java=''\n"
+      assert script =~ "cd 'android'\n"
+      assert script =~ "./gradlew ':app:assembleDebug'\n"
+      assert script =~ "tuist_version='4.221.0'\n"
+      assert script =~ ~s("$tuist_bin" share "$tuist_apk")
+      # No xcodebuild, Tuist generation or macOS caches.
+      refute script =~ "xcodebuild"
+      refute script =~ "tuist-runner-cache activate"
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "linux"
+
+      remote_build = RemoteBuilds.get(project.account_id, job.workflow_job_id)
+      assert {remote_build.action, remote_build.scheme} == {"gradle", ":app:assembleDebug"}
+    end
+
+    test "follows [remote.linux] and quotes arguments", %{project: project} do
+      stub(RepositorySetups, :config, fn _, _, :remote_linux ->
+        {:ok, %{prebuild: nil, boot: nil, prepare: "bin/prepare", caches: [], profile: "linux-large", java: "21"}}
+      end)
+
+      assert {:ok, job, :created} =
+               RemoteBuilds.create(project, gradle_attrs(%{arguments: ["test", "-Pa='; rm -rf ~"], preview: false}))
+
+      script = payload(job)["script"]
+      assert script =~ "tuist_java='21'\n"
+      assert script =~ "./'bin/prepare'\n"
+      assert script =~ ~S(./gradlew 'test' '-Pa='\''; rm -rf ~')
+      refute script =~ "tuist share"
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "linux-large"
+
+      stub(RepositorySetups, :config, fn _, _, :remote_linux ->
+        {:ok, %{prebuild: nil, boot: nil, prepare: nil, caches: [], profile: "missing", java: nil}}
+      end)
+
+      assert {:error, :no_linux_profile} = RemoteBuilds.create(project, gradle_attrs())
+      assert {:error, {:invalid, "arguments"}} = RemoteBuilds.create(project, gradle_attrs(%{arguments: []}))
+      assert {:error, {:invalid, "directory"}} = RemoteBuilds.create(project, gradle_attrs(%{directory: "../x"}))
+    end
   end
 
   test "needs a profile matching the pin and a connected repository", %{account: account, project: project} do
@@ -285,6 +375,79 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert {volume.provider, volume.scope_id, volume.repository_id} == {"github", "4242", 4242}
   end
 
+  describe "an uploaded commit" do
+    setup %{account: account} do
+      # The GitHub App cannot read a private repository's contents, so an
+      # uploaded build never asks it to.
+      reject(&RepositorySetups.config/3)
+      reject(&GitHub.App.create_scoped_installation_token/3)
+      {:ok, source} = RemoteBuilds.create_source(account)
+      %{source: source}
+    end
+
+    test "is checked out instead of a clone, with the uploaded tuist.toml and the account's secrets", %{
+      account: account,
+      project: project,
+      source: source
+    } do
+      assert source.bundle_upload_url != source.upload_url
+      {:ok, _secret} = Tuist.Runners.Secrets.put(account, "GITHUB_PACKAGES_TOKEN", "ghp_private")
+
+      config = """
+      [sandbox.macos]
+      xcode = "27.1"
+
+      [remote.macos]
+      prepare = "scripts/remote-prepare"
+      """
+
+      {:ok, job, :created} =
+        RemoteBuilds.create(project, attrs(%{source_id: source.source_id, source_bundle: true, config: config}))
+
+      assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
+               Profile.prefix() <> "b-new"
+
+      assert payload(job)["script"] =~ "./'scripts/remote-prepare'\n"
+      refute Map.has_key?(payload(job), "github_clone")
+
+      assert {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+      assert acquisition["clone_token"] == nil
+      assert acquisition["source_url"] =~ "runner-remote-builds/#{account.id}/#{source.source_id}.bundle"
+      assert acquisition["secrets"]["TUIST_REMOTE_BUILD_SOURCE_URL"] =~ "#{source.source_id}.patch"
+      assert acquisition["secrets"]["GITHUB_PACKAGES_TOKEN"] == "ghp_private"
+      assert "tuist_" <> _ = acquisition["secrets"]["TUIST_TOKEN"]
+    end
+
+    test "refuses an invalid tuist.toml and a bundle without a source", %{project: project, source: source} do
+      assert {:error, :invalid_repository_config} =
+               RemoteBuilds.create(
+                 project,
+                 attrs(%{source_id: source.source_id, source_bundle: true, config: "[sandbox.macos]\nxcode = 27"})
+               )
+
+      assert {:error, {:invalid, "source_bundle"}} = RemoteBuilds.create(project, attrs(%{source_bundle: true}))
+    end
+
+    test "deletes the bundle with the patch", %{account: account, project: project, source: source} do
+      {:ok, job, :created} =
+        RemoteBuilds.create(project, attrs(%{source_id: source.source_id, source_bundle: true, config: ""}))
+
+      test_pid = self()
+
+      stub(Storage, :delete_objects, fn keys, _actor ->
+        send(test_pid, {:deleted, keys})
+        :ok
+      end)
+
+      {:ok, _completed} = Jobs.complete(job.workflow_job_id, "success")
+      Oban.drain_queue(queue: :default)
+
+      prefix = "runner-remote-builds/#{account.id}/#{source.source_id}"
+      assert_received {:deleted, keys}
+      assert keys == [prefix <> ".patch", prefix <> ".bundle"]
+    end
+  end
+
   describe "the uploaded patch" do
     setup %{account: account, project: project} do
       stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)
@@ -293,8 +456,8 @@ defmodule Tuist.Runners.RemoteBuildsTest do
 
       test_pid = self()
 
-      stub(Storage, :delete_object, fn key, actor ->
-        send(test_pid, {:deleted, key, actor.id})
+      stub(Storage, :delete_objects, fn keys, actor ->
+        for key <- keys, do: send(test_pid, {:deleted, key, actor.id})
         :ok
       end)
 

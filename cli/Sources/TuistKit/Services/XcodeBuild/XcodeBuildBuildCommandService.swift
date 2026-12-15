@@ -27,6 +27,7 @@ struct XcodeBuildBuildCommandService {
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let uploadBuildRunService: UploadBuildRunServicing?
     private let coverageBuildSourcesService: CoverageBuildSourcesService
+    private let testImpact: XcodeBuildTestImpact
 
     init(
         fileSystem: FileSysteming = FileSystem(),
@@ -42,8 +43,10 @@ struct XcodeBuildBuildCommandService {
         uploadBuildRunService: UploadBuildRunServicing? = UploadBuildRunService(
             buildMetadataObservations: BuildMetadata.observations().filter { $0.key != "tuist.os.version" }
         ),
-        coverageBuildSourcesService: CoverageBuildSourcesService = CoverageBuildSourcesService()
+        coverageBuildSourcesService: CoverageBuildSourcesService = CoverageBuildSourcesService(),
+        testImpact: XcodeBuildTestImpact = XcodeBuildTestImpact()
     ) {
+        self.testImpact = testImpact
         self.coverageBuildSourcesService = coverageBuildSourcesService
         self.fileSystem = fileSystem
         self.xcodeBuildController = xcodeBuildController
@@ -67,7 +70,8 @@ struct XcodeBuildBuildCommandService {
         shardTotal: Int? = nil,
         shardMaxDuration: Int? = nil,
         shardSkipUpload: Bool = false,
-        shardArchivePath: AbsolutePath? = nil
+        shardArchivePath: AbsolutePath? = nil,
+        selectiveTesting: Bool = true
     ) async throws {
         var passthroughXcodebuildArguments = passthroughXcodebuildArguments
         try await passthroughXcodebuildArguments.append(
@@ -90,13 +94,33 @@ struct XcodeBuildBuildCommandService {
         }
 
         var buildArguments = passthroughXcodebuildArguments
-        if passthroughXcodebuildArguments.contains("build-for-testing"),
-           let config = try? await configLoader.loadConfig(
-               path: path(passthroughXcodebuildArguments: passthroughXcodebuildArguments)
-           ),
-           UploadResultBundleService.uploadsCoverage(config: config)
-        {
+        let isBuildForTesting = passthroughXcodebuildArguments.contains("build-for-testing")
+        let buildForTestingConfig = isBuildForTesting
+            ? try? await configLoader.loadConfig(path: path(passthroughXcodebuildArguments: passthroughXcodebuildArguments))
+            : nil
+        if let buildForTestingConfig, UploadResultBundleService.uploadsCoverage(config: buildForTestingConfig) {
             buildArguments = AtomicCoverageCounters.adding(to: buildArguments)
+        }
+
+        // Coverage-based test selection decides before the build, as `tuist test --build-only` does, and the
+        // products carry the outcome to the test run (`test-without-building` or a shard's), which applies it.
+        // A sharded build hands the impact run to the shard plan, which gives each shard its share instead.
+        if let buildForTestingConfig,
+           let outcome = await testImpact.decide(
+               arguments: passthroughXcodebuildArguments,
+               projectPath: try await path(passthroughXcodebuildArguments: passthroughXcodebuildArguments),
+               config: buildForTestingConfig,
+               selectiveTesting: selectiveTesting
+           )?.outcome
+        {
+            await RunMetadataStorage.current.update(testImpactRunId: outcome.runID)
+            if !isSharding {
+                await RunMetadataStorage.current.update(testImpactSkip: outcome.skipList?.identifiers)
+            }
+            TestService.logTestImpactOutcome(
+                outcome,
+                recordsEvidence: TestCoverageEvidenceService.records(config: buildForTestingConfig)
+            )
         }
 
         let buildStartedAt = Date()
@@ -133,6 +157,16 @@ struct XcodeBuildBuildCommandService {
                     config: config
                 )
             }
+            if await RunMetadataStorage.current.testImpactRunId != nil {
+                await RunMetadataStorage.current.writeMetadata(to: testProductsPath)
+            }
+        }
+        // Next to the `.xctestrun` too, for a `test-without-building -xctestrun` that shares the derived data.
+        if isBuildForTesting, await RunMetadataStorage.current.testImpactRunId != nil,
+           let derivedDataPath,
+           let buildProductsPath = try await xctestrunDirectory(derivedDataPath: derivedDataPath)
+        {
+            await RunMetadataStorage.current.writeMetadata(to: buildProductsPath)
         }
         guard let derivedDataPath else { return }
         if let mostRecentActivityLogFile = try await xcActivityLogController.mostRecentActivityLogFile(
@@ -176,7 +210,7 @@ struct XcodeBuildBuildCommandService {
                 requestedTestIdentifiers: [],
                 skipUpload: shardSkipUpload,
                 archivePath: shardArchivePath,
-                testImpactRunId: nil
+                testImpactRunId: await RunMetadataStorage.current.testImpactRunId
             )
         }
     }
@@ -313,6 +347,14 @@ struct XcodeBuildBuildCommandService {
         }
 
         return match
+    }
+
+    /// The `Build/Products` directory of `derivedDataPath` when xcodebuild wrote an `.xctestrun` there.
+    private func xctestrunDirectory(derivedDataPath: AbsolutePath) async throws -> AbsolutePath? {
+        let buildProductsPath = derivedDataPath.appending(components: "Build", "Products")
+        guard try await fileSystem.exists(buildProductsPath) else { return nil }
+        let xctestruns = try await fileSystem.glob(directory: buildProductsPath, include: ["*.xctestrun"]).collect()
+        return xctestruns.isEmpty ? nil : buildProductsPath
     }
 
     private func passedValue(

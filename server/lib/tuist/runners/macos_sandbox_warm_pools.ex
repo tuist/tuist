@@ -11,9 +11,12 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   module reports that usage in the same fields as a CI pool's jobs:
 
     * `learned_warm_floor` is the burst those boots arrive in, the 90th
-      percentile of how many arrived in the 30 seconds up to and including
-      each one, the rule `Tuist.Runners.LearnedWarmFloors` applies to CI
-      jobs. The controller keeps that many warm VMs while the pool is in use
+      percentile of how many arrived in the 2 minutes up to and including
+      each one. CI jobs (`Tuist.Runners.LearnedWarmFloors`) use 30 seconds,
+      but a warm VM takes about 20 s or more to replace, so creates a few
+      seconds apart drain a pool sized by 30 s: in December 2026 MobileNext's
+      chains of 3 to 4 creates 5 to 20 s apart learned a floor of 2 and
+      booted cold. The controller keeps that many warm VMs while the pool is in use
       and one while it is quiet, capped by the pool's
       `maxLearnedWarmPoolFloor`.
     * `hours_with_jobs` counts the hours of the last 14 days with a boot,
@@ -49,7 +52,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   require Logger
 
   @history_days 14
-  @burst_window_seconds 30
+  @burst_window_seconds 120
   @burst_quantile 0.9
   @active_within_hours 24
   @in_use_within_minutes 60
@@ -58,7 +61,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   # CONTRACT: the pool names and shapes `infra/helm/tuist/templates/macos-sandboxes.yaml`
   # renders. The default image's pool has no bundle, the 8 GiB one no size
   # suffix, and every pool's VMs have 8 vCPUs.
-  @pool_name ~r/runner-pool-macos-sandbox-warm(?:-(bundle-[a-z0-9]+))?(?:-(\d+)gb)?$/
+  @pool_name ~r/runner-pool-macos-sandbox-warm(?:-(bundle-[a-z0-9]+(?:-macos-\d+)?))?(?:-(\d+)gb)?$/
   # A repository's pool, which `sync/0` names after its disk snapshot.
   @snapshot_pool_name ~r/^macos-warm-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-(\d+)gb)?$/
   @snapshot_pool_label "tuist.dev/macos-sandbox-repository-pool"
@@ -135,8 +138,8 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
         if(repository = '', 0, account_id) AS account,
         repository,
         if(repository != '', template,
-           if(extract(template, '^macos-(bundle-[a-z0-9]+)-xcode-') = {default_bundle:String}, '',
-              extract(template, '^macos-(bundle-[a-z0-9]+)-xcode-'))) AS bundle,
+           if(extract(template, '^macos-(bundle-[a-z0-9-]+)-xcode-') = {default_bundle:String}, '',
+              extract(template, '^macos-(bundle-[a-z0-9-]+)-xcode-'))) AS bundle,
         vcpus,
         memory_mb,
         inserted_at
@@ -315,14 +318,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
     end
   end
 
-  # The bundle whose image the default Xcode boots, as the chart's
-  # `tuist.macosSandboxImageKey` picks it: a `macos-26` bundle holding it.
-  # Its templates boot the default pool's image.
-  defp default_bundle do
-    default = List.first(Environment.macos_sandbox_xcode_versions())
-
-    Enum.find_value(Environment.macos_sandbox_bundles(), "", fn bundle ->
-      if not bundle.flagged and bundle.os_version == "macos-26" and default in bundle.xcode_versions, do: bundle.name
-    end)
-  end
+  # The bundle whose image the `macos` template boots: its templates boot the
+  # default pool's image.
+  defp default_bundle, do: Tuist.Sandboxes.Xcode.default_bundle() || ""
 end

@@ -60,6 +60,13 @@ defmodule Tuist.TestImpactAnalysis.Run do
     # (`Tuist.Tests.Selections.get_diff/1`).
     field :server_diff, :boolean, default: false
 
+    # Who created the run, from the request's authentication: the
+    # credential's kind (`user`, `project` or `account`), the account of the
+    # user it's attributed to (0 when none) and an account token's id.
+    field :auth_subject, :string, default: ""
+    field :actor_account_id, :integer, default: 0
+    field :auth_token_id, :string, default: ""
+
     field :requested_count, :integer, default: 0
     field :skipped_count, :integer, default: 0
     field :selected_count, :integer, default: 0
@@ -104,6 +111,9 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :dirty_head_blobs,
       :baseline_dirty,
       :server_diff,
+      :auth_subject,
+      :actor_account_id,
+      :auth_token_id,
       :requested_count,
       :skipped_count,
       :selected_count

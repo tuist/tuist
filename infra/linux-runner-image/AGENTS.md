@@ -313,9 +313,10 @@ Tart / GUI session needed). Steady-state: `feat(linux-runner-image)` /
 `.github/workflows/linux-runner-image-release.yml`, which builds and pushes
 `ghcr.io/tuist/tuist-linux-runner:<semver>` + `:latest`, tags
 `linux-runner-image@<semver>`, stages the image on canary and production hosts
-(`linux-runner-image-stage.sh`, up to an hour, like macOS's announce job) and
-then dispatches Server Production Deployment. It is not part of the deploy
-cascade. Deploy resolves the latest tag to a digest for
+(`linux-runner-image-stage.sh`, up to an hour, like macOS's announce job),
+reports the release to production's server, which rolls the default Ubuntu
+shapes out in account waves, and then dispatches Server Production Deployment.
+It is not part of the deploy cascade. Deploy resolves the latest tag to a digest for
 `runnersFleetLinux.shapeRunnerImage` and checks staging before pool promotion.
 Canary waits for the candidate and fails closed so acceptance cannot qualify an
 old image. Other environments check once and hold unprepared pools, with the
@@ -611,6 +612,8 @@ Jobs created through the Tuist runners API are staged as `<jit>.api-job.json`
 (`job-runner/`, stdlib only, built for both images). It fetches only the job's
 commit, scopes the clone token to the repository origin through git's
 URL-matched config (never the remote URL, argv or the script's environment),
+or, when the job has a `source_url` (a remote build's uploaded Git bundle of
+that one commit), fetches the bundle instead of cloning and never logs its URL,
 masks secret values, streams logs with Buildkite-style timestamp markers and
 stops the process group on cancel or timeout. Job outcomes exit 0. Validate with
 `GOWORK=off go test -race ./...` from `job-runner/` and `api-dispatch_test.sh`.

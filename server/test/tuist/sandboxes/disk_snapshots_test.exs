@@ -278,6 +278,45 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
     refute Repo.reload(expired)
   end
 
+  describe "recover_stalled_builds/1" do
+    defp executing_build_job(build, opts) do
+      attempted_at = DateTime.add(DateTime.utc_now(), -Keyword.fetch!(opts, :started_ago), :second)
+
+      Repo.insert!(%Oban.Job{
+        worker: "Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker",
+        queue: "default",
+        args: %{"disk_snapshot_id" => build.id},
+        state: "executing",
+        attempt: Keyword.get(opts, :attempt, 1),
+        max_attempts: 3,
+        attempted_at: attempted_at
+      })
+    end
+
+    test "requeues a step that stopped beating and leaves a beating one alone" do
+      stalled = backdate(disk_snapshot_fixture(state: :building), :updated_at, 10 * 60)
+      stalled_job = executing_build_job(stalled, started_ago: 10 * 60)
+      beating = disk_snapshot_fixture(state: :building)
+      beating_job = executing_build_job(beating, started_ago: 10 * 60)
+
+      assert DiskSnapshots.recover_stalled_builds() == 1
+
+      assert %{state: "available"} = Repo.reload!(stalled_job)
+      assert %{state: :building} = Repo.reload!(stalled)
+      assert %{state: "executing"} = Repo.reload!(beating_job)
+    end
+
+    test "fails the build when its last attempt stalled" do
+      build = backdate(disk_snapshot_fixture(state: :building), :updated_at, 10 * 60)
+      job = executing_build_job(build, started_ago: 10 * 60, attempt: 3)
+
+      assert DiskSnapshots.recover_stalled_builds() == 1
+
+      assert %{state: "discarded"} = Repo.reload!(job)
+      assert %{state: :failed} = Repo.reload!(build)
+    end
+  end
+
   describe "delete/1" do
     test "removes the node copy and the row at once and the archive object only after its signed URLs expire" do
       snapshot = disk_snapshot_fixture(node_name: "node-a", archive_key: "k", archived_at: DateTime.utc_now())

@@ -79,4 +79,35 @@ defmodule Tuist.Sandboxes.XcodeTest do
     assert Xcode.template_for(nil, "macos-bundle-27-macos-27-xcode-27-2", "macos-26") ==
              {:error, {:unserved_macos_version, nil, "macos-26"}}
   end
+
+  describe "with the runner catalog's default on macOS 27" do
+    # Production's catalog: Xcode 27.2 on macOS 27 is the default, which
+    # bundle-27-macos-27 serves and the `macos` template boots.
+    setup do
+      stub(Tuist.Runners.Catalog, :default_macos_os_version, fn -> %{os_version: "macos-27"} end)
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["27.2"] end)
+      :ok
+    end
+
+    test "the default release lists first, and the template boots its bundle" do
+      assert [%{os_version: "macos-27", xcode_versions: ["27.2"]}, %{os_version: "macos-26"}] = Xcode.os_versions()
+      assert Xcode.default_bundle() == "bundle-27-macos-27"
+    end
+
+    test "a create without a release runs on the default one when it serves the Xcode" do
+      assert Xcode.template_for(nil, "macos", nil) == {:ok, "macos"}
+
+      assert Xcode.template_for(nil, Xcode.template("27.2"), nil) ==
+               {:ok, "macos-bundle-27-macos-27-xcode-27-2"}
+
+      # 26.6 runs only on macOS 26, so it keeps its Tahoe template.
+      assert Xcode.template_for(nil, Xcode.template("26.6"), nil) == {:ok, "macos-xcode-26-6"}
+    end
+
+    test "the default Xcode on macOS 26 boots a Tahoe image, never the macOS 27 default template" do
+      assert Xcode.template_for(nil, "macos", "macos-26") == {:ok, "macos-bundle-27-xcode-27-2"}
+      ready(["macos"])
+      assert Xcode.template_for(nil, "macos", "macos-26") == {:ok, "macos-xcode-27-2"}
+    end
+  end
 end

@@ -523,6 +523,35 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     end
   end
 
+  test "Gradle remote builds read [remote.linux] on top of the Linux setup, never the macOS one" do
+    content = ~s"""
+    [sandbox.linux]
+    boot = "bin/linux-boot"
+
+    [remote.macos]
+    prepare = "bin/macos-prepare"
+
+    [remote.linux]
+    profile = "linux-large"
+    java = "21"
+
+    [[remote.linux.caches]]
+    key = "npm"
+    paths = ["~/.npm"]
+    """
+
+    assert {:ok, %{prepare: "bin/linux-boot", profile: "linux-large", java: "21", caches: [%{key: "npm"}]}} =
+             RepositorySetups.parse(content, :remote_linux)
+
+    assert {:ok, %{prepare: nil, profile: nil, java: nil, caches: []}} =
+             RepositorySetups.parse(~s([remote.macos]\nprepare = "bin/macos-prepare"\n), :remote_linux)
+
+    for table <- [~s(java = "21.0.1"), ~s(java = 21), ~s(profile = "Linux Large"), ~s(prepare = "../escape")] do
+      assert {:error, :invalid_repository_config} =
+               RepositorySetups.parse("[remote.linux]\n" <> table <> "\n", :remote_linux)
+    end
+  end
+
   test "a Mac created without its repository's snapshot runs the prebuild itself, and its commands wait for it", %{
     account: account,
     test_pid: test_pid
@@ -573,6 +602,62 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert [script] = for({:exec, %{env: %{"TUIST_COMMAND" => script}}} <- node_calls(), do: script)
     assert script =~ ~s|d="$HOME/.cache/tuist/commands/#{id}"|
     assert String.ends_with?(script, "tuist build")
+
+    # A ready snapshot only its full host holds, not archived yet, boots the
+    # template elsewhere: that Mac clones and runs the prebuild too.
+    from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin)
+    |> Repo.one!()
+    |> Ecto.Changeset.change(state: :ready, node_name: "node-b", template_tag: "sha-new", commit_sha: "c1")
+    |> Repo.update!()
+
+    stub(Capacity, :place, fn _sandbox, _filter, _opts -> {:error, :no_capacity} end)
+
+    assert {:ok, %{id: fallback_id}} =
+             Query.run(
+               :create,
+               account,
+               %{"platform" => "darwin", "repository" => "acme/app"},
+               {:mcp_user, user_fixture()}
+             )
+
+    assert Repo.get!(SandboxCommand, fallback_id).command =~ "'https://github.com/acme/app' 'bin/prebuild' 'bin/boot'"
+  end
+
+  test "a Linux sandbox for a repository boots from its [sandbox.linux] prebuild once one is ready", %{
+    account: account,
+    build: agent_build,
+    test_pid: test_pid
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    commit_tuist_toml("acme/app", ~s([sandbox.linux]\nprebuild = "bin/prebuild"\n))
+    stub_node(test_pid)
+
+    # Without a ready prebuild it boots bare, claims no checkout, and asks
+    # for the prebuild the next one boots from.
+    assert {:ok, %{id: bare_id}} =
+             Query.run(:create, account, %{"repository" => "acme/app"}, {:mcp_user, user_fixture()})
+
+    assert %Sandbox{platform: :linux, repository: nil} = Repo.get!(Sandbox, bare_id)
+
+    build =
+      Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :linux and d.id != ^agent_build.id))
+
+    snapshot =
+      build
+      |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-new", commit_sha: "c1")
+      |> Repo.update!()
+
+    node_calls()
+
+    assert {:ok, %{id: id}} =
+             Query.run(:create, account, %{"repository" => "acme/app"}, {:mcp_user, user_fixture()})
+
+    assert %Sandbox{platform: :linux, repository: "acme/app"} = Repo.get!(Sandbox, id)
+    assert {:create, create} = List.keyfind(node_calls(), :create, 0)
+    assert create.sandbox_id == id
+    assert inspect(create) =~ snapshot.id
+    # The Mac's clone-and-prebuild command has no place on Linux.
+    refute Repo.get(SandboxCommand, id)
   end
 
   test "a GitLab project's prebuild is read and cloned with the account's GitLab connection, never in members' Macs", %{
@@ -760,6 +845,27 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     assert {:snooze, 30} = advance(build)
     assert [{:create, _create}, {:exec, _start}] = node_calls()
+  end
+
+  test "a paused builder whose resumed guest fails the first start is replaced once, and a fresh one's failure fails the build",
+       %{build: build, test_pid: test_pid} do
+    stub_node(test_pid)
+    stub(Commands, :start, fn sandbox, params -> call_original(Commands, :start, [sandbox, params]) end)
+    # The step that created the builder went away before starting the command.
+    expect(Commands, :start, fn _sandbox, _params -> {:error, :timeout} end)
+    assert {:snooze, 60} = advance(build)
+    _calls = node_calls()
+    Repo.update_all(from(s in Sandbox, where: s.id == ^build.id), set: [state: :paused])
+
+    expect(Commands, :start, fn _sandbox, _params -> {:error, "guest returned no completion proof"} end)
+    assert {:snooze, 60} = advance(build)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+    assert [{:delete, _delete}] = node_calls()
+
+    expect(Commands, :start, fn _sandbox, _params -> {:error, "guest returned no completion proof"} end)
+    assert :ok = advance(build)
+    assert [{:create, _create} | _delete] = node_calls()
+    assert %DiskSnapshot{state: :failed} = Repo.get!(DiskSnapshot, build.id)
   end
 
   test "a finished build saves within its builder's disk reservation and waits while the node's filesystem is full", %{

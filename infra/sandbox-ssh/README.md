@@ -4,7 +4,7 @@ An SSH server that lets members reach their sandboxes with plain `ssh` and
 the public keys on their Tuist profile, without the Tuist CLI.
 
 ```
-ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami, ssh-key (add --json)
+ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami, ssh-key (ls, rm)
 ssh tuist.run ls --json       # one lobby command, then exit
 ssh <account>@tuist.run       # the account's newest running, else paused, sandbox
 ssh <name>@tuist.run          # the sandbox with that name, such as brisk-otter
@@ -12,7 +12,6 @@ ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
 ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
 ssh tuist.run new --repository tuist/app   # a Mac with the repository cloned and prebuilt
 ssh -A abcd@tuist.run         # macOS: forward the member's SSH agent into the session
-ssh tuist.run ssh-key add < ~/.ssh/other.pub   # added at once
 ssh tuist.run ssh-key rm <fingerprint or name>
 ```
 
@@ -20,7 +19,12 @@ The first `ssh tuist.run` with a key no profile holds prints a one-time link
 (`https://tuist.dev/auth/ssh/<code>`) and waits up to ten minutes. The member
 opens it, signs in with a session that meets their organizations' SSO and
 two-factor rules, checks the code, fingerprint and connecting address, and
-confirms; the same SSH session then continues into the lobby. Keys can also
+approves. Approving adds nothing yet: the page shows a confirmation code the
+member types into the waiting terminal (`link_confirm`), and only then is the
+key added, so a link someone else started and forwarded never puts their key
+on the approver's profile. Five wrong codes end the request, and an approval
+leaves the terminal at least five minutes to type the code. The same SSH
+session then continues into the lobby. Keys can also
 be added and removed under Settings > Authentication > SSH keys.
 
 `ssh <name>.tuist.run` works too with the rule `tuist sandbox ssh-config`
@@ -48,13 +52,17 @@ A key no profile holds is answered with partial success, which x/crypto
 grants only after the client's signature verifies, so only the holder of the
 private key reaches the link flow (keyboard-interactive then completes the
 handshake). Its session can only start a link (`link_start`, rate limited per
-address) and poll it (`link_status`); it reaches nothing until a signed-in
-member adds the key. Only the SHA-256 hash of the link code is stored.
+address), poll it (`link_status`) and confirm it (`link_confirm`); it reaches
+nothing until a signed-in member approves and the terminal types the code the
+page showed. Only the SHA-256 hashes of both codes are stored.
 
-`ssh-key add` from the lobby adds the key at once (as exe.dev does): the new key takes the sign-in record of the key the session signed in
-with, so every connection checks it against the organizations' SSO and
-two-factor rules exactly as that key, and the member gets the usual "SSH key
-added" email. It outlives the key that added it until the member removes it.
+Keys are added only in the browser, with a fresh sign-in. The lobby lists and
+removes keys but does not add them: a key that could add keys would let one
+mistaken approval outlive the key's removal.
+
+The gateway logs each handshake failure, session start (address, handle, key
+fingerprint, target) and end; the server logs link starts, approvals, wrong
+confirmations and key additions and removals.
 
 ## Where sessions go
 
@@ -112,3 +120,10 @@ GOWORK=off go test -race ./...
 
 The tests run the gateway against a fake control endpoint and a fake
 `/v1/pty`, with an in-process SSH client.
+
+## Rolling out
+
+Deploy the gateway before a server that changes the link protocol. A gateway
+that predates `approved` and `link_confirm` keeps polling an approved request
+until it expires, while a newer gateway works with an older server, which
+answers `added` instead.

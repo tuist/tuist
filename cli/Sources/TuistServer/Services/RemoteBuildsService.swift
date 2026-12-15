@@ -10,6 +10,7 @@ public typealias ServerRemoteBuildRequest = Operations.createRemoteBuild.Input.B
 public typealias ServerRemoteBuild = Operations.getRemoteBuild.Output.Ok.Body.jsonPayload
 public typealias ServerRunnerJob = Operations.getRunnerJob.Output.Ok.Body.jsonPayload
 public typealias ServerRunnerJobLogLine = Operations.listRunnerJobLogs.Output.Ok.Body.jsonPayload.linesPayloadPayload
+public typealias ServerRunnerSecret = Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayloadPayload
 
 public enum RemoteBuildsServiceError: LocalizedError, Equatable {
     case refused(String)
@@ -30,8 +31,8 @@ public enum RemoteBuildsServiceError: LocalizedError, Equatable {
 /// Remote Apple builds and tests (`/api/accounts/:account_handle/runners/remote-builds`) and the runner jobs they run as.
 @Mockable
 public protocol RemoteBuildsServicing: Sendable {
-    /// Uploads the working-tree patch and returns its source ID.
-    func uploadSource(accountHandle: String, serverURL: URL, patch: URL) async throws -> String
+    /// Uploads the commit's bundle and the working-tree patch against it, and returns their source ID.
+    func uploadSource(accountHandle: String, serverURL: URL, bundle: URL, patch: URL) async throws -> String
     func createRemoteBuild(accountHandle: String, serverURL: URL, request: ServerRemoteBuildRequest) async throws
         -> Int
     func getRemoteBuild(accountHandle: String, serverURL: URL, jobID: Int) async throws -> ServerRemoteBuild
@@ -39,12 +40,16 @@ public protocol RemoteBuildsServicing: Sendable {
     func cancelRunnerJob(accountHandle: String, serverURL: URL, jobID: Int) async throws
     func listRunnerJobLogs(accountHandle: String, serverURL: URL, jobID: Int, offset: Int) async throws
         -> [ServerRunnerJobLogLine]
+    /// The account's build secrets, which jobs receive as environment variables. Their values never come back.
+    func listRunnerSecrets(accountHandle: String, serverURL: URL) async throws -> [ServerRunnerSecret]
+    func putRunnerSecret(accountHandle: String, serverURL: URL, name: String, value: String) async throws
+    func deleteRunnerSecret(accountHandle: String, serverURL: URL, name: String) async throws
 }
 
 public struct RemoteBuildsService: RemoteBuildsServicing {
     public init() {}
 
-    public func uploadSource(accountHandle: String, serverURL: URL, patch: URL) async throws -> String {
+    public func uploadSource(accountHandle: String, serverURL: URL, bundle: URL, patch: URL) async throws -> String {
         let response = try await send {
             try await Client.authenticated(serverURL: serverURL)
                 .createRemoteBuildSource(.init(path: .init(account_handle: accountHandle)))
@@ -52,18 +57,8 @@ public struct RemoteBuildsService: RemoteBuildsServicing {
         switch response {
         case let .created(value):
             let source = try value.body.json
-            guard let uploadURL = URL(string: source.upload_url) else {
-                throw RemoteBuildsServiceError.refused("Tuist answered an upload URL that is not valid.")
-            }
-            var request = URLRequest(url: uploadURL)
-            request.httpMethod = "PUT"
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            request.addAzureBlobTypeHeaderIfNeeded()
-            let (_, put) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer).upload(request, fromFile: patch)
-            let statusCode = (put as? HTTPURLResponse)?.statusCode ?? -1
-            guard (200 ..< 300).contains(statusCode) else {
-                throw RemoteBuildsServiceError.refused("Uploading the local changes failed with status \(statusCode).")
-            }
+            try await upload(bundle, to: source.bundle_upload_url, what: "the commit")
+            try await upload(patch, to: source.upload_url, what: "the local changes")
             return source.source_id
         case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
         case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
@@ -150,6 +145,66 @@ public struct RemoteBuildsService: RemoteBuildsServicing {
         case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
         case .tooManyRequests: throw RemoteBuildsServiceError.limited
         case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func listRunnerSecrets(accountHandle: String, serverURL: URL) async throws -> [ServerRunnerSecret] {
+        let response = try await send {
+            try await Client.authenticated(serverURL: serverURL)
+                .listRunnerSecrets(.init(path: .init(account_handle: accountHandle)))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json.secrets
+        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
+        case .tooManyRequests: throw RemoteBuildsServiceError.limited
+        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func putRunnerSecret(accountHandle: String, serverURL: URL, name: String, value: String) async throws {
+        let response = try await send {
+            try await Client.authenticated(serverURL: serverURL).putRunnerSecret(.init(
+                path: .init(account_handle: accountHandle, name: name),
+                body: .json(.init(value: value))
+            ))
+        }
+        switch response {
+        case .ok: return
+        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw RemoteBuildsServiceError.limited
+        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func deleteRunnerSecret(accountHandle: String, serverURL: URL, name: String) async throws {
+        let response = try await send {
+            try await Client.authenticated(serverURL: serverURL)
+                .deleteRunnerSecret(.init(path: .init(account_handle: accountHandle, name: name)))
+        }
+        switch response {
+        case .noContent: return
+        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
+        case .tooManyRequests: throw RemoteBuildsServiceError.limited
+        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
+        }
+    }
+
+    private func upload(_ file: URL, to url: String, what: String) async throws {
+        guard let uploadURL = URL(string: url) else {
+            throw RemoteBuildsServiceError.refused("Tuist answered an upload URL that is not valid.")
+        }
+        var request = URLRequest(url: uploadURL)
+        request.httpMethod = "PUT"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.addAzureBlobTypeHeaderIfNeeded()
+        let (_, put) = try await RetryingURLTransfer(urlSession: .tuistLargeTransfer).upload(request, fromFile: file)
+        let statusCode = (put as? HTTPURLResponse)?.statusCode ?? -1
+        guard (200 ..< 300).contains(statusCode) else {
+            throw RemoteBuildsServiceError.refused("Uploading \(what) failed with status \(statusCode).")
         }
     }
 

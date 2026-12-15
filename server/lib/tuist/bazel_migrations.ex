@@ -19,7 +19,7 @@ defmodule Tuist.BazelMigrations do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
   alias Tuist.BazelMigrations.BazelMigration
-  alias Tuist.BazelMigrations.ChatGPT
+  alias Tuist.BazelMigrations.ModelKeys
   alias Tuist.BazelMigrations.Workers.PublishMigration
   alias Tuist.BazelMigrations.Workers.RunMigration
   alias Tuist.Repo
@@ -74,7 +74,7 @@ defmodule Tuist.BazelMigrations do
 
     with {:ok, _} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <- enabled?(user) || {:error, :not_enabled},
-         :ok <- chatgpt_connected(user),
+         :ok <- model_connected(user),
          :ok <- new_project(account, Ecto.Changeset.get_field(changeset, :project_name)),
          :ok <- executor().authorize(account, user, Ecto.Changeset.get_field(changeset, :repository), :read) do
       steps = Map.new(BazelMigration.steps(), &{&1, %{"state" => "pending"}})
@@ -110,11 +110,11 @@ defmodule Tuist.BazelMigrations do
       else: :ok
   end
 
-  # The agent runs on the user's own ChatGPT plan; Tuist pays for no model usage.
-  defp chatgpt_connected(user), do: if(ChatGPT.connected?(user), do: :ok, else: {:error, :chatgpt_not_connected})
+  # The agent runs on model access the user connected; Tuist pays for no model usage.
+  defp model_connected(user), do: if(ModelKeys.provider(user), do: :ok, else: {:error, :model_not_connected})
 
   defp reason_message(:not_enabled), do: "Zero to Bazel isn't available to you yet"
-  defp reason_message(:chatgpt_not_connected), do: "connect ChatGPT first"
+  defp reason_message(:model_not_connected), do: "connect a model provider first"
   defp reason_message(:repository_access_denied), do: "you don't have access to this repository"
   defp reason_message(:app_not_installed), do: "install the Zero to Bazel GitHub app on this repository first"
   defp reason_message(_), do: "this repository isn't available to the account's GitHub app"

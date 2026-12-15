@@ -7,11 +7,6 @@
 ---
 # LangChain Deep Agents {#deepagents}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
-
 [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) is LangChain's agent harness. It runs an agent's commands and file tools in a [sandbox backend](https://docs.langchain.com/oss/python/deepagents/sandboxes) of your choice. The `langchain-tuist` package for Python and `@tuist/deepagents-sandbox` for JavaScript make that backend a Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or on a Mac with Xcode and the iOS Simulator, so a Deep Agent can build and test Apple-platform code.
 
 ## Install {#install}

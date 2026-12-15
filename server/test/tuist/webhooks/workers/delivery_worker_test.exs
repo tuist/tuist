@@ -90,6 +90,33 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     assert {:error, :timeout} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
   end
 
+  test "gives up on a receiver that keeps the response going past the delivery deadline", %{args: args} do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, port} = :inet.port(listen)
+    stub(SSRFGuard, :pin, fn _url -> {:ok, "http://127.0.0.1:#{port}/hook", "127.0.0.1"} end)
+
+    # Each 1xx arrives well within receive_timeout, so only a total deadline ends the delivery.
+    receiver =
+      spawn(fn ->
+        {:ok, socket} = :gen_tcp.accept(listen)
+        {:ok, _request} = :gen_tcp.recv(socket, 0)
+
+        fn ->
+          Process.sleep(50)
+          :gen_tcp.send(socket, "HTTP/1.1 102 Processing\r\nx-progress: 1\r\n\r\n")
+        end
+        |> Stream.repeatedly()
+        |> Enum.find(&(&1 != :ok))
+      end)
+
+    on_exit(fn -> Process.exit(receiver, :kill) end)
+
+    {elapsed_us, result} = :timer.tc(fn -> DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1}) end)
+
+    assert {:error, %Req.TransportError{reason: :timeout}} = result
+    assert elapsed_us < 5_000_000
+  end
+
   test "discards the job when the endpoint no longer exists", %{
     endpoint: endpoint,
     args: args

@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
@@ -239,6 +240,26 @@ func (r *RackLinuxHostReconciler) reconcileInstall(ctx context.Context, host *in
 			inst.KeyID, host.Spec.Hostname, waiting)
 		setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "waiting for the boot server to serve the install", now)
 		return rackBootServerPoll, nil
+	}
+	if device.Connected {
+		// GRUB starts the installer partition without the firmware choosing
+		// anything: larch-store-a's firmware ignored every one-time boot and
+		// the installer entry heading its BootOrder (12 and 13 Dec 2026).
+		how, skipped, err := r.bootInstallerThroughGRUB(ctx, host)
+		switch {
+		case err != nil:
+			r.Recorder.Eventf(host, corev1.EventTypeWarning, "GRUBInstallerBootFailed", "Could not set %s's GRUB to boot its installer partition once, so its firmware boots it: %v", host.Spec.Hostname, err)
+		case skipped != "":
+			log.FromContext(ctx).Info("not booting the installer partition through GRUB", "reason", skipped)
+		default:
+			triggered := metav1.NewTime(now)
+			inst.TriggeredAt = &triggered
+			r.Recorder.Eventf(host, corev1.EventTypeNormal, "ReinstallStarted", "Rebooted %s into its installer once through GRUB (%s), for install %s", host.Spec.Hostname, how, inst.KeyID)
+			conditions.MarkFalse(host, InstalledCondition, "Reinstalling", clusterv1.ConditionSeverityInfo,
+				"%s was rebooted into its installer for install %s", host.Spec.Hostname, inst.KeyID)
+			setProvisioningState(host, infrav1.RackLinuxHostProvisioning, "rebooted into the installer", now)
+			return 0, nil
+		}
 	}
 	if r.bmcCanPower(host) {
 		// The firmware ignores a one-time boot set from the running system
@@ -614,6 +635,97 @@ func (r *RackLinuxHostReconciler) bootInstallerOnce(ctx context.Context, host *i
 		}
 	}
 	return "", nil
+}
+
+// bootInstallerThroughGRUB sets the running host's GRUB to boot its installer
+// partition on the next boot only, then reboots it. It returns how, as the
+// script reports it, or why the host cannot be booted that way.
+func (r *RackLinuxHostReconciler) bootInstallerThroughGRUB(ctx context.Context, host *infrav1.RackLinuxHost) (how, skipped string, err error) {
+	servers := []string{r.Install.ServerURL}
+	if r.Install.InternetServerURL != "" {
+		servers = append(servers, r.Install.InternetServerURL)
+	}
+	var wans []rackinstall.StaticWAN
+	if e := host.Spec.Edge; e != nil && e.WAN != nil {
+		wans = append(wans, rackinstall.StaticWAN{Site: host.Spec.Location.Site, Address: e.WAN.Address, Gateway: e.WAN.Gateway, VLAN: int(e.WAN.VLAN)})
+	}
+	resident, err := rackinstall.ResidentUserData(servers, wans)
+	if err != nil {
+		return "", "", fmt.Errorf("render the resident installer: %w", err)
+	}
+	out, err := runOnRackHost(ctx, r.Client, r.CredentialsManager, r.Install.FleetName, r.egress(), r.RunScript,
+		host, renderBootInstallerThroughGRUBScript(resident), rackBootInstallerTimeout)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if reason, ok := strings.CutPrefix(line, "tuist-grub: skip: "); ok {
+			return "", reason, nil
+		}
+		if how, ok := strings.CutPrefix(line, "tuist-grub: "); ok {
+			return how, "", nil
+		}
+	}
+	return "", "", fmt.Errorf("the script reported neither a boot nor a reason not to: %s", strings.TrimSpace(out))
+}
+
+// renderBootInstallerThroughGRUBScript adds a GRUB entry that boots the
+// kernel and initrd of the installer partition's own first GRUB entry, sets it
+// as GRUB's one-time entry and reboots a few seconds later. GRUB clears a
+// one-time entry when it boots it, which it can do only where /boot/grub is on
+// a plain partition, so after a handover the host boots its installed system
+// again. Ubuntu's signed GRUB checks the installer's kernel under Secure Boot.
+// It first replaces the partition's resident seed with resident, today's: a
+// vendor writes the partition once, and the seed it wrote then lacks what the
+// installer learned since, such as forcing 25G on larch-store-a's N225P,
+// without which it never reached the network (13 Dec 2026).
+// It reports a reason and changes nothing on a host without the partition, or
+// whose GRUB cannot take the entry.
+func renderBootInstallerThroughGRUBScript(resident string) string {
+	return `set -eu
+part=/dev/disk/by-label/` + rackinstall.InstallerLabel + `
+grub=/boot/grub
+skip() { echo "tuist-grub: skip: $*"; exit 0; }
+[ -e "$part" ] || skip "no installer partition"
+[ -f "$grub/grub.cfg" ] || skip "no $grub/grub.cfg"
+grep -q 'next_entry' "$grub/grub.cfg" || skip "$grub/grub.cfg takes no one-time entry"
+grep -q 'custom.cfg' "$grub/grub.cfg" || skip "$grub/grub.cfg reads no custom.cfg"
+src=$(findmnt -no SOURCE -T "$grub")
+[ "$(lsblk -dno TYPE "$src")" = part ] || skip "$grub is on $src, where GRUB cannot clear a one-time entry"
+if [ -s "$grub/custom.cfg" ] && ! grep -q "^# tuist installer" "$grub/custom.cfg"; then
+  skip "$grub/custom.cfg holds entries of its own"
+fi
+mnt=$(mktemp -d)
+trap 'rmdir "$mnt" 2>/dev/null || true' EXIT
+mount -o ro "$part" "$mnt"
+entry=$(awk '/^[[:space:]]*menuentry[[:space:]]/ { n++ } n == 1 && /^[[:space:]]*(linux|linuxefi|initrd|initrdefi)[[:space:]]/ { sub(/^[[:space:]]+/, ""); print }' "$mnt/boot/grub/grub.cfg" 2>/dev/null || true)
+missing=
+for f in $(printf '%s\n' "$entry" | awk '{ print $2 }'); do
+  [ -f "$mnt$f" ] || missing="$missing $f"
+done
+[ -f "$mnt/nocloud/user-data" ] || missing="$missing /nocloud/user-data"
+umount "$mnt"
+[ "$(printf '%s\n' "$entry" | grep -c '^linux')" = 1 ] && [ "$(printf '%s\n' "$entry" | grep -c '^initrd')" = 1 ] ||
+  skip "the installer partition's first GRUB entry has no single kernel and initrd"
+[ -z "$missing" ] || skip "the installer partition lacks$missing"
+mount -o rw "$part" "$mnt"
+printf '%s' '` + base64.StdEncoding.EncodeToString([]byte(resident)) + `' | base64 -d >"$mnt/nocloud/user-data.new"
+mv "$mnt/nocloud/user-data.new" "$mnt/nocloud/user-data"
+sync
+umount "$mnt"
+{
+  echo "# tuist installer: booted once by the operator for a reinstall"
+  echo "menuentry 'tuist installer' --id tuist-installer {"
+  echo "	search --no-floppy --label --set=root ` + rackinstall.InstallerLabel + `"
+  printf '%s\n' "$entry" | sed 's/^/	/'
+  echo "}"
+} >"$grub/custom.cfg.new"
+mv "$grub/custom.cfg.new" "$grub/custom.cfg"
+grub-editenv "$grub/grubenv" set next_entry=tuist-installer
+echo "tuist-grub: next_entry=tuist-installer, the installer partition $(readlink -f "$part") with today's resident seed"
+nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 &
+`
 }
 
 // runOnRackHost runs script as root on a connected rack Linux host, over SSH

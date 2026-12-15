@@ -29,7 +29,12 @@ defmodule TuistRegistry.MixProject do
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:sentry, "~> 11.0.4"},
-      {:bandit, git: "https://github.com/tuist/bandit", branch: "detect-client-disconnect-on-timeout", override: true},
+      # Upstream Bandit >= 1.14.1 carries the client-disconnect detection this
+      # project forked for (merged upstream as mtrudel/bandit#564 and #566, first
+      # released in 1.10.2/1.10.3) and the fixes for the HTTP/1 and HTTP/2
+      # advisories open against the fork (EEF-CVE-2026-39803/39805/111101/113436
+      # and the rest, fixed by 1.14.1), so the fork is no longer needed.
+      {:bandit, "~> 1.14", override: true},
       {:cachex, "~> 3.6"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:configparser_ex, "~> 5.0"},
@@ -61,7 +66,11 @@ defmodule TuistRegistry.MixProject do
       {:opentelemetry, "~> 1.5"},
       {:opentelemetry_exporter, "~> 1.8"},
       {:opentelemetry_phoenix, "~> 2.0"},
-      {:opentelemetry_finch, "~> 0.2"},
+      # The hex package (bancolombia/opentelemetry_finch 0.2.0) is unmaintained and crashes its
+      # [:finch, :request, :stop] handler on Req 0.7's streamed {request, acc} results, which
+      # permanently detaches it. The contrib version tolerates them (the server uses it too).
+      {:opentelemetry_finch,
+       github: "open-telemetry/opentelemetry-erlang-contrib", sparse: "instrumentation/opentelemetry_finch"},
       {:opentelemetry_logger_metadata, "~> 0.1"},
       {:opentelemetry_bandit, "~> 0.3"},
       {:loki_logger_handler, "~> 0.2"}

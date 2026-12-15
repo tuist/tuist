@@ -1,8 +1,11 @@
 defmodule Tuist.Runners.ImageRollout do
   @moduledoc """
-  One rollout of one macOS runner image release (`runner-image@<release>`)
-  across this environment's catalog lines, advanced one tick at a time by
-  `Tuist.Runners.ImageRollouts`. It mirrors `Tuist.Kura.Rollout`:
+  One rollout of one runner image release across this environment's lines,
+  advanced one tick at a time by `Tuist.Runners.ImageRollouts`. `platform`
+  names the image: `:macos` for `runner-image@<release>` and its catalog
+  lines, `:linux` for `linux-runner-image@<release>` and its shape lines.
+  Each platform has at most one non-terminal rollout. It mirrors
+  `Tuist.Kura.Rollout`:
 
       running ⇄ paused
          │        │
@@ -29,6 +32,7 @@ defmodule Tuist.Runners.ImageRollout do
 
   @status_mappings [running: 0, paused: 1, completed: 2, aborted: 3, superseded: 4]
   @mode_mappings [progressive: 0, expedited: 1]
+  @platform_mappings [macos: 0, linux: 1]
   @allowed_status_transitions %{
     running: [:running, :paused, :completed, :aborted, :superseded],
     paused: [:paused, :running, :aborted, :superseded],
@@ -42,6 +46,7 @@ defmodule Tuist.Runners.ImageRollout do
     field :release, :string
     field :status, Ecto.Enum, values: @status_mappings, default: :running
     field :mode, Ecto.Enum, values: @mode_mappings, default: :progressive
+    field :platform, Ecto.Enum, values: @platform_mappings, default: :macos
     field :current_wave, :integer, default: 0
     field :wave_started_at, :utc_datetime
     field :wave_healthy_since, :utc_datetime
@@ -61,11 +66,11 @@ defmodule Tuist.Runners.ImageRollout do
 
   def create_changeset(rollout \\ %__MODULE__{}, attrs) do
     rollout
-    |> cast(attrs, [:release, :mode])
-    |> validate_required([:release, :mode])
+    |> cast(attrs, [:release, :mode, :platform])
+    |> validate_required([:release, :mode, :platform])
     |> validate_format(:release, ~r/\A[0-9]+\.[0-9]+\.[0-9]+\z/, message: "must be a runner-image semver like 0.83.1")
-    |> unique_constraint([:status],
-      name: :runner_image_rollouts_single_active_index,
+    |> unique_constraint([:platform],
+      name: :runner_image_rollouts_single_active_per_platform_index,
       message: "another runner image rollout is already active"
     )
   end

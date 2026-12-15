@@ -15,7 +15,9 @@ defmodule Tuist.OIDC do
     point at any repository, so an account trusts its own Bitrise workspace
     or app through a trust policy instead. Until 2027-01-01, a Bitrise token
     exchanged without an account handle still maps to the GitHub repository
-    it names, so existing builds keep working while customers move over
+    it names when that repository's projects belong to an account in
+    `legacy_bitrise_account_ids/0`, so those customers' builds keep working
+    while they move over
   """
 
   alias Tuist.Accounts.OIDCTrustPolicy
@@ -142,16 +144,24 @@ defmodule Tuist.OIDC do
   """
   def amp_policy_claims(token, account_handle), do: Workload.claims(token, @amp_issuer, account_handle)
 
-  @doc "The signed creator of an Amp thread, for attribution only, never authorization."
+  @doc """
+  The signed creator of an Amp thread, for attribution only, never authorization.
+
+  Amp signs `user_id` and `thread_id` as the thread's creator and orb, so they
+  are read directly instead of rebuilding `sub`, whose layers depend on who
+  owns the thread's workspace and project and differ for personal projects.
+
+  `:invalid_token` means the token can never prove a creator. A signature
+  that fails to verify may instead come from a key Amp rotated in after the
+  key set was cached, so it is returned as `:invalid_signature`.
+  """
   def amp_creator(token, audience) when is_binary(token) and byte_size(token) <= 16_384 and is_binary(audience) do
     with {:ok, @amp_issuer} <- peek_issuer(token),
          {:ok, claims} <- verify(token, amp_jwks_uri()),
          :ok <- audience_includes(claims, audience),
-         %{"token_use" => "exchanged", "user_id" => user_id, "thread_id" => thread_id, "sub" => subject} <- claims,
-         true <- is_binary(subject),
+         %{"token_use" => "exchanged", "user_id" => user_id, "thread_id" => thread_id} <- claims,
          true <- is_binary(user_id) and Regex.match?(~r/\Auser_[A-Za-z0-9_-]{1,120}\z/, user_id),
-         {:ok, thread_uuid} <- amp_thread_uuid(thread_id),
-         ^subject <- amp_creator_subject(claims, user_id, thread_id) do
+         {:ok, thread_uuid} <- amp_thread_uuid(thread_id) do
       name =
         Enum.find(
           [claims["preferred_username"], claims["name"], claims["email"], user_id],
@@ -167,6 +177,8 @@ defmodule Tuist.OIDC do
          username: if(ReportActor.valid_identifier?(claims["preferred_username"]), do: claims["preferred_username"])
        }}
     else
+      {:error, :jwks_fetch_failed, _jwks_uri} -> {:error, :jwks_unavailable}
+      {:error, :invalid_signature} -> {:error, :invalid_signature}
       _ -> {:error, :invalid_token}
     end
   rescue
@@ -184,28 +196,6 @@ defmodule Tuist.OIDC do
 
   defp amp_thread_uuid("T-" <> uuid), do: Ecto.UUID.cast(uuid)
   defp amp_thread_uuid(_), do: :error
-
-  defp amp_creator_subject(claims, user_id, thread_id) do
-    workspace = claims["workspace_id"]
-    project = claims["project_id"]
-
-    case {workspace, project, amp_uuid(workspace), amp_uuid(project)} do
-      {nil, nil, _, _} ->
-        "user:#{user_id}:thread:#{thread_id}"
-
-      {_, nil, workspace_uuid, _} when is_binary(workspace_uuid) ->
-        "workspace:#{workspace}:user:#{user_id}:thread:#{thread_id}"
-
-      {nil, _, _, project_uuid} when is_binary(project_uuid) ->
-        "user:#{user_id}:project:#{project}:thread:#{thread_id}"
-
-      {_, _, workspace_uuid, project_uuid} when is_binary(workspace_uuid) and is_binary(project_uuid) ->
-        "workspace:#{workspace}:project:#{project}:user:#{user_id}:thread:#{thread_id}"
-
-      _ ->
-        nil
-    end
-  end
 
   defp audience_includes(%{"aud" => audience}, audience), do: :ok
 
@@ -230,6 +220,13 @@ defmodule Tuist.OIDC do
       do: builtin_claims(token, issuer, :bitrise),
       else: {:error, :bitrise_policy_required}
   end
+
+  @doc """
+  The accounts that may still receive the legacy Bitrise repository mapping
+  before the cutoff: those whose Bitrise builds relied on it when it was
+  retired. Configured per deployment, so nobody else gets it.
+  """
+  def legacy_bitrise_account_ids, do: Tuist.Environment.legacy_bitrise_account_ids()
 
   defp peek_issuer(token) do
     case JOSE.JWT.peek_payload(token) do
@@ -280,6 +277,16 @@ defmodule Tuist.OIDC do
   # a workspace, can still match the account's custom trust policies.
   defp identity_from_claims(%{"token_use" => "exchanged"} = claims, :amp), do: {:ok, amp_identity(claims)}
   defp identity_from_claims(_claims, :amp), do: {:ok, %{amp_workspace_id: nil, amp_project_id: nil}}
+
+  defp identity_from_claims(claims, :bitrise) do
+    with {:ok, repository} <- repository_from_claims(claims, :bitrise) do
+      {:ok,
+       %{
+         repository: repository,
+         legacy_bitrise: %{app_slug: claims["app_slug"], workspace_slug: claims["workspace_slug"]}
+       }}
+    end
+  end
 
   defp identity_from_claims(claims, provider) do
     with {:ok, repository} <- repository_from_claims(claims, provider) do

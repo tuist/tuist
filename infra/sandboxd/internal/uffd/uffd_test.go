@@ -283,6 +283,7 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	}
 	// The guest touches a chunk past the rest, then one before them.
 	late, early := 8*testChunk+pageSize, 2*testChunk+3*pageSize
+	beforeTouch := time.Now()
 	want := sha256.New()
 	want.Write(src.data[late : late+pageSize])
 	want.Write(src.data[early : early+pageSize])
@@ -297,6 +298,52 @@ func TestPrefetchInstallsTheLastWorkingSetAndSavesTheNextInTouchOrder(t *testing
 	// not carried over.
 	if got := fmt.Sprint(r.srv.WorkingSet()); got != "[8 2]" {
 		t.Fatalf("working set %s, expected [8 2]", got)
+	}
+	// What the guest touched from a moment on, such as its configure.
+	if got := fmt.Sprint(r.srv.TouchedSince(beforeTouch)); got != "[8 2]" {
+		t.Fatalf("touched since before the touch %s, expected [8 2]", got)
+	}
+	if got := r.srv.TouchedSince(time.Now()); len(got) != 0 {
+		t.Fatalf("touched since now %v", got)
+	}
+}
+
+type readaheadSource struct {
+	*memSource
+	mu  sync.Mutex
+	got []int
+}
+
+func (r *readaheadSource) Readahead(chunks []int) {
+	r.mu.Lock()
+	r.got = append(r.got, chunks...)
+	r.mu.Unlock()
+}
+
+func TestFaultReadaheadStartsOnASecondFaultAndGrowsOnHits(t *testing.T) {
+	src := &readaheadSource{memSource: newSource()}
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 1, FillAfter: make(chan struct{}), FaultReadahead: 4})
+	// Chunk 1 opens the window and reads nothing ahead; chunk 2 reads 3 and
+	// 4 ahead; chunk 3 was read ahead, so it reads twice as far, 5 to 7
+	// (4 is asked for already); chunk 0 is no hit and finds nothing left.
+	var offsets []string
+	want := sha256.New()
+	for _, chunk := range []int{1, 2, 3, 0} {
+		at := chunk*testChunk + pageSize
+		want.Write(src.data[at : at+pageSize])
+		offsets = append(offsets, strconv.Itoa(at))
+	}
+	if got := r.touch(t, strings.Join(offsets, ",")); got != hex.EncodeToString(want.Sum(nil)) {
+		t.Fatalf("guest read the wrong pages")
+	}
+	src.mu.Lock()
+	got := fmt.Sprint(src.got)
+	src.mu.Unlock()
+	if got != "[3 4 5 6 7]" {
+		t.Fatalf("read ahead %s, expected [3 4 5 6 7]", got)
+	}
+	if s := r.srv.Stats(); s.Faulted != 4 || s.Readahead != 5 || s.FaultReadahead != 1 || s.FaultReadaheadRead <= 0 {
+		t.Fatalf("stats %+v, expected five chunks read ahead and one of them faulted", s)
 	}
 }
 

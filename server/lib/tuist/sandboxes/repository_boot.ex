@@ -138,8 +138,9 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
           echo "Waiting for this Mac's setup:" >&2
           tail -n +1 -f "$d/stdout" >&2 &
           tail=$!
-          while [ ! -e "$d/exit_code" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
-          sleep 1; kill "$tail" 2> /dev/null; wait "$tail" 2> /dev/null
+          # Whole seconds here cost a claimed Mac's first command up to 2 s.
+          while [ ! -e "$d/exit_code" ] && kill -0 "$pid" 2> /dev/null; do sleep 0.1; done
+          sleep 0.2; kill "$tail" 2> /dev/null; wait "$tail" 2> /dev/null
         fi
         code=$(cat "$d/exit_code" 2> /dev/null) || code=
         [ -z "$code" ] || [ "$code" = 0 ] || echo "This Mac's setup failed (exit $code); its output is in $d/stdout." >&2

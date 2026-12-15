@@ -126,7 +126,7 @@ defmodule Tuist.MixProject do
       {:ueberauth, "~> 0.10.8"},
       {:ueberauth_github, "~> 0.8"},
       {:ueberauth_google, "~> 0.12"},
-      {:ueberauth_apple, "~> 0.6.2"},
+      {:ueberauth_apple, "~> 0.8.0"},
       {:req, "~> 0.6.2"},
       {:condukt, path: "../condukt", override: true},
       # Earlier ReqLLM releases use newer Finch APIs without declaring the dependency.

@@ -2,6 +2,8 @@ defmodule TuistWeb.API.OIDCControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts
   alias Tuist.OAuth.Introspection
   alias Tuist.OAuth2.SSRFGuard
@@ -294,9 +296,40 @@ defmodule TuistWeb.API.OIDCControllerTest do
              |> Map.has_key?("access_token")
     end
 
-    test "keeps authorizing the repository's projects for Bitrise builds until the cutoff", %{conn: conn} do
+    # Until the cutoff the repository mapping stays only for the accounts
+    # that relied on it, so a Bitrise app naming anyone else's repository
+    # gets nothing.
+    test "does not authorize a repository outside the legacy allowlist before the cutoff", %{conn: conn} do
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-13 12:00:00Z] end)
+      victim = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      ProjectsFixtures.project_fixture(
+        account_id: victim.id,
+        vcs_connection: [repository_full_handle: "victim-corp/ios-app"]
+      )
+
+      claims = %{
+        "workspace_slug" => "attacker-workspace",
+        "app_slug" => "attacker-app",
+        "repository_owner" => "victim-corp",
+        "repository_slug" => "ios-app",
+        "repository_url" => "https://github.com/victim-corp/ios-app.git"
+      }
+
+      {response, log} = with_log(fn -> conn |> exchange_bitrise(claims) |> json_response(:bad_request) end)
+
+      refute Map.has_key?(response, "access_token")
+      assert response["message"] =~ "authentication#bitrise"
+      assert log =~ ~s(app_slug="attacker-app")
+      assert log =~ ~s(repository="victim-corp/ios-app")
+      assert log =~ "account_id=#{victim.id}"
+      assert log =~ "outcome=denied"
+    end
+
+    test "keeps authorizing the repository's projects for allowlisted Bitrise accounts until the cutoff", %{conn: conn} do
       stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-31 23:59:59Z] end)
       account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      stub(OIDC, :legacy_bitrise_account_ids, fn -> [account.id] end)
 
       project =
         ProjectsFixtures.project_fixture(
@@ -310,7 +343,10 @@ defmodule TuistWeb.API.OIDCControllerTest do
         "repository_url" => "https://github.com/customer-corp/ios-app.git"
       }
 
-      response = conn |> exchange_bitrise(claims) |> json_response(:ok)
+      claims = Map.put(claims, "app_slug", "customer-app")
+      {response, log} = with_log(fn -> conn |> exchange_bitrise(claims) |> json_response(:ok) end)
+      assert log =~ ~s(app_slug="customer-app")
+      assert log =~ "outcome=granted"
 
       {:ok, token_claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
       assert token_claims["project_ids"] == [project.id]
@@ -364,7 +400,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
 
       {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
       assert claims["sub"] == to_string(account.id)
-      assert claims["scopes"] == ["ci", "account:sandboxes:write"]
+      assert claims["scopes"] == ["ci", "account:sandboxes:write", "account:remote_builds:write"]
       assert claims["preferred_username"] == account.name
       assert claims["all_projects"] == true
       assert response["expires_in"] in 590..600

@@ -2091,6 +2091,7 @@ defmodule Condukt.Session do
 
   defp llm_config(state) do
     [
+      model: state.llm.model,
       api_key: state.llm.api_key,
       base_url: state.llm.base_url,
       thinking_level: state.llm.thinking_level,

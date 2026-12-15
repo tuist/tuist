@@ -100,7 +100,7 @@ defmodule Atlas.Orbit.Subagents do
           load_project_instructions: false,
           subagents: [],
           session_store: nil,
-          compactor: {ToolResultPrune, keep_recent: 2, max_size: 4_000},
+          compactor: {ToolResultPrune, keep_recent: 2, batch: 0, max_size: 4_000},
           llm_request_options: child_request_options(context, guardian, run, message.id),
           timeout: @timeout,
           max_turns: 6

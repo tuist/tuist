@@ -1283,3 +1283,35 @@ func TestArchiveCarriesTheWorkingSetAsStoredMemoryChunks(t *testing.T) {
 		t.Fatalf("a jail without a working set archived %v", set)
 	}
 }
+
+func TestARestoreListKeepsRoomForWhatItsConfigureFaultedOn(t *testing.T) {
+	// The guest faulted on 600 chunks before configure, 200 during it
+	// (one of them, 5, also before), and the archive had named 1000 and
+	// 1001, of which it touched 1000.
+	var touched, configured []int
+	for i := range 600 {
+		touched = append(touched, i)
+	}
+	configured = append(configured, 5)
+	for i := 2000; i < 2199; i++ {
+		configured = append(configured, i)
+	}
+	wasTouched := func(i int) bool { return i != 1001 }
+	set := restoreWorkingSet(touched[:maxArchiveWorkingSet], configured, []int{1000, 1001}, wasTouched)
+	if len(set) != maxArchiveWorkingSet {
+		t.Fatalf("list of %d chunks", len(set))
+	}
+	pre := maxArchiveWorkingSet - maxConfigureWorkingSet
+	// Chunk 5 moves to configure's part, so the first 384 run to 384.
+	if !slices.Equal(set[:6], []int{0, 1, 2, 3, 4, 6}) || set[pre-1] != pre {
+		t.Fatalf("the list starts %v and its pre-configure part ends with %d", set[:6], set[pre-1])
+	}
+	if !slices.Equal(set[pre:], configured[:maxConfigureWorkingSet]) {
+		t.Fatalf("configure's part %v", set[pre:pre+3])
+	}
+	// A short list keeps everything, configure's chunks after the rest,
+	// then the named chunk the guest never touched.
+	if got := fmt.Sprint(restoreWorkingSet([]int{9, 5, 7}, []int{7, 4}, []int{1000, 1001}, wasTouched)); got != "[9 5 7 4 1001]" {
+		t.Fatalf("short list %s", got)
+	}
+}

@@ -91,5 +91,5 @@ func imageBuildsPreemption(builders []imageBuilder) *preemptionPool {
 	if waiting == 0 || cost <= 0 {
 		return nil
 	}
-	return &preemptionPool{name: imageBuildsPoolName, cost: cost, queued: waiting, rejected: waiting}
+	return &preemptionPool{name: imageBuildsPoolName, cost: cost, queued: waiting, rejected: waiting, rejectedLong: waiting}
 }

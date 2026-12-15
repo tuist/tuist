@@ -43,6 +43,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.UsageEvent
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
@@ -140,12 +141,62 @@ defmodule Tuist.Sandboxes do
   # ----- Agent environments -----
 
   def create_agent_environment(%Account{id: account_id}, attrs) when is_map(attrs) do
-    attrs = attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
+    {api_key, base_attrs} = Map.pop(attrs, :gemini_api_key)
+    base_attrs = base_attrs |> platform_defaults() |> kind_defaults() |> Map.put(:account_id, account_id)
 
-    with {:ok, agent_environment} <-
+    with :ok <- validate_before_gemini_provision(base_attrs, api_key),
+         {:ok, attrs} <- maybe_provision_gemini_environment(base_attrs, api_key),
+         {:ok, agent_environment} <-
            %AgentEnvironment{} |> AgentEnvironment.create_changeset(attrs) |> write_agent_environment(&Repo.insert/1) do
       reconcile_claude_code(agent_environment)
+      reconcile_gemini(agent_environment)
       {:ok, agent_environment}
+    end
+  end
+
+  defp needs_gemini_provision?(attrs, api_key) do
+    kind = Map.get(attrs, :kind)
+    has_key = is_binary(Map.get(attrs, :environment_key)) and Map.get(attrs, :environment_key) != ""
+    kind in [:gemini_managed_agents, "gemini_managed_agents"] and is_binary(api_key) and api_key != "" and not has_key
+  end
+
+  # Validate local attributes and account-image preconditions before calling
+  # Google's `POST /v1beta/environments`, which mints a one-time key we would
+  # otherwise discard on a local validation failure.
+  defp validate_before_gemini_provision(attrs, api_key) do
+    if needs_gemini_provision?(attrs, api_key) do
+      probe_attrs =
+        Map.merge(attrs, %{
+          anthropic_environment_id: "pending-provision",
+          environment_key: "pending-provision"
+        })
+
+      {:error, result} =
+        Repo.transaction(fn ->
+          changeset = %AgentEnvironment{} |> AgentEnvironment.create_changeset(probe_attrs) |> put_account_image()
+          Repo.rollback(if changeset.valid?, do: :valid, else: changeset)
+        end)
+
+      case result do
+        :valid -> :ok
+        %Ecto.Changeset{} = changeset -> {:error, changeset}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp maybe_provision_gemini_environment(attrs, api_key) do
+    if needs_gemini_provision?(attrs, api_key) do
+      case Tuist.Sandboxes.Gemini.Client.create_environment(api_key) do
+        {:ok, %{environment_id: environment_id, environment_key: environment_key}} ->
+          {:ok, Map.merge(attrs, %{anthropic_environment_id: environment_id, environment_key: environment_key})}
+
+        {:error, reason} ->
+          {:error, {:gemini_create_failed, reason}}
+      end
+    else
+      {:ok, attrs}
     end
   end
 
@@ -214,6 +265,11 @@ defmodule Tuist.Sandboxes do
     do: {:ok, _job} = Oban.insert(Tuist.Sandboxes.ClaudeCodeReconciler.new(%{}))
 
   defp reconcile_claude_code(_agent_environment), do: :ok
+
+  defp reconcile_gemini(%AgentEnvironment{kind: :gemini_managed_agents}),
+    do: Tuist.Sandboxes.Gemini.Manager.notify_changed()
+
+  defp reconcile_gemini(_agent_environment), do: :ok
 
   @doc """
   Fills the shape and template `attrs` leave out with the defaults of their
@@ -421,6 +477,7 @@ defmodule Tuist.Sandboxes do
 
     with {:ok, deleted} <- Repo.delete(agent_environment) do
       reconcile_claude_code(deleted)
+      reconcile_gemini(deleted)
       {:ok, deleted}
     end
   end
@@ -733,11 +790,21 @@ defmodule Tuist.Sandboxes do
   names neither, such as the token an Amp Orb or a Claude Code session
   exchanges, is then reached by nobody. Members still list and manage every
   sandbox. Integration sandboxes keep their own rule (`member_sandbox?/1`).
+  Cloud simulators' Macs (`Tuist.Sandboxes.Simulators`) are exempt: the
+  account shares them, no user creates them, and only `Simulators` can make
+  a Mac one, so the setting would otherwise turn simulators off for everyone.
   """
   def creator_access?(subject, %Sandbox{} = sandbox) do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
-    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox)
+
+    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox) or
+      simulator_host?(sandbox)
   end
+
+  defp simulator_host?(%Sandbox{created_by_user_id: nil, created_by_account_token_id: nil, id: id}),
+    do: Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^id))
+
+  defp simulator_host?(_sandbox), do: false
 
   defp created?({:mcp_user, subject}, sandbox), do: created?(subject, sandbox)
   defp created?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true
@@ -1098,7 +1165,7 @@ defmodule Tuist.Sandboxes do
         # its node reports `memory_loaded`; any other restore deletes it now.
         with {:ok, running} <- result, true <- restored, do: Archives.delete_restored(running)
 
-        result
+        with {:ok, running} <- result, do: {:ok, %{running | booted_disk_snapshot_id: data["disk_snapshot_id"]}}
 
       # The archive is the only copy of the sandbox, so a failed restore
       # leaves it archived for the next spawn to retry. Placement set
@@ -1410,7 +1477,7 @@ defmodule Tuist.Sandboxes do
           refusals:
             sandbox
             |> Capacity.refusal_reasons(held)
-            |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
+            |> Enum.map_join(",", fn {node_name, refusals} -> "#{node_name}=#{Enum.join(refusals, "+")}" end)
         )
 
         if user_snapshot?(disk_snapshot) and is_nil(disk_snapshot.archived_at) do
@@ -1594,7 +1661,7 @@ defmodule Tuist.Sandboxes do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     with true <- remaining > 0,
-         {:ok, _pid, _info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
+         {:ok, _pid, node_info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
       case Nodes.call(node_name, "status", %{sandbox_id: sandbox.id}, []) do
         {:ok, %{"state" => "running"} = info} ->
           # The answer that would say whether the memory is still loading was
@@ -1613,7 +1680,7 @@ defmodule Tuist.Sandboxes do
           follow_restore(sandbox, node_name, args, deadline, resent?, error)
 
         {:error, "sandbox not found" <> _} when not resent? ->
-          restore_call(sandbox, node_name, args, deadline, true)
+          resend_restore(sandbox, Map.put(node_info, :name, node_name), args, deadline, last)
 
         {:error, _reason} ->
           last
@@ -1623,6 +1690,24 @@ defmodule Tuist.Sandboxes do
       end
     else
       _ -> last
+    end
+  end
+
+  # A node that lost the restore may be a new daemon Pod, back at its floor,
+  # which nothing grew for this restore.
+  defp resend_restore(sandbox, %{name: node_name} = node, args, deadline, last) do
+    case Capacity.hold_charged(node, max(deadline - System.monotonic_time(:millisecond), 0)) do
+      :ok ->
+        restore_call(sandbox, node_name, args, deadline, true)
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: not sending a lost restore again, its node cannot hold it",
+          sandbox_id: sandbox.id,
+          node: node_name,
+          reason: inspect(reason)
+        )
+
+        last
     end
   end
 
@@ -2023,7 +2108,7 @@ defmodule Tuist.Sandboxes do
   defp placement_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
     sandbox
     |> Capacity.refusal_reasons(Enum.map(Capacity.ready_nodes(sandbox.template), & &1.name))
-    |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
+    |> Enum.map_join(",", fn {node_name, refusals} -> "#{node_name}=#{Enum.join(refusals, "+")}" end)
   end
 
   defp placement_refusals(_sandbox, _reason), do: nil
@@ -3171,13 +3256,22 @@ defmodule Tuist.Sandboxes do
   defp run_exec(%Sandbox{} = sandbox, cmd, opts) do
     timeout_ms = Keyword.fetch!(opts, :timeout_ms)
 
-    args = %{
-      sandbox_id: sandbox.id,
-      cmd: cmd,
-      env: Keyword.get(opts, :env, %{}),
-      cwd: Keyword.get(opts, :cwd, workspace(sandbox)),
-      timeout_ms: timeout_ms
-    }
+    args =
+      then(
+        %{
+          sandbox_id: sandbox.id,
+          cmd: cmd,
+          env: Keyword.get(opts, :env, %{}),
+          cwd: Keyword.get(opts, :cwd, workspace(sandbox)),
+          timeout_ms: timeout_ms
+        },
+        fn args ->
+          case Keyword.get(opts, :hold) do
+            nil -> args
+            work_id -> Map.merge(args, %{work_id: work_id, issued_at_ms: System.system_time(:millisecond)})
+          end
+        end
+      )
 
     ref = make_ref()
     caller = self()
@@ -3395,13 +3489,32 @@ defmodule Tuist.Sandboxes do
   def hold_host_residency(sandbox, work_id, hold_ms \\ nil)
 
   def hold_host_residency(%Sandbox{platform: :darwin} = sandbox, work_id, hold_ms) when is_binary(work_id) do
-    args = maybe_put(%{sandbox_id: sandbox.id, work_id: work_id}, :hold_ms, hold_ms)
+    hold_host_residency(sandbox, work_id, hold_ms, System.system_time(:millisecond))
+  end
+
+  def hold_host_residency(%Sandbox{}, _work_id, _hold_ms), do: :ok
+
+  @doc """
+  `hold_host_residency/3` decided at `issued_at_ms`: a host whose hello sets
+  `exec_holds` drops it when a hold decided later already reached the
+  sandbox, so it can be sent off the request path.
+  """
+  def hold_host_residency(%Sandbox{platform: :darwin} = sandbox, work_id, hold_ms, issued_at_ms)
+      when is_binary(work_id) and is_integer(issued_at_ms) do
+    args = maybe_put(%{sandbox_id: sandbox.id, work_id: work_id, issued_at_ms: issued_at_ms}, :hold_ms, hold_ms)
 
     with {:ok, _data} <- node_call(sandbox, "hold_residency", args, []),
          do: :ok
   end
 
-  def hold_host_residency(%Sandbox{}, _work_id, _hold_ms), do: :ok
+  @doc """
+  Whether the sandbox's macOS host takes a hold with its exec (`exec_running/3`'s
+  `:hold`) and orders holds by their issue time (its hello's `exec_holds`).
+  """
+  def exec_holds?(%Sandbox{platform: :darwin, node_name: node_name}) when is_binary(node_name),
+    do: match?({:ok, _pid, %{exec_holds: true}}, Nodes.lookup(node_name))
+
+  def exec_holds?(%Sandbox{}), do: false
 
   def release_host_residency(%Sandbox{platform: :darwin, node_name: node_name} = sandbox, work_id)
       when is_binary(node_name) and is_binary(work_id) do

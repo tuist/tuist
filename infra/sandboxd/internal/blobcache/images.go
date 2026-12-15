@@ -1,6 +1,7 @@
 package blobcache
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // An inputs image is an ext4 workspace image holding a scope's most requested
@@ -30,9 +33,14 @@ const (
 	maxImageBlobBytes = 4 << 30
 	// maxImages bounds how many scopes keep an image.
 	maxImages = 4
-	// rebuildInterval spaces a scope's rebuilds.
+	// rebuildInterval is the least time between a scope's rebuilds.
 	rebuildInterval = time.Minute
-	buildTimeout    = 5 * time.Minute
+	// rebuildDuty spaces a scope's rebuilds at least this many times its
+	// last build's duration apart. mkfs rewrites every byte of the image,
+	// about 28 s for a 2.6 GB image on a staging node (2026-12-14), on the
+	// node that runs the actions; this keeps that under a tenth of its time.
+	rebuildDuty  = 10
+	buildTimeout = 5 * time.Minute
 )
 
 type image struct {
@@ -40,6 +48,8 @@ type image struct {
 	bytes     int64 // workspace size it was built for
 	allocated int64 // bytes it takes on disk, counted in the budget
 	blobs     []string
+	dirs      []string // hot entries listed as directories when it was built
+	trees     int      // materialized input trees; see writeTrees
 	usedAt    time.Time
 }
 
@@ -47,6 +57,7 @@ type imageState struct {
 	current  *image
 	building bool
 	builtAt  time.Time
+	took     time.Duration // the last build's duration
 }
 
 // Image returns the scope's inputs image for a workspace of the given size,
@@ -71,9 +82,12 @@ func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
 		st = &imageState{}
 		c.images[ns] = st
 	}
-	if !st.building && time.Since(st.builtAt) >= rebuildInterval {
+	if !st.building && time.Since(st.builtAt) >= max(rebuildInterval, rebuildDuty*st.took) {
 		hot := c.hot(ns)
-		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs)) {
+		// A directory flag changes nothing in the blob list: a restart
+		// forgets the flags, and guests list the same blobs as directories
+		// again (2026-12-14).
+		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs) || !slices.Equal(dirNames(hot), st.current.dirs)) {
 			st.building = true
 			st.builtAt = time.Now()
 			go c.buildImage(ns, workspaceBytes, hot)
@@ -109,6 +123,17 @@ func (c *Cache) hot(ns string) []*entry {
 	return kept
 }
 
+// dirNames lists the keys of the entries listed as directories, in order.
+func dirNames(entries []*entry) []string {
+	var out []string
+	for _, e := range entries {
+		if e.dir {
+			out = append(out, e.key)
+		}
+	}
+	return out
+}
+
 func names(entries []*entry) []string {
 	out := make([]string, len(entries))
 	for i, e := range entries {
@@ -124,6 +149,7 @@ func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
 	defer c.mu.Unlock()
 	st := c.images[ns]
 	st.building = false
+	st.took = time.Since(start)
 	if err == nil {
 		err = c.installImage(st, img)
 	}
@@ -134,7 +160,7 @@ func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
 		c.log.Warn("building inputs image", "scope", ns, "error", err)
 		return
 	}
-	c.log.Info("built inputs image", "scope", ns, "blobs", len(img.blobs), "allocated_bytes", img.allocated, "duration", time.Since(start))
+	c.log.Info("built inputs image", "scope", ns, "blobs", len(img.blobs), "trees", img.trees, "allocated_bytes", img.allocated, "duration", time.Since(start))
 }
 
 // writeImage hard-links the blobs into a staging tree beside the cache files
@@ -153,6 +179,7 @@ func (c *Cache) writeImage(ns string, workspaceBytes int64, hot []*entry) (*imag
 		return nil, err
 	}
 	var linked []string
+	var linkedBytes int64
 	for _, e := range hot {
 		dst := filepath.Join(inputs, filepath.Base(e.path))
 		if err := os.Link(e.path, dst); err != nil {
@@ -163,12 +190,20 @@ func (c *Cache) writeImage(ns string, workspaceBytes int64, hot []*entry) (*imag
 			return nil, err
 		}
 		linked = append(linked, e.key)
+		linkedBytes += e.size
 	}
 	if len(linked) == 0 {
 		return nil, fmt.Errorf("every hot blob was evicted")
 	}
+	trees, err := c.writeTrees(ns, staging, hot, linked, linkedBytes)
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.Join(c.dir, ns+".inputs-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".ext4")
-	img := &image{path: path, bytes: workspaceBytes, blobs: linked}
+	c.mu.Lock()
+	dirs := dirNames(hot)
+	c.mu.Unlock()
+	img := &image{path: path, bytes: workspaceBytes, blobs: linked, dirs: dirs, trees: trees}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -247,11 +282,20 @@ func (c *Cache) dropImage(st *imageState) {
 	st.current = nil
 }
 
+// runMkfs formats the image at the lowest CPU priority, so a rebuild yields to
+// the actions running on the node.
 func runMkfs(ctx context.Context, image, root string) error {
-	out, err := exec.CommandContext(ctx, "mkfs.ext4", "-q", "-F", "-L", "workspace",
-		"-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", "-d", root, image).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "mkfs.ext4", "-q", "-F", "-L", "workspace",
+		"-E", "lazy_itable_init=0,lazy_journal_init=0,nodiscard", "-d", root, image)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Start()
+	if err == nil {
+		_ = unix.Setpriority(unix.PRIO_PROCESS, cmd.Process.Pid, 19)
+		err = cmd.Wait()
+	}
 	if err != nil {
-		return fmt.Errorf("mkfs.ext4: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("mkfs.ext4: %w: %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }

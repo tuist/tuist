@@ -318,6 +318,16 @@ ipv4OptionsTcpDrop:
 kuraGatewayNetworkPolicy:
   enabled: true
 
+# After canary and staging ran it without blocking legitimate Kura traffic.
+# The per-port Kura peer rule that overflowed bpf-policy-map-max on
+# 2026-12-12 is gone (bd2cbf29cc); test-kura-egress-fence-budget.py keeps
+# the remaining rules within the map at production scale.
+kuraEgressFence:
+  enabled: true
+  namespaces:
+    - kura
+  serverNamespace: tuist
+
 clusterPortsHostPolicy:
   enabled: true
 

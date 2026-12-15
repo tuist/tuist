@@ -167,7 +167,33 @@
                 ]
             case "snooze_options": return ["options": []]
             case "ai_subscriptions":
-                return ["subscriptions": [["provider": "chatgpt", "connected": profileID == "alex", "login_available": false]]]
+                return subscriptionList(profileID)
+            case "connect_claude":
+                subscriptions[profileID ?? "", default: []].append([
+                    "id": UUID().uuidString.lowercased(), "provider": "claude", "name": NSNull(),
+                    "account": NSNull(), "runs_threads": false,
+                ])
+                return subscriptionList(profileID)
+            case "rename_ai_subscription":
+                let name = (args["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                if let index = subscriptions[profileID ?? ""]?.firstIndex(where: { $0["id"] as? String == args["id"] as? String }) {
+                    subscriptions[profileID ?? ""]?[index]["name"] = name.isEmpty ? NSNull() : name
+                }
+                return subscriptionList(profileID)
+            case "disconnect_ai_subscription":
+                subscriptions[profileID ?? ""]?.removeAll { $0["id"] as? String == args["id"] as? String }
+                return subscriptionList(profileID)
+            case "model_routing":
+                return routing(profileID)
+            case "set_model_route":
+                let route = args["route"] as? String ?? ""
+                var saved = routes[route] ?? [:]
+                for key in ["subscription_id", "model", "effort"] where args[key] != nil {
+                    saved[key] = args[key] as? String
+                    if key == "subscription_id" { saved["model"] = nil; saved["effort"] = nil }
+                }
+                routes[route] = saved
+                return routing(profileID)
             case "mcp_servers":
                 if args["account_handle"] as? String == "alex-team", profileID != "alex" {
                     throw unavailable
@@ -221,6 +247,74 @@
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable
             }
+        }
+
+        /// Subscriptions per profile, as the core lists them: two ChatGPT
+        /// accounts, one named, for the preview profile.
+        private static var subscriptions: [String: [[String: Any]]] = [
+            "preview": [
+                [
+                    "id": "00000000-0000-4000-8000-00000000000a", "provider": "chatgpt", "name": "Work",
+                    "account": "preview@example.invalid", "runs_threads": true,
+                ],
+                [
+                    "id": "00000000-0000-4000-8000-00000000000b", "provider": "chatgpt", "name": NSNull(),
+                    "account": "personal@example.invalid", "runs_threads": false,
+                ],
+            ],
+            "alex": [[
+                "id": "00000000-0000-4000-8000-00000000000c", "provider": "chatgpt", "name": NSNull(),
+                "account": "alex@example.invalid", "runs_threads": true,
+            ]],
+        ]
+
+        private static func subscriptionList(_ profileID: String?) -> [String: Any] {
+            [
+                "subscriptions": subscriptions[profileID ?? ""] ?? [],
+                "available": [["provider": "claude"], ["provider": "chatgpt"]],
+            ]
+        }
+
+        /// Each route's pins, nil for Auto, shaped the way the core shapes them.
+        private static var routes: [String: [String: String?]] = [:]
+
+        private static func routing(_ profileID: String?) -> [String: Any] {
+            let chatgpt = (subscriptions[profileID ?? ""] ?? []).filter { $0["provider"] as? String == "chatgpt" }
+            let label = { (item: [String: Any]) in
+                (item["name"] as? String) ?? (item["account"] as? String) ?? "ChatGPT"
+            }
+            let models: [(String, String, [String])] = [
+                ("gpt-6-sol", "GPT-6 Sol", ["minimal", "low", "medium", "high", "xhigh"]),
+                ("gpt-6-astra", "GPT-6 Astra", ["low", "medium", "high", "xhigh"]),
+                ("gpt-6-luna", "GPT-6 Luna", ["minimal", "low", "medium"]),
+            ]
+            let effortLabel = { (id: String) in id == "xhigh" ? "Extra High" : id.prefix(1).uppercased() + id.dropFirst() }
+            let shaped = [("threads", "New Threads", "Threads keep what they started on."),
+                          ("home", "Home Briefing", "Writes the summary at the top of Home.")].map { route, title, detail in
+                let pin = routes[route] ?? [:]
+                let subscription = (pin["subscription_id"] ?? nil)
+                let model = (pin["model"] ?? nil)
+                let effort = (pin["effort"] ?? nil)
+                let allowed = route == "home" ? ["minimal", "low", "medium"] : ["minimal", "low", "medium", "high", "xhigh"]
+                let runs = models.first { $0.0 == (model ?? "gpt-6-sol") }?.2 ?? allowed
+                let subscriptionLabel = chatgpt.first { $0["id"] as? String == subscription }.map(label)
+                    ?? chatgpt.first.map(label) ?? "ChatGPT"
+                let modelLabel = models.first { $0.0 == (model ?? "gpt-6-sol") }?.1 ?? "GPT-6 Sol"
+                return [
+                    "route": route, "title": title, "detail": detail,
+                    "summary": "\(subscriptionLabel) · \(modelLabel) · \(effortLabel(effort ?? "low"))",
+                    "warning": NSNull(),
+                    "subscription_id": subscription.map { $0 as Any } ?? NSNull(),
+                    "model": model.map { $0 as Any } ?? NSNull(),
+                    "effort": effort.map { $0 as Any } ?? NSNull(),
+                    "subscriptions": [["id": NSNull(), "label": "Auto (\(chatgpt.first.map(label) ?? "ChatGPT"))"]]
+                        + chatgpt.map { ["id": $0["id"] ?? NSNull(), "label": label($0)] },
+                    "models": [["id": NSNull(), "label": "Auto (GPT-6 Sol)"]] + models.map { ["id": $0.0, "label": $0.1] },
+                    "efforts": [["id": NSNull(), "label": "Auto (Low)"]]
+                        + allowed.filter { runs.contains($0) }.map { ["id": $0, "label": effortLabel($0)] },
+                ] as [String: Any]
+            }
+            return ["available": !chatgpt.isEmpty, "routes": shaped]
         }
 
         private static var unavailable: AppClientError {

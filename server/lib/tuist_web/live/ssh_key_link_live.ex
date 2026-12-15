@@ -1,16 +1,17 @@
 defmodule TuistWeb.SSHKeyLinkLive do
   @moduledoc """
-  Where a member adds the SSH key `ssh tuist.run` did not know, from the link
-  its terminal showed (`Tuist.Accounts.SSHKeyRequest`). Adding needs a fresh
-  sign-in that meets the member's organizations' SSO and two-factor rules,
-  as on the settings page; the waiting SSH session continues once it's added.
+  Where a member approves the SSH key `ssh tuist.run` did not know, from the
+  link its terminal showed (`Tuist.Accounts.SSHKeyRequest`). Approving needs a
+  fresh sign-in that meets the member's organizations' SSO and two-factor
+  rules, as on the settings page, and shows a confirmation code: the key is
+  added only once the member types it into the waiting terminal, so a link
+  someone else forwarded adds nothing on its own.
   """
   use TuistWeb, :live_view
   use Noora
 
   import TuistWeb.DeviceCodeHTML, only: [device_code_frame: 1]
 
-  alias Ecto.Changeset
   alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserSSHKey
@@ -24,7 +25,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
        code: code,
        display_code: code |> String.upcase() |> SSHKeyRequest.format(),
        request: request,
-       added: nil,
+       confirmation: nil,
        error: nil,
        fresh_session?: UserMFA.fresh_session?(session, user),
        form: to_form(%{"name" => ""}, as: :ssh_key),
@@ -37,8 +38,8 @@ defmodule TuistWeb.SSHKeyLinkLive do
     %{current_user: user, current_user_session: session, code: code} = socket.assigns
 
     case SSHKeyRequest.approve(code, user, session, name) do
-      {:ok, key} ->
-        {:noreply, assign(socket, added: key, error: nil)}
+      {:ok, confirmation} ->
+        {:noreply, assign(socket, confirmation: SSHKeyRequest.format_confirmation(confirmation), error: nil)}
 
       {:error, :reauthentication_required} ->
         {:noreply, assign(socket, fresh_session?: false)}
@@ -53,14 +54,12 @@ defmodule TuistWeb.SSHKeyLinkLive do
              )
          )}
 
-      {:error, :too_many_keys} ->
+      {:error, :invalid_name} ->
         {:noreply,
          assign(socket,
-           error: dgettext("dashboard_auth", "You can add up to %{count} SSH keys.", count: UserSSHKey.max_keys())
+           error:
+             dgettext("dashboard_auth", "Names can be up to %{count} characters.", count: UserSSHKey.max_name_length())
          )}
-
-      {:error, %Changeset{}} ->
-        {:noreply, assign(socket, error: dgettext("dashboard_auth", "This key is already on a Tuist profile."))}
 
       {:error, :not_found} ->
         {:noreply, assign(socket, request: nil)}
@@ -70,26 +69,30 @@ defmodule TuistWeb.SSHKeyLinkLive do
   def render(assigns) do
     ~H"""
     <.device_code_frame
-      :if={@added}
-      title={dgettext("dashboard_auth", "SSH key added")}
+      :if={@confirmation}
+      title={dgettext("dashboard_auth", "Type this code in your terminal")}
       subtitle={
-        dgettext("dashboard_auth", "Return to your terminal. Your ssh session continues on its own.")
+        dgettext(
+          "dashboard_auth",
+          "The key is added once you type it where you ran ssh %{host}. Never share this code: anyone who has it can add their key to your profile.",
+          host: @ssh_host
+        )
       }
     >
-      <dl id="ssh-key-added" data-part="consent-details">
+      <dl id="ssh-key-confirmation" data-part="consent-details">
         <div data-part="row">
-          <dt>{dgettext("dashboard_auth", "Name")}</dt>
-          <dd>{@added.name}</dd>
+          <dt>{dgettext("dashboard_auth", "Code")}</dt>
+          <dd data-part="code">{@confirmation}</dd>
         </div>
         <div data-part="row">
           <dt>{dgettext("dashboard_auth", "Key")}</dt>
-          <dd data-part="fingerprint">{@added.fingerprint}</dd>
+          <dd data-part="fingerprint">{@request.fingerprint}</dd>
         </div>
       </dl>
     </.device_code_frame>
 
     <.device_code_frame
-      :if={!@added and !@request}
+      :if={!@confirmation and !@request}
       title={dgettext("dashboard_auth", "This link has expired")}
       subtitle={
         dgettext("dashboard_auth", "Run ssh %{host} again to get a new one.", host: @ssh_host)
@@ -98,7 +101,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
     </.device_code_frame>
 
     <.device_code_frame
-      :if={!@added and @request}
+      :if={!@confirmation and @request}
       title={dgettext("dashboard_auth", "Add this SSH key to your profile?")}
       subtitle={
         dgettext(
@@ -162,7 +165,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
             variant="primary"
             size="large"
             type="submit"
-            label={dgettext("dashboard_auth", "Add key")}
+            label={dgettext("dashboard_auth", "Approve key")}
           />
           <.button
             variant="secondary"

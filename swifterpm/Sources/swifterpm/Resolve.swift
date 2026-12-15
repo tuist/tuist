@@ -185,15 +185,51 @@ enum PackageResolver {
         forceResolvedVersions: Bool,
         forwardOutput: Bool
     ) async throws {
-        let bridged: Bool
-        let input: String
+        // SwiftPM runs every manifest with this environment, so credentials reach it only through a private netrc file.
+        let base = environment ?? Environment.current
+        let hasCredential = ["SWIFTPM_SOURCE_CONTROL_TOKEN", "SWIFTPM_NETRC_DATA"].contains { !(base[$0] ?? "").isEmpty }
+        // Without credentials, keep the caller's environment, including inheriting the process's when it is nil.
+        var environment = hasCredential ? base : environment
+        let netrcContents: String?
+        let netrcArguments: [String]?
         switch authentication {
-        case .native:
-            bridged = false
-            input = ""
         case let .inlineNetrc(contents):
-            bridged = true
-            input = contents
+            // Only when no source-control token is set; the bridge already carries the inline entries.
+            environment?["SWIFTPM_NETRC_DATA"] = nil
+            environment?["SWIFTPM_SOURCE_CONTROL_TOKEN"] = nil
+            netrcContents = contents
+            netrcArguments = ["--netrc"] + (Environment.netrc.keychainDisabled ? ["--disable-keychain"] : [])
+        case .native:
+            var supportsEnvironmentCredentials = false
+            if hasCredential {
+                let version = try await SystemProcess.run("swift", ["--version"], customEnvironment: base).stdoutString
+                supportsEnvironmentCredentials = NativeRegistryAuthentication.supportsEnvironmentCredentials(version)
+            }
+            // Older toolchains only lose the variables, so they need no registry settings. Settings native SwiftPM
+            // cannot read the same way, such as a `--config-path` naming a file, are unknown: credentials are withheld.
+            var registryHosts: [String]? = []
+            if supportsEnvironmentCredentials {
+                do {
+                    registryHosts = try await RegistryConfig.loadForNativeResolution(
+                        packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
+                    ).registryURLs.compactMap(\.host)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    registryHosts = nil
+                }
+            }
+            let credentials = HTTPAuthorization.nativeCredentials(
+                environment: base,
+                netrc: Environment.netrc,
+                registryHosts: registryHosts,
+                supportsEnvironmentCredentials: supportsEnvironmentCredentials
+            )
+            if hasCredential {
+                environment = credentials.environment
+            }
+            netrcContents = credentials.netrcFile
+            netrcArguments = credentials.netrcArguments
         }
         let arguments = swiftPackageResolveArguments(
             packageDir: packageDir,
@@ -204,26 +240,17 @@ enum PackageResolver {
             disableSandbox: disableSandbox,
             scmToRegistryTransformation: scmToRegistryTransformation,
             forceResolvedVersions: forceResolvedVersions,
-            netrcArguments: bridged ? (Environment.netrc.keychainDisabled ? ["--disable-keychain"] : []) : nil
+            netrcArguments: netrcArguments
         )
-        let environment = try await HTTPAuthorization.nativeEnvironment(environment) {
-            try await RegistryConfig.loadForNativeResolution(
-                packageDir: packageDir, configPath: registryConfigurationPath, defaultRegistryURL: defaultRegistryURL
-            )
-        } mayUseRegistries: {
-            try await NativeRegistryAuthentication.mayResolveRegistryDependencies(
-                packageDir: packageDir, disableSandbox: disableSandbox,
-                scmToRegistryTransformation: scmToRegistryTransformation
-            )
-        }
         try await SystemProcess.run(
-            bridged ? "/bin/sh" : "swift",
-            bridged ? ["-c", NativeRegistryAuthentication.credentialOwnerScript, "swifterpm-netrc", "swift"] + arguments :
-                arguments,
+            netrcContents != nil ? "/bin/sh" : "swift",
+            netrcContents != nil
+                ? ["-c", NativeRegistryAuthentication.credentialOwnerScript, "swifterpm-netrc", "swift"] + arguments
+                : arguments,
             workingDirectory: packageDir,
             customEnvironment: environment,
-            input: input,
-            gracefulShutdown: bridged,
+            input: netrcContents ?? "",
+            gracefulShutdown: netrcContents != nil,
             forwardOutput: forwardOutput
         )
     }

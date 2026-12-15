@@ -445,6 +445,35 @@ func TestHoldsOnARunningVMNeedNoGrantAndExpire(t *testing.T) {
 	}
 }
 
+func TestExecHoldsAndLateLeasesDoNotReplaceNewerHolds(t *testing.T) {
+	m, r, _, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	// The exec carries the next command's open hold, decided at 2000; the
+	// previous command's lease, decided at 1000, arrives after it.
+	if _, err := m.Exec(ctx, protocol.ExecArgs{SandboxID: a.SandboxID, Cmd: []string{"true"}, WorkID: "commands", IssuedAtMs: 2000}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.HoldIssued(ctx, a.SandboxID, "commands", 50*time.Millisecond, 1000); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := m.Reconcile(ctx); err != nil || r.states[a.SandboxID] != "running" {
+		t.Fatal("a late lease turned the running command's open hold into one that expired", err)
+	}
+	// A newer lease does replace it.
+	if err := m.HoldIssued(ctx, a.SandboxID, "commands", 50*time.Millisecond, 3000); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := m.Reconcile(ctx); err != nil || r.states[a.SandboxID] != "evicted" {
+		t.Fatalf("a newer lease did not end on time: %v %s", err, r.states[a.SandboxID])
+	}
+}
+
 func TestGuestCPUIntegratesIntoMonotonicReportedTime(t *testing.T) {
 	m, r, _, a := harness(t)
 	ctx := context.Background()

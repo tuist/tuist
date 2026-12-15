@@ -274,10 +274,17 @@ memory image until they cold boot.
   served resume faulted on, `mem.ws`, in touch order, at most 512; a
   cold boot deletes `mem.ws`, since it names another image's chunks).
   A restore from archive writes its own list, `mem.archive.ws`, in 2 MiB
-  chunks: what it faulted on before answering, then the listed chunks
-  the prefetch served, at most 512. An archive carries the newer of the
+  chunks: what it faulted on before its configure, then up to 128 it
+  faulted on from configure on, then the listed chunks the prefetch
+  served, at most 512. Configure's chunks get room of their own because a
+  list in touch order filled up before them. An archive carries the newer of the
   two files. Local resumes never read `mem.archive.ws`; a cold boot
   deletes it too.
+  The archive header's `rootfs_working_set` lists the rootfs chunks the
+  guest faulted on while its last restore from archive attached
+  (`rootfs.archive.ws`: faults in order, then the listed chunks the
+  prefetch served, at most 128); a lazy-disk warm restore fetches them
+  with two streams as soon as it opens the disks.
   It is a hint, so the restore then fills the rest in address order. It
   answers
   `memory_pending`, and emits `memory_loaded` once every chunk is
@@ -514,8 +521,21 @@ One request per connection, a JSON line:
 
 ```
 {"op":"read","hash":"<sha256>","size":N,"offset":O,"length":L}
+{"op":"want","length":L}
 {"op":"seal"}
 ```
+
+A want is followed by `L` bytes (at most 4 MiB) listing the small inputs the
+guest read from the CAS in batches or linked from its inputs image,
+`<sha256> <size>` per line. It answers `{"ok":true}` at once: each listed blob
+counts as one request toward the scope's inputs image, and the ones the scope
+does not hold (up to 4 MiB each and 2 GiB per want) download in the background
+with the exec's credential, at most four at a time across all wants, so an
+incremental build's small inputs reach the image like its large ones.
+A line `dir <sha256> <size>` names a Directory message of the action's input
+tree; the image materializes hot ones as trees under `.sbx-dirs`
+(`internal/blobcache/trees.go`, described in
+`infra/sandbox-image/remote-execution.md`). An older daemon skips those lines.
 
 A read answers `{"ok":true}` and exactly `L` bytes of the blob from `O`, or
 `{"error":"..."}`, and the guest then reads that blob from the CAS. A miss
@@ -737,8 +757,12 @@ hosts without `/proc` omit them. A `pause` result carries the same two
 readings, taken before the snapshot, so the server bills memory past the
 request up to the pause.
 
-Every command gets exactly one `result`. `exec` emits `stream` frames before
-its result (`data.exit_code`). `start_worker` results as soon as the worker
+Every command gets exactly one `result`, carrying `elapsed_ms`, the daemon's
+time on the command. The server logs a call or round trip of 250 ms or more
+(`sandboxes: slow node call` and `sandboxes: slow node round trip`, with
+`round_trip_ms` and that `node_ms`), so a slow call splits into node time,
+connection time and the hops between server replicas. `exec` emits `stream`
+frames before its result (`data.exit_code`). `start_worker` results as soon as the worker
 process is running; `worker_exited` follows as an event. Credentials travel
 only in `start_worker` args, are handed to the guest over vsock, and are never
 written to the node's disk by the daemon.
@@ -997,6 +1021,7 @@ agent so the manager runs end to end without KVM).
 | `PREBUILD_SHAPES` | | Comma-separated shapes to build at startup and for each new template tag, e.g. `2x4096,4x8192`. Must be a subset of `ALLOWED_SHAPES` when that is set. With per-VM memory cgroups, a prebuild runs only when the VMs' container has room for the shape's guest memory, at most 8 GiB of it (`PrebuildGuestBytes`: a build touches a few hundred MiB and its cap is lowered to the room), plus 768 MiB (`memory.max` less `memory.current`, inactive page cache counted free); otherwise the first create that needs the shape builds it, after the server grew the carve-out, and a new tag is switched to without it. Every template build runs in its own `vm-tmpl-*` cgroup with `memory.max` at its guest memory plus 512 MiB, lowered to the container's room less 256 MiB, so a build that outgrows it fails alone: the kubelet's `memory.oom.group` on the container kills every VM when the container's own limit is hit (the Nov 26–27 production vmm OOMKills). |
 | `ALLOWED_SHAPES` | | The only shapes `create` and template builds accept. Empty accepts any valid shape. |
 | `DISK_BUDGET_GIB` | `0` | Share of the data filesystem sandboxes may reserve, reported as `disk.budget_bytes`; the server reserves each sandbox's ceiling against it. `0` reports no budget. |
+| `HOST_DATA_DIR` | | A directory on the host filesystem `DATA_DIR`'s volume sits on, reported as `disk.host_total_bytes` and `disk.host_available_bytes`. The chart sets it (`/host/data`, a read-only mount of `/data`) with `sandboxes.encryptedData`, whose volume is its own filesystem: `total_bytes` and `available_bytes` then measure the volume, and the server keeps 25% of `/data` free at placement from these. Empty reports neither. |
 | `DIRECT_EXEC_ADDR` | | Listen address for claims of claimed execs, e.g. `$(POD_IP):7071`. Empty disables claims. |
 | `PORT_RELAY_ADDR` | | Listen address of the port relay for `open_port`, e.g. `$(POD_IP):7072`, advertised as `hello.port_relay_endpoint`. Empty disables it: `hello` advertises no endpoint, and the server answers `ports_unsupported`. |
 | `POD_NAME` | | The daemon's Pod (downward API), reported in `hello.elastic` so the server can resize it. |
@@ -1015,6 +1040,7 @@ agent so the manager runs end to end without KVM).
 | `TOOLS_DRIVE` | `false` | Experimental. A template whose tag carries `initrd` and `tools.ext4` (the template image's `tools` stage) boots through them: Firecracker gets the initramfs and the drive, read-only, as drive `tools` after the optional cache drive, and the initramfs's `sbx-boot` binds the guest binaries from the drive over the rootfs's (`infra/sandbox-image/AGENTS.md`, "Tools drive"). Shape snapshots record `tools_drive`, and startup removes shapes built the other way. A jail keeps the boot files it was created with: disk snapshots, their copies and archives carry them, and a cold boot uses them when the jail has them, whatever the setting. `validation/validate-tools-drive.sh` proves it on KVM with the binaries deleted from the rootfs. |
 | `TOOLS_PMEM` | `false` | Experimental, needs `TOOLS_DRIVE`. Attaches the tools drive as a read-only virtio-pmem device (`PUT /pmem/tools`) instead of a block drive, for templates whose initramfs carries `sbx-boot-pmem` (`template.InitrdTakesPmem`; an older `sbx-boot` scans `vd*` only). The guest's `sbx-boot` mounts it `dax=always`, so the binaries run from the host's page cache of the one template file every jail hard links, never enter guest RAM, and so never enter a memory snapshot or archive. Shape snapshots record `tools_pmem`, and startup removes shapes built the other way. A restore maps the in-jail `/tools.ext4` again, which every jail, disk snapshot and archive already carries; a cold boot follows the setting. Guests sharing one mapped file can observe each other's access to it (Firecracker's `docs/pmem.md`, Security); its contents are public. `validate-tools-drive.sh` with `TOOLS_PMEM=true` (`tools_pmem` input) checks it on KVM. |
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
+| `EMBEDDED_EXECUTOR` | `false` | Remote execution only. Template snapshots boot with `sbx.embedded_executor=1`, so the guest agent runs each action in its own process (`infra/sandbox-image/remote-execution.md`). Shape snapshots record `embedded_executor`, and startup removes shapes built the other way. An agent in this mode serves one action, so never set it on a daemon whose sandboxes live on. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
 | `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. The default template is never installed this way. |

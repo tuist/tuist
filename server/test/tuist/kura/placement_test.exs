@@ -468,6 +468,30 @@ defmodule Tuist.Kura.PlacementTest do
       assert evidence["share"] < 0.1
     end
 
+    test "does not open a region for traffic from outside every permitted area" do
+      # An EU-resident account served from Warsaw, with a CI fleet in Virginia.
+      # Virginia's nearest permitted region is eu-west only because the table
+      # lists it before eu-east; it is no nearer to either.
+      context =
+        context(
+          plan: :pro,
+          permitted: ["eu-west", "eu-east"],
+          primary: "eu-east",
+          serving: ["eu-east"],
+          rollups: daily_hits("LT", 14, 15_000) ++ daily_hits("US-VA", 14, 5_000),
+          served: %{"eu-east" => served_daily(28, 20_000)},
+          reported: reported(["eu-east"], 28),
+          reserved_gib: %{"eu-east" => 8},
+          projected_gib: %{"eu-west" => 8}
+        )
+
+      assert Placement.evaluate(context) == :none
+
+      # The same share from a western European origin does open it.
+      assert {:expand, "eu-west", _evidence} =
+               Placement.evaluate(%{context | rollups: daily_hits("LT", 14, 15_000) ++ daily_hits("FR", 14, 5_000)})
+    end
+
     test "opens nothing while too few of the account's hits carry an origin" do
       # A quarter of the hits carry an origin. Read as the account, Paris would
       # be 40% of it; the rest of the traffic says nothing about where it

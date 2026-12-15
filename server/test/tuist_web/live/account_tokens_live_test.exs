@@ -385,6 +385,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
              "account:pulse:write",
              "account:registry:read",
              "account:registry:write",
+             "account:remote_builds:write",
              "account:runners:read",
              "account:runners:write",
              "account:sandboxes:write",

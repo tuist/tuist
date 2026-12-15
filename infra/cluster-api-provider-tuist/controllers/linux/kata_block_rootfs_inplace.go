@@ -38,7 +38,7 @@ const (
 	// kataBlockRootfsRevision is bumped deliberately, when stamped boxes must be
 	// probed again to pick up a change. A changed drop-in or QEMU wrapper is
 	// rewritten in place; only a box without the pool is drained.
-	kataBlockRootfsRevision = "4"
+	kataBlockRootfsRevision = "5"
 	// kataBlockRootfsConvertingAnnotation holds a rollout slot while a box
 	// drains and converts. Its value says whether the Node was already cordoned
 	// by someone else, in which case it stays cordoned afterwards.

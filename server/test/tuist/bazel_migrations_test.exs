@@ -7,6 +7,7 @@ defmodule Tuist.BazelMigrationsTest do
   alias Tuist.BazelMigrations.ChatGPTConnection
   alias Tuist.BazelMigrations.Deliverable
   alias Tuist.BazelMigrations.Executor
+  alias Tuist.BazelMigrations.ModelKeys
   alias Tuist.BazelMigrations.Publisher
   alias Tuist.BazelMigrations.Workers.PublishMigration
   alias Tuist.BazelMigrations.Workers.RunMigration
@@ -210,13 +211,22 @@ defmodule Tuist.BazelMigrationsTest do
   defp check(changed, deleted \\ [], secrets \\ []),
     do: Deliverable.check(%{"changed" => changed, "deleted" => deleted}, secrets)
 
-  describe "the agent runs on the user's ChatGPT plan, so start" do
-    test "is refused until the user connected ChatGPT", %{account: account} do
+  describe "the agent runs on model access the user connected, so start" do
+    test "is refused until the user connected a model", %{account: account} do
       user = AccountsFixtures.user_fixture()
 
       assert {:error, changeset} = BazelMigrations.start(account, user, @attrs)
-      assert "connect ChatGPT first" in errors_on(changeset).repository
+      assert "connect a model provider first" in errors_on(changeset).repository
       refute_enqueued(worker: RunMigration)
+    end
+
+    test "accepts an OpenAI API key without ChatGPT", %{account: account} do
+      user = AccountsFixtures.user_fixture()
+      stub(Req, :get, fn "https://api.openai.com/v1/models", _ -> {:ok, %Req.Response{status: 200}} end)
+      {:ok, _} = ModelKeys.put_key(user, "openai", "sk-user-key")
+
+      assert {:ok, migration} = BazelMigrations.start(account, user, @attrs)
+      assert_enqueued(worker: RunMigration, args: %{migration_id: migration.id})
     end
 
     test "is refused for a user the feature flag doesn't name", %{account: account, user: user} do
@@ -235,6 +245,76 @@ defmodule Tuist.BazelMigrationsTest do
     end
   end
 
+  describe "model keys" do
+    test "an OpenAI key OpenAI rejects isn't stored", %{user: user} do
+      stub(Req, :get, fn _url, opts ->
+        assert {"authorization", "Bearer sk-wrong"} in opts[:headers]
+        {:ok, %Req.Response{status: 401}}
+      end)
+
+      assert {:error, :invalid_key} = ModelKeys.put_key(user, "openai", "  sk-wrong\n")
+      assert ModelKeys.get(user) == nil
+    end
+
+    test "an Anthropic key is checked with Anthropic's own header and runs the agent on Anthropic", %{user: user} do
+      stub(Req, :get, fn "https://api.anthropic.com/v1/models", opts ->
+        assert {"x-api-key", "sk-ant-user"} in opts[:headers]
+        {:ok, %Req.Response{status: 200}}
+      end)
+
+      assert {:ok, _} = ModelKeys.put_key(user, "anthropic", "sk-ant-user")
+
+      assert {:ok, %{harness: :condukt, model: "anthropic:" <> _, token: "sk-ant-user"}} =
+               ModelKeys.agent_provider(user)
+    end
+
+    test "a key Google answers with 400 is rejected, not reported as an outage", %{user: user} do
+      stub(Req, :get, fn "https://generativelanguage.googleapis.com/v1beta/models", _ ->
+        {:ok, %Req.Response{status: 400}}
+      end)
+
+      assert {:error, :invalid_key} = ModelKeys.put_key(user, "google", "AIza-wrong")
+    end
+
+    test "only listed key providers take a pasted key", %{user: user} do
+      assert {:error, :unknown_provider} = ModelKeys.put_key(user, "openrouter", "sk-or-pasted")
+      assert ModelKeys.get(user) == nil
+    end
+
+    test "OpenRouter's code is exchanged with the transaction's own verifier", %{user: user} do
+      transaction = ModelKeys.openrouter_transaction()
+      url = URI.parse(ModelKeys.openrouter_authorize_url(transaction, "https://tuist.dev/cb"))
+      query = URI.decode_query(url.query)
+
+      assert query["code_challenge"] ==
+               Base.url_encode64(:crypto.hash(:sha256, transaction.verifier), padding: false)
+
+      assert query["state"] == transaction.state
+
+      stub(Req, :post, fn "https://openrouter.ai/api/v1/auth/keys", opts ->
+        assert opts[:json] == %{code: "the-code", code_verifier: transaction.verifier, code_challenge_method: "S256"}
+        {:ok, %Req.Response{status: 200, body: %{"key" => "sk-or-user"}}}
+      end)
+
+      assert {:ok, _} = ModelKeys.complete_openrouter(user, "the-code", transaction)
+      assert %{provider: "openrouter", key: "sk-or-user"} = ModelKeys.get(user)
+    end
+
+    test "the agent runs on the user's key ahead of ChatGPT, and the files may carry neither", %{user: user} do
+      stub(Req, :post, fn _url, _opts -> {:ok, %Req.Response{status: 200, body: %{"key" => "sk-or-user"}}} end)
+      {:ok, _} = ModelKeys.complete_openrouter(user, "code", ModelKeys.openrouter_transaction())
+
+      assert {:ok, %{harness: :condukt, model: "openrouter:" <> _, token: "sk-or-user"}} =
+               ModelKeys.agent_provider(user)
+
+      assert Enum.sort(ModelKeys.secrets(user)) == ["sk-or-user", "token"]
+
+      :ok = ModelKeys.delete(user)
+      assert ModelKeys.provider(user) == :chatgpt
+      assert {:ok, %{harness: :codex, token: "token"}} = ModelKeys.agent_provider(user)
+    end
+  end
+
   defp sha256(data), do: Base.encode16(:crypto.hash(:sha256, data), case: :lower)
 
   defp connect(user) do
@@ -243,7 +323,7 @@ defmodule Tuist.BazelMigrationsTest do
       client_id: "oaiapp_test",
       subject: "sub",
       access_token: "token",
-      expires_at: DateTime.add(DateTime.utc_now(:second), 3600)
+      expires_at: DateTime.add(DateTime.utc_now(:second), 7200)
     })
   end
 end

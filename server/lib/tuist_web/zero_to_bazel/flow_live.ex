@@ -1,7 +1,7 @@
 defmodule TuistWeb.ZeroToBazel.FlowLive do
   @moduledoc """
   Zero to Bazel's signed-in flow, outside the Tuist dashboard: sign in with
-  GitHub, connect ChatGPT, pick the account and repository and consent
+  GitHub, connect a model, pick the account and repository and consent
   (`:start`), then watch a run's checks and approve its pull request
   (`:run`). Progress comes from the run's row and its PubSub topic, so a
   reload or a reconnect after a deploy shows where it is.
@@ -12,8 +12,8 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   alias Tuist.Authorization
   alias Tuist.BazelMigrations
   alias Tuist.BazelMigrations.BazelMigration
-  alias Tuist.BazelMigrations.ChatGPT
   alias Tuist.BazelMigrations.GitHubApp
+  alias Tuist.BazelMigrations.ModelKeys
   alias Tuist.VCS.RepositoryBroker
   alias TuistWeb.Authentication
   alias TuistWeb.Errors.NotFoundError
@@ -43,6 +43,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
       user ->
         accounts = accounts(user)
         account = Enum.find(accounts, &(&1.name == params["account"])) || List.first(accounts)
+        providers = ModelKeys.providers()
 
         {:noreply,
          assign(socket,
@@ -52,8 +53,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
            form: new_form(%{}),
            consent: false,
            consent_error: false,
-           chatgpt_enabled: ChatGPT.enabled?(),
-           chatgpt_connected: ChatGPT.connected?(user),
+           providers: providers,
+           selected_provider: Enum.find(providers, &(to_string(&1.id) == params["provider"])),
+           model_provider: ModelKeys.provider(user),
            migrations: BazelMigrations.list(accounts),
            github_app_configured: GitHubApp.configured?(),
            github_app_install_url: GitHubApp.configured?() && GitHubApp.install_url()
@@ -69,7 +71,12 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
       if connected?(socket) && socket.assigns[:migration] == nil, do: BazelMigrations.subscribe(migration.id)
 
       {:noreply,
-       assign(socket, migration: migration, account: account, head_title: "#{migration.repository} · Zero to Bazel")}
+       assign(socket,
+         migration: migration,
+         account: account,
+         agent_activity: socket.assigns[:agent_activity],
+         head_title: "#{migration.repository} · Zero to Bazel"
+       )}
     else
       nil ->
         {:noreply, redirect(socket, to: Authentication.login_path(~p"/users/auth/github", "/zero-to-bazel/runs/#{id}"))}
@@ -124,6 +131,8 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
 
   @impl true
   def handle_info({:bazel_migration, migration}, socket), do: {:noreply, assign(socket, migration: migration)}
+
+  def handle_info({:bazel_migration_agent, activity}, socket), do: {:noreply, assign(socket, agent_activity: activity)}
 
   # The user's own account and the organizations where they can create projects.
   defp accounts(user) do
@@ -198,6 +207,13 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
   defp state_label("running"), do: "Running"
   defp state_label(_), do: "Waiting"
 
+  defp provider_name(:openrouter), do: "your OpenRouter account"
+  defp provider_name(:chatgpt), do: "your ChatGPT plan"
+  defp provider_name(provider), do: "your #{ModelKeys.provider_name(provider)} API key"
+
+  defp sign_in_path(:openrouter), do: ~p"/zero-to-bazel/openrouter/connect"
+  defp sign_in_path(:chatgpt), do: ~p"/zero-to-bazel/chatgpt/connect?#{[return_to: @start_path]}"
+
   defp flash_message(assigns) do
     ~H"""
     <p :if={msg = Phoenix.Flash.get(@flash, :error)} role="alert">{msg}</p>
@@ -218,7 +234,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
           <a id="zero-to-bazel-github" href={@github_url}>Continue with GitHub</a>
         </li>
         <li>
-          <h2>Connect ChatGPT</h2>
+          <h2>Connect a model</h2>
         </li>
         <li>
           <h2>Start the migration</h2>
@@ -242,28 +258,83 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
           <p>As {@current_user.email}.</p>
         </li>
 
-        <li id="zero-to-bazel-step-chatgpt">
-          <h2>Connect ChatGPT</h2>
-          <%= cond do %>
-            <% not @chatgpt_enabled -> %>
-              <p>
-                Coming soon. The agent runs on your own ChatGPT plan, so migrations open
-                once Sign in with ChatGPT is available.
-              </p>
-            <% @chatgpt_connected -> %>
-              <p>Connected. The agent uses your ChatGPT plan for this run only.</p>
-            <% true -> %>
-              <p>
-                The agent runs on your ChatGPT plan, so connect it to start a migration.
-                Tuist never sees your conversations.
-              </p>
-              <a
-                id="zero-to-bazel-connect-chatgpt"
-                href={~p"/zero-to-bazel/chatgpt/connect?#{[return_to: "/zero-to-bazel/start"]}"}
-                data-oai-siwc-button
-              >
-                Continue with ChatGPT
-              </a>
+        <li id="zero-to-bazel-step-model">
+          <h2>Connect a model</h2>
+          <%= if @model_provider do %>
+            <p id="zero-to-bazel-model-connected">
+              Connected to {provider_name(@model_provider)}. The agent's model usage is billed
+              to your account there, and only for your own runs.
+            </p>
+            <.form
+              :if={@model_provider != :chatgpt}
+              for={%{}}
+              action={~p"/zero-to-bazel/model-key"}
+              method="delete"
+              id="zero-to-bazel-disconnect-model"
+            >
+              <button type="submit">Disconnect</button>
+            </.form>
+          <% else %>
+            <p>
+              The coding agent runs on your own model account, so Tuist pays for no model
+              usage and you control the spending limit.
+            </p>
+            <p>Choose where the model runs:</p>
+            <ul id="zero-to-bazel-providers">
+              <li :for={provider <- @providers}>
+                <.link
+                  id={"zero-to-bazel-provider-#{provider.id}"}
+                  patch={~p"/zero-to-bazel/start?#{[provider: provider.id]}"}
+                  aria-current={@selected_provider && @selected_provider.id == provider.id && "true"}
+                >
+                  {provider.name}
+                </.link>
+              </li>
+            </ul>
+            <%= case @selected_provider do %>
+              <% %{connect: :sign_in} = provider -> %>
+                <a
+                  id={"zero-to-bazel-connect-#{provider.id}"}
+                  href={sign_in_path(provider.id)}
+                  data-oai-siwc-button={provider.id == :chatgpt}
+                >
+                  Continue with {provider.name}
+                </a>
+              <% %{connect: :key} = provider -> %>
+                <p>
+                  {provider.name} has no sign-in for other apps, so create an API key at
+                  <a
+                    id="zero-to-bazel-key-url"
+                    href={provider.key_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {URI.parse(provider.key_url).host}
+                  </a>
+                  and paste it here. Tuist encrypts it, uses it only for your own runs, and
+                  deletes it when you disconnect.
+                </p>
+                <.form
+                  for={%{}}
+                  as={:model_key}
+                  action={~p"/zero-to-bazel/model-key"}
+                  id="zero-to-bazel-model-key"
+                >
+                  <input type="hidden" name="model_key[provider]" value={provider.id} />
+                  <label>
+                    {provider.name} API key
+                    <input
+                      type="password"
+                      name="model_key[key]"
+                      autocomplete="off"
+                      placeholder={provider.placeholder}
+                      required
+                    />
+                  </label>
+                  <button type="submit">Use this key</button>
+                </.form>
+              <% nil -> %>
+            <% end %>
           <% end %>
         </li>
 
@@ -286,14 +357,14 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
 
         <li id="zero-to-bazel-step-start">
           <h2>Start the migration</h2>
-          <p :if={not @chatgpt_connected} id="zero-to-bazel-start-locked">
-            Connect ChatGPT first.
+          <p :if={is_nil(@model_provider)} id="zero-to-bazel-start-locked">
+            Connect a model first.
           </p>
-          <p :if={@chatgpt_connected and @accounts == []}>
+          <p :if={@model_provider && @accounts == []}>
             None of your Tuist accounts lets you create projects.
           </p>
           <.form
-            :if={@chatgpt_connected and @accounts != []}
+            :if={@model_provider && @accounts != []}
             for={@form}
             id="zero-to-bazel-form"
             phx-change="change"
@@ -360,8 +431,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
               <ul>
                 <li>Checks the branch out once, with a read-only token scoped to this repository.</li>
                 <li>
-                  Sends the repository's contents to the coding agent (Codex, by OpenAI, on your
-                  ChatGPT plan) inside an isolated Linux sandbox owned by {@account.name}.
+                  Runs Tuist's coding agent on {provider_name(@model_provider)}: the agent works in an
+                  isolated Linux sandbox owned by {@account.name}, and the files it reads and the
+                  output of its commands are sent to the model.
                 </li>
                 <li>Creates the Tuist project and stores build outputs in its cache.</li>
                 <li>
@@ -461,6 +533,12 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
           <span>{state_label(c.state)}</span>
           <p>{c.desc}</p>
           <p :if={c.detail}>{c.detail}</p>
+          <p
+            :if={c.key == "migrate" and c.state == "running" and @agent_activity}
+            id="zero-to-bazel-agent-activity"
+          >
+            {@agent_activity.tool}<code :if={@agent_activity.summary}>{@agent_activity.summary}</code>
+          </p>
         </li>
       </ol>
 

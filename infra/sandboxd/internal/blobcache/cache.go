@@ -95,6 +95,8 @@ type entry struct {
 	elem  *list.Element // in lru once ready
 	// hits counts the requests that found or waited for it; see Image.
 	hits int
+	// dir marks a blob a guest listed as a Directory of its input tree.
+	dir bool
 }
 
 type Metrics struct {
@@ -106,7 +108,7 @@ type Metrics struct {
 func NewMetrics(registry prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Requests: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "sandboxd_blob_cache_requests_total", Help: "Guest blob reads by outcome: hit, miss (downloaded or waited for a download), full (no room in the budget or on disk; the guest reads the CAS) or error.",
+			Name: "sandboxd_blob_cache_requests_total", Help: "Guest blob reads by outcome: hit, miss (downloaded or waited for a download), full (no room in the budget or on disk; the guest reads the CAS), error, or want (an input a guest listed after reading it in a batch, downloaded in the background).",
 		}, []string{"result"}),
 		FetchedBytes: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "sandboxd_blob_cache_fetched_bytes_total", Help: "Bytes the blob cache downloaded from CAS endpoints.",
@@ -145,6 +147,8 @@ type Cache struct {
 	Mkfs func(ctx context.Context, image, root string) error
 	// restored closes once restore indexed what a previous daemon left.
 	restored chan struct{}
+	// wantSlots bounds the downloads wants run at once; see Want.
+	wantSlots chan struct{}
 }
 
 // New returns a cache bounded to budget bytes in dir, and restores the blobs a
@@ -163,7 +167,7 @@ func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, 
 	if err != nil {
 		return nil, err
 	}
-	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{})}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{}), wantSlots: make(chan struct{}, wantConcurrency)}
 	go c.restore(found)
 	return c, nil
 }
@@ -398,7 +402,12 @@ func (c *Cache) gauge() {
 func (c *Cache) fill(e *entry, s Scope, hash string) {
 	ctx, cancel := context.WithTimeout(context.Background(), fillTimeout)
 	defer cancel()
-	err := c.download(ctx, e, s, hash)
+	c.finish(e, c.download(ctx, e, s, hash))
+}
+
+// finish ends a download: the blob is ready, or the entry is forgotten so the
+// next request downloads it again.
+func (c *Cache) finish(e *entry, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pending -= e.size
@@ -478,7 +487,7 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 			return err
 		}
 		defer decoder.Close()
-		reader = decoder
+		reader = recoveringDecoder{decoder}
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(reader, e.size+1))
@@ -500,6 +509,21 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 		return err
 	}
 	return os.Rename(tmp, e.path)
+}
+
+// recoveringDecoder fails the fill when the decoder panics on a malformed
+// frame (GHSA-fpmh-frq8-7rj8 was one) instead of crashing the daemon and
+// every VM on the node. With concurrency 1 the decoder runs on the calling
+// goroutine, so the panic reaches this recover.
+type recoveringDecoder struct{ d *zstd.Decoder }
+
+func (r recoveringDecoder) Read(p []byte) (n int, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			n, err = 0, fmt.Errorf("zstd decoder panicked: %v", v)
+		}
+	}()
+	return r.d.Read(p)
 }
 
 // blobReader resets the stall timer on wire progress, not decoded output:

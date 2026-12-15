@@ -233,7 +233,7 @@ defmodule Tuist.Sandboxes.Schemas do
       minLength: 3,
       maxLength: 500,
       description:
-        "macOS only: the repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
+        "The repository the sandbox is for: a github.com `owner/name` connected to one of the account's projects, or a GitLab project as `<host>/<path>` (such as `gitlab.com/group/app`) that the API token of the account's GitLab connection for that instance reads. A clone URL of either works too. A Linux sandbox boots from the repository's ready `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, and records the repository only then; without one it boots bare and a prebuild is started for the next sandbox. On macOS, when the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
     })
   end
 
@@ -273,7 +273,7 @@ defmodule Tuist.Sandboxes.Schemas do
       nullable: true,
       pattern: "^macos-[0-9]+$",
       description:
-        "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+        "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the default release, as a runner profile does, when that serves the Xcode, else `macos-26`. A sandbox keeps its macOS for life."
     }
   end
 
@@ -376,6 +376,66 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
   def response(:create_simulator), do: simulator()
   def response(:install_simulator_app), do: simulator_installed()
+
+  def response(:simulator_logs),
+    do:
+      object("SimulatorLogs", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        app_id: %Schema{type: :string},
+        since_seconds: integer(),
+        truncated: %Schema{type: :boolean, description: "Whether the log was cut to its newest lines."},
+        logs: %Schema{type: :string, description: "The app's log lines in `log`'s compact style."}
+      })
+
+  def response(:simulator_crashes),
+    do:
+      object("SimulatorCrashes", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        crashes:
+          array(
+            object("SimulatorCrashReport", %{
+              name: %Schema{type: :string, description: "Pass it to read the report."},
+              app_name: %Schema{type: :string, nullable: true},
+              bundle_id: %Schema{type: :string, nullable: true},
+              timestamp: %Schema{
+                type: :string,
+                nullable: true,
+                description: "When the app crashed, as the report states it."
+              },
+              bug_type: %Schema{type: :string, nullable: true, description: "309 for a crash, 298 for a hang."}
+            })
+          )
+      })
+
+  def response(:simulator_crash),
+    do:
+      object("SimulatorCrash", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        name: %Schema{type: :string},
+        report: %Schema{
+          type: :string,
+          description:
+            "The .ips report: a JSON header line, then the JSON body with the exception and each thread's frames."
+        }
+      })
+
+  def response(:start_simulator_recording),
+    do:
+      object("SimulatorRecording", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        recording: boolean(),
+        max_seconds: %Schema{type: :integer, description: "The recording stops by itself after this many seconds."}
+      })
+
+  def response(:stop_simulator_recording),
+    do:
+      object("SimulatorRecorded", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        mime_type: %Schema{type: :string},
+        size_bytes: integer(),
+        url: %Schema{type: :string, description: "Where to download the recording until `expires_at`."},
+        expires_at: timestamp()
+      })
 
   def response(:delete_simulator),
     do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
@@ -569,12 +629,15 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def simulator,
     do:
-      object("Simulator", %{
+      "Simulator"
+      |> object(%{
         id: %Schema{type: :string, format: "uuid"},
+        platform: %Schema{type: :string, description: "`ios` or `android`; an open string."},
         sandbox_id: %Schema{
           type: :string,
           format: "uuid",
-          description: "The account's Mac the simulator runs on. Pass it to the device tools with `session`."
+          description:
+            "The account's sandbox the simulator runs on, a Mac or, for Android, a Linux sandbox. Pass it to the device tools with `session`."
         },
         session: %Schema{
           type: :string,
@@ -582,13 +645,20 @@ defmodule Tuist.Sandboxes.Schemas do
             "The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator."
         },
         device_type: %Schema{type: :string},
-        device_id: %Schema{type: :string, nullable: true, description: "The simulator's UDID once created."},
+        device_id: %Schema{
+          type: :string,
+          nullable: true,
+          description: "The simulator's UDID, or the emulator's adb serial, once created."
+        },
         runtime: %Schema{type: :string, nullable: true},
         state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
         last_active_at: timestamp(),
         inserted_at: timestamp()
       })
+      |> Map.update!(:required, &List.delete(&1, :platform))
 
+  # `platform` is optional, so newer clients read simulators from servers
+  # that predate Android.
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
     base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
@@ -738,10 +808,53 @@ defmodule Tuist.Sandboxes.Schemas do
   defp fields(:simulators), do: %{}
 
   defp fields(:create_simulator) do
-    %{device: device_input("The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.")}
+    %{
+      platform: %Schema{
+        type: :string,
+        enum: ["ios", "android"],
+        description: "`ios` (the default) for an iOS simulator on a Mac, `android` for an Android emulator."
+      },
+      device:
+        device_input(
+          "The kind of device: an iOS device type's name, such as `iPhone 18 Pro` (the default), or an Android hardware profile, such as `pixel_7` (the default)."
+        )
+    }
   end
 
   defp fields(:delete_simulator), do: %{simulator_id: uuid()}
+
+  defp fields(:simulator_logs) do
+    %{
+      simulator_id: uuid(),
+      app_id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The bundle identifier of the installed app whose log to read."
+      },
+      since_seconds: %Schema{
+        type: :integer,
+        minimum: 1,
+        maximum: 600,
+        description: "How far back to read, in seconds. Defaults to 60."
+      }
+    }
+  end
+
+  defp fields(:simulator_crash) do
+    %{
+      simulator_id: uuid(),
+      name: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 255,
+        description: "The report's `name`, as the simulator's crash list gives it."
+      }
+    }
+  end
+
+  defp fields(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
+    do: %{simulator_id: uuid()}
 
   defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
@@ -961,7 +1074,7 @@ defmodule Tuist.Sandboxes.Schemas do
       os_version: %{
         os_version()
         | description:
-            "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+            "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the default release when that serves the Xcode, else `macos-26`."
       }
     }
   end
@@ -1003,9 +1116,15 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp required(action) when action in [:show_snapshot, :delete_snapshot], do: [:account_handle, :snapshot_id]
 
-  defp required(:create_simulator), do: [:account_handle, :device]
+  defp required(:create_simulator), do: [:account_handle]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
   defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
+  defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
+  defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
+
+  defp required(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
+    do: [:account_handle, :simulator_id]
+
   defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
   defp required(:create_prebuild), do: [:account_handle, :repository]
 

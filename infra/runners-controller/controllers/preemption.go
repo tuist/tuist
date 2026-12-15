@@ -32,12 +32,17 @@ const (
 	// dispatchable demand and the victim's allocation still bound every cut.
 	preemptionWait = 5 * time.Second
 
-	// linuxPreemptionWait replaces preemptionWait for a Linux pool's starved
-	// Pods. A Linux burst's Pods are routinely refused for a few seconds
-	// while seats free up, and at 5 s on 2026-12-11 the small pools retired
-	// about 1,100 of each other's warm runners in a day: 2×8 gave 189 to
-	// 4×16 in six hours while 4×16 gave 53 back.
-	linuxPreemptionWait = time.Minute
+	// largeSparePreemptionWait replaces preemptionWait when the runner that
+	// would yield belongs to a large-shape Linux pool (spec.largeShapeHosts,
+	// the 16 vCPU shapes). Such a runner needs nearly a whole free host to
+	// come back, which on a full fleet takes a reservation and minutes,
+	// while a smaller runner boots again in about 5 s once a seat frees.
+	// Every other Linux runner yields after preemptionWait: the 1 minute
+	// wait all Linux pools used from 2026-12-11 left 8×32 jobs waiting for
+	// a seat that idle small runners held (55 of 288 customer 8×32 jobs
+	// from 2026-12-13 waited over a minute), and preemptionTradeBack, not
+	// the wait, is what stops pools trading runners back and forth.
+	largeSparePreemptionWait = time.Minute
 
 	// preemptionTradeBack is how long a pool that gave up runners for a
 	// sibling cannot take runners from that sibling in return. Without it two
@@ -80,6 +85,12 @@ type preemptionPool struct {
 	// rejected counts alive Pods the scheduler refused for capacity for at
 	// least preemptionWait.
 	rejected int32
+	// rejectedLong counts those refused for at least
+	// largeSparePreemptionWait. Only they make a largeShape pool yield.
+	rejectedLong int32
+	// largeShape marks a Linux pool on the large-shape hosts, whose idle
+	// runners yield only to Pods refused for largeSparePreemptionWait.
+	largeShape bool
 	// idleBound counts alive, bound, unclaimed Pods, warm or still booting.
 	idleBound int32
 	// freeing is how many seats the pool holds above spec.replicas, counting
@@ -99,14 +110,24 @@ type preemptionPool struct {
 // scheduler cannot place. Idle bound Pods will claim queued jobs on their own,
 // so they are subtracted first.
 func (p *preemptionPool) starvedNeed() int32 {
+	return p.unservedUpTo(p.rejected)
+}
+
+// starvedNeedFrom is the part of starvedNeed that `victim` may serve: a
+// largeShape victim serves only Pods refused for largeSparePreemptionWait.
+func (p *preemptionPool) starvedNeedFrom(victim *preemptionPool) int32 {
+	if victim.largeShape {
+		return p.unservedUpTo(p.rejectedLong)
+	}
+	return p.starvedNeed()
+}
+
+func (p *preemptionPool) unservedUpTo(rejected int32) int32 {
 	unserved := p.queued - p.idleBound
 	if unserved <= 0 {
 		return 0
 	}
-	if p.rejected < unserved {
-		return p.rejected
-	}
-	return unserved
+	return min(rejected, unserved)
 }
 
 func (p *preemptionPool) surplus() int32 {
@@ -151,7 +172,7 @@ func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []
 			continue
 		}
 		for _, s := range sorted {
-			if need := s.starvedNeed(); need > 0 && !s.gaveTo[p.name] {
+			if need := s.starvedNeedFrom(p); need > 0 && !s.gaveTo[p.name] {
 				eligible[p.name] += int64(need) * s.cost
 			}
 		}
@@ -209,15 +230,12 @@ func isRunnerImageCandidate(pool *tuistv1.RunnerPool) bool {
 // classifyForPreemption folds one pool's Pods into the planner's input.
 func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod, now time.Time) *preemptionPool {
 	p := &preemptionPool{
-		name:      member.pool.Name,
-		cost:      member.cost,
-		queued:    member.queued,
-		allocated: member.allocated,
-		gaveTo:    recentPreemptions(member.pool, now),
-	}
-	wait := preemptionWait
-	if member.pool.Spec.OS == "linux" {
-		wait = linuxPreemptionWait
+		name:       member.pool.Name,
+		cost:       member.cost,
+		queued:     member.queued,
+		allocated:  member.allocated,
+		gaveTo:     recentPreemptions(member.pool, now),
+		largeShape: member.pool.Spec.OS == "linux" && member.pool.Spec.LargeShapeHosts,
 	}
 
 	var alive, seated int32
@@ -238,8 +256,11 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		}
 
 		if !bound {
-			if rejectedForCapacity(pod, now, wait) && !isRunnerImageCandidate(member.pool) {
+			if rejectedForCapacity(pod, now, preemptionWait) && !isRunnerImageCandidate(member.pool) {
 				p.rejected++
+				if rejectedForCapacity(pod, now, largeSparePreemptionWait) {
+					p.rejectedLong++
+				}
 			}
 			if isIdle(pod) && !isStaleRunner(pod, member.pool) {
 				p.unboundIdle = append(p.unboundIdle, pod)

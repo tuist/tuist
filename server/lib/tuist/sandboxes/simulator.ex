@@ -1,13 +1,16 @@
 defmodule Tuist.Sandboxes.Simulator do
   @moduledoc """
-  A cloud simulator: one device on a Mac sandbox of its account, in the
-  device set named by its own `id` (`Tuist.Sandboxes.Simulators`).
-  `creating` until the device booted, then `ready`.
+  A cloud simulator: one device on a sandbox of its account
+  (`Tuist.Sandboxes.Simulators`), named by its own `id` as its `session`:
+  an iOS simulator in that device set on a Mac, or an Android emulator with
+  that AVD on a Linux sandbox. `creating` until the device booted, then
+  `ready`.
   """
   use Ecto.Schema
 
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "simulators" do
+    field :platform, Ecto.Enum, values: [:ios, :android], default: :ios
     field :device_type, :string
     # The simulator's UDID once created.
     field :device_id, :string

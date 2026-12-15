@@ -6,10 +6,14 @@
 //! therefore point a managed pod at an address inside Tuist's network. The
 //! policy lets a managed pod reach a non-public address only through a name its
 //! own deployment configured (its node URL, discovery names, peer gateway,
-//! static peers and private URL) or a name in the Kubernetes namespace those
-//! names live in, which only cluster DNS answers. Every other name must resolve
-//! to public addresses only, which also defeats DNS rebinding: the connection
-//! uses the addresses that were checked.
+//! static peers and private URL) or a per-pod name (`<pod>.<service>.<ns>.svc.
+//! cluster.local`) in the Kubernetes namespace those names live in. Only
+//! headless Services publish per-pod names, and in Kura's namespace every one
+//! of them fronts Kura pods, which then must pass the account's mTLS. Service
+//! names there, such as the activation Service, are not trusted unless
+//! configured. Every other name must resolve to public addresses only, which
+//! also defeats DNS rebinding: the connection uses the addresses that were
+//! checked.
 //!
 //! Self-hosted nodes run without a policy: their operators choose their peers.
 
@@ -52,7 +56,7 @@ pub struct PeerDialPolicy {
 impl PeerDialPolicy {
     /// `trusted` holds the URLs (or bare host names) the deployment itself
     /// configured. Each one's host is trusted, and when it is a Kubernetes
-    /// service or pod name, so is every name in its namespace.
+    /// service or pod name, so is every per-pod name in its namespace.
     pub fn new<'a>(mode: PeerDialMode, trusted: impl IntoIterator<Item = &'a str>) -> Self {
         let mut trusted_hosts = Vec::new();
         let mut trusted_suffixes = Vec::new();
@@ -82,10 +86,15 @@ impl PeerDialPolicy {
     fn trusts_host(&self, host: &str) -> bool {
         let host = normalize(host);
         self.trusted_hosts.contains(&host)
-            || self
-                .trusted_suffixes
-                .iter()
-                .any(|suffix| host.ends_with(suffix.as_str()))
+            || self.trusted_suffixes.iter().any(|suffix| {
+                // `<pod>.<service>` before the namespace suffix: exactly two
+                // nonempty labels.
+                host.strip_suffix(suffix.as_str())
+                    .and_then(|name| name.split_once('.'))
+                    .is_some_and(|(pod, service)| {
+                        !pod.is_empty() && !service.is_empty() && !service.contains('.')
+                    })
+            })
     }
 }
 
@@ -186,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn names_in_the_pods_own_namespace_may_reach_pod_addresses() {
+    fn per_pod_names_in_the_pods_own_namespace_may_reach_pod_addresses() {
         let policy = managed();
         // A sibling or another region's private URL, both in the kura namespace.
         assert!(policy.permits(
@@ -194,6 +203,22 @@ mod tests {
             ip("192.168.122.38")
         ));
         assert!(policy.permits("KURA-ACME-PEERS.kura.svc.cluster.local.", ip("10.0.0.4")));
+    }
+
+    // Service names share the namespace with Kura's pods but front other
+    // workloads (activation, storage, other accounts' instances).
+    #[test]
+    fn unconfigured_service_names_in_the_namespace_are_not_trusted() {
+        let policy = managed();
+        for host in [
+            "tuist-kura-activation.kura.svc.cluster.local",
+            "shard-storage.kura.svc.cluster.local",
+            "kura-other-peers.kura.svc.cluster.local",
+            "a.b.kura-acme-eu-headless.kura.svc.cluster.local",
+            ".kura-acme-eu-headless.kura.svc.cluster.local",
+        ] {
+            assert!(!policy.permits(host, ip("10.96.0.10")), "{host}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # tuist-rex
 
-Tuist Mac and Linux sandboxes, and a live iOS simulator, in a [Rex](https://rex.dev) pane beside your agent.
+Tuist Mac and Linux sandboxes, and a live iOS simulator, in a [Rex](https://www.superlogical.com/rex) pane beside your agent.
 
 - **Tuist: Sandbox…** (Shift-Cmd-U, then O) opens a pane to the right of the focused one. That pane can hold a new Mac with Xcode, a new Linux machine, a shell in a sandbox you already have, or the Mac's iOS simulator.
 - **The simulator is live and touchable.** Click to tap, drag to swipe, `i` to type (Esc stops), `h` for Home, `q` to quit. The Mac streams frames into the pane as Kitty images.

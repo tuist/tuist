@@ -613,10 +613,48 @@ defmodule Tuist.Sandboxes.CapacityTest do
           disk: %{total_bytes: 1000 * @gib, available_bytes: 221 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
+      # The same free space under a budget a ceiling no longer fits: the
+      # budget refusal must not hide the filesystem one.
+      both =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 221 * @gib, sandboxes_bytes: 0, budget_bytes: 10 * @gib}
+        })
+
       sandbox = new_sandbox(template, workspace_gb: 10)
 
       assert {:error, :no_capacity} = Capacity.place(sandbox)
-      assert Capacity.refusal_reasons(sandbox, [node]) == %{node => :filesystem}
+
+      assert Capacity.refusal_reasons(sandbox, [node, both]) == %{
+               node => [:filesystem],
+               both => [:disk_budget, :filesystem]
+             }
+    end
+
+    test "keeps 25% of the host's /data free when the daemon reports it apart from its volume", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      sandbox = new_sandbox(template, workspace_gb: 10)
+      # The encrypted volume has 236 GiB above its own line.
+      volume = %{total_bytes: 320 * @gib, available_bytes: 300 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+
+      # /data at 74% used: 260 GiB free is above the disk guard's 20% but only
+      # 10 GiB above 25%, short of the 10 + 8 + 4 GiB ceiling.
+      full =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: Map.merge(volume, %{host_total_bytes: 1000 * @gib, host_available_bytes: 260 * @gib})
+        })
+
+      assert {:error, :no_capacity} = Capacity.place(sandbox)
+      assert Capacity.refusal_reasons(sandbox, [full]) == %{full => [:filesystem]}
+
+      roomy =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: Map.merge(volume, %{host_total_bytes: 1000 * @gib, host_available_bytes: 280 * @gib})
+        })
+
+      assert {:ok, ^roomy} = Capacity.place(new_sandbox(template, workspace_gb: 10))
     end
 
     test "counts the ceilings placed since the node's last report against its free space, not the reported ones",
@@ -1007,6 +1045,34 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 9 * @gib
       # Budgeted against what the node reports until the growth lands.
       assert Capacity.memory_limit_bytes(node_info(node)) == 8 * @gib
+    end
+
+    test "hold_charged/2 grows a replaced Pod's carve-out to hold a restore placed before the restart",
+         %{template: template} do
+      node = connect_elastic(template)
+      # The previous Pod was grown to 16 GiB for the restore; the new one
+      # reports its 8 GiB floor.
+      insert_row(node, "sandboxd-old", 16 * @gib, nil)
+      sandbox_fixture(template: template, state: :creating, node_name: node, memory_mb: 12_288)
+      test_pid = self()
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> ^node, bytes ->
+        send(test_pid, {:resized, bytes})
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        {:ok, %{}}
+      end)
+
+      # The grant still names the previous Pod, so nothing is grown yet.
+      assert {:error, :no_capacity} = Capacity.hold_charged(node_info(node), 1_000)
+      refute_received {:resized, _bytes}
+
+      insert_row(node, "sandboxd-" <> node, 8 * @gib, nil)
+
+      # 12288 + 64 MiB plus the 512 MiB reserve need 12.6 GiB.
+      assert :ok = Capacity.hold_charged(node_info(node), 1_000)
+      assert_received {:resized, 13_958_643_712}
+      assert :ok = Capacity.hold_charged(node_info(node), 1_000)
+      refute_received {:resized, _bytes}
     end
 
     test "does not grow a node whose daemon reports no ceiling above its floor", %{template: template} do
@@ -1547,16 +1613,33 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^node} = Capacity.place_execution(execution_vm(), image)
     end
 
-    test "execution VMs need free space above the kubelet's line for their whole ceiling, whatever their budget" do
-      # The worker's budget takes many VMs, but the filesystem it shares
-      # with the host's agent daemon has 50 GiB above the 200 GiB line:
-      # one 30 + 4 GiB ceiling.
+    test "execution VMs need free space above the kubelet's line for what they write, not their sparse workspace" do
+      # The worker's budget, memory and CPU take many VMs, but the filesystem
+      # it shares with the host's agent daemon has 50 GiB above the 200 GiB
+      # line (less 1 GiB headroom): four 4 GiB memory images with 6 GiB of
+      # writes each, where reserving the 30 GiB workspace took one.
       {node, image} =
         connect_execution(%{
+          capacity: %{memory_bytes: 24 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: 24 * @gib, memory_ceiling_bytes: 24 * @gib},
           disk: %{total_bytes: 1000 * @gib, available_bytes: 251 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+      test = self()
+      handler = "execution-refusal-#{node}"
+
+      :telemetry.attach(
+        handler,
+        [:tuist, :remote_execution, :placement_refusal],
+        fn
+          _event, _measurements, %{node: ^node, reason: reason}, _config -> send(test, {:refused, reason})
+          _event, _measurements, _metadata, _config -> :ok
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
 
       vm = fn ->
         sandbox_fixture(
@@ -1569,8 +1652,10 @@ defmodule Tuist.Sandboxes.CapacityTest do
         )
       end
 
-      assert {:ok, ^node} = Capacity.place_execution(vm.(), image)
+      for _ <- 1..4, do: assert({:ok, ^node} = Capacity.place_execution(vm.(), image))
+      refute_received {:refused, _reason}
       assert {:error, :no_capacity} = Capacity.place_execution(vm.(), image)
+      assert_received {:refused, "filesystem"}
     end
 
     test "execution VMs go to the host with the most free CPU before the most free memory" do
@@ -1803,11 +1888,11 @@ defmodule Tuist.Sandboxes.CapacityTest do
       roomy = connect_elastic(template)
 
       assert Capacity.refusal_reasons(new_sandbox(template), [reclaiming, limited, unsized, roomy, "gone"]) == %{
-               reclaiming => :ci_reclaim,
-               limited => :allocation_limit,
-               unsized => :growth_failed,
-               roomy => :room,
-               "gone" => :not_ready
+               reclaiming => [:ci_reclaim],
+               limited => [:allocation_limit],
+               unsized => [:growth_failed],
+               roomy => [:room],
+               "gone" => [:not_ready]
              }
     end
 

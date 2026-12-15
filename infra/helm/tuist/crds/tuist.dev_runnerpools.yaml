@@ -162,6 +162,15 @@ spec:
                     reclaimed from those hosts, so they stay free for shapes
                     that need nearly a whole host. The pool still runs on the
                     rest of the fleet.
+                pairOnHost:
+                  type: boolean
+                  default: false
+                  description: |
+                    Linux only. The pool's Pods prefer hosts that already run
+                    a Pod of the same shape, and other Linux pools prefer
+                    hosts without one, so a shape taking half a host seats two
+                    per host. Matched by shape, so a rollout's candidate pool
+                    pairs with its line's. Preferences only.
                 nestedVirtualization:
                   type: boolean
                   description: |

@@ -152,6 +152,19 @@ workflows they call, such as `sandbox-image.yml`, follow the same rule:
 `renovate.json`, follows every `uses: ./.github/workflows/...` call, and fails on
 a tag reference. Pin new references in called workflows by hand.
 
+Every `1password/install-cli-action` step sets `with: version:` to the
+`1password-cli` version in the root `mise.toml`, and the same check fails on
+any other value, including a missing one. Without it the action resolves
+"latest" from app-updates.agilebits.com at run time next to the
+service-account token, and an empty answer from that service failed a
+production deploy. Every step also uses the same commit of the action,
+`1a3160d5…` (v4.1.0), which verifies the CLI's signature (gpg on Linux,
+pkgutil on macOS); the check fails on any other commit, so a bump of the
+action also updates `OP_INSTALLER_COMMIT` in `scripts/action-pins-check.py`. Bump
+the version by hand in `mise.toml`, `mise.lock` (checksums from the release
+zips), `atlas/mise.toml`, `atlas/mise.lock`,
+`luft/mise.toml`, `swifterpm/mise.toml` and every workflow step at once.
+
 `sandbox-image.yml` and `sandboxd-image.yml` attest every image they push
 (GitHub build provenance) in a separate `attest` job, so the OIDC token that
 signs is never in the build job. Both deploy workflows run "Verify sandbox image
@@ -567,7 +580,7 @@ Only manually dispatched jobs get package-write permissions, and all writes go
 to the isolated `tuist-mix-benchmark` package, never the deployment cache or image
 tags. Count restore/export and asynchronous publication separately; a compilation
 speedup alone does not establish a net win. The deployment workflows share the
-stable `server-image-prod-hosted-amd64-projects-v1` volume after a measured win.
+stable `server-image-prod-hosted-amd64-projects-v2` volume after a measured win.
 Keep fetched dependencies layer-cached, retain only the four local projects
 and their `phoenix-colocated` assets (commit rejects snapshots without them),
 and make attachment/preparation/export failures fall back without failing the
@@ -585,7 +598,41 @@ not describe this as default-branch-only protection; deployments requiring that
 boundary need server-enforced per-key restrictions or account-wide writer policy.
 No workflow-side check can fence another job that can publish the same key.
 If a snapshot causes compilation to fail, clear that volume in Runners → Volumes
-or rotate its `-v1` key; do not retry the image build automatically.
+or rotate its `-vN` key; do not retry the image build automatically.
+
+The deploy workflows attach the `server-image-prod-hosted-…-projects-v2`
+volume only when they build the main commit the run was started for, because
+attaching also lets the job save it: `mix compile` reuses a restored BEAM whose
+Mix manifest still matches the checked-out source without recompiling it, so
+whoever saves this key can plant BEAMs a later main build ships unreviewed. The
+restore step runs only if `github.ref == 'refs/heads/main'`, and in
+`server-deployment.yml` also `env.DEPLOY_SHA == github.sha`: a run dispatched
+from main can name any `commit_sha`, including a branch commit, and the
+production source guard checks that only for production. Branch dispatches and
+manual builds of other commits build cold. The key moved from `-v1` to `-v2`
+with this gate, because branches could save `-v1` before it. A rerun of an
+older main run still saves that older main commit's snapshot; Mix recompiles
+what changed since, and the next main build replaces it.
+
+`scripts/main-only-secrets-check.py` fails when any job, privileged or not,
+attaches a `server-image-prod-hosted-` key or the `tuist-server-docker-mix`
+directory, through local composites too, with any `if:` other than an `&&`
+conjunction of exactly these terms: the main-ref test, one
+`<ref> == github.sha` for every other ref an `actions/checkout` in the job or
+its composites names, and `hashFiles('…') != ''` checks. Nothing else is
+accepted, so parentheses, negation, `||` and function wrappers fail, and a
+`run:` step that runs `git checkout` (or switch, reset, restore, worktree)
+makes the job fail outright. Keys and paths resolve `${{ env.NAME }}` from the
+step, job and workflow env; a key or path made only of other expressions counts
+as this cache when the job, its workflow env or the composite mentions it.
+Action names compare case-insensitively. The manual benchmark's isolated
+`server-image-prod-amd64-mix-benchmark-v1` key never feeds a deployed image and
+is exempt. Deliberate obfuscation, such as a key assembled in a shell step,
+still passes. These checks govern only the repository's own workflows: a branch
+that adds or modifies a workflow can still save the key, and a main-only
+**Save cache from** profile policy would not stop a run from main that builds
+another commit either. Closing that needs server-enforced per-key writer
+restrictions.
 
 The Docker smoke eval also runs the shipped activity-log parser with no arguments
 and requires its usage message and exit code 2. Keep that assertion: app startup
@@ -661,7 +708,13 @@ are rejected.
 ## CLI Linux release
 
 `release-cli-linux` in `workflows/cli-build-publish.yml` builds both Linux
-tarballs on `tuist-linux-large` inside `swift:6.4.1-noble`. The fleet is amd64-only,
+tarballs inside `swift:6.4.1-noble`, x86_64 on `tuist-linux-large` (16 GB) and
+aarch64 on `tuist-linux-xlarge` (32 GB): the aarch64 cross-compile of TuistServer's
+generated OpenAPI code went past 16 GB while x86_64 peaks near 10 GB. Swift Build
+does not report a compiler the kernel kills for memory and links the stale objects
+in `.build`, so the job's memory check fails on any kill and warns above 75% of the
+limit. Treat undefined `TuistServer` symbols at link time as memory, not cache,
+until that check says otherwise. The fleet is amd64-only,
 so aarch64 is cross-compiled through the static Linux SDK and the bundle
 script checks the architecture and that the binary is static before packaging.
 The job builds `inputs.ref` with the bundler and SDK setup from the
@@ -812,7 +865,14 @@ covered only by the production schedule.
   staging is expedited and promotes as soon as the server ticks.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
-  and production (up to an hour), then dispatch the deployment.
+  and production (up to an hour), report production's default Ubuntu shapes to
+  the same endpoint (`scripts/linux-runner-image-rollout-lines.sh`, tested by its
+  `.test.sh` in `linux-runner-image.yml`), whose Linux rollout moves them wave by
+  wave, then dispatch the deployment for everything else. If the report fails,
+  the deploy is not dispatched. Its `probe` job dispatches the same line probes
+  with `platform=linux` (a `Linux <line> (<label>)` job running
+  `linux-runtime.sh`); their pickup bound is 45 minutes because a Linux
+  candidate starts no runner while its line has queued jobs.
 - To prove a broken endpoint fails fast, dispatch with `cache_endpoint` set to a
   wrong URL; it skips the expected-host check and overrides what dispatch hands
   each job.

@@ -198,6 +198,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetTuistRunnerImageRollout
   alias Atlas.MCP.Tools.GetWebJourneys
   alias Atlas.MCP.Tools.GetWebTraffic
   alias Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEdit
@@ -637,6 +638,7 @@ defmodule Atlas.MCP.Server do
     ListTuistClickhouseTables,
     DescribeTuistClickhouseTable,
     GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
     GetWebTraffic,
@@ -663,6 +665,7 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,
@@ -989,6 +992,7 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    GetTuistRunnerImageRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetTuistActivationTimeline,

@@ -323,6 +323,16 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                Runs.create(project, params(%{head_sha: "unknown", changed_files_count: 5_001}))
     end
 
+    test "counts an inline diff's files whatever count the client claims", %{project: project} do
+      changed_files = for index <- 1..5_001, do: %{path: "Docs/#{index}.md", status: "A", blob: "d#{index}"}
+
+      assert {:ok, %{run: run, skipped_tests: nil}} =
+               Runs.create(project, params(%{changed_files: changed_files, changed_files_count: 1}))
+
+      assert {run.outcome, run.reason} == {"fallback", "diff_too_large"}
+      assert {:ok, %{changed_files_count: 5_001}} = Storage.get_diff(project.id, "c2", "c1")
+    end
+
     test "falls back when a tracked file changed, with the rule's trace", %{project: project} do
       changed_files = [%{path: "Package.resolved", status: "M", blob: "new"}]
 
@@ -531,6 +541,30 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
             changed_files: [%{path: "Package.resolved", status: "M", blob: "lock-ci", dirty: true}]
           })
         )
+
+      CoverageFixtures.seed_listing(account, "c2", @sources ++ ["Package.resolved"])
+      c1_run(project, account, %{git_commit_sha: "c2", git_dirty: true, test_impact_run_id: impact_run.id})
+
+      assert Repo.all(from(b in Baseline, where: b.project_id == ^project.id and b.commit_sha == "c2")) == []
+    end
+
+    test "a dirty run past 100 uncommitted files keeps the first 100 in path order and makes no baseline", %{
+      project: project,
+      account: account
+    } do
+      # Sent from Docs/101.md down: cutting in send order would drop Docs/1.md,
+      # cutting in path order drops Docs/99.md, which sorts last.
+      uncommitted =
+        for index <- 101..1//-1, do: %{path: "Docs/#{index}.md", status: "M", blob: "w#{index}", head_blob: "h#{index}"}
+
+      {:ok, %{run: impact_run}} =
+        Runs.create(project, params(%{head_sha: "c2", baseline_sha: nil, dirty: true, uncommitted_files: uncommitted}))
+
+      assert %{complete: false, files: files} = Storage.checkouts(project.id, [impact_run.id])[impact_run.id]
+      assert length(files) == 100
+      assert "Docs/1.md" in Enum.map(files, & &1.path)
+      refute "Docs/99.md" in Enum.map(files, & &1.path)
+      assert length(Storage.dirty_files(project.id, impact_run.id)) == 100
 
       CoverageFixtures.seed_listing(account, "c2", @sources ++ ["Package.resolved"])
       c1_run(project, account, %{git_commit_sha: "c2", git_dirty: true, test_impact_run_id: impact_run.id})

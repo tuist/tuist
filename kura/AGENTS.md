@@ -218,6 +218,14 @@ fresh-write GET misses at handoff. Zero-error migration needs destination-bound
 write completion and serving coordination; do not claim asynchronous replication
 is synchronized by closing the donor's connections.
 
+A demoted primary keeps running and may be promoted again, so
+`/_internal/connections/retire-demoted` (same mTLS and incarnation rules, plus
+the controller's `demotion` name) retires only the connections open at each
+named demotion and never sets the node-wide HTTP/1 close: retired HTTP/1
+connections close through their own lease, carried on each request. Rollout
+status advertises it as `demoted_connection_retirement`. The donor receipt above
+also counts demoted connections still open.
+
 The pending migration acknowledgment path in `crates/kura-node/src/migration.rs` binds a legacy
 storage move to one destination process. Preparation pins the source feed at its
 head and proves, on that peer, every write committed after the pin; armed

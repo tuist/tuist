@@ -101,8 +101,16 @@ defmodule Tuist.Sandboxes.Capacity do
   # cache-volumes agent taints the host tuist.dev/disk-guard, which then takes
   # no new sandboxes and archives its paused ones. A placement that left the
   # host between 15% and 20% free would trip it (it held xnmp9 and jdkg4 on
-  # 2026-12-04).
+  # 2026-12-04). It applies to the filesystem the daemon measures, which on an
+  # encrypted node is its 320 GB sandbox volume, not /data.
   @kubelet_free_percent 20
+  # Share of the host's /data a new sandbox must leave free, when the daemon
+  # reports /data apart from its volume (HOST_DATA_DIR). The disk guard taints
+  # a host only after /data crosses 80% used, and running sandboxes keep
+  # growing after placement: on 12-13 Dec hosts reached 711-717 GB of 889 GB,
+  # about 40 GB under the kubelet's eviction at 85%. Stopping placements at
+  # 75% leaves running sandboxes room to grow before the guard.
+  @host_free_percent 25
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -113,6 +121,15 @@ defmodule Tuist.Sandboxes.Capacity do
   # against a new sandbox's whole ceiling above the disk guard's line
   # (`filesystem_room?/2`), so a host near its /data peak takes none.
   @running_orb_disk_growth_bytes 12 * @gib
+  # What a remote execution VM may write beyond its memory image, instead of
+  # its 30 GiB workspace and 12 GiB rootfs: both are sparse clones, a VM runs
+  # one action for at most ten minutes and is never paused. In the week to
+  # 2026-12-14 a worker's VMs held at most their memory images plus under
+  # 1 GiB each. Reserving the whole 44 GiB let three hosts' free /data hold
+  # 0 to 6 VMs while their CPUs sat 60-90% idle, and 76-87% of preparations
+  # found no node. The disk guard still stops placements on a host that
+  # nears its kubelet line.
+  @execution_disk_writes_bytes 6 * @gib
   @charged_states [:creating, :resuming, :running]
   @placed_states [:creating, :resuming, :running, :paused]
   @advisory_lock_namespace 7_302
@@ -673,6 +690,9 @@ defmodule Tuist.Sandboxes.Capacity do
   never above the guest's size, as its memory is charged. Reserving the
   whole limit left a 100 GiB budget room for two 4 GiB sandboxes.
   """
+  def disk_ceiling_bytes(%{purpose: :remote_execution} = sandbox, _node),
+    do: memory_image_bytes(sandbox) + @execution_disk_writes_bytes + @sandbox_disk_overhead_bytes
+
   def disk_ceiling_bytes(%{workspace_gb: workspace_gb} = sandbox, node) do
     (workspace_gb || 0) * @gib + memory_image_bytes(sandbox) + rootfs_bytes(node, Map.get(sandbox, :template)) +
       @sandbox_disk_overhead_bytes
@@ -750,6 +770,7 @@ defmodule Tuist.Sandboxes.Capacity do
         select: %{
           id: s.id,
           state: s.state,
+          purpose: s.purpose,
           workspace_gb: s.workspace_gb,
           memory_mb: s.memory_mb,
           memory_limit_mb: s.memory_limit_mb,
@@ -880,7 +901,7 @@ defmodule Tuist.Sandboxes.Capacity do
       over_filesystem =
         case node do
           %{disk: %{available_bytes: available}} when is_integer(available) ->
-            fs_needed.(node) + @disk_headroom_bytes + kubelet_free_bytes(node) - available
+            filesystem_shortfall(node, fs_needed.(node))
 
           _node ->
             0
@@ -1033,14 +1054,32 @@ defmodule Tuist.Sandboxes.Capacity do
   the kubelet's line. Resumes are not checked: refusing one strands the
   sandbox, and its jail already holds most of what it writes. The measured
   jails of cached sandboxes count as free, as in `disk_space?/2`: the
-  placement drops what it needs of them.
+  placement drops what it needs of them. When the daemon reports the host's
+  /data apart from its sandbox volume, the ceiling must also fit above 25%
+  of /data free.
   """
   def filesystem_room?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
-    available + cached_free_bytes(node, nil) >=
-      unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node) + @disk_headroom_bytes + kubelet_free_bytes(node)
+    filesystem_shortfall(node, unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node)) <=
+      cached_free_bytes(node, nil)
   end
 
   def filesystem_room?(_node, _sandbox), do: true
+
+  # How far the node's free space falls short of `needed` plus the headroom
+  # and the line each filesystem keeps: the daemon's data filesystem and, when
+  # reported, the host's /data. Positive means it does not fit.
+  defp filesystem_shortfall(%{disk: %{available_bytes: available} = disk} = node, needed) do
+    volume = needed + @disk_headroom_bytes + kubelet_free_bytes(node) - available
+
+    case disk do
+      %{host_available_bytes: host_available, host_total_bytes: host_total}
+      when is_integer(host_available) and is_integer(host_total) ->
+        max(volume, needed + @disk_headroom_bytes + div(host_total * @host_free_percent, 100) - host_available)
+
+      _disk ->
+        volume
+    end
+  end
 
   # A new sandbox's ceiling against its daemon's budget and the host's free space.
   defp new_disk_room?(node, sandbox), do: disk_room?(node, sandbox) and filesystem_room?(node, sandbox)
@@ -1055,6 +1094,7 @@ defmodule Tuist.Sandboxes.Capacity do
     from(s in Sandbox,
       where: s.node_name == ^node_name and s.state in ^@charged_states and s.id not in ^reported_ids,
       select: %{
+        purpose: s.purpose,
         workspace_gb: s.workspace_gb,
         memory_mb: s.memory_mb,
         memory_limit_mb: s.memory_limit_mb,
@@ -1102,10 +1142,8 @@ defmodule Tuist.Sandboxes.Capacity do
   callers can tell that wait for room from the VM's preparation.
   """
   def place_execution(%Sandbox{} = sandbox, image_tag, on_grow \\ fn -> :ok end) do
-    candidates =
-      Enum.filter(Nodes.connected_nodes(), fn node ->
-        execution_node?(node, image_tag, sandbox) and not disk_guarded?(node.name)
-      end)
+    workers = Enum.filter(Nodes.connected_nodes(), &execution_node?(&1, image_tag, sandbox))
+    candidates = Enum.reject(workers, &disk_guarded?(&1.name))
 
     charge = charge_bytes(sandbox)
 
@@ -1128,9 +1166,38 @@ defmodule Tuist.Sandboxes.Capacity do
              :ok <- reserve.(grown, :wait) do
           {:ok, grown.name}
         else
-          _no_room -> {:error, :no_capacity}
+          _no_room ->
+            record_execution_refusals(workers, sandbox)
+            {:error, :no_capacity}
         end
     end
+  end
+
+  # One `[:tuist, :remote_execution, :placement_refusal]` per worker a VM
+  # found no room on, naming the first check it failed, so a `no_node`
+  # preparation says what binds. `memory` covers a carve-out that could not
+  # grow (grant, ceiling, deferral) and a lock a concurrent placement held.
+  defp record_execution_refusals([], _sandbox), do: execution_refused(nil, :no_worker)
+
+  defp record_execution_refusals(workers, sandbox),
+    do: Enum.each(workers, &execution_refused(&1.name, execution_refusal(&1, sandbox)))
+
+  defp execution_refusal(node, sandbox) do
+    cond do
+      disk_guarded?(node.name) -> :disk_guard
+      Sandbox.guaranteed_cpu_milli(sandbox) > execution_cpu_room_milli(node) -> :cpu
+      not disk_room?(node, sandbox) -> :disk_budget
+      not disk_space?(node, sandbox) -> :disk_space
+      not filesystem_room?(node, sandbox) -> :filesystem
+      true -> :memory
+    end
+  end
+
+  defp execution_refused(node_name, reason) do
+    :telemetry.execute([:tuist, :remote_execution, :placement_refusal], %{count: 1}, %{
+      reason: Atom.to_string(reason),
+      node: node_name
+    })
   end
 
   @doc """
@@ -1407,7 +1474,10 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Why each of `node_names` cannot take the sandbox, read right after a
-  placement on them was refused, for its log: `:not_ready`, `:disk_budget`,
+  placement on them was refused, for its log, as a list per node: every
+  disk and CPU check it fails, since the first one alone hid the others
+  (2026-12-11: `:disk_budget` hid `:filesystem` on most refusing nodes),
+  else one of the memory reasons. The reasons are `:not_ready`, `:disk_budget`,
   `:disk_space`, `:filesystem` when free space above the kubelet's
   eviction line cannot take its whole ceiling (`filesystem_room?/2`), the
   grant's outcome when the runners controller does not allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
@@ -1424,7 +1494,7 @@ defmodule Tuist.Sandboxes.Capacity do
     Map.new(node_names, fn node_name ->
       reason =
         case Map.fetch(ready, node_name) do
-          :error -> :not_ready
+          :error -> [:not_ready]
           {:ok, node} -> node_refusal(node, sandbox, charge)
         end
 
@@ -1441,23 +1511,24 @@ defmodule Tuist.Sandboxes.Capacity do
         else: :allowed
 
     cond do
-      (placement = placement_refusal(node, sandbox)) != nil -> placement
-      grant != :allowed -> grant
-      memory_fits?(node, reserved, charge) -> :room
-      not elastic?(node) -> :no_memory
-      node.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved < charge -> :ceiling
-      true -> :growth_failed
+      (placement = placement_refusals(node, sandbox)) != [] -> placement
+      grant != :allowed -> [grant]
+      memory_fits?(node, reserved, charge) -> [:room]
+      not elastic?(node) -> [:no_memory]
+      node.elastic.memory_ceiling_bytes - @daemon_reserve_bytes - reserved < charge -> [:ceiling]
+      true -> [:growth_failed]
     end
   end
 
-  defp placement_refusal(node, sandbox) do
-    cond do
-      not disk_room?(node, sandbox) -> :disk_budget
-      not disk_space?(node, sandbox) -> :disk_space
-      not filesystem_room?(node, sandbox) -> :filesystem
-      not cpu_room?(node, sandbox) -> :cpu
-      true -> nil
-    end
+  defp placement_refusals(node, sandbox) do
+    for {reason, fits?} <- [
+          disk_budget: &disk_room?/2,
+          disk_space: &disk_space?/2,
+          filesystem: &filesystem_room?/2,
+          cpu: &cpu_room?/2
+        ],
+        not fits?.(node, sandbox),
+        do: reason
   end
 
   # Preferred nodes go first: their room, then a growth of their carve-out
@@ -1877,6 +1948,28 @@ defmodule Tuist.Sandboxes.Capacity do
   def grow(%{name: _node_name} = node, charge, wait_ms, until \\ :reported)
       when is_integer(charge) and is_integer(wait_ms) and until in [:reported, :applied] do
     timed(node.name, :grow, fn -> do_grow(node, charge, wait_ms, until) end)
+  end
+
+  @doc """
+  Makes the node's memory limit hold what is already charged to it, such as
+  a restore placed there whose daemon restarted before it ran, growing an
+  elastic carve-out and waiting up to `wait_ms` for the daemon to report it.
+  A replaced Pod comes back at its floor, so a restore sent to it again
+  without this ran in a 1 GiB vmm container and was OOM-killed while its
+  memory loaded (production, 2026-12-14). Returns `:ok`, or `{:error, reason}`
+  when the node cannot hold it yet (`:deferred` and `:pending` growths stay
+  asked for).
+  """
+  def hold_charged(%{name: node_name} = node, wait_ms) when is_integer(wait_ms) do
+    if memory_fits?(node, reserved_bytes(node_name), 0) do
+      :ok
+    else
+      case grow(node, 0, min(wait_ms, wait_ms(:grow_wait_ms)), :reported) do
+        {:ok, _node} -> :ok
+        {:error, reason} -> {:error, reason}
+        {status, _limit} -> {:error, status}
+      end
+    end
   end
 
   @doc """

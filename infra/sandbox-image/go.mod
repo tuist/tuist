@@ -6,6 +6,7 @@ require (
 	cloud.google.com/go/longrunning v0.8.0
 	github.com/anthropics/anthropic-sdk-go/v2 v2.20.0
 	github.com/bazelbuild/remote-apis v0.0.0-20261020142950-c2c07e3d718d
+	github.com/coder/websocket v1.8.13
 	github.com/creack/pty v1.1.24
 	github.com/mdlayher/vsock v1.3.0
 	github.com/prometheus/client_golang v1.23.2

@@ -45,7 +45,10 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
 
   @derive {Inspect, except: [:environment_key, :anthropic_api_key]}
   schema "sandbox_agent_environments" do
-    field :kind, Ecto.Enum, values: [:managed_agents, :claude_code, :repository_setup], default: :managed_agents
+    field :kind, Ecto.Enum,
+      values: [:managed_agents, :claude_code, :gemini_managed_agents, :repository_setup],
+      default: :managed_agents
+
     field :anthropic_environment_id, :string
     field :environment_key, Binary, redact: true
     field :anthropic_api_key, Binary, redact: true
@@ -128,7 +131,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     ])
     |> foreign_key_constraint(:account_image_id)
     |> validate_required([:account_id, :anthropic_environment_id, :environment_key, :template, :agent_model])
-    |> validate_inclusion(:kind, [:managed_agents, :claude_code])
+    |> validate_inclusion(:kind, [:managed_agents, :claude_code, :gemini_managed_agents])
     |> validate_length(:anthropic_environment_id, min: 1, max: 255)
     |> validate_environment_id()
     |> validate_length(:environment_key, min: 1)
@@ -215,16 +218,28 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   end
 
   # Claude Code names its environments `ccpool_...`, so one cannot be
-  # connected as the other kind.
+  # connected as another kind. Gemini environment IDs are bare resource
+  # identifiers without path traversal segments or `environments/` prefix.
+  @valid_gemini_environment_id ~r/\A[a-zA-Z0-9._:-]+\z/
+
   defp validate_environment_id(changeset) do
-    claude_code? = get_field(changeset, :kind) == :claude_code
+    kind = get_field(changeset, :kind)
 
     validate_change(changeset, :anthropic_environment_id, fn :anthropic_environment_id, id ->
-      if String.starts_with?(id, "ccpool_") == claude_code?,
+      if valid_environment_id?(kind, id),
         do: [],
-        else: [anthropic_environment_id: "does not name a #{get_field(changeset, :kind)} environment"]
+        else: [anthropic_environment_id: "does not name a #{kind} environment"]
     end)
   end
+
+  defp valid_environment_id?(:claude_code, id), do: String.starts_with?(id, "ccpool_")
+
+  defp valid_environment_id?(:gemini_managed_agents, id) do
+    not String.starts_with?(id, "ccpool_") and id not in [".", ".."] and not String.contains?(id, "..") and
+      Regex.match?(@valid_gemini_environment_id, id)
+  end
+
+  defp valid_environment_id?(_kind, id), do: not String.starts_with?(id, "ccpool_")
 
   defp validate_agent_fields(changeset) do
     changeset

@@ -92,36 +92,39 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
 
     other = AccountsFixtures.user_fixture()
     session = other |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
-    {:ok, _} = SSHKeyRequest.approve(code, other, session)
+    {:ok, confirmation} = SSHKeyRequest.approve(code, other, session)
+    assert poll.() == %{"status" => "approved"}
+
+    confirm = fn typed ->
+      conn
+      |> recycle()
+      |> call(%{operation: "link_confirm", public_key: new_line, code: code, confirmation: typed})
+    end
+
+    wrong = if confirmation == "BBBBBB", do: "CCCCCC", else: "BBBBBB"
+    assert %{"code" => "invalid_confirmation"} = wrong |> confirm.() |> json_response(422)
+    assert %{"status" => "added"} = confirmation |> confirm.() |> json_response(200)
+    assert %{"code" => "expired"} = confirmation |> confirm.() |> json_response(404)
     assert poll.() == %{"status" => "added"}
   end
 
-  test "the lobby lists, adds and removes the member's keys", %{conn: conn} do
-    assert %{"keys" => [%{"name" => "ssh-ed25519", "current" => true, "type" => "ssh-ed25519"}]} =
-             conn |> call(%{operation: "keys", public_key: @line}) |> json_response(200)
-
+  # Finding: `ssh-key add` from a session added keys without a browser
+  # sign-in, so a key added through a phished link could add more keys that
+  # outlive its removal.
+  test "the lobby cannot add keys without a browser sign-in", %{conn: conn, user: user} do
     new_line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM14XR8MGVyLBy+ll7yUvkDrbwOx1KYD2DY1f9grkk+6 work"
 
-    assert %{"name" => "work", "fingerprint" => "SHA256:YXbyX5OWOiAx65l4PnKtZvZfnxuDrcZuS+MTUm9FXo8"} =
+    assert %{"code" => "browser_required"} =
              conn
-             |> recycle()
              |> call(%{operation: "add_key", public_key: @line, new_public_key: new_line})
-             |> json_response(200)
+             |> json_response(403)
 
-    # Added at once: it signs in right away.
-    assert conn |> recycle() |> call(%{operation: "keys", public_key: new_line}) |> json_response(200)
+    assert [_only_the_original] = UserSSHKey.list(user)
+  end
 
-    assert %{"code" => "invalid_public_key"} =
-             conn
-             |> recycle()
-             |> call(%{operation: "add_key", public_key: @line, new_public_key: "ssh-ed25519 nope"})
-             |> json_response(400)
-
-    assert %{"code" => "already_registered"} =
-             conn
-             |> recycle()
-             |> call(%{operation: "add_key", public_key: @line, new_public_key: @line})
-             |> json_response(409)
+  test "the lobby lists and removes the member's keys", %{conn: conn} do
+    assert %{"keys" => [%{"name" => "ssh-ed25519", "current" => true, "type" => "ssh-ed25519"}]} =
+             conn |> call(%{operation: "keys", public_key: @line}) |> json_response(200)
 
     assert %{"code" => "not_found"} =
              conn |> recycle() |> call(%{operation: "remove_key", public_key: @line, key: "nope"}) |> json_response(404)

@@ -192,6 +192,24 @@ class CachedManifestLoaderTests {
         #expect(recordedLoadProjectCalls == 2)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func loadConfig_ignoresPlugins() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
+        try await stub(deprecatedManifest: ProjectDescription.Config(), at: path)
+        given(manifestLoader)
+            .register(plugins: .any)
+            .willReturn()
+        _ = try await subject.loadConfig(at: path)
+
+        // When
+        subject = try createSubject()
+        try await stubPlugins(withHash: "hash")
+        _ = try await subject.loadConfig(at: path)
+
+        // Then
+        #expect(recordedLoadConfigCalls == 1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_environmentVariablesRemainTheSame() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
@@ -240,7 +258,10 @@ class CachedManifestLoaderTests {
         _ = try await subject.loadProject(at: path, disableSandbox: false)
 
         // When
-        mockEnvironment.manifestLoadingVariables = ["NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b"]
+        mockEnvironment.manifestLoadingVariables = [
+            "NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b",
+            "TUIST_CACHE_ENDPOINT": "https://ber1.example", "TUIST_CONFIG_VERBOSE": "true",
+        ]
         let result = try await subject.loadProject(at: path, disableSandbox: false)
 
         // Then

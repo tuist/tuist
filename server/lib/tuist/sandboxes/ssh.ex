@@ -137,11 +137,11 @@ defmodule Tuist.Sandboxes.SSH do
 
   @doc """
   Creates a sandbox for the member in `account_name`, as `POST /api/.../sandboxes`
-  would. Options are `:name` and `:repository` (`owner/name`, a Mac cloned and
-  prepared from it).
+  would. Options are `:name` and `:repository` (`owner/name`, a sandbox booted
+  from its prebuild for the platform).
 
   Unlike the API, a repository no project of the account connects is
-  `{:error, :repository_not_connected}` rather than a Mac without a checkout,
+  `{:error, :repository_not_connected}` rather than a sandbox without a checkout,
   and without `account_name` the account is the first of `accounts/1` with a
   project connected to it.
   """
@@ -224,8 +224,12 @@ defmodule Tuist.Sandboxes.SSH do
   end
 
   defp authorized(key, id) do
-    with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(id) || {:error, :not_found},
-         sandbox = Repo.preload(sandbox, :account),
+    # Found by id, then again through the account so the API's filters apply:
+    # remote-execution VMs and legacy threads' sandboxes are never reachable.
+    with %Sandbox{} = found <- Sandboxes.get_sandbox_by_id(id) || {:error, :not_found},
+         %{account: account} = Repo.preload(found, :account),
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, found.id),
+         sandbox = %{sandbox | account: account},
          true <- (sandbox.state in @reachable_states and usable?(key, sandbox.account)) || {:error, :not_found},
          :ok <- Ports.authorize(key.user, sandbox) do
       {:ok, sandbox}

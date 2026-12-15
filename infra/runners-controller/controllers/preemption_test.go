@@ -186,21 +186,43 @@ func TestPlanPreemption_DoesNotTradeRunnersBack(t *testing.T) {
 	}
 }
 
-func TestClassifyForPreemption_LinuxWaitsLongerBeforeStarving(t *testing.T) {
-	linux := linuxFleetPool("linux-4vcpu-16gb", 2, 16384, 0, 10)
-	darwin := darwinRackPool("macos-27-0", 2)
-	pods := func(pool string) []corev1.Pod {
-		return []corev1.Pod{
-			*rejectedPod("refused-30s", pool, 30*time.Second, insufficientCPU),
-			*rejectedPod("refused-90s", pool, 90*time.Second, insufficientCPU),
-		}
-	}
+func warmLinuxPod(pool *tuistv1.RunnerPool, name, node string, warmFor time.Duration) *corev1.Pod {
+	pod := warmLinuxRunnerPod(name, pool.Spec.Image, pool.Name, "")
+	pod.Spec.NodeName = node
+	pod.Status.InitContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(preemptionNow.Add(-warmFor))
+	return pod
+}
 
-	if got := classifyForPreemption(fleetMember{pool: linux, cost: 1, queued: 2}, 2, pods(linux.Name), preemptionNow).rejected; got != 1 {
-		t.Errorf("linux rejected = %d, want 1 (only the Pod refused past a minute)", got)
-	}
-	if got := classifyForPreemption(fleetMember{pool: darwin, cost: 1, queued: 2}, 2, pods(darwin.Name), preemptionNow).rejected; got != 2 {
-		t.Errorf("darwin rejected = %d, want 2", got)
+func TestPlanPreemption_LargeShapeSparesWaitLongerToYield(t *testing.T) {
+	starved := linuxFleetPool("linux-8vcpu-32gb", 0, 32768, 0, 10)
+	small := linuxFleetPool("linux-2vcpu-8gb", 4, 8192, 0, 10)
+	large := linuxFleetPool("linux-16vcpu-64gb", 2, 65536, 0, 10)
+	large.Spec.LargeShapeHosts = true
+
+	for _, tc := range []struct {
+		refusedFor           time.Duration
+		wantSmall, wantLarge int
+	}{
+		{refusedFor: 3 * time.Second},
+		{refusedFor: 30 * time.Second, wantSmall: 1},
+		{refusedFor: 90 * time.Second, wantLarge: 1}, // name order reaches 16×64 first, and one covers the need
+	} {
+		t.Run(tc.refusedFor.String(), func(t *testing.T) {
+			inputs := []*preemptionPool{
+				classifyForPreemption(fleetMember{pool: starved, cost: 32768, queued: 1},
+					1, []corev1.Pod{*rejectedPod("refused", starved.Name, tc.refusedFor, insufficientCPU)}, preemptionNow),
+				classifyForPreemption(fleetMember{pool: small, cost: 8192, allocated: 1},
+					4, []corev1.Pod{*warmLinuxPod(small, "small-a", "host-a", 10*time.Minute), *warmLinuxPod(small, "small-b", "host-a", 10*time.Minute)}, preemptionNow),
+				classifyForPreemption(fleetMember{pool: large, cost: 65536, allocated: 1},
+					2, []corev1.Pod{*warmLinuxPod(large, "large-a", "host-b", 10*time.Minute), *warmLinuxPod(large, "large-b", "host-c", 10*time.Minute)}, preemptionNow),
+			}
+			if got, _ := planPreemption(small.Name, inputs); len(got) != tc.wantSmall {
+				t.Errorf("2×8 yields %d runners, want %d", len(got), tc.wantSmall)
+			}
+			if got, _ := planPreemption(large.Name, inputs); len(got) != tc.wantLarge {
+				t.Errorf("16×64 yields %d runners, want %d", len(got), tc.wantLarge)
+			}
+		})
 	}
 }
 

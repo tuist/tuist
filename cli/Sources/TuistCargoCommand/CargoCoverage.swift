@@ -631,14 +631,22 @@ extension CargoCoverage {
         var paths: [String] = []
         var indices: [String: Int] = [:]
         var scopes: [[String: Any]] = []
+        // Every test's report names the same few sources, so each is resolved once per run, as Xcode's evidence
+        // ties its deduplicated paths: resolving touches the file system, and per test it cost seconds.
+        var resolved: [String: String?] = [:]
+        func repositoryPath(_ source: String) -> String? {
+            if let path = resolved[source] { return path }
+            let path = (resolver.repositoryPath(source)?.path).flatMap { scope?.contains($0) ?? true ? $0 : nil }
+            resolved[source] = .some(path)
+            return path
+        }
         for unit in ordered {
             guard let report = reports[unit] else { continue }
             var files: [Int] = []
             var lines: [[Int]] = []
             for (source, counts) in report.sorted(by: { $0.key < $1.key }) {
-                guard let path = resolver.repositoryPath(source)?.path, scope?.contains(path) ?? true else { continue }
                 let executed = counts.filter { $0.value > 0 }.keys.sorted()
-                guard !executed.isEmpty else { continue }
+                guard !executed.isEmpty, let path = repositoryPath(source) else { continue }
                 let index = indices[path] ?? {
                     paths.append(path)
                     indices[path] = paths.count - 1

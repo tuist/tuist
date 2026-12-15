@@ -36,7 +36,7 @@ defmodule TuistWeb.SandboxSettingsLive do
     {:ok, account} = Accounts.get_account_by_id(socket.assigns.selected_account.id)
     authorize!(socket.assigns.current_user, account)
 
-    case Concurrency.update_member_limits(account, params) do
+    case Concurrency.update_member_limits(account, params, socket.assigns.current_user) do
       {:ok, account} ->
         {:noreply,
          socket

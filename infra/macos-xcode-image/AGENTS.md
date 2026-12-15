@@ -13,7 +13,7 @@ Two image models live side by side while runners move to the second:
   today. Each customer-facing profile ("Tahoe with Xcode 26.4.x") maps
   onto one image variant produced here.
 - **Bundles**, a few Xcodes of one macOS in one image
-  (`:bundle-<name>`, e.g. `bundle-27` holding 27.0, 27.1 and 27.2).
+  (`:bundle-<name>`, e.g. `bundle-27` holding 27.0, 27.1, 27.2 and 27.3).
   Profiles still store one Xcode; the runner selects it when a job
   claims the VM or a sandbox is created
   (`infra/runner-image/select-xcode.sh`), so jobs never need
@@ -25,6 +25,7 @@ Published to `ghcr.io/tuist/macos-tahoe-xcode:<xcode-version-dashes>`:
 
 | `xcode_version` | Pushed tag         | Bundle path                          | Alias                          |
 |-----------------|--------------------|--------------------------------------|--------------------------------|
+| 27.3            | `:27-3`            | `/Applications/Xcode_27.3.app`       | _(none — already major-minor)_ |
 | 27.2            | `:27-2`            | `/Applications/Xcode_27.2.app`       | _(none — already major-minor)_ |
 | 27.1            | `:27-1`            | `/Applications/Xcode_27.1.app`       | _(none — already major-minor)_ |
 | 27.0            | `:27-0`            | `/Applications/Xcode_27.0.app`       | _(none — already major-minor)_ |
@@ -209,6 +210,7 @@ gh workflow run macos-xcode-image.yml -f xcode_version=26.6
 gh workflow run macos-xcode-image.yml -f xcode_version=27.0
 gh workflow run macos-xcode-image.yml -f xcode_version=27.1
 gh workflow run macos-xcode-image.yml -f xcode_version=27.2
+gh workflow run macos-xcode-image.yml -f xcode_version=27.3
 gh workflow run macos-xcode-image.yml -f xcode_version=27.2 -f macos_version=27
 ```
 
@@ -251,6 +253,8 @@ side-by-side under their respective tags, and the customer
 fleet's profile picker chooses between them.
 
 The current Tahoe-era profile set is:
+- `:27-3` (stable; the xcresult processor's base. Runners get 27.3 from the
+  bundles)
 - `:27-3-rc` (channel `:27-3-rc`; bundle-pre's base. The `:27-3-beta`
   channel and its beta tags remain in GHCR, but are no longer a runner
   profile)

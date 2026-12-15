@@ -1,28 +1,62 @@
 import SwiftUI
 
-/// One of the person's AI subscriptions, as `ai_subscriptions` returns it.
+/// One of the person's AI subscriptions, as `ai_subscriptions` lists it: its
+/// provider, the name the person gave it, and the account it signed in as
+/// when the server knows it. A person may have several of one provider.
 struct AISubscription: Identifiable, Equatable {
+    let id: String
     let provider: String
-    let connected: Bool
-    let loginAvailable: Bool
+    let name: String?
+    let account: String?
     let runsThreads: Bool
-    var id: String {
-        provider
-    }
 
     init(_ json: [String: Any]) {
+        id = json["id"] as? String ?? ""
         provider = json["provider"] as? String ?? ""
-        connected = json["connected"] as? Bool ?? false
-        loginAvailable = json["login_available"] as? Bool ?? true
+        name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        account = (json["account"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         runsThreads = json["runs_threads"] as? Bool ?? false
     }
 
-    var name: String {
+    /// The provider's name, such as ChatGPT.
+    var type: String {
+        Self.type(provider)
+    }
+
+    static func type(_ provider: String) -> String {
         switch provider {
         case "claude": "Claude"
         case "chatgpt": "ChatGPT"
         default: provider
         }
+    }
+
+    /// The name the person gave it, or its type.
+    var title: String {
+        name ?? type
+    }
+
+    /// Which session this is: the account, or for a Claude token, which names
+    /// none, the kind of credential.
+    var session: String {
+        account ?? String(localized: provider == "claude" ? "Subscription Token" : "Connected")
+    }
+
+    /// The row's second line: the session, after the type once a name hides it.
+    var detail: String {
+        name == nil ? session : "\(type) · \(session)"
+    }
+}
+
+/// What `ai_subscriptions` answers: the subscriptions and the providers one
+/// can be added for.
+struct AISubscriptionList: Equatable {
+    let subscriptions: [AISubscription]
+    let available: [String]
+
+    init(_ data: [String: Any]) {
+        subscriptions = (data["subscriptions"] as? [[String: Any]] ?? []).map(AISubscription.init)
+        available = (data["available"] as? [[String: Any]] ?? []).compactMap { $0["provider"] as? String }
     }
 }
 
@@ -34,17 +68,20 @@ private struct ChatGPTLogin {
     let interval: Int
 }
 
-/// Profile's AI subscriptions, which threads run on. The list is live: it
-/// follows the `ai_subscriptions` socket, so connecting or disconnecting on
-/// another device or on Tuist's settings page shows here too.
+/// Profile's AI subscriptions, which threads run on: one row per
+/// subscription, which opens its details to rename or disconnect it, then a
+/// menu to add another. The list is live: it follows the `ai_subscriptions`
+/// socket, so a change on another device shows here too.
 struct AISubscriptionsSection: View {
     let client: AppClient
     @Environment(\.settingsProfileID) private var profileID
     @Binding var sheet: SettingsSheet?
-    @State private var subscriptions: [AISubscription]?
+    @State private var list: AISubscriptionList?
     @State private var unavailable = false
     @State private var busy: String?
-    @State private var disconnecting: AISubscription?
+    #if os(macOS)
+        @State private var selected: AISubscription?
+    #endif
 
     var body: some View {
         Section {
@@ -55,22 +92,17 @@ struct AISubscriptionsSection: View {
             explanation
         }
         .task { await client.live("ai_subscriptions", profileID: profileID) { await reload() } }
-        .confirmationDialog(
-            "Disconnect \(disconnecting?.name ?? "")?",
-            isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }),
-            titleVisibility: .visible,
-            presenting: disconnecting
-        ) { subscription in
-            Button("Disconnect", role: .destructive) { Task { await disconnect(subscription) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Threads stop running on this subscription until you connect it again.")
-        }
+        #if os(macOS)
+            .sheet(item: $selected) { details($0) }
+        #endif
     }
 
     @ViewBuilder private var rows: some View {
-        if let subscriptions {
-            ForEach(subscriptions) { row($0) }
+        if let list {
+            ForEach(list.subscriptions) { row($0) }
+            if !list.available.isEmpty {
+                addMenu(list.available)
+            }
         } else if unavailable {
             Text("AI subscriptions are not available for this account.")
                 .foregroundStyle(.secondary)
@@ -81,58 +113,85 @@ struct AISubscriptionsSection: View {
 
     private var explanation: Text {
         Text(
-            "Threads run on your ChatGPT subscription. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
+            "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet."
         )
     }
 
-    private func row(_ subscription: AISubscription) -> some View {
-        LabeledContent { subscriptionAction(subscription) } label: { subscriptionLabel(subscription) }
+    @ViewBuilder private func row(_ subscription: AISubscription) -> some View {
+        #if os(macOS)
+            // A sheet opens from a push button, not a row with a navigation chevron.
+            LabeledContent {
+                Button("Details…") { selected = subscription }
+                    .accessibilityLabel(Text("Details for \(subscription.title)"))
+            } label: {
+                Text(verbatim: subscription.title)
+                Text(verbatim: subscription.detail)
+            }
+        #else
+            NavigationLink { details(subscription) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: subscription.title)
+                    Text(verbatim: subscription.detail)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        #endif
     }
 
-    /// The status stays in secondary text; only the symbol carries color.
-    @ViewBuilder private func subscriptionLabel(_ subscription: AISubscription) -> some View {
-        Text(verbatim: subscription.name)
-        if subscription.connected {
-            Text("\(Image(systemName: "checkmark.circle.fill").renderingMode(.original)) Connected")
-        } else {
-            Text("Not Connected")
-        }
+    private func details(_ subscription: AISubscription) -> some View {
+        AISubscriptionDetails(
+            subscription: list?.subscriptions.first(where: { $0.id == subscription.id }) ?? subscription,
+            busy: busy == subscription.id,
+            rename: { await rename(subscription, $0) },
+            disconnect: { await disconnect(subscription) }
+        )
     }
 
-    @ViewBuilder private func subscriptionAction(_ subscription: AISubscription) -> some View {
-        if busy == subscription.provider {
-            ProgressView()
-        } else if subscription.connected {
-            Button("Disconnect…") { disconnecting = subscription }
-        } else if subscription.loginAvailable {
-            // Both open a sheet to finish connecting.
-            Button("Connect…") { Task { await connect(subscription) } }
+    /// Each choice opens a sheet to finish connecting.
+    @ViewBuilder private func addMenu(_ available: [String]) -> some View {
+        if let busy, available.contains(busy) {
+            LabeledContent("Add Subscription") { ProgressView() }
         } else {
-            Text("Unavailable").foregroundStyle(.secondary)
+            Menu {
+                ForEach(available, id: \.self) { provider in
+                    Button("\(AISubscription.type(provider))…") { Task { await connect(provider) } }
+                }
+            } label: {
+                #if os(iOS)
+                    // The whole row opens the menu, like a button row does.
+                    Text("Add Subscription")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                #else
+                    Text("Add Subscription")
+                #endif
+            }
+            #if os(macOS)
+            .fixedSize()
+            #endif
         }
     }
 
     private func reload() async {
         do {
-            let data = try await client.call("ai_subscriptions", profileID: profileID)
-            subscriptions = (data["subscriptions"] as? [[String: Any]] ?? []).map(AISubscription.init)
+            list = try await AISubscriptionList(client.call("ai_subscriptions", profileID: profileID))
             unavailable = false
         } catch {
-            if subscriptions == nil {
+            if list == nil {
                 unavailable = true
             }
         }
     }
 
-    private func connect(_ subscription: AISubscription) async {
-        if subscription.provider == "claude" {
+    private func connect(_ provider: String) async {
+        if provider == "claude" {
             sheet = SettingsSheet {
-                ClaudeTokenSheet(client: client) { subscriptions = $0 }
+                ClaudeTokenSheet(client: client) { list = $0 }
                     .environment(\.settingsProfileID, profileID)
             }
             return
         }
-        busy = subscription.provider
+        busy = provider
         defer { busy = nil }
         do {
             let data = try await client.call("start_chatgpt_login", profileID: profileID)
@@ -150,19 +209,144 @@ struct AISubscriptionsSection: View {
         }
     }
 
-    private func disconnect(_ subscription: AISubscription) async {
-        busy = subscription.provider
-        defer { busy = nil }
+    private func rename(_ subscription: AISubscription, _ name: String) async {
         do {
-            let data = try await client.call(
-                "disconnect_ai_subscription",
-                ["provider": subscription.provider],
+            list = try await AISubscriptionList(client.call(
+                "rename_ai_subscription",
+                ["id": subscription.id, "name": name],
                 profileID: profileID
-            )
-            subscriptions = (data["subscriptions"] as? [[String: Any]] ?? []).map(AISubscription.init)
+            ))
         } catch {
             client.error = error.localizedDescription
         }
+    }
+
+    private func disconnect(_ subscription: AISubscription) async -> Bool {
+        busy = subscription.id
+        defer { busy = nil }
+        do {
+            list = try await AISubscriptionList(client.call(
+                "disconnect_ai_subscription",
+                ["id": subscription.id],
+                profileID: profileID
+            ))
+            return true
+        } catch {
+            client.error = error.localizedDescription
+            return false
+        }
+    }
+}
+
+/// One subscription: its name, which the person edits, its type and session,
+/// and Disconnect.
+private struct AISubscriptionDetails: View {
+    let subscription: AISubscription
+    let busy: Bool
+    let rename: (String) async -> Void
+    let disconnect: () async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var confirmingDisconnect = false
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        content
+            .onAppear { name = subscription.name ?? "" }
+            // Saves when the field loses focus or the details close, as Settings does.
+            .onChange(of: nameFocused) { _, focused in
+                if !focused { save() }
+            }
+            .onDisappear { save() }
+            .confirmationDialog(
+                "Disconnect \(subscription.title)?",
+                isPresented: $confirmingDisconnect,
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect", role: .destructive) {
+                    Task {
+                        if await disconnect() {
+                            dismiss()
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Threads stop running on this subscription until you connect it again.")
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        #if os(macOS)
+            VStack(alignment: .leading, spacing: 20) {
+                Text(verbatim: subscription.title).font(.headline)
+                Form {
+                    nameField
+                    information
+                }
+                .formStyle(.columns)
+                HStack {
+                    Button("Disconnect…", role: .destructive) { confirmingDisconnect = true }
+                    Spacer()
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .disabled(busy)
+            }
+            .padding(24)
+            .frame(width: 480)
+        #else
+            Form {
+                Section {
+                    nameField
+                } footer: {
+                    Text("Shown in place of \(subscription.type) so you can tell your subscriptions apart.")
+                }
+                .listRowBackground(Noora.backgroundTertiary)
+                Section {
+                    information
+                }
+                .listRowBackground(Noora.backgroundTertiary)
+                Section {
+                    Button("Disconnect…", role: .destructive) { confirmingDisconnect = true }
+                        .disabled(busy)
+                }
+                .listRowBackground(Noora.backgroundTertiary)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Noora.backgroundPrimary)
+            .navigationTitle(subscription.title)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var nameField: some View {
+        TextField("Name", text: $name, prompt: Text(verbatim: subscription.type))
+            .focused($nameFocused)
+            .submitLabel(.done)
+            .onSubmit(save)
+            .onChange(of: name) { _, value in
+                if value.count > 60 { name = String(value.prefix(60)) }
+            }
+    }
+
+    @ViewBuilder private var information: some View {
+        LabeledContent("Type", value: subscription.type)
+        LabeledContent("Account") {
+            Text(verbatim: subscription.session).textSelection(.enabled)
+        }
+        if subscription.provider == "chatgpt" {
+            LabeledContent("Threads", value: String(localized: subscription.runsThreads ? "Run Here" : "Not Used"))
+        }
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != (subscription.name ?? "") else { return }
+        Task { await rename(trimmed) }
     }
 }
 
@@ -170,7 +354,7 @@ struct AISubscriptionsSection: View {
 private struct ClaudeTokenSheet: View {
     let client: AppClient
     @Environment(\.settingsProfileID) private var profileID
-    let connected: ([AISubscription]) -> Void
+    let connected: (AISubscriptionList) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var token = ""
     @State private var saving = false
@@ -231,7 +415,7 @@ private struct ClaudeTokenSheet: View {
         defer { saving = false }
         do {
             let data = try await client.call("connect_claude", ["token": token], profileID: profileID)
-            connected((data["subscriptions"] as? [[String: Any]] ?? []).map(AISubscription.init))
+            connected(AISubscriptionList(data))
             dismiss()
         } catch {
             self.error = error.localizedDescription

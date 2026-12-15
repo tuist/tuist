@@ -94,6 +94,10 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The macOS release a create asked for next to it, which picked the
     # template among the images holding that Xcode; not stored either.
     field :os_version, :string, virtual: true
+    # The disk snapshot a create's boot cloned or restored, which can differ
+    # from the one it asked for: a snapshot only its busy host holds boots
+    # the template. Set only on the struct the create answers.
+    field :booted_disk_snapshot_id, :binary_id, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
     # The memory the sandbox is guaranteed (its request) and billed for at

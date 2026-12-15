@@ -24,7 +24,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
     stub(LineImages, :open_candidate, fn _pool, _image -> :ok end)
     stub(LineImages, :promote, fn _line, _image -> :ok end)
     stub(LineImages, :close_candidate, fn _pool -> :ok end)
-    stub(ImageStaging, :staged?, fn _line, _since -> false end)
+    stub(ImageStaging, :staged?, fn _platform, _line, _since -> false end)
     %{tuist: tuist}
   end
 
@@ -45,6 +45,29 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       baseline_image: "ghcr.io/tuist/runner@#{@digest}",
       target_image: "ghcr.io/tuist/runner@#{@digest}"
     }
+  end
+
+  defp linux_line do
+    image = "ghcr.io/tuist/tuist-linux-runner@#{@digest}"
+
+    %{
+      line: "linux.4vcpu-16gb",
+      candidate_pool: "tuist-runner-pool-linux-4vcpu-16gb-candidate",
+      baseline_image: image,
+      target_image: image
+    }
+  end
+
+  defp linux_job(account) do
+    Repo.insert!(%WorkflowJob{
+      workflow_job_id: System.unique_integer([:positive]),
+      account_id: account.id,
+      fleet_name: "tuist-runner-pool-linux-4vcpu-16gb",
+      status: "completed",
+      conclusion: "success",
+      platform: "linux",
+      enqueued_at: DateTime.utc_now()
+    })
   end
 
   defp macos_jobs(account, count) do
@@ -165,6 +188,26 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert reload(first).status == :running
     end
 
+    test "a Linux rollout leaves the macOS one running and splits accounts by their Linux jobs", %{tuist: tuist} do
+      macos_customer = account_fixture()
+      linux_customer = account_fixture()
+      macos_jobs(macos_customer, 5)
+      linux_job(linux_customer)
+
+      {:ok, macos} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :progressive)
+      {:ok, linux} = ImageRollouts.start_rollout("0.84.0", [linux_line()], mode: :progressive, platform: :linux)
+
+      assert reload(macos).status == :running
+      assert ImageRollouts.active_rollout(:macos).id == macos.id
+      assert ImageRollouts.active_rollout(:linux).id == linux.id
+      assert waves(linux) == %{tuist.id => 0, linux_customer.id => 1}
+
+      {:ok, next} = ImageRollouts.start_rollout("0.84.1", [linux_line()], mode: :progressive, platform: :linux)
+      assert reload(linux).status == :superseded
+      assert ImageRollouts.active_rollout(:linux).id == next.id
+      assert reload(macos).status == :running
+    end
+
     test "is expedited outside production, without waves" do
       {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line()])
 
@@ -188,6 +231,21 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert reload(rollout).status == :completed
       promoted = rollout |> ImageRollouts.lines() |> Map.new(&{&1.line, &1.promoted_at != nil})
       assert promoted == %{"a" => true, "b" => true, "c" => false}
+    end
+
+    test "a Linux line soaks only once its probe passed, as a macOS line does" do
+      {:ok, linux} = ImageRollouts.start_rollout("0.84.0", [linux_line()], mode: :progressive, platform: :linux)
+      set_lines(linux, staged_at: ago(3600))
+      set(linux, wave_started_at: ago(20 * 60), wave_healthy_since: ago(16 * 60))
+
+      ImageRollouts.sync()
+      assert %ImageRollout{current_wave: 0, wave_healthy_since: nil} = reload(linux)
+
+      {:ok, _} = ImageRollouts.record_probe(linux, "linux.4vcpu-16gb", :passed)
+      set(reload(linux), wave_healthy_since: ago(16 * 60))
+      ImageRollouts.sync()
+
+      assert reload(linux).current_wave == 1
     end
 
     test "wave 0 starts only once every line is staged, and routes only its accounts", %{tuist: tuist} do
@@ -295,7 +353,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
   describe "staging" do
     test "a tick records the lines whose hosts hold the target" do
       {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line("a"), line("b")], mode: :progressive)
-      stub(ImageStaging, :staged?, fn line, _since -> line.line == "a" end)
+      stub(ImageStaging, :staged?, fn _platform, line, _since -> line.line == "a" end)
 
       ImageRollouts.sync()
 

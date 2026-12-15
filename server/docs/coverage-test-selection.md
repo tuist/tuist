@@ -161,7 +161,7 @@ Distance isn't capped by a commit count. What bounds it is the baselines' 31-day
 
 The runs request resolves the same baseline again (`baseline_sha:` fixed) and records its runs on the impact run (`baseline_run_ids`).
 
-- **A large diff applies no coverage.** Above 5,000 changed files the run records `diff_too_large`, keeps its baseline and counts its tests, and executes every test hashing left.
+- **A large diff applies no coverage.** Above 5,000 changed files the run records `diff_too_large`, keeps its baseline and counts its tests, and executes every test hashing left. The limit counts the files a client sent, whatever `changed_files_count` says. A server diff, uncommitted files laid over it included, is decided whole. A dirty run keeps at most the first 100 of its uncommitted files in path order; one that sent more never becomes a baseline.
 - **Every run refreshes evidence.** A run writes evidence for every test it ran, full or selective, so the next run decides from the newest evidence. A skipped test writes nothing. Evidence and baselines expire after 31 days unconfirmed; a commit older than its newest live baseline's reach runs every test as `no_baseline`.
 
 ## Impact analysis rules
@@ -216,7 +216,7 @@ The request field is the same for every build system, so a client that starts se
 
 ## Coverage paths
 
-A project in a monorepo names the part of the repository its coverage and selection act on with `paths`: repository-relative globs (the same syntax as `tracked_files`) where a `!` pattern excludes. Excludes win, a list with only excludes covers everything else, and no `paths` means the whole repository. Clients resolve patterns written relative to the configuration file and send them on the test report's `coverage` block and on the runs request (`Tuist.Tests.Coverage.Scope`).
+A project in a monorepo names the part of the repository its coverage and selection act on with `paths`: repository-relative globs (the same syntax as `tracked_files`) where a `!` pattern excludes. Excludes win, a list with only excludes covers everything else, and no `paths` means the whole repository. Clients resolve patterns written relative to the configuration file and send them on the test report's `coverage` block and on the runs request (`Tuist.Tests.Coverage.Scope`). Both `paths` and `tracked_files` take at most 1,000 patterns of at most 256 bytes; the API refuses more. The server matches these client globs with `ExcludedPaths.matcher/1`, which takes time linear in a path's length whatever the globs, never with a backtracking regular expression, which nested `**` would make polynomial (and raise at PCRE's match limit).
 
 - **At store time.** `Coverage.rows` and `Evidence.record` drop the files outside the run's `paths`, so neither the coverage nor the per-test evidence ever holds them, and file sets are hashed over in-scope paths only. `coverage_reports.paths` records the scope a run was stored under.
 - **At decision time.** `Runs` drops the changed files outside the request's `paths` before the tracked-file check and the rules, and `TrackedFiles.matcher/3` only matches inside the scope, defaults and the project's own patterns alike. Another product's `mise.toml` or `mix.lock` therefore neither falls back nor selects. The stored diff stays whole. `test_impact_runs.paths` records the scope, which carry and the run pages read with `tracked_files`.
@@ -495,7 +495,7 @@ let tuist = Tuist(
 - **It doesn't require this project's runs to upload coverage**: a run that doesn't, or whose coverage is scoped to the run (`.coverage(upload: true, scope: .run)` or `TUIST_TEST_COVERAGE_SCOPE=run`; the loader resolves an unset scope to `.test` under the strategy, `TestCoverageEvidenceService.records(config:)`), selects from what other runs recorded and logs that it records none ([Recording and selecting](#recording-and-selecting)). The run scope leaves out the `TEST_RUNNER_TEST_COVERAGE_ATTRIBUTION_DIR` the run would hand the test processes.
 - **Test targets must link [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.3.0 or later**, which records test-scoped evidence and reads the skip file. The manifest can't check this: a target without it has no test-scoped evidence, so its tests always run (`no_evidence`) and it's only ever skipped whole by its hash.
 - **Turning it off** is the existing `--no-selective-testing` (`TUIST_TEST_SELECTIVE_TESTING`): nothing is skipped and no impact run is created. The manifest has no "off" value.
-- **Only `tuist test` selects.** `tuist xcodebuild test` doesn't, and `test-without-building` reads the selection a previous build persisted in the run metadata (`RunMetadataStorage.testImpactSkip`).
+- **`tuist test` and `tuist xcodebuild` select.** `tuist test` selects for generated projects. `tuist xcodebuild test` and `tuist xcodebuild build-for-testing` select for Xcode projects Tuist doesn't generate, configured in the same `Tuist.swift` (`project: .xcode()`); see [Xcode projects Tuist doesn't generate](#xcode-projects-tuist-doesnt-generate). `test-without-building`, through either command, reads the selection a previous build persisted in the run metadata (`RunMetadataStorage.testImpactSkip`).
 
 #### Names in the Xcode client
 
@@ -505,6 +505,7 @@ let tuist = Tuist(
 | `TestImpactGraphMapper` | Asks the selector during generation and prunes the modules it returns |
 | `TestImpactAffectedModules` | Each changed file's `affected_modules` |
 | `TestImpactSkipList` | Turns the skip list into pruning, `-skip-testing` and the skip file |
+| `XcodeBuildTestImpact` | `tuist xcodebuild`'s step: maps the project with XcodeGraphMapper, scopes the scheme's test targets and asks the selector |
 | `ResolveTestImpactBaselineService`, `CreateTestImpactRunService` | The TuistServer clients. Neither throws: the baseline request has a 2 s timeout and the runs request 30 s, and each maps every failure to default selective testing. |
 
 **Output.** The CLI prints the targets hashing skipped, as today, then coverage's counts (`Coverage-based test selection: N of R tests selected, M skipped by hashing or coverage`, since the counts include the tests in modules skipped by hash) and the modules with nothing selected. A fallback is a completion warning instead, so it shows in the end-of-run summary: `Coverage-based test selection not applied:` with the reason, the matched path and, for a dirty checkout, up to five of its uncommitted files.
@@ -573,6 +574,20 @@ A listed test is removed, not marked skipped: it's absent from the result bundle
 
 - **Flags don't scale.** One `-skip-testing` per test hits `ARG_MAX` (1 MiB on macOS, arguments and environment together) at around 15,000 tests, and xcodebuild reads no argument file.
 - **The `.xctestrun` doesn't cover everything and changes the command.** Its `SkipTestIdentifiers` can't skip single Swift Testing tests, and using it would split `tuist test` into build-for-testing, an edit, and test-without-building.
+
+### Xcode projects Tuist doesn't generate
+
+`tuist xcodebuild test` and `tuist xcodebuild build-for-testing` select for plain Xcode projects and workspaces, the project `tuist test` refuses. They supply the hooks without generation:
+
+- **No module hashing.** Nothing is pruned or hashed first, so every test target in scope is left to decide (`skipped_modules` is empty), as for Cargo, Mix and Gradle.
+- **Modules.** `XcodeBuildTestImpact` maps the `-workspace` or `-project` (or the one in the working directory) with XcodeGraphMapper and takes the `-scheme`'s unit and UI test targets: the `-testPlan`'s, else the scheme's default test plan's, else its testables, leaving out skipped ones. The caller's `-only-testing` keeps the modules it names and a whole-module `-skip-testing` drops one, so the selection decides among the tests the caller asked for. A run without `-scheme` doesn't select.
+- **Build context and platform.** The `xcode` block takes `-scheme`, `-testPlan` and `-destination`; the platform comes from the destination, else from the one platform every test target shares.
+- **`affected_modules`** come from the same mapped graph (`TestImpactAffectedModules`), and the local packages it references add to the coverage paths.
+- **Applying the skip list.** Without generation there is nothing to prune: a `{module}` entry becomes `-skip-testing:Module` and single tests go to the skip file, as on a shard. The module is still built, since `-skip-testing` doesn't stop xcodebuild building it.
+- **Split build and test.** `build-for-testing` decides before it builds and writes the impact run and skip list into the run metadata of the `-testProductsPath` bundle and next to the `.xctestrun` in `Build/Products`; `test-without-building` restores it from `-testProductsPath`, or from the `-xctestrun`'s directory when the metadata is newer than the `.xctestrun`, and applies it. A sharded build hands the impact run to the shard plan and persists no skip list; each shard applies its share (`shard.skippedTests`).
+- **Everything skipped.** xcodebuild fails a run whose every test bundle is skipped ("There are no test bundles available to test"), which happens when the server allows whole-module skips (a client diff) or `-only-testing` names only skipped modules. So when the skip list's modules cover every module the run tests (the scheme's in scope, or for `test-without-building` and shards the `.xctestrun`'s after `-only-testing` and `-skip-testing`), xcodebuild doesn't run: the run publishes a completed empty run, whose upload carries an empty partial `xccov` coverage block (`TestService.skippedRunCoverage`) so the server folds the commit with every skipped test carried, as `tuist test` does.
+- **Turning it off** is `--no-selective-testing` on both commands (`TUIST_TEST_SELECTIVE_TESTING`).
+- **`project.pbxproj` is tracked.** A plain project with file references changes it whenever a file is added, removed or renamed, so those commits fall back; synchronized folders keep most of them selecting (see [Rule inputs on Xcode](#rule-inputs-on-xcode)).
 
 ### Acceptance tests
 

@@ -453,7 +453,9 @@ defmodule Atlas.Orbit.Runs do
     Process.get({__MODULE__, :result})
   end
 
-  defp legacy_compaction, do: [compactor: {ToolResultPrune, keep_recent: 2, max_size: 4_000}]
+  # Image runs rely on the two newest tool results staying whole; batch: 0
+  # keeps exactly two instead of eliding them in batches.
+  defp legacy_compaction, do: [compactor: {ToolResultPrune, keep_recent: 2, batch: 0, max_size: 4_000}]
 
   defp resume_prompt do
     "You were interrupted by a server restart while answering. Continue from where you left off and answer the request above."

@@ -132,6 +132,7 @@ config :tuist, Tuist.TestImpactAnalysis.Storage, param_bytes: 2_000
 # parts of its suites, as a large run does.
 config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20, confirm_interval_ms: 0
 config :tuist, Tuist.Tests.Coverage.Deltas, confirm_interval_ms: 0
+config :tuist, Tuist.Webhooks.Workers.DeliveryWorker, delivery_deadline_ms: 1_000
 
 # Keep ClickHouse buffer writes in the calling test process so they share the sandboxed transaction.
 config :tuist, TuistCommon.Ingestion.Bufferable, write_through_repo: true

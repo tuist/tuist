@@ -1248,6 +1248,52 @@ defmodule Tuist.Runners.DispatchTest do
       assert own == "#{prefix}-ber1-26-6"
     end
 
+    test "a line's shape trial pool takes only accounts on the shape trial flag, and the line claims its jobs", %{
+      account: account,
+      prefix: prefix
+    } do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      line = "#{prefix}-ber1-bundle-26"
+      trial = "#{line}-trial-9vcpu"
+
+      for owner <- [account, other] do
+        Repo.insert!(%Profile{
+          account_id: owner.id,
+          name: "bundled",
+          platform: :macos,
+          xcode_version: "26.4.1",
+          vcpus: Catalog.default_shape(:macos).vcpus,
+          memory_gb: Catalog.default_shape(:macos).memory_gb
+        })
+      end
+
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.4.1"]}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          line => %{site: "ber1", platform: :macos},
+          trial => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      stub(FunWithFlags, :enabled?, fn
+        :runner_shape_trial, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      assert {:ok, %{pool_name: ^trial} = target} = Dispatch.resolve_dispatch_target(account, ["tuist-bundled"])
+      # The job keeps the profile's shape, so billing and limits stay the same.
+      assert target.vcpus == Catalog.default_shape(:macos).vcpus
+
+      assert {:ok, %{pool_name: ^line}} = Dispatch.resolve_dispatch_target(other, ["tuist-bundled"])
+
+      # The line's runners take the trial's queued jobs; the trial is not an image candidate.
+      assert Catalog.claimable_fleet_names(line) == [line, trial]
+      assert Catalog.candidate_pool_name(line) == nil
+    end
+
     test "a runner image rollout that owns the candidate pool routes it by wave instead of the flag", %{
       account: account,
       prefix: prefix
@@ -1318,6 +1364,49 @@ defmodule Tuist.Runners.DispatchTest do
       rollout |> Ecto.Changeset.change(status: :aborted) |> Repo.update!()
       assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
       assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
+    end
+
+    test "a Linux runner image rollout routes its started waves to the shape's open candidate pool", %{account: account} do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      {:ok, _} = Profiles.create(account, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+      {:ok, _} = Profiles.create(other, %{name: "linux-rollout", platform: :linux, vcpus: 2, memory_gb: 8})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-linux-rollout"])
+        pool
+      end
+
+      line = pool_of.(account)
+      candidate = line <> "-candidate"
+
+      rollout =
+        Repo.insert!(%ImageRollout{
+          release: "0.84.0",
+          mode: :progressive,
+          platform: :linux,
+          wave_started_at: DateTime.truncate(DateTime.utc_now(), :second)
+        })
+
+      line_row =
+        Repo.insert!(%ImageRolloutLine{
+          runner_image_rollout_id: rollout.id,
+          line: "linux.2vcpu-8gb",
+          candidate_pool: candidate,
+          target_image: "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("a", 64)
+        })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      # Not opened yet: no candidate pool exists to route to.
+      assert pool_of.(account) == line
+
+      line_row
+      |> Ecto.Changeset.change(candidate_opened_at: DateTime.truncate(DateTime.utc_now(), :second))
+      |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == line
     end
 
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do

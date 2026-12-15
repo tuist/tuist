@@ -1151,6 +1151,7 @@ defmodule Tuist.RunnersTest do
 
       assert_receive {:jit_labels, labels}
       assert "shape-linux-4vcpu-16gb" in labels
+      assert "tuist-env-test" in labels
     end
 
     test "tries the next queued job after losing a claim race" do
@@ -1398,13 +1399,51 @@ defmodule Tuist.RunnersTest do
 
       stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
 
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
-
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", excluded_account_ids, [], [], _k ->
-        assert excluded_account_ids == [exhausted_account_id]
-        {:error, :empty}
+      stub(Jobs, :pick_queued_top_k, fn
+        "fleet-a", [], [], [], _k -> {:ok, [candidate]}
+        "fleet-a", [^exhausted_account_id], [], [], _k -> {:error, :empty}
       end)
 
+      reject(&Claims.attempt/6)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      # Every idle runner polls the same queued job; it is one refused job.
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "allowance_exhausted"}}
+      refute_received {:refused, _, _}
+    end
+
+    test "leaves a queued job for the next poll when its allowance cannot be checked" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default", workflow_job_id: 90_122)
+
+      stub(Tuist.Accounts, :get_account_by_id, fn _id ->
+        raise DBConnection.ConnectionError, message: "connection not available", reason: :queue_timeout
+      end)
+
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
       reject(&Claims.attempt/6)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
@@ -2211,7 +2250,7 @@ defmodule Tuist.RunnersTest do
   end
 
   describe "scaling_signals_for_fleet/1" do
-    defp queue_job(account, workflow_job_id, fleet_name, resources) do
+    defp queue_job(account, workflow_job_id, fleet_name, resources, label \\ "") do
       :ok =
         Jobs.enqueue(%{
           workflow_job_id: workflow_job_id,
@@ -2227,8 +2266,45 @@ defmodule Tuist.RunnersTest do
           job_name: "build",
           head_branch: "main",
           head_sha: "deadbeef",
-          requested_dispatch_label: ""
+          requested_dispatch_label: label
         })
+    end
+
+    test "a Linux line pool counts the jobs routed to its candidate, which asks only for its probe" do
+      account = account_fixture()
+      line = "tuist-runner-pool-linux-4vcpu-16gb"
+      candidate = line <> "-candidate"
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+
+      stub(Catalog, :candidate_pool_name, fn
+        ^line -> candidate
+        _pool -> nil
+      end)
+
+      # A customer job routed to the candidate through its profile is the
+      # line's demand, since the line's runners take it.
+      queue_job(account, 92_001, candidate, resources, Profile.prefix() <> "linux")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+
+      assert %{queued: 0, withheld: 0, p95_concurrent_last_hour: 0, learned_warm_floor: 0} =
+               Runners.scaling_signals_for_fleet(candidate)
+
+      # The line probe names the candidate's own label, so only the candidate
+      # runs it, and the line does not count it. A waiting customer job keeps
+      # the seat for itself (the peak guard).
+      queue_job(account, 92_002, candidate, resources, "shape-linux-4vcpu-16gb-candidate")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
+
+      # Once no customer job waits, the candidate asks for the probe.
+      assert {:ok, _} = Jobs.complete(92_001, "success")
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(candidate)
+
+      # A customer job queued on the line itself holds the probe too.
+      queue_job(account, 92_003, line, resources, Profile.prefix() <> "linux")
+      assert %{queued: 1} = Runners.scaling_signals_for_fleet(line)
+      assert %{queued: 0} = Runners.scaling_signals_for_fleet(candidate)
     end
 
     test "reports full queue depth while the account has headroom" do
@@ -2441,6 +2517,7 @@ defmodule Tuist.RunnersTest do
       pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb"
       bundle_pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{bundle}-#{gb}gb"
       now = DateTime.utc_now()
+      burst_ago = 5_400 + now.minute * 60 + now.second
 
       stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
 
@@ -2475,12 +2552,13 @@ defmodule Tuist.RunnersTest do
       end
 
       Buffer.insert_all([
-        # The default image: a burst of three 2 h ago (`macos`, the default
-        # Xcode's bundle, and an event from before templates were recorded),
-        # then a warm claim 10 minutes ago.
-        started.("macos", "template", gb, 7_200),
-        started.("macos-bundle-26-xcode-26-6", "template", gb, 7_190),
-        started.("", "template", gb, 7_180),
+        # The default image: a burst of three about 2 h ago, 50 s apart
+        # (`macos`, the default Xcode's bundle, and an event from before
+        # templates were recorded), ending half past an hour so it stays in
+        # one, then a warm claim 10 minutes ago.
+        started.("macos", "template", gb, burst_ago + 100),
+        started.("macos-bundle-26-xcode-26-6", "template", gb, burst_ago + 50),
+        started.("", "template", gb, burst_ago),
         started.("macos", "warm", gb, 600),
         # Another image's boot counts only toward its own pool.
         started.("macos-#{bundle}-xcode-27-2", "template", gb, 3 * 3_600),

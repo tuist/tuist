@@ -89,7 +89,8 @@ func newMetrics(registry prometheus.Registerer) *metrics {
 // observePhases records how long each phase of an executed action took, so a
 // slow action can be attributed to queueing, input fetch, the command itself
 // or output upload. Phases with a missing or reversed timestamp are skipped.
-func (m *metrics) observePhases(md *re.ExecutedActionMetadata, queueWaits map[string]int64) {
+// The log line names the project; the metrics carry no account label.
+func (m *metrics) observePhases(project string, md *re.ExecutedActionMetadata, queueWaits map[string]int64) {
 	if md == nil {
 		return
 	}
@@ -123,12 +124,13 @@ func (m *metrics) observePhases(md *re.ExecutedActionMetadata, queueWaits map[st
 	if slowInputs {
 		line += casReads(md)
 	}
-	log.Print("action phases:" + line)
+	log.Print("action phases: project=" + project + line)
 }
 
 // slowInputFetch is the input-fetch duration from which the phase log line
-// also carries the executor's CAS read summary.
-const slowInputFetch = 5 * time.Second
+// also carries the executor's CAS read summary. Warm actions fetch inputs in
+// about 100 ms, so half a second already says where an action's time went.
+const slowInputFetch = 500 * time.Millisecond
 
 // casReadsKind marks the executor's CAS read summary in auxiliary metadata
 // (see executor.casReadTimings).

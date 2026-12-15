@@ -1,18 +1,22 @@
 defmodule Tuist.Runners.RemoteBuilds do
   @moduledoc """
-  Remote Apple builds and tests, what `tuist xcodebuild build|test --remote`
-  submits.
+  Remote builds: what `tuist xcodebuild build|test --remote` and
+  `tuist gradle --remote` submit.
 
-  A remote build is an API runner job (`Tuist.Runners.APIJobs`) on one of the
-  account's macOS runner profiles: the one whose Xcode (and macOS, when
-  pinned) matches the repository's `[sandbox.macos]` table, or the first by
-  name when the table pins none. The caller never sends a script. The server
+  A remote build is an API runner job (`Tuist.Runners.APIJobs`). An Apple
+  build or test runs on one of the account's macOS runner profiles: the one
+  whose Xcode (and macOS, when pinned) matches the repository's
+  `[sandbox.macos]` table, or the first by name when the table pins none. A
+  Gradle build (action `gradle`) runs on the Linux profile `[remote.linux]`
+  names, or the first by name that runs Tuist's image, which carries the
+  Android SDK (`gradle_script/3`). The caller never sends a script. The server
   writes it from the request, and `runner_remote_builds`
-  (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job.
+  (`RemoteBuilds.RemoteBuild`) records what the job adds to an API job; a
+  Gradle build keeps its command line in `scheme`.
 
-  The job checks out a pushed commit of the project's connected GitHub
-  repository at the path CI checks it out at, applies the working-tree patch
-  the CLI uploaded (`create_source/1`), and attaches the repository's CI
+  The job checks out a commit at the path CI checks it out at, applies the
+  working-tree patch the CLI uploaded (`create_source/1`), and attaches the
+  project's connected GitHub repository's CI
   cache volumes: Tuist's Xcode and module caches and the keys
   `[[remote.macos.caches]]` lists. It reads them and never saves them
   (`CacheVolumes.Identity`), since the patch is unreviewed. It then runs the
@@ -22,11 +26,19 @@ defmodule Tuist.Runners.RemoteBuilds do
   `tuist xcodebuild`. A build whose product is an app is shared as a Preview,
   private and without notifications (`preview_upload/1`).
 
-  The clone token and the account token that uploads the Preview are minted
-  when a runner claims the job (`put_acquisition/2`), because a job can wait
-  in the queue longer than an installation token lives.
+  The CLI uploads the commit too, as a Git bundle of it alone, and sends the
+  repository's `tuist.toml`, so a build never reads the repository through
+  the GitHub App, whose permissions do not include its contents. Builds from
+  CLIs that predate the upload clone the pushed commit with an installation
+  token and read `tuist.toml` from the default branch.
 
-  The patch is customer source, so it is deleted once its job completes
+  The account token that uploads the Preview, the URLs the source downloads
+  from, the account's build secrets (`Tuist.Runners.Secrets`) and, for a
+  clone, the clone token are added when a runner claims the job
+  (`put_acquisition/2`), because a job can wait in the queue longer than
+  those tokens live.
+
+  The upload is customer source, so it is deleted once its job completes
   (`job_completed/1`), with its project (`delete_project_sources/1`) and
   account (`source_prefix/1`), and in any case once no job could still apply
   it, which also removes an upload no build used.
@@ -47,17 +59,24 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Runners.Secrets
   alias Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Storage
   alias Tuist.VCS.GitHubAppInstallation
 
   @actions ~w(build test)
+  @max_gradle_arguments 100
+  # Temurin's feature release when `[remote.linux]` pins none and the image
+  # has no JDK: every Android Gradle Plugin since 7.0 runs on it.
+  @default_java "17"
+  @cli_version ~r"\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z"
   @default_configuration "Debug"
   @build_destination "generic/platform=iOS Simulator"
   @timeout_minutes 60
   @max_value_bytes 255
   @max_only_testing 100
+  @max_config_bytes 64 * 1024
   @source_upload_seconds 600
   # How long a queued build can still apply its patch: a day in the queue
   # (`APIJobs`' queue TTL) and the job's timeout, with an hour to spare. An
@@ -77,6 +96,10 @@ defmodule Tuist.Runners.RemoteBuilds do
     echo "No available iPhone simulator on this image. Pass a destination." >&2
     exit 1
   fi
+  # On a VM that just started, xcodebuild can find CoreSimulator's runtimes not
+  # yet loaded and fail to reach the test runner. Booting and waiting first
+  # leaves xcodebuild a ready simulator; if it won't boot, xcodebuild reports why.
+  xcrun simctl bootstatus "$device" -b >/dev/null || true
   """
 
   # Tuist's own volumes, as the module-cache and xcode-cache actions attach
@@ -118,17 +141,24 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc """
   Queues a remote build or test of `project` at a commit.
 
-  `attrs` takes `action` (`build` or `test`), `scheme`, `commit_sha`, and
+  A Gradle build takes `action` `gradle`, `arguments` (what the job passes to
+  the Gradle wrapper), optionally `directory` (the wrapper's directory,
+  relative to the repository root) and `cli_version` (the Tuist release that
+  shares its APK), and the source, config, `preview` and who-queued-it
+  fields below. Otherwise `attrs` takes `action` (`build` or `test`), `scheme`, `commit_sha`, and
   optionally `ref`, `configuration` (Debug by default), `destination`,
   `workspace` or `project_path` (a path relative to the repository root),
   `only_testing` (test only), `source_id` (from `create_source/1`),
-  `preview` (false skips the Preview) and `idempotency_key`, and who queued
+  `source_bundle` (true when the source includes the commit's bundle, which
+  the job checks out instead of cloning), `config` (the repository's
+  `tuist.toml`, read from GitHub when absent), `preview` (false skips the
+  Preview) and `idempotency_key`, and who queued
   it: `created_by_user_id` and `created_by_token_id`.
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
-  `:repository_config_unavailable`, `:invalid_repository_config` or
-  `:no_macos_profile`.
+  `:repository_config_unavailable`, `:invalid_repository_config`,
+  `:no_macos_profile` or `:no_linux_profile`.
   """
   def create(%Project{} = project, attrs) when is_map(attrs) do
     project = Repo.preload(project, [:account, vcs_connection: :github_app_installation])
@@ -136,13 +166,16 @@ defmodule Tuist.Runners.RemoteBuilds do
     with {:ok, request} <- validate(attrs),
          :ok <- source_unused(request.source_id),
          {:ok, repository, installation} <- repository(project),
-         {:ok, setup} <- setup(project.account, repository),
-         {:ok, profile} <- profile(project.account, setup) do
+         {:ok, setup} <- setup(project.account, repository, request.config, setup_kind(request)),
+         {:ok, profile} <- profile(project.account, setup, request) do
       APIJobs.create_job(project.account, %{
         profile: profile.name,
         repository: repository,
         repository_url: "#{String.trim_trailing(installation.client_url, "/")}/#{repository}.git",
-        github_clone: %{"installation_id" => installation.id, "repository" => repository_name(repository)},
+        github_clone:
+          if(!request.source_bundle,
+            do: %{"installation_id" => installation.id, "repository" => repository_name(repository)}
+          ),
         commit_sha: request.commit_sha,
         ref: request.ref,
         name: "#{request.action} #{request.scheme}",
@@ -159,6 +192,7 @@ defmodule Tuist.Runners.RemoteBuilds do
             scheme: request.scheme,
             repository_id: repository_id(installation, repository),
             source_id: request.source_id,
+            source_bundle: request.source_bundle,
             created_by_user_id: attrs[:created_by_user_id],
             created_by_token_id: attrs[:created_by_token_id]
           })
@@ -177,10 +211,32 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
+  @doc "What to tell whoever queued a build that `create/2` refused, through the API or MCP."
+  def error_message(:repository_not_connected), do: "Connect the project to its GitHub repository to build it remotely."
+
+  def error_message(:no_macos_profile),
+    do:
+      "No macOS runner profile matches the Xcode and macOS the repository's tuist.toml pins. Create one, or change the pin."
+
+  def error_message(:no_linux_profile),
+    do:
+      "The account has no Linux runner profile on Tuist's image, or none named as the repository's [remote.linux] table asks. Create one, or change the table."
+
+  def error_message(:invalid_repository_config),
+    do: "The [sandbox] or [remote] tables of the repository's tuist.toml are invalid."
+
+  def error_message(:repository_config_unavailable),
+    do: "The repository's tuist.toml could not be read from GitHub. Try again."
+
+  def error_message(:allowance_exhausted), do: "The account's runner allowance is exhausted."
+  def error_message(:unknown_profile), do: "No runner profile matches the profile field."
+  def error_message({:invalid, field}), do: "The #{field} field is invalid."
+
   @doc """
-  Reserves the object a remote build's working-tree patch is uploaded to:
-  `{:ok, %{source_id: id, upload_url: url}}`. The URL takes one `PUT` for
-  ten minutes.
+  Reserves the objects a remote build's source is uploaded to:
+  `{:ok, %{source_id: id, upload_url: url, bundle_upload_url: url}}`. The
+  first takes the working-tree patch, the second a Git bundle of the commit;
+  each takes one `PUT` for ten minutes.
   """
   # The reservation's own deletion skips a patch a build applies: that build
   # deletes it when it completes or its own retention passes.
@@ -196,7 +252,9 @@ defmodule Tuist.Runners.RemoteBuilds do
      %{
        source_id: source_id,
        upload_url:
-         Storage.generate_upload_url(source_key(account.id, source_id), account, expires_in: @source_upload_seconds)
+         Storage.generate_upload_url(source_key(account.id, source_id), account, expires_in: @source_upload_seconds),
+       bundle_upload_url:
+         Storage.generate_upload_url(bundle_key(account.id, source_id), account, expires_in: @source_upload_seconds)
      }}
   end
 
@@ -212,7 +270,10 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc "The object key of an uploaded patch."
   def source_key(account_id, source_id), do: source_prefix(account_id) <> "#{source_id}.patch"
 
-  @doc "The prefix of all of an account's uploaded patches."
+  @doc "The object key of an uploaded commit bundle."
+  def bundle_key(account_id, source_id), do: source_prefix(account_id) <> "#{source_id}.bundle"
+
+  @doc "The prefix of all of an account's uploaded sources."
   def source_prefix(account_id), do: "runner-remote-builds/#{account_id}/"
 
   @doc "Deletes the patch of a completed job, when it is a remote build that uploaded one."
@@ -262,9 +323,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   @doc """
   Adds to a claimed job's payload what a remote build needs besides the
   clone token: an account token that only writes the project's Previews,
-  the URL the patch downloads from, and the server's URL and the project's
-  handle for the `tuist` commands. A token minted for an earlier claim of
-  the same job is deleted. Any other job's payload is returned unchanged.
+  the URLs the patch and the commit's bundle (`source_url`, which the runner
+  checks out) download from, the account's build secrets, and the server's
+  URL and the project's handle for the `tuist` commands. A token minted for
+  an earlier claim of the same job is deleted. Any other job's payload is
+  returned unchanged.
   """
   def put_acquisition(payload, %{workflow_job_id: workflow_job_id, account_id: account_id}) do
     case Repo.one(
@@ -307,20 +370,15 @@ defmodule Tuist.Runners.RemoteBuilds do
         {:ok, _} = remote_build |> Ecto.Changeset.change(token_id: token.id) |> Repo.update()
         if previous, do: Repo.delete_all(from(t in Accounts.AccountToken, where: t.id == ^previous))
 
+        # Tuist's own variables win over a secret of the same name, which
+        # `Secrets` refuses anyway.
         secrets =
-          Map.merge(payload["secrets"] || %{}, %{"TUIST_TOKEN" => value}, fn _key, _old, new -> new end)
+          (payload["secrets"] || %{})
+          |> Map.merge(Secrets.values(account.id))
+          |> Map.put("TUIST_TOKEN", value)
 
-        secrets =
-          if remote_build.source_id,
-            do:
-              Map.put(
-                secrets,
-                "TUIST_REMOTE_BUILD_SOURCE_URL",
-                Storage.generate_download_url(source_key(account.id, remote_build.source_id), account,
-                  expires_in: payload["timeout_seconds"] || @timeout_minutes * 60
-                )
-              ),
-            else: secrets
+        {payload, secrets} =
+          put_source_urls(payload, secrets, remote_build, payload["timeout_seconds"] || @timeout_minutes * 60)
 
         env =
           Map.merge(payload["env"] || %{}, %{
@@ -333,6 +391,19 @@ defmodule Tuist.Runners.RemoteBuilds do
       _ ->
         {:error, :remote_build_token_unavailable}
     end
+  end
+
+  # The patch's URL reaches the script as a secret; the bundle's, the job
+  # runner, which fetches it in place of cloning.
+  defp put_source_urls(payload, secrets, %RemoteBuild{source_id: nil}, _expires_in), do: {payload, secrets}
+
+  defp put_source_urls(payload, secrets, %RemoteBuild{account: account} = remote_build, expires_in) do
+    url = &Storage.generate_download_url(&1, account, expires_in: expires_in)
+    secrets = Map.put(secrets, "TUIST_REMOTE_BUILD_SOURCE_URL", url.(source_key(account.id, remote_build.source_id)))
+
+    if remote_build.source_bundle,
+      do: {Map.put(payload, "source_url", url.(bundle_key(account.id, remote_build.source_id))), secrets},
+      else: {payload, secrets}
   end
 
   @doc """
@@ -381,6 +452,30 @@ defmodule Tuist.Runners.RemoteBuilds do
     remote_build |> Ecto.Changeset.change(preview_id: preview_id) |> Repo.update()
   end
 
+  defp validate(%{action: "gradle"} = attrs) do
+    with {:ok, arguments} <- gradle_arguments(attrs),
+         {:ok, directory} <- directory(attrs),
+         {:ok, source_id} <- source_id(attrs),
+         {:ok, source_bundle} <- source_bundle(attrs, source_id),
+         {:ok, config} <- config(attrs) do
+      {:ok,
+       %{
+         action: "gradle",
+         arguments: arguments,
+         # What the job's name and the record show, within their 255 characters.
+         scheme: arguments |> Enum.join(" ") |> String.slice(0, 200),
+         directory: directory,
+         cli_version: if(is_binary(attrs[:cli_version]) and attrs[:cli_version] =~ @cli_version, do: attrs[:cli_version]),
+         source_id: source_id,
+         source_bundle: source_bundle,
+         config: config,
+         preview: attrs[:preview] != false,
+         commit_sha: attrs[:commit_sha],
+         ref: attrs[:ref] || ""
+       }}
+    end
+  end
+
   defp validate(attrs) do
     with {:ok, action} <- one_of(attrs, :action, @actions),
          {:ok, scheme} <- value(attrs, :scheme, required: true),
@@ -388,7 +483,9 @@ defmodule Tuist.Runners.RemoteBuilds do
          {:ok, destination} <- value(attrs, :destination),
          {:ok, container} <- container(attrs),
          {:ok, only_testing} <- only_testing(attrs, action),
-         {:ok, source_id} <- source_id(attrs) do
+         {:ok, source_id} <- source_id(attrs),
+         {:ok, source_bundle} <- source_bundle(attrs, source_id),
+         {:ok, config} <- config(attrs) do
       {:ok,
        %{
          action: action,
@@ -398,6 +495,8 @@ defmodule Tuist.Runners.RemoteBuilds do
          container: container,
          only_testing: only_testing,
          source_id: source_id,
+         source_bundle: source_bundle,
+         config: config,
          preview: action == "build" and attrs[:preview] != false,
          commit_sha: attrs[:commit_sha],
          ref: attrs[:ref] || ""
@@ -415,6 +514,24 @@ defmodule Tuist.Runners.RemoteBuilds do
           {:ok, id} -> {:ok, id}
           :error -> {:error, {:invalid, "source_id"}}
         end
+    end
+  end
+
+  # A bundle is uploaded with the patch, under its source ID.
+  defp source_bundle(attrs, source_id) do
+    case attrs[:source_bundle] do
+      nil -> {:ok, false}
+      false -> {:ok, false}
+      true when is_binary(source_id) -> {:ok, true}
+      _ -> {:error, {:invalid, "source_bundle"}}
+    end
+  end
+
+  defp config(attrs) do
+    case attrs[:config] do
+      nil -> {:ok, nil}
+      config when is_binary(config) and byte_size(config) <= @max_config_bytes -> {:ok, config}
+      _ -> {:error, {:invalid, "config"}}
     end
   end
 
@@ -451,6 +568,28 @@ defmodule Tuist.Runners.RemoteBuilds do
       {:ok, {flag, path}}
     else
       {:error, {:invalid, field}}
+    end
+  end
+
+  defp gradle_arguments(attrs) do
+    case attrs[:arguments] do
+      [_ | _] = arguments when length(arguments) <= @max_gradle_arguments ->
+        if Enum.all?(arguments, &valid_value?/1), do: {:ok, arguments}, else: {:error, {:invalid, "arguments"}}
+
+      _ ->
+        {:error, {:invalid, "arguments"}}
+    end
+  end
+
+  defp directory(attrs) do
+    case attrs[:directory] do
+      nil ->
+        {:ok, "."}
+
+      directory ->
+        if valid_value?(directory) and not String.starts_with?(directory, "/") and ".." not in Path.split(directory),
+          do: {:ok, directory},
+          else: {:error, {:invalid, "directory"}}
     end
   end
 
@@ -497,15 +636,41 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
-  defp setup(account, repository) do
-    case RepositorySetups.config(account, repository, :remote) do
+  defp setup_kind(%{action: "gradle"}), do: :remote_linux
+  defp setup_kind(_request), do: :remote
+
+  defp setup(_account, _repository, config, kind) when is_binary(config) do
+    case RepositorySetups.parse(config, kind) do
+      {:ok, setup} -> {:ok, setup}
+      {:error, _reason} -> {:error, :invalid_repository_config}
+    end
+  end
+
+  defp setup(account, repository, nil, kind) do
+    case RepositorySetups.config(account, repository, kind) do
       {:ok, setup} -> {:ok, setup}
       {:error, :invalid_repository_config} -> {:error, :invalid_repository_config}
       {:error, _reason} -> {:error, :repository_config_unavailable}
     end
   end
 
-  defp profile(account, setup) do
+  # The profile `[remote.linux]` names, whatever image it runs, or else the
+  # first by name on Tuist's image: an account image may lack the Android SDK.
+  defp profile(account, setup, %{action: "gradle"}) do
+    name = setup && setup[:profile]
+
+    Profile
+    |> where([p], p.account_id == ^account.id and p.platform == :linux)
+    |> order_by([p], asc: p.name)
+    |> Repo.all()
+    |> Enum.find(&if(name, do: &1.name == name, else: is_nil(&1.account_image_id)))
+    |> case do
+      nil -> {:error, :no_linux_profile}
+      profile -> {:ok, profile}
+    end
+  end
+
+  defp profile(account, setup, _request) do
     xcode = setup && setup[:xcode]
     os = setup && setup[:os]
 
@@ -528,13 +693,33 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   # The prepare script installs the checkout's mise tools in its own process;
   # the shims make them, `tuist` among them, available to the commands after it.
+  # The image's preinstalled Tuist comes last, for repositories that pin none,
+  # as for sandbox commands: CI jobs' PATH leaves it out.
   @mise_shims """
   if command -v mise >/dev/null 2>&1; then
     eval "$(mise activate bash --shims)"
   fi
+  export PATH="$PATH:/opt/tuist/cli/bin"
+  """
+
+  # xcodebuild otherwise refuses to run a package's macros and build tool
+  # plugins until someone trusts them in Xcode, which a runner has no one to
+  # do. CI sets the same defaults (`.github/workflows/app.yml`).
+  @skip_fingerprint_validation """
+  defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
+  defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidation -bool YES
+  """
+
+  # The Xcode cache proxy logs why the cache refused a credential (the
+  # server's status and message) only to a file the VM takes with it, so a
+  # build that lost its remote cache to a refusal shows those lines.
+  @cache_refusals """
+  trap 'grep -h "cache credential refused" "$HOME/.local/state/tuist/cas.log" >&2 2>/dev/null || true' EXIT
   """
 
   @doc false
+  def script(%{action: "gradle"} = request, setup, repository), do: gradle_script(request, setup, repository)
+
   def script(request, setup, repository) do
     [
       checkout_at_ci_path(repository),
@@ -543,6 +728,8 @@ defmodule Tuist.Runners.RemoteBuilds do
       Enum.map_join((setup && setup[:caches]) || [], &cache_volume/1),
       @mise_shims,
       prepare(setup),
+      @skip_fingerprint_validation,
+      @cache_refusals,
       generate(request),
       """
       tuist_derived_data="$HOME/Library/Developer/Xcode/DerivedData/tuist-remote-build"
@@ -590,7 +777,20 @@ defmodule Tuist.Runners.RemoteBuilds do
   defp prepare(_setup), do: nil
 
   # A Tuist project generates in the directory of the workspace or project
-  # the build names, which a monorepo keeps below the repository root.
+  # the build names, which a monorepo keeps below the repository root. As in
+  # CI, `tuist setup cache` starts the Xcode cache proxy before generating,
+  # since the project's compilation cache reaches Tuist's remote cache only
+  # through it.
+  #
+  # Like CI's `tuist generate App`, it focuses on the scheme's target, so the
+  # project's other targets come from the module cache as binaries instead of
+  # compiling from source. A scheme that names no target (the CLI says "The
+  # following targets were not found") generates the whole project.
+  #
+  # A package `.build` restored from the cache volume CI's `tuist/install`
+  # action keeps links its packages into the volume's `dependency-cache`, and
+  # a plain `tuist install` can't read them, so it installs with the action's
+  # flags then (`.github/actions/install`).
   defp generate(request) do
     directory =
       case request.container do
@@ -599,9 +799,29 @@ defmodule Tuist.Runners.RemoteBuilds do
       end
 
     """
+    tuist_install() {
+      tuist_scratch="$(pwd -P)/.build"
+      [ -f Tuist/Package.swift ] && tuist_scratch="$(pwd -P)/Tuist/.build"
+      if [ -d "$tuist_scratch/dependency-cache" ]; then
+        tuist install --force-resolved-versions --scratch-path "$tuist_scratch" --cache-path "$tuist_scratch/dependency-cache" --cached-directory-materialization=symlink
+      else
+        tuist install
+      fi
+    }
+    tuist_generate() {
+      tuist_generate_log=$(mktemp)
+      if tuist generate #{quote_arg(request.scheme)} --no-open >"$tuist_generate_log" 2>&1; then
+        cat "$tuist_generate_log"
+      elif grep -q "targets were not found" "$tuist_generate_log"; then
+        tuist generate --no-open
+      else
+        cat "$tuist_generate_log" >&2
+        return 1
+      fi
+    }
     tuist_project_dir=#{quote_arg(directory)}
     if [ -f "$tuist_project_dir/Tuist.swift" ] || [ -f "$tuist_project_dir/Project.swift" ] || [ -f "$tuist_project_dir/Workspace.swift" ] || [ -f "$tuist_project_dir/Tuist/Config.swift" ]; then
-      (cd "$tuist_project_dir" && tuist install && tuist generate --no-open)
+      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist_install && tuist_generate)
     fi
     unset tuist_project_dir
     """
@@ -667,6 +887,116 @@ defmodule Tuist.Runners.RemoteBuilds do
       rm -rf "$tuist_share_dir"
     else
       echo "The scheme built no app, so there is no Preview."
+    fi
+    """
+  end
+
+  # Where CI's gradle-cache step keeps Gradle's user home, on the `tuist-gradle`
+  # volume: its caches and wrapper distributions.
+  @gradle_cache %{key: "tuist-gradle", paths: ["~/.gradle/caches", "~/.gradle/wrapper"], size: nil}
+
+  @doc """
+  The script of a Gradle build. Like an Apple build's, it checks out at CI's
+  path and applies the patch, then attaches the `tuist-gradle` volume and the
+  `[[remote.linux.caches]]` keys read-only, installs a JDK, runs the
+  `prepare` script and, in `directory`, the Gradle wrapper with the request's
+  arguments. Tuist's Gradle plugin, when the project applies it, reads the
+  remote build cache with the job's token (whose stores Tuist refuses, which
+  the plugin tolerates) and reports the build and its tests. When the build
+  wrote one signed, non-test APK, the Tuist release that queued it shares the
+  APK as a Preview, as an Apple build's app.
+  """
+  def gradle_script(request, setup, repository) do
+    [
+      checkout_at_ci_path(repository),
+      @apply_source,
+      Enum.map_join([@gradle_cache | (setup && setup[:caches]) || []], &cache_volume/1),
+      jdk(setup && setup[:java]),
+      prepare(setup),
+      """
+      cd #{quote_arg(request.directory)}
+      if [ ! -f ./gradlew ]; then
+        echo "There is no gradlew in $PWD. Remote builds run the project's Gradle wrapper." >&2
+        exit 1
+      fi
+      [ -x ./gradlew ] || chmod +x ./gradlew
+      tuist_gradle_started=$(mktemp)
+      """,
+      Enum.join(["./gradlew" | Enum.map(request.arguments, &quote_arg/1)], " ") <> "\n",
+      if(request.preview, do: share_apk(request))
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join()
+  end
+
+  # Tuist's Linux image carries the Android SDK but no JDK, which CI jobs
+  # install themselves. Without a pin, a JDK the image has (an account image
+  # may) is used. The JDK lives outside the checkout, so a cached volume never
+  # holds it.
+  defp jdk(java) do
+    """
+    tuist_java=#{if java, do: quote_arg(java), else: "''"}
+    if [ -n "$tuist_java" ] || ! command -v java >/dev/null 2>&1; then
+      tuist_java=${tuist_java:-#{@default_java}}
+      case "$(uname -m)" in
+        aarch64 | arm64) tuist_java_arch=aarch64 ;;
+        *) tuist_java_arch=x64 ;;
+      esac
+      tuist_jdk="$HOME/.cache/tuist-remote-build/jdk-$tuist_java"
+      if [ ! -x "$tuist_jdk/bin/java" ]; then
+        echo "Installing Temurin JDK $tuist_java"
+        rm -rf "$tuist_jdk"
+        mkdir -p "$tuist_jdk"
+        curl -fsSL --retry 3 "https://api.adoptium.net/v3/binary/latest/$tuist_java/ga/linux/$tuist_java_arch/jdk/hotspot/normal/eclipse" | tar -xz -C "$tuist_jdk" --strip-components=1
+      fi
+      export JAVA_HOME="$tuist_jdk"
+      export PATH="$JAVA_HOME/bin:$PATH"
+      unset tuist_java_arch tuist_jdk
+    fi
+    unset tuist_java
+    java -version 2>&1 | head -n 1
+    """
+  end
+
+  # The APK the build wrote: Android Gradle Plugin outputs, without test and
+  # unsigned ones, which a Preview cannot install. Several (flavors, ABI
+  # splits) leave the choice to the developer. Tuist's Linux image has no
+  # Tuist, so the release that queued the build is downloaded; a development
+  # CLI sends no version, and its builds share nothing.
+  defp share_apk(request) do
+    """
+    tuist_apks=$(find . -path '*/build/outputs/apk/*' -name '*.apk' -newer "$tuist_gradle_started" ! -path '*/androidTest/*' ! -name '*-unsigned.apk' 2>/dev/null | sort)
+    tuist_apk_count=$(printf '%s' "$tuist_apks" | grep -c . || true)
+    if [ "$tuist_apk_count" = 0 ]; then
+      echo "The build wrote no APK, so there is no Preview."
+    elif [ "$tuist_apk_count" != 1 ]; then
+      echo "The build wrote $tuist_apk_count APKs, so there is no Preview. Build one variant, such as :app:assembleDebug, to share it:"
+      printf '%s\\n' "$tuist_apks"
+    else
+      tuist_apk="$PWD/${tuist_apks#./}"
+      tuist_bin=$(command -v tuist || true)
+      tuist_version=#{if request.cli_version, do: quote_arg(request.cli_version), else: "''"}
+      if [ -z "$tuist_bin" ] && [ -n "$tuist_version" ]; then
+        tuist_bin="$HOME/.cache/tuist-remote-build/tuist-$tuist_version/tuist"
+        if [ ! -x "$tuist_bin" ]; then
+          mkdir -p "$(dirname "$tuist_bin")"
+          curl -fsSL --retry 3 "https://github.com/tuist/tuist/releases/download/$tuist_version/tuist-linux-$(uname -m).tar.gz" | tar -xz -C "$(dirname "$tuist_bin")"
+        fi
+      fi
+      if [ -z "$tuist_bin" ]; then
+        echo "This Tuist CLI is not a release, so there is no Preview."
+      else
+        echo "Sharing $(basename "$tuist_apk") as a Preview"
+        tuist_share_dir=$(mktemp -d)
+        printf 'project = "%s"\\n' "$TUIST_REMOTE_BUILD_PROJECT" >"$tuist_share_dir/tuist.toml"
+        if ! tuist_share_output=$(cd "$tuist_share_dir" && "$tuist_bin" share "$tuist_apk" 2>&1); then
+          case "$tuist_share_output" in
+            *"already exists"*) echo "The app is unchanged since an earlier build, whose Preview it keeps." ;;
+            *) echo "$tuist_share_output"; exit 1 ;;
+          esac
+        fi
+        rm -rf "$tuist_share_dir"
+      fi
     fi
     """
   end

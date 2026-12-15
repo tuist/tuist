@@ -84,6 +84,21 @@ defmodule Tuist.Kura.ReconcilerTest do
     assert %Server{status: :provisioning, current_image_tag: nil} = Repo.get!(Server, server.id)
   end
 
+  test "leaves a deployment deleted with its server mid-reconcile without applying it" do
+    {_account, server, _deployment} = create_server()
+
+    # The server row (and, by cascade, its deployment) goes away while the
+    # reconciler holds the deployment it read.
+    expect(Provisioner, :current_image_tag, fn %Server{id: id} ->
+      Repo.delete!(Repo.get!(Server, id))
+      {:error, :not_found}
+    end)
+
+    reject(&Provisioner.rollout/2)
+
+    assert :ok = Reconciler.reconcile_server(server)
+  end
+
   test "marks a deployment succeeded when the controller observes the requested image" do
     {_account, server, deployment} = create_server()
     {:ok, deployment} = Kura.mark_running(deployment)

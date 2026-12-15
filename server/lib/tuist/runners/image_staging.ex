@@ -14,6 +14,11 @@ defmodule Tuist.Runners.ImageStaging do
   is staged once every serving host holds the target, or, an hour after
   the release was reported, three quarters of them; and at once when no
   host serves it.
+
+  A Linux line is staged once its rollout exists:
+  `linux-runner-image-release.yml` reports a Linux release only after its
+  stage job waited for every Linux host to pull the image (up to an hour,
+  `.github/scripts/linux-runner-image-stage.sh`).
   """
   alias Tuist.Kubernetes.Client
   alias Tuist.Runners.ImageRolloutLine
@@ -21,9 +26,10 @@ defmodule Tuist.Runners.ImageStaging do
   @timeout_seconds 3600
   @read_timeout 15_000
 
-  def staged?(%ImageRolloutLine{baseline_image: nil}, _since), do: true
+  def staged?(:linux, %ImageRolloutLine{}, _since), do: true
+  def staged?(:macos, %ImageRolloutLine{baseline_image: nil}, _since), do: true
 
-  def staged?(%ImageRolloutLine{baseline_image: baseline, target_image: target}, %DateTime{} = since) do
+  def staged?(:macos, %ImageRolloutLine{baseline_image: baseline, target_image: target}, %DateTime{} = since) do
     case Client.list_nodes(golden_label(baseline), timeout: @read_timeout) do
       {:ok, %{"items" => nodes}} -> staged_on?(nodes, target, since, DateTime.utc_now())
       _error -> false

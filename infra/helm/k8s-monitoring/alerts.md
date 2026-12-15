@@ -10317,6 +10317,42 @@ many principals and attempts the address made and whether any later succeeded;
 the Cloudflare `leaked-credentials-challenge` rule and the sign-in rate limit
 already slow the attempts themselves.
 
+### nginx worker process crashed
+
+One rule (`nginx-worker-process-crashed`) in folder `Alerts`, group **nginx
+workers**, recorded in
+[`ingress-nginx-worker-crash-alert-rules.json`](ingress-nginx-worker-crash-alert-rules.json)
+and checked by `test-ingress-nginx-worker-crash-alert.py`. It is not
+provisioned yet: create it through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`, then change the live rule and the file together.
+Production only, Pulse SQL (`pulse-sql`), no pending period, routed through the
+policy tree.
+
+When an nginx worker dies on a signal, the master logs
+`[alert] <pid>#<tid>: worker process <pid> exited on signal <n>` and starts a
+new worker. The pod stays Ready and records no container restart, so nothing
+else notices. Only the connections that worker held are reset, and an
+attacker who keeps triggering a crash (CVE-2026-141128 on an unpatched
+ingress-nginx, for example) can keep a controller degraded without tripping
+the ingress SLO rules. The rule counts these lines in the last 15 minutes per
+`service_name` and signal, for every nginx whose stderr Pulse collects: the
+main and Kura regional ingress controllers, the RustFS gateway and the Kura
+peer demux.
+
+The pattern is anchored to the error-log prefix
+(`YYYY/MM/DD HH:MM:SS [alert] N#N: `). Access lines start with the client
+address and carry client-chosen paths and user agents, so that text cannot
+fire the rule. The anchor assumes Pulse stores the nginx line as the record
+body without a runtime prefix, as the ingress access-line rule above does.
+Before relying on the rule, preview query A against a time with a known worker
+exit. If the body has a prefix, A returns nothing, and that reads as healthy.
+
+Signals 11 (SIGSEGV) and 6 (SIGABRT) are crashes. Correlate them with the
+access lines of the same pod just before the exit, and check that the running
+controller image includes the patches in `infra/ingress-nginx-image/patches/`.
+Signal 9 is usually the kernel OOM killer: check the pod's memory against its
+limit.
+
 ## Useful investigation queries
 
 Current Kubernetes requests in flight:
