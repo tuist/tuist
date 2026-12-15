@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -494,7 +495,7 @@ func (c *Checkouts) Process(ctx context.Context, task CheckoutTask) {
 		keep = c.wait(task)
 		return
 	}
-	if errors.Is(err, errCheckoutNotJobCheckout) || errors.Is(err, errCheckoutLFSMissing) {
+	if errors.Is(err, errCheckoutNotJobCheckout) {
 		c.mu.Lock()
 		if c.refused == nil {
 			c.refused = map[string]time.Time{}
@@ -700,23 +701,20 @@ func (c *Checkouts) ingest(ctx context.Context, repo string, export *checkoutExp
 		exported[oid] = true
 	}
 	store := filepath.Join(repo, ".git", "lfs", "objects")
-	pointers := lfsPointers(listing)
-	missing := 0
-	for _, oid := range pointers {
-		if exported[oid] {
-			if err := export.copyLFS(oid, store); err != nil {
+	var absent []lfsPointer
+	for _, pointer := range lfsPointers(listing) {
+		if exported[pointer.OID] {
+			if err := export.copyLFS(pointer.OID, store); err != nil {
 				return false, err
 			}
 		}
-		if _, err := os.Stat(filepath.Join(store, oid[:2], oid[2:4], oid)); err != nil {
-			missing++
+		if !lfsStored(store, pointer.OID) {
+			absent = append(absent, pointer)
 		}
 	}
 	// The tip's tree is what every later job is handed, so it only moves to a
 	// default-branch commit, or starts at an eligible job's checkout (its commit or
-	// its pull request's test merge) when the lineage has no HEAD, and only when
-	// all its LFS objects are here: a pointer left in the working tree would be
-	// served as the file's content.
+	// its pull request's test merge) when the lineage has no HEAD.
 	tip := defaultTip
 	if !tip && cold && mayStartLineage(task) {
 		if tip, err = jobCheckout(git, export.Head, task.Commit); err != nil {
@@ -726,10 +724,16 @@ func (c *Checkouts) ingest(ctx context.Context, repo string, export *checkoutExp
 	if cold && !tip {
 		return false, errCheckoutNotJobCheckout
 	}
-	if cold && missing > 0 {
-		return false, fmt.Errorf("%w (%d of %d)", errCheckoutLFSMissing, missing, len(pointers))
+	if tip && !cold && export.Head != meta.Tip && len(absent) > 0 {
+		// A tip with every LFS object stays one: only a tip that already lacks
+		// some moves to a commit that does.
+		complete, err := lfsComplete(git, store, meta.Tip)
+		if err != nil {
+			return false, err
+		}
+		tip = !complete
 	}
-	if !tip || export.Head == meta.Tip || missing > 0 {
+	if !tip || export.Head == meta.Tip {
 		_, _ = git("gc", "--auto", "--quiet")
 		return false, nil
 	}
@@ -738,6 +742,25 @@ func (c *Checkouts) ingest(ctx context.Context, repo string, export *checkoutExp
 	}
 	if _, err := git("lfs", "checkout"); err != nil {
 		return false, err
+	}
+	// A file whose LFS object is not here is left out of the tree, never served
+	// as its pointer: the job's checkout restores it from the index through its
+	// own LFS settings, a pointer when the job skips LFS (as a fresh clone would
+	// give it) and the content when it fetches LFS. A file the index records as
+	// written would not be rewritten, and jobs that never fetch LFS export none,
+	// so their lineage would otherwise never get a master.
+	if len(absent) > 0 {
+		tree, err := os.OpenRoot(repo)
+		if err != nil {
+			return false, err
+		}
+		for _, pointer := range absent {
+			if err := tree.Remove(pointer.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				tree.Close()
+				return false, err
+			}
+		}
+		tree.Close()
 	}
 	// Record the stat data of smudged files in an index written after their
 	// mtimes. An entry modified in the second its index was written is racily
@@ -762,8 +785,26 @@ func (c *Checkouts) ingest(ctx context.Context, repo string, export *checkoutExp
 // every later job of the lineage exports again; these are refusals, not faults.
 var (
 	errCheckoutNotJobCheckout = fmt.Errorf("%w: checkout export is not the job's commit or its pull request merge", ErrWithheld)
-	errCheckoutLFSMissing     = fmt.Errorf("%w: checkout export lacks LFS objects its commit references", ErrWithheld)
 )
+
+func lfsStored(store, oid string) bool {
+	_, err := os.Stat(filepath.Join(store, oid[:2], oid[2:4], oid))
+	return err == nil
+}
+
+// lfsComplete reports whether every LFS object commit references is in store.
+func lfsComplete(git func(...string) ([]byte, error), store, commit string) (bool, error) {
+	listing, err := git("lfs", "ls-files", "--long", commit)
+	if err != nil {
+		return false, err
+	}
+	for _, pointer := range lfsPointers(listing) {
+		if !lfsStored(store, pointer.OID) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
 
 // onDefault reports whether the export is the server-verified commit of a
 // default-branch job.

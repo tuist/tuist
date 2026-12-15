@@ -621,9 +621,11 @@ populator as on macOS
   after its job, unpacked by `cachevolumes.ReceiveCheckoutExport` into
   `checkouts/.incoming/<uid>` and verified again by the build (`git index-pack
   --strict`, LFS SHA-256, the host writes the tree and index). A master only
-  starts from, and only advances to, a default-branch commit with all its LFS
-  objects; other exports only add objects. A master that advanced is published
-  as the volume's HEAD.
+  starts from, and only advances to, a default-branch commit; other exports
+  only add objects. It leaves out of its tree the LFS files whose objects no
+  export carried, and a master with every LFS object only advances to a commit
+  with all of its own. A master that advanced is published as the volume's
+  HEAD.
 - bounds what exports hold: each entry is admitted above the job reserve,
   exports waiting for a build hold at most one maximal export (30 GB) per host,
   a newer export displaces builds still waiting for room, sparse entries are

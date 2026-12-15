@@ -395,11 +395,20 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   pull request's test merge, read with `cat-file commit` because a depth-1 fetch
   leaves its parents out). That master is published like a moved tip. Once a
   master exists, other exports only add objects.
-- A cold build refuses an export that is not the job's checkout or lacks LFS
-  objects its commit references, as `withheld`. Every later job of that lineage
-  exports the same way, so the host remembers the refusal (`Refusing`, in memory,
-  `checkoutRefusedFor`) and both agents answer the lineage's checkout requests
-  without a HEAD `denied` meanwhile, which keeps guests from exporting at all.
+- A tip's tree leaves out the LFS files whose objects the host lacks (jobs that
+  skip LFS, actions/checkout's default, export none). Never serve a pointer in
+  the tree: the index records it as written, so a job that fetches LFS would
+  keep it. A left-out file is restored by actions/checkout's reset or checkout
+  through the job's own LFS settings: a pointer under `GIT_LFS_SKIP_SMUDGE`, the
+  content otherwise, and a failed download makes actions/checkout clone afresh.
+  Both runner images configure the LFS filter system-wide; a container job
+  whose git lacks it and that asks for LFS would get pointers. A tip with every
+  LFS object only moves to a commit with all of its own (`lfsComplete`).
+- A cold build refuses an export that is not the job's checkout, as
+  `withheld`. Every later job of that lineage exports the same way, so the host
+  remembers the refusal (`Refusing`, in memory, `checkoutRefusedFor`) and both
+  agents answer the lineage's checkout requests without a HEAD `denied`
+  meanwhile, which keeps guests from exporting at all.
 - `ReceiveCheckoutExport` unpacks a streamed export (Linux has no writable host
   share): regular files named `head`, `shallow`, `pack` or `lfs/<oid>` only,
   within the export bounds, written through `os.Root`, else the whole stream is
