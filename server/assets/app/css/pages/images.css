@@ -146,9 +146,9 @@
 
         & > [data-part="label"] {
           max-width: 100%;
-          overflow-wrap: anywhere;
           color: var(--noora-surface-label-primary);
           font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+          overflow-wrap: anywhere;
         }
 
         & > code[data-part="label"] {

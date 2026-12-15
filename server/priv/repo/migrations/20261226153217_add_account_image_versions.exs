@@ -21,11 +21,15 @@ defmodule Tuist.Repo.Migrations.AddAccountImageVersions do
       add :inserted_at, :timestamptz, null: false
     end
 
+    # The table is new and empty, so its indexes build without blocking anything.
+    # excellent_migrations:safety-assured-for-next-line index_not_concurrently
     create index(:account_image_versions, [:image_id, :inserted_at])
+    # excellent_migrations:safety-assured-for-next-line index_not_concurrently
     create unique_index(:account_image_versions, [:build_id])
 
     # Every image that converted ran its current source; an expired one no
     # longer knows its artifact, so only its runner jobs count.
+    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute """
     INSERT INTO account_image_versions (id, image_id, account_id, source, sandbox_template, build_id, inserted_at)
     SELECT gen_random_uuid(), id, account_id, source,
@@ -37,9 +41,11 @@ defmodule Tuist.Repo.Migrations.AddAccountImageVersions do
   end
 
   def down do
+    # excellent_migrations:safety-assured-for-next-line table_dropped
     drop table(:account_image_versions)
 
     alter table(:account_images) do
+      # excellent_migrations:safety-assured-for-next-line column_removed
       remove :replaces_id
     end
   end

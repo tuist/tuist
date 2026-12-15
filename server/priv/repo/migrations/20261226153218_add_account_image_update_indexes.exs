@@ -49,6 +49,7 @@ defmodule Tuist.Repo.Migrations.AddAccountImageUpdateIndexes do
     drop_if_exists index(:account_images, [:replaces_id], concurrently: true)
 
     # Pending updates share their image's name; the full index cannot hold them.
+    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute "DELETE FROM account_images WHERE replaces_id IS NOT NULL"
 
     create unique_index(:account_images, [:account_id, :name], concurrently: true)
