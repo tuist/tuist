@@ -15,7 +15,7 @@ Wraps [`grafana/k8s-monitoring`](https://github.com/grafana/k8s-monitoring-helm)
 | Kubernetes control endpoint | Request latency, requests in flight, rejected requests, and scrape availability |
 | etcd | Leader state, commit latency, write-ahead-log synchronization latency, and peer round-trip time |
 | Stable outbound gateway | Controller reconciliation plus active and prepared gateway state |
-| Management cluster | Desired, current, ready, available, and up-to-date control-plane replicas |
+| Management cluster | Desired, current, ready, available, and up-to-date control-plane and MachineDeployment replicas; each Machine's phase, creation time and conditions; each HCloudMachine's server type, boot state, readiness and conditions (`kube_customresource_machine_*`, `kube_customresource_hcloudmachine_*`) |
 | Hetzner load balancers | Target health, connections, requests, and inbound/outbound bandwidth |
 
 The recommended incident alerts and Grafana setup steps are in
