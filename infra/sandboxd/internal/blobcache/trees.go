@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,7 +54,11 @@ type treeBuilder struct {
 func (c *Cache) writeTrees(ns, staging string, hot []*entry, linked []string, linkedBytes int64) (int, error) {
 	prefix := ns + "/"
 	b := &treeBuilder{inputs: filepath.Join(staging, InputsDir), ready: map[string]*entry{}, linked: map[string]bool{}, modes: map[string]os.FileMode{}, failed: map[string]bool{}, used: map[string]bool{}, bytes: linkedBytes}
-	var dirs []string
+	type hotDir struct {
+		name string
+		hits int
+	}
+	var hotDirs []hotDir
 	c.mu.Lock()
 	for key, e := range c.entries {
 		if strings.HasPrefix(key, prefix) && e.elem != nil {
@@ -62,10 +67,18 @@ func (c *Cache) writeTrees(ns, staging string, hot []*entry, linked []string, li
 	}
 	for _, e := range hot {
 		if e.dir {
-			dirs = append(dirs, filepath.Base(e.path))
+			hotDirs = append(hotDirs, hotDir{filepath.Base(e.path), e.hits})
 		}
 	}
 	c.mu.Unlock()
+	// The entry budget goes to the most requested directories first. In name
+	// order it ran out a third of the way through the hash space, so a
+	// scope's newer trees were never built (2026-12-15).
+	slices.SortStableFunc(hotDirs, func(a, b hotDir) int { return b.hits - a.hits })
+	dirs := make([]string, len(hotDirs))
+	for i, d := range hotDirs {
+		dirs[i] = d.name
+	}
 	if len(dirs) == 0 {
 		return 0, nil
 	}
@@ -79,7 +92,10 @@ func (c *Cache) writeTrees(ns, staging string, hot []*entry, linked []string, li
 	built := 0
 	for _, name := range dirs {
 		dst := filepath.Join(trees, name)
+		entries := b.entries
 		if err := b.build(dst, name, 0); err != nil {
+			// What was removed no longer counts against the budget.
+			b.entries = entries
 			b.failed[name] = true
 			if err := os.RemoveAll(dst); err != nil {
 				return built, err
