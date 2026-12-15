@@ -902,11 +902,14 @@ defmodule Tuist.Sandboxes.Commands do
     # The watcher and a reader can both see the same exit with a stale running row.
     case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
       {1, [updated]} ->
-        if updated.track_activation and status == :exited and exit_code == 0 do
-          step(:activation, fn -> record_api_success(sandbox) end)
-        end
+        after_record(sandbox, fn ->
+          if updated.track_activation and status == :exited and exit_code == 0 do
+            step(:activation, fn -> record_api_success(sandbox) end)
+          end
 
-        step(:release, fn -> release_if_idle(sandbox) end)
+          step(:release, fn -> release_if_idle(sandbox) end)
+        end)
+
         updated
 
       {0, []} ->
@@ -915,6 +918,17 @@ defmodule Tuist.Sandboxes.Commands do
   end
 
   def record(_sandbox, command, _status, _exit_code), do: command
+
+  # A Mac's release only renews the session's lease, which nothing reading
+  # the command waits for, so it runs after the reply: under database load
+  # it took up to 0.5 s of a start's time (Sydney, December 2026). A Linux
+  # release ends the residency, which a caller's next request can see.
+  defp after_record(%Sandbox{platform: :darwin}, fun) do
+    {:ok, _pid} = Tasks.run_async(fun, Tuist.Sandboxes.Tasks)
+    :ok
+  end
+
+  defp after_record(_sandbox, fun), do: fun.()
 
   @doc "Records a successful explicit API execution on a plain sandbox."
   def record_api_success(%Sandbox{} = sandbox) do
