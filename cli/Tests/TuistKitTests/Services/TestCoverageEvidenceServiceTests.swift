@@ -8,6 +8,7 @@ import TuistEnvironment
 import TuistTesting
 import XcodeGraph
 import XCResultParser
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
 @Suite(.coverageAttribution)

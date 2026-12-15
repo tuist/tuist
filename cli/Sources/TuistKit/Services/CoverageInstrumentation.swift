@@ -1,5 +1,6 @@
 import Path
 import TuistCore
+import TuistCoverageMapping
 import XcodeGraph
 
 /// Whether the binaries a run took from the binary cache carry coverage counters.

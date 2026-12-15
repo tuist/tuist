@@ -78,6 +78,7 @@ let tuistCargoCacheDependency: Target.Dependency = "TuistCore"
 #endif
 var tuistCargoCommandDependencies: [Target.Dependency] = [
     "TuistCAS",
+    "TuistCoverageMapping",
     tuistCargoCacheDependency,
     "TuistREAPI",
     "TuistHTTP",
@@ -791,6 +792,14 @@ var targets: [Target] = [
         swiftSettings: [
             .define("MOCKING", .when(configuration: .debug)),
         ]
+    ),
+    .target(
+        name: "TuistCoverageMapping",
+        dependencies: [
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux])),
+        ],
+        path: "cli/Sources/TuistCoverageMapping"
     ),
     .target(
         name: "TuistUniqueIDGenerator",
@@ -1704,6 +1713,7 @@ targets.append(contentsOf: [
     .target(
         name: "TuistKit",
         dependencies: [
+            "TuistCoverageMapping",
             pathDependency,
             argumentParserDependency,
             mockableDependency,

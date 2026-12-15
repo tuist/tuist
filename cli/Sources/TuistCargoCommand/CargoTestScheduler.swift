@@ -22,7 +22,7 @@ import Foundation
 /// Processes take slots from one pool of the CPU count, earlier binaries first. A binary or `RUST_TEST_THREADS`
 /// that sets the number of test threads caps the pool at it, so `--test-threads=1` still runs one test at a time
 /// across the run.
-final class CargoTestScheduler {
+final class CargoTestScheduler { // swiftlint:disable:this type_body_length
     /// A binary the runner registered: what Cargo started it with.
     struct Spec: Codable, Equatable {
         var key: String
@@ -73,6 +73,8 @@ final class CargoTestScheduler {
         case list(ignored: Bool)
         case probe(String)
         case test(String, ignored: Bool)
+        /// Tests that run one after another in one process the test recorder watches (`CargoTestRecorder`).
+        case batch([(name: String, ignored: Bool)], ignored: Bool)
     }
 
     private final class Job {
@@ -121,10 +123,13 @@ final class CargoTestScheduler {
         var status: Int32?
         var exited: Date?
         var discarded = false
+        /// The test recorder's record of a batch, without its extension.
+        let record: String?
 
-        init(pid: pid_t, unit: Unit, output: Int32, error: Int32, started: Date) {
+        init(pid: pid_t, unit: Unit, output: Int32, error: Int32, started: Date, record: String?) {
             self.pid = pid
             self.unit = unit
+            self.record = record
             self.started = started
             self.output = output
             descriptors = [output, error]
@@ -239,6 +244,7 @@ final class CargoTestScheduler {
         let spec = unit.job.spec
         var environment = spec.environment
         var command: [String]
+        var record: String?
         switch unit.kind {
         case .whole:
             command = spec.next + [spec.binary] + spec.arguments
@@ -254,6 +260,14 @@ final class CargoTestScheduler {
                 }
             } else {
                 command = spec.next + command
+            }
+        case let .batch(tests, ignored):
+            command = [spec.binary, "--exact", "--test-threads=1"] + (ignored ? ["--ignored"] : []) + tests.map(\.name)
+            if let library = spec.environment[CargoTestRecorder.libraryVariable],
+               let path = Self.record(command, directory: environment[CargoCoverage.directoryVariable] ?? "")
+            {
+                record = path
+                environment = CargoTestRecorder.environment(environment, library: library, record: path)
             }
         }
         var output: [Int32] = [-1, -1]
@@ -276,7 +290,7 @@ final class CargoTestScheduler {
         }
         if firstLaunch == nil { firstLaunch = started }
         unit.job.running += 1
-        children.append(Child(pid: pid, unit: unit, output: output[0], error: errors[0], started: started))
+        children.append(Child(pid: pid, unit: unit, output: output[0], error: errors[0], started: started, record: record))
     }
 
     /// Reads whatever the processes wrote, reaps those that exited and finishes those done with their output.
@@ -326,7 +340,7 @@ final class CargoTestScheduler {
             complete(
                 child.unit, stdout: child.stdout, stderr: child.stderr,
                 termination: child.status.map(CargoTestRunner.termination),
-                seconds: (child.exited ?? now).timeIntervalSince(child.started)
+                seconds: (child.exited ?? now).timeIntervalSince(child.started), record: child.record
             )
         }
     }
@@ -334,7 +348,8 @@ final class CargoTestScheduler {
     // MARK: - Results
 
     private func complete(
-        _ unit: Unit, stdout: Data, stderr: Data, termination: CargoTestRunner.Termination?, seconds: Double? = nil
+        _ unit: Unit, stdout: Data, stderr: Data, termination: CargoTestRunner.Termination?, seconds: Double? = nil,
+        record: String? = nil
     ) {
         let job = unit.job
         guard !job.finished else { return }
@@ -357,7 +372,22 @@ final class CargoTestScheduler {
             )
             job.selection = selection
             var units = selection.ignored.map { Unit(job: job, kind: .probe($0)) }
-            units += selection.run.map { Unit(job: job, kind: .test($0.name, ignored: $0.ignored)) }
+            if job.spec.recordsInline, !(job.spec.environment[CargoTestRecorder.libraryVariable] ?? "").isEmpty,
+               CargoTestRecorder.loads(into: job.spec.binary)
+            {
+                // As many processes as the binary may run at once, each running its share one after another.
+                for ignored in [false, true] {
+                    let group = selection.run.filter { $0.ignored == ignored }
+                    guard !group.isEmpty else { continue }
+                    var shares = Array(repeating: [(name: String, ignored: Bool)](), count: min(job.limit, group.count))
+                    for (index, test) in group.enumerated() {
+                        shares[index % shares.count].append(test)
+                    }
+                    units += shares.map { Unit(job: job, kind: .batch($0, ignored: ignored)) }
+                }
+            } else {
+                units += selection.run.map { Unit(job: job, kind: .test($0.name, ignored: $0.ignored)) }
+            }
             job.outstanding = units.count
             if units.isEmpty { return finishTests(job) }
             enqueue(units)
@@ -384,7 +414,80 @@ final class CargoTestScheduler {
                 + (seconds.map { " <\(String(format: "%.3f", $0))s>" } ?? "") + "\n"
             job.outstanding -= 1
             if job.outstanding == 0 { finishTests(job) }
+        case let .batch(tests, _):
+            let recordFile = record.map { URL(fileURLWithPath: "\($0).\(CargoTestRecorder.recordExtension)") }
+            // A process a signal ended wrote no profile, so the counters of the tests it already ran are lost: they
+            // all run again a process each, and coverage leaves the batch out (`CargoCoverage.processes`).
+            let lost = switch termination {
+            case .exited?: false
+            case .signalled?, nil: true
+            }
+            if lost, let recordFile { try? FileManager.default.removeItem(at: recordFile) }
+            let recorded = lost ? [] : recordFile
+                .flatMap { try? Data(contentsOf: $0) }
+                .map(CargoTestRecorder.parse) ?? []
+            let text = String(decoding: stdout, as: UTF8.self)
+            var pending = tests
+            var results: [(display: String, passed: Bool, seconds: Double)] = []
+            for test in recorded where test.result != "?" {
+                guard let index = pending.firstIndex(where: { test.name == $0.name || test.name.hasPrefix($0.name + " - ") })
+                else { continue }
+                pending.remove(at: index)
+                results.append((test.name, test.result == "ok", Double(test.nanoseconds) / 1_000_000_000))
+            }
+            let failed = results.filter { !$0.passed }.map(\.display)
+            let printer = job.printer
+            // A lost batch's tests print their output again when they run on their own.
+            if !lost {
+                job.stdout += Self.rawOutput(text)
+                job.stderr.append(stderr)
+            }
+            for result in results {
+                job.outcomes.append(CargoTestRunner.Outcome(
+                    display: result.display, passed: result.passed,
+                    captured: result.passed ? "" : Self.captured(text, display: result.display, failed: failed),
+                    stdout: "", stderr: ""
+                ))
+                job.stdout += "test \(result.display) ... "
+                    + (result.passed ? printer.word("ok", 32) : printer.word("FAILED", 31))
+                    + " <\(String(format: "%.3f", result.seconds))s>\n"
+            }
+            // What the recorder didn't see finish, as when a test ended the process, runs in a process of its own.
+            if !pending.isEmpty {
+                job.outstanding += pending.count
+                enqueue(pending.map { Unit(job: job, kind: .test($0.name, ignored: $0.ignored)) })
+            }
+            job.outstanding -= 1
+            if job.outstanding == 0 { finishTests(job) }
         }
+    }
+
+    /// What a batch's tests wrote around libtest's lines, which libtest would have let through.
+    static func rawOutput(_ text: String) -> String {
+        var body = Substring(text)
+        if let running = body.range(of: "running "), let newline = body[running.upperBound...].firstIndex(of: "\n") {
+            body = body[body.index(after: newline)...]
+        }
+        let end = [body.range(of: "\nfailures:\n"), body.range(of: "\ntest result: ", options: .backwards)]
+            .compactMap { $0?.lowerBound }.min() ?? body.endIndex
+        return body[..<end].split(separator: "\n").filter { line in
+            let plain = line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+            return !(plain.hasPrefix("test ") && plain.contains(" ... "))
+        }.map { $0 + "\n" }.joined()
+    }
+
+    /// The output libtest captured for a failed test of a batch: its block of the failures section, which ends where
+    /// another failed test's begins or where the list of failures does.
+    static func captured(_ text: String, display: String, failed: [String]) -> String {
+        guard let start = text.range(of: "---- \(display) stdout ----\n") else { return "" }
+        let rest = text[start.upperBound...]
+        var end = rest.range(of: "\nfailures:\n", options: .backwards)?.lowerBound ?? rest.endIndex
+        for other in failed where other != display {
+            if let next = rest.range(of: "---- \(other) stdout ----\n"), next.lowerBound < end { end = next.lowerBound }
+        }
+        var block = String(rest[..<end])
+        if block.hasSuffix("\n") { block.removeLast() }
+        return block
     }
 
     /// The binary's libtest output, as the runner composes it from its tests' processes.

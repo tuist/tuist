@@ -149,6 +149,10 @@ struct CargoCoverage {
             environment[nextRunnerVariable] = environment[runnerVariable]
             environment[runnerVariable] = script.path
             attributes = true
+            // Tests then run a few processes per binary instead of one each (`CargoTestScheduler`).
+            if let library = CargoTestRecorder.prepare(cacheDirectory: cacheDirectory ?? root, environment: environment) {
+                environment[CargoTestRecorder.libraryVariable] = library.path
+            }
         } else if evidence, environment["TUIST_DEBUG"] == "1" {
             FileHandle.standardError.write(Data(
                 "Tuist Cargo coverage: a configured target runner keeps tests from being recorded; only the run's coverage is collected.\n"
@@ -345,6 +349,8 @@ extension CargoCoverage {
         /// The test the process ran on its own (nextest's `--exact <name>`), nil for a whole binary.
         let test: String?
         let profiles: [URL]
+        /// The test recorder's record of a process that ran several tests one after another (`CargoTestRecorder`).
+        var tests: URL?
     }
 
     struct Package {
@@ -438,7 +444,7 @@ extension CargoCoverage {
         let profiles = Dictionary(grouping: entries.filter { $0.hasSuffix(".profraw") }) {
             String($0.prefix { $0 != "-" })
         }
-        return entries.filter { !$0.contains("-") && !$0.hasPrefix(".") }.sorted().compactMap { record in
+        return entries.filter { !$0.contains("-") && !$0.contains(".") }.sorted().compactMap { record in
             guard let data = FileManager.default.contents(atPath: folder.appendingPathComponent(record).path),
                   let text = String(data: data, encoding: .utf8)
             else { return nil }
@@ -450,7 +456,14 @@ extension CargoCoverage {
                 ? arguments[arguments.index(after: $0)] : nil
             }
             let files = (profiles[record] ?? []).sorted().map { folder.appendingPathComponent($0) }
-            return Process(binary: binary, module: module, test: exact, profiles: files)
+            let tests = folder.appendingPathComponent("\(record).\(CargoTestRecorder.recordExtension)")
+            guard arguments.contains("--test-threads=1") else {
+                return Process(binary: binary, module: module, test: exact, profiles: files)
+            }
+            // A batch without a record (the recorder didn't load, or a signal ended it) attributes nothing: its tests
+            // ran again a process each (`CargoTestScheduler`).
+            guard FileManager.default.fileExists(atPath: tests.path) else { return nil }
+            return Process(binary: binary, module: module, test: nil, profiles: files, tests: tests)
         }
     }
 
@@ -594,20 +607,18 @@ extension CargoCoverage {
         scope: CargoCoveragePaths.Scope?,
         work: URL
     ) async -> [String: Any] {
-        struct Unit: Hashable {
-            let module: String
-            let test: String?
-        }
         var units: [Unit: (binary: String, profiles: [URL])] = [:]
-        for process in processes where !process.profiles.isEmpty {
+        for process in processes where !process.profiles.isEmpty && process.tests == nil {
             guard let test = process.test else { continue }
             units[Unit(module: process.module, test: test), default: (process.binary, [])].profiles += process.profiles
         }
-        let ordered = units.keys.sorted { ($0.module, $0.test ?? "") < ($1.module, $1.test ?? "") }
-        var reports: [Unit: [String: [Int: Int]]] = [:]
-        var failed = false
-        await withTaskGroup(of: (Unit, [String: [Int: Int]]?).self) { group in
-            var next = ordered.enumerated().makeIterator()
+        var (reports, failed) = await batchReports(
+            processes.filter { $0.tests != nil }, executables: executables, work: work
+        )
+        let ordered = Set(units.keys).union(reports.keys)
+            .sorted { ($0.module, $0.test ?? "") < ($1.module, $1.test ?? "") }
+        await withTaskGroup(of: (Unit, [String: [Int]]?).self) { group in
+            var next = ordered.filter { units[$0] != nil }.enumerated().makeIterator()
             func add() {
                 guard let item = next.next(), let entry = units[item.element] else { return }
                 let unit = item.element
@@ -617,14 +628,20 @@ extension CargoCoverage {
                     let report = await self.export(
                         profiles: entry.profiles, objects: objects, functions: false, name: name, work: work
                     )
-                    return (unit, report.map { $0.mapValues(\.lines) })
+                    return (unit, report.map { $0.compactMapValues { file in
+                        let executed = file.lines.filter { $0.value > 0 }.keys.sorted()
+                        return executed.isEmpty ? nil : executed
+                    } })
                 }
             }
             for _ in 0 ..< max(2, min(8, ProcessInfo.processInfo.activeProcessorCount)) {
                 add()
             }
             for await (unit, report) in group {
-                if let report { reports[unit] = report } else { failed = true }
+                if let report {
+                    // A test a batch recorded and that ran again on its own: the union of its attempts.
+                    reports[unit] = (reports[unit] ?? [:]).merging(report) { Array(Set($0 + $1)).sorted() }
+                } else { failed = true }
                 add()
             }
         }
@@ -644,9 +661,9 @@ extension CargoCoverage {
             guard let report = reports[unit] else { continue }
             var files: [Int] = []
             var lines: [[Int]] = []
-            for (source, counts) in report.sorted(by: { $0.key < $1.key }) {
-                let executed = counts.filter { $0.value > 0 }.keys.sorted()
-                guard !executed.isEmpty, let path = repositoryPath(source) else { continue }
+            for (source, executed) in report.sorted(by: { $0.key < $1.key }) {
+                // A file a batch's test ran but whose lines the decoded mapping isn't trusted for has no lines.
+                guard let path = repositoryPath(source) else { continue }
                 let index = indices[path] ?? {
                     paths.append(path)
                     indices[path] = paths.count - 1
@@ -664,8 +681,8 @@ extension CargoCoverage {
             ])
         }
         // A binary whose tests shared its process: nothing could be attributed to any one of them.
-        let recordedTests = Set(processes.filter { $0.test != nil }.map(\.module))
-        let shared = Set(processes.filter { $0.test == nil }.map(\.module)).subtracting(recordedTests)
+        let recordedTests = Set(processes.filter { $0.test != nil || $0.tests != nil }.map(\.module))
+        let shared = Set(processes.filter { $0.test == nil && $0.tests == nil }.map(\.module)).subtracting(recordedTests)
         let overlapped: [[String: Any]] = tests.filter { shared.contains($0.module) }
             .map { ["module": $0.module, "suite": $0.suite, "name": $0.name] }
         var evidence: [String: Any] = [
@@ -689,7 +706,7 @@ extension CargoCoverage {
     }
 
     /// Merges the profiles and exports them over the objects as LCOV, by source file.
-    private func export(
+    func export(
         profiles: [URL], objects: [String], functions: Bool, name: String, work: URL
     ) async -> [String: LCOVFile]? {
         let inputs = work.appendingPathComponent("\(name).inputs")

@@ -4,6 +4,7 @@ import Foundation
 import Path
 import TestCoverageAttribution
 import Testing
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
 @Suite(.coverageAttribution)
@@ -30,8 +31,8 @@ struct TestTargetProcessCoverageTests {
         """
 
         #expect(TestTargetProcessCoverage.functionReferences(profileText: text) == [
-            CoverageObserverOutput.nameReference("$s4Core3addyS2i_SitF"),
-            CoverageObserverOutput.nameReference("Core.m:helper"),
+            ProfileData.nameReference("$s4Core3addyS2i_SitF"),
+            ProfileData.nameReference("Core.m:helper"),
         ])
     }
 

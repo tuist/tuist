@@ -433,6 +433,11 @@ struct CargoCoverageTests {
         try record("bbbbbbbb", ["/other/target/debug/deps/api-1111", "--list", "--format", "terse"])
         try record("cccccccc", ["/workspace/target/debug/deps/store-2222"])
         try record("dddddddd", ["/tmp/rustdoctest1/rust_out"])
+        // Batches the test recorder watched: one recorded its tests, one left no record, so its tests ran again alone.
+        let batch = ["/workspace/target/debug/deps/store-2222", "--exact", "--test-threads=1", "a", "b"]
+        try record("eeeeeeee", batch)
+        FileManager.default.createFile(atPath: processes.appendingPathComponent("eeeeeeee.tests").path, contents: Data())
+        try record("ffffffff", batch)
 
         let found = CargoCoverage.processes(in: directory, binaries: [
             "/workspace/target/debug/deps/api-1111": "store::api",
@@ -440,10 +445,14 @@ struct CargoCoverageTests {
         ])
 
         // An archive's binaries run from where it was extracted: the file name, hash included, identifies them.
-        #expect(found.map(\.module) == ["store::api", "store"])
-        #expect(found.map(\.test) == ["cart::adds", nil])
-        #expect(found.map(\.binary) == ["/other/target/debug/deps/api-1111", "/workspace/target/debug/deps/store-2222"])
-        #expect(found.map(\.profiles.count) == [2, 1])
+        #expect(found.map(\.module) == ["store::api", "store", "store"])
+        #expect(found.map(\.test) == ["cart::adds", nil, nil])
+        #expect(found.map(\.binary) == [
+            "/other/target/debug/deps/api-1111", "/workspace/target/debug/deps/store-2222",
+            "/workspace/target/debug/deps/store-2222",
+        ])
+        #expect(found.map(\.profiles.count) == [2, 1, 1])
+        #expect(found.map { $0.tests?.lastPathComponent } == [nil, nil, "eeeeeeee.tests"])
     }
 
     @Test(.inTemporaryDirectory) func executablesAreTheFilesInTheProfileDirectory() throws {
@@ -670,5 +679,111 @@ struct CargoCoverageTests {
         #expect(testLines("runs_main", module: "cov-fixture::cli", in: "src/bin/tool.rs") == nil)
         #expect(nextestEvidence["overlapped_tests"] == nil)
         #expect(Set(nextestScopes.map { $0["kind"] as! String }) == ["test"])
+    }
+
+    @Test(.inTemporaryDirectory, .enabled(if: hasLLVMTools)) func batchedTestsGetTheEvidenceOfTestsRunApart() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let root = URL(fileURLWithPath: directory.pathString)
+        let fixture = TestPaths.fixturesDirectory.appending(component: "CargoCoverage")
+        for item in ["Cargo.toml", "src", "tests"] {
+            try FileManager.default.copyItem(
+                atPath: fixture.appending(component: item).pathString, toPath: root.appendingPathComponent(item).path
+            )
+        }
+        let canonical = CargoCoverage.Resolver.canonical(directory.pathString)
+        let runner = CommandRunner()
+        let process = CargoProcess(runner: runner)
+        var environment = ProcessInfo.processInfo.environment
+        environment["TUIST_CARGO_ACTIVE"] = "1"
+        for name in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "LLVM_PROFILE_FILE"] {
+            environment[name] = nil
+        }
+        let executable = try await process.executable(
+            invocation: CargoInvocation(["test"]), environment: environment, directory: directory
+        )
+        environment["RUSTUP_TOOLCHAIN"] = executable.toolchain ?? environment["RUSTUP_TOOLCHAIN"]
+        let reporting = CargoReporting(
+            process: process, directory: directory, environment: environment, handle: "test/project",
+            serverURL: URL(string: "https://tuist.dev")!
+        )
+        let packages = [CargoCoverage.Package(
+            name: "cov-fixture", directory: directory.pathString,
+            testSources: [root.appendingPathComponent("tests/api.rs").path, root.appendingPathComponent("tests/cli.rs").path],
+            executables: ["tool", "cov-fixture"]
+        )]
+        func prepare(_ name: String) async throws -> (CargoCoverage, [String: String]) {
+            let session = root.appendingPathComponent(name)
+            let prepared = await CargoCoverage.prepare(
+                invocation: CargoInvocation(["test"]), environment: environment, directory: directory, root: session,
+                cacheDirectory: session, hooked: false, process: process
+            )
+            return (try #require(prepared.coverage), prepared.environment)
+        }
+        // The build, and the binaries it reported with their modules.
+        let (_, buildEnvironment) = try await prepare("build")
+        var result: CargoTestResult?
+        try await CargoTestService(runner: runner).execute(CargoExecutionContext(
+            executable: executable.path, directory: directory, arguments: ["test"], environment: buildEnvironment,
+            reporting: reporting
+        )) { result = $0 }
+        let binaries = try #require(result?.report).binaries
+
+        func run(_ environment: [String: String]) -> [String] {
+            let specs = binaries.sorted { $0.key < $1.key }.enumerated().map { index, entry in
+                CargoTestScheduler.Spec(
+                    key: "\(index)", sequence: UInt64(index), binary: entry.key, arguments: [], environment: environment,
+                    directory: directory.pathString, module: entry.value, next: ["/runner/\(CargoCoverage.runnerName)"]
+                )
+            }
+            var outputs: [String] = []
+            let scheduler = CargoTestScheduler(plan: nil, failFast: false) { outputs.append(String(
+                decoding: $1.stdout,
+                as: UTF8.self
+            )) }
+            var handed = false
+            scheduler.run(intake: {
+                defer { handed = true }
+                return handed ? [] : specs
+            }, done: { handed })
+            return outputs
+        }
+        func scopes(_ coverage: CargoCoverage) async throws -> [String: [String: [Int]]] {
+            let collected = try #require(await coverage.collect(
+                binaries: binaries, tests: [], packages: packages, workspaceRoot: directory.pathString,
+                repositoryRoot: canonical, workingDirectory: directory.pathString, partial: false
+            ))
+            let evidence = try #require(collected.evidence)
+            let paths = evidence["paths"] as! [String]
+            var result: [String: [String: [Int]]] = [:]
+            for scope in evidence["scopes"] as! [[String: Any]] {
+                let key = "\(scope["module"]!)/\(scope["suite"]!)/\(scope["name"]!)"
+                let files = (scope["files"] as! [Int]).map { paths[$0] }
+                result[key] = Dictionary(uniqueKeysWithValues: zip(files, scope["lines"] as! [[Int]]))
+            }
+            return result
+        }
+
+        // Together: the recorder watches each binary's tests run one after another in one process.
+        let (together, togetherEnvironment) = try await prepare("together")
+        try #require(togetherEnvironment[CargoTestRecorder.libraryVariable] != nil)
+        let togetherOutput = run(togetherEnvironment).joined()
+        let records = try FileManager.default
+            .contentsOfDirectory(atPath: together.directory.appendingPathComponent("processes").path)
+        #expect(records.contains { $0.hasSuffix(".\(CargoTestRecorder.recordExtension)") })
+        // Each test is reported with how long it ran, from the recorder.
+        #expect(togetherOutput.contains("test applies ... ok <"))
+        #expect(togetherOutput.contains("test runs_tool ... ok <"))
+
+        // Apart: one process per test.
+        let (apart, prepared) = try await prepare("apart")
+        var apartEnvironment = prepared
+        apartEnvironment[CargoTestRecorder.libraryVariable] = nil
+        _ = run(apartEnvironment)
+
+        let recorded = try await scopes(together)
+        #expect(!recorded.isEmpty)
+        #expect(recorded == (try await scopes(apart)))
+        // The test runs the package's executable, whose lines the executable's own profile holds.
+        #expect(recorded["cov-fixture::cli//runs_tool"]?["src/bin/tool.rs"] != nil)
     }
 }

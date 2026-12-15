@@ -6,6 +6,7 @@ import TestCoverageAttribution
 import Testing
 import TuistCore
 import XCResultParser
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
 @Suite(.coverageAttribution)
@@ -71,7 +72,7 @@ struct CoverageExportServiceTests {
         let mapping = CoverageMapping(
             files: [record.path],
             functions: [CoverageMapping.Function(
-                reference: CoverageObserverOutput.nameReference("add"),
+                reference: ProfileData.nameReference("add"),
                 hash: 1,
                 expressions: [],
                 regions: [

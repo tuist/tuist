@@ -4,6 +4,7 @@ import Mockable
 import Path
 import TuistConfig
 import TuistCore
+import TuistCoverageMapping
 import TuistEnvironment
 import TuistLogging
 import TuistProcess
@@ -447,34 +448,11 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
             let text = try await commandRunner
                 .run(arguments: ["/usr/bin/xcrun", "llvm-profdata", "merge", "--text", profile.pathString, "-o", "-"])
                 .concatenatedString()
-            return Self.profileCounts(text: text)
+            return ProfileData.counts(text: text)
         } catch {
             Logger.current.debug("llvm-profdata could not read \(profile.pathString): \(error.localizedDescription)")
             return [:]
         }
-    }
-
-    /// A text profile lists each function as its name, `# Func Hash:` and the hash, `# Num
-    /// Counters:` and how many, `# Counter Values:` and one value per line.
-    static func profileCounts(text: String) -> [CoverageMapping.FunctionKey: [UInt64]] {
-        var result: [CoverageMapping.FunctionKey: [UInt64]] = [:]
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        var index = 0
-        while index + 5 < lines.count {
-            guard lines[index + 1].hasPrefix("# Func Hash:"), let hash = UInt64(lines[index + 2]),
-                  lines[index + 3].hasPrefix("# Num Counters:"), let count = Int(lines[index + 4]),
-                  index + 5 + count < lines.count
-            else {
-                index += 1
-                continue
-            }
-            let key = CoverageMapping.FunctionKey(
-                reference: CoverageObserverOutput.nameReference(String(lines[index])), hash: hash
-            )
-            result[key] = lines[(index + 6) ..< (index + 6 + count)].map { UInt64($0) ?? 0 }
-            index += 6 + count
-        }
-        return result
     }
 
     /// Xcode merges a run's profiles into `Build/ProfileData/<device>/Coverage.profdata`; the
