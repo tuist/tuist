@@ -97,6 +97,11 @@
   They require account `:update` and the sandboxes flag, stay out of WebMCP, and
   never return credentials. Anthropic-side setup (environments, federation rules)
   stays with the agent and the user's own credentials; Tuist holds no `org:admin` token.
+- Devin tools (`get_devin_integration`, `connect_devin`, `disconnect_devin`)
+  share `Sandboxes.DevinIntegrations` with the dashboard's Devin form and the
+  REST API, so connecting checks the token with Devin before storing it. They
+  require account `:update` and the `devin_integration` flag, stay out of
+  WebMCP, and never return the token.
 - Code coverage tools (`get_coverage`, `list_coverage_files`,
   `get_coverage_file`) share `Tests.Coverage.Query` with the public API and
   derive their output schemas from `Tests.Coverage.Schemas` through

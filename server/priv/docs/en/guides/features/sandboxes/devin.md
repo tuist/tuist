@@ -58,6 +58,10 @@ From Slack, name the outpost with `!outpost`:
 
 To run new sessions on Tuist by default, a Devin admin picks the outpost under **Settings → Devin → Default platform**.
 
+## Agents can connect it {#agents}
+
+An agent connected to the <.localized_link href="/guides/features/agentic-coding/mcp#devin">Tuist MCP server</.localized_link> can connect Devin for you with `connect_devin`, check the connection with `get_devin_integration`, and disconnect it with `disconnect_devin`. It still asks you for the service user token, because only a Devin administrator can create one.
+
 ## Tuist login {#tuist-login}
 
 Sessions sign in to the connected Tuist account on their own, so they use your account's <.localized_link href="/guides/features/cache">cache</.localized_link> and report builds and test runs like CI. When the Tuist CLI or the Gradle plugin isn't signed in, it exchanges the session's Devin identity for a Tuist session. The session gets CI access to the account's projects, but can't create sandboxes or start remote builds. See <.localized_link href="/guides/server/authentication#devin-sessions">Devin sessions</.localized_link>.

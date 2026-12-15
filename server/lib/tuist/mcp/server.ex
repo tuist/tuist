@@ -119,6 +119,9 @@ defmodule Tuist.MCP.Server do
     Tools.DisconnectAmpWorkspace,
     Tools.ListClaudeEnvironments,
     Tools.ConnectClaudeEnvironment,
+    Tools.GetDevinIntegration,
+    Tools.ConnectDevin,
+    Tools.DisconnectDevin,
     Tools.GetOrganizationAIConfiguration,
     Tools.RemoveOrganizationAIProvider,
     Tools.SaveOrganizationAIModel,
@@ -251,7 +254,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.115.0",
+      version: "1.116.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
