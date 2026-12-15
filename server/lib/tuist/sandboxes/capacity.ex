@@ -1442,7 +1442,7 @@ defmodule Tuist.Sandboxes.Capacity do
         {:error, :no_node}
 
       candidates == [] ->
-        ready |> Enum.map(& &1.name) |> Archives.make_node_room()
+        make_room_for(ready, sandbox)
         {:error, :no_capacity}
 
       true ->
@@ -1450,6 +1450,45 @@ defmodule Tuist.Sandboxes.Capacity do
         |> place_avoiding(sandbox, Keyword.get(opts, :prefer, []), Keyword.get(opts, :avoid, []))
         |> drop_cached_for_placement()
     end
+  end
+
+  # Frees disk on one node that holds the sandbox's CPU guarantee, the one
+  # closest to its disk ceiling that still has something to give, so each
+  # refusal's archive adds to that node's room instead of landing anywhere
+  # in the fleet; on every node when none of them has. A 44 GiB Orb (about
+  # 75 GiB of ceiling) never restored while each refusal archived the
+  # oldest Orb on any node, about 30 GB at a time (2026-12-14).
+  defp make_room_for(ready, sandbox) do
+    targeted =
+      ready
+      |> Enum.filter(&cpu_room?(&1, sandbox))
+      |> Enum.sort_by(&disk_shortfall(&1, sandbox))
+      |> Enum.any?(&Archives.make_node_room([&1.name]))
+
+    targeted or ready |> Enum.map(& &1.name) |> Archives.make_node_room()
+  end
+
+  # How many bytes the node's disk budget or filesystem lacks for the
+  # sandbox's ceiling, the larger of the two (`disk_room?/2`, `filesystem_room?/2`).
+  defp disk_shortfall(node, sandbox) do
+    ceiling = disk_ceiling_bytes(sandbox, node)
+
+    budget =
+      case disk_budget_bytes(node) do
+        :unbounded -> 0
+        budget -> reserved_disk_bytes(node) + ceiling - budget
+      end
+
+    filesystem =
+      case node do
+        %{disk: %{available_bytes: available}} when is_integer(available) ->
+          filesystem_shortfall(node, unreported_disk_bytes(node) + ceiling) - cached_free_bytes(node, nil)
+
+        _node ->
+          0
+      end
+
+    max(budget, filesystem)
   end
 
   defp drop_cached_for_placement({:ok, node_name} = placed) do

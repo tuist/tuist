@@ -138,6 +138,23 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:error, "upload failed"} = Archives.archive_oldest_on(["node-a"])
     end
 
+    test "a refused placement makes room on the node closest to fitting it, not on the fleet's oldest Orb",
+         %{account: account} do
+      # Each default Orb reserves about 18 GiB: node-a lacks about 6 GiB, node-b about 16.
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          Map.put(@node, :disk, %{budget_bytes: 30 * @gib}),
+          @node |> Map.put(:name, "node-b") |> Map.put(:disk, %{budget_bytes: 20 * @gib})
+        ]
+      end)
+
+      paused_orb(account, paused_at: hours_ago(1))
+      paused_orb(account_fixture(), node_name: "node-b", paused_at: hours_ago(5))
+
+      assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{})
+      assert [%{args: %{"node_names" => ["node-a"]}}] = all_enqueued(worker: ArchiveSandboxesWorker)
+    end
+
     test "room for a repository snapshot never archives the paused builder waiting for it", %{account: account} do
       agent_environment =
         agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01linux")

@@ -120,8 +120,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   item without a worker after roughly 10 to 13 minutes). The rejection
   reason (quota, or per node, with each macOS host's first failing check)
   is logged when the item is held, once a minute while it waits and at
-  the deadline. When no node has disk for a new sandbox, `place/2` and the
-  admission check ask `Archives.make_node_room/1` for room on those nodes
+  the deadline. When no node has disk for a new sandbox, `place/2` asks
+  `Archives.make_node_room/1` for room on one node: of those with CPU for
+  its guarantee, the closest to its disk ceiling that has something to give,
+  so successive refusals free one node until a large sandbox fits there (a
+  44 GiB Orb's 75 GiB ceiling never fit while each refusal archived the
+  fleet's oldest Orb, 2026-12-14); on every node only when none has. The
+  admission check asks for room on all of them
   (a snapshot copy, then an archived snapshot's node copy, then the archive
   of the oldest paused Orb or Claude Code sandbox, any account's), and the
   refusal stays
