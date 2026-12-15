@@ -338,6 +338,20 @@ the ones it lacks while the action runs. Once two actions on a node have read
 an input, the node's next inputs image holds it, so a warm incremental action
 hard-links nearly all its inputs and reads only the files that changed.
 
+The guest also lists the Directory digests it walks. sandboxd materializes each
+directory two actions walked as `.sbx-dirs/<sha256>-<size>` in the inputs image,
+built only from the scope's verified Directory messages and blobs, its files hard
+links to the image's blobs and its directories already owned by the action user,
+with its entry count in the `user.sbx.entries` attribute. The guest renames an
+unchanged subtree into the action root instead of reading and linking it, so a
+warm incremental action reads only the directories on the path to what changed.
+On a 6,000-file, 1 GB tree on staging (2026-12-15) input fetch took 18 ms,
+against 120 ms linking every file. Trees share 400,000 entries per image, spent
+on the most requested directories first; directories with symlinks or with one
+blob at two modes are left out. An image rebuilds at most every ten times its
+last build's duration, and at least a minute apart, because `mkfs` rewrites
+every byte of it.
+
 The host serves only while the action exec runs, only VMs of the template the
 worker is configured with, and only until the executor seals the channel
 before the command starts, so the build cannot read the project's CAS through

@@ -532,6 +532,10 @@ counts as one request toward the scope's inputs image, and the ones the scope
 does not hold (up to 4 MiB each and 2 GiB per want) download in the background
 with the exec's credential, at most four at a time across all wants, so an
 incremental build's small inputs reach the image like its large ones.
+A line `dir <sha256> <size>` names a Directory message of the action's input
+tree; the image materializes hot ones as trees under `.sbx-dirs`
+(`internal/blobcache/trees.go`, described in
+`infra/sandbox-image/remote-execution.md`). An older daemon skips those lines.
 
 A read answers `{"ok":true}` and exactly `L` bytes of the blob from `O`, or
 `{"error":"..."}`, and the guest then reads that blob from the CAS. A miss
