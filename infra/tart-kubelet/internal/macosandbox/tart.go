@@ -965,12 +965,18 @@ type guestReply struct {
 // guestBridge runs the bridge from a root-owned copy on the guest's disk.
 // After a suspended VM resumes, the guest can still read the VirtioFS share
 // but `runner` can no longer execute from it (EPERM), so the share only
-// delivers the tools: a copy that differs from the share is replaced.
+// delivers the tools: a copy whose version stamp (installTools) differs
+// from the share's is replaced. The stamp is read with the shell's own
+// builtins and copied last, so a call forks nothing before sudo and a copy
+// cut short is replaced on the next call.
 const guestBridge = `set -eu
 s="/Volumes/My Shared Files/sandbox-tools"
 l=/usr/local/libexec/tuist-sandbox
-if ! /usr/bin/cmp -s "$s/sbx-macos" "$l/sbx-macos"; then
-	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l"
+v=; c=
+read -r v 2>/dev/null <"$s/version" || :
+read -r c 2>/dev/null <"$l/version" || :
+if [ -z "$v" ] || [ "$v" != "$c" ]; then
+	/usr/bin/sudo -n /bin/sh -c 'set -eu; /bin/mkdir -p "$2"; for f in sbx-macos sbx-worker version; do /bin/cp -X "$1/$f" "$2/.$f.$$"; /bin/chmod 0755 "$2/.$f.$$"; /bin/mv -f "$2/.$f.$$" "$2/$f"; done' sh "$s" "$l"
 fi
 exec /usr/bin/sudo -n -H -u runner /usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin "$l/sbx-macos"`
 

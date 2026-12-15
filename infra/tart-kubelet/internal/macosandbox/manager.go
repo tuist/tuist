@@ -94,8 +94,12 @@ type Record struct {
 	// HoldID is detached guest work the host cannot observe, such as an Amp
 	// Orb's turn. It protects the running VM from idle eviction until a pause
 	// or a release with the same ID, or until HoldUntil when that is set.
-	HoldID         string    `json:"hold_id,omitempty"`
-	HoldUntil      time.Time `json:"hold_until"`
+	HoldID    string    `json:"hold_id,omitempty"`
+	HoldUntil time.Time `json:"hold_until"`
+	// HoldIssuedMs is the server's issue time of the newest hold that
+	// reached the sandbox; an older one arriving late is dropped, so a lease
+	// sent off the request path cannot replace the next command's hold.
+	HoldIssuedMs   int64     `json:"hold_issued_ms,omitempty"`
 	FinishedWorkID string    `json:"finished_work_id,omitempty"`
 	IdleAt         time.Time `json:"idle_at"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -918,6 +922,13 @@ var holdIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
 // A hold on a running VM takes no capacity it does not already hold, so it
 // needs no grant; only resuming a paused one does.
 func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) error {
+	return m.HoldIssued(ctx, id, work, ttl, 0)
+}
+
+// HoldIssued is Hold ordered by issuedAtMs, the server's time when it
+// decided on the hold: a hold older than the newest one the sandbox took is
+// dropped. Zero is unordered and always applies.
+func (m *Manager) HoldIssued(ctx context.Context, id, work string, ttl time.Duration, issuedAtMs int64) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -927,6 +938,9 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if !holdIDPattern.MatchString(work) {
 		return errors.New("invalid hold identity")
 	}
+	if staleHold(r, issuedAtMs) {
+		return nil
+	}
 	if r.State == "paused" && r.Operation == "" {
 		if err = m.resume(ctx, r); err != nil {
 			return err
@@ -935,13 +949,24 @@ func (m *Manager) Hold(ctx context.Context, id, work string, ttl time.Duration) 
 	if r.State != "running" || r.Operation != "" {
 		return errors.New("sandbox is not running")
 	}
+	setHold(r, work, ttl, issuedAtMs)
+	return m.persist(r)
+}
+
+func staleHold(r *Record, issuedAtMs int64) bool {
+	return issuedAtMs > 0 && issuedAtMs < r.HoldIssuedMs
+}
+
+func setHold(r *Record, work string, ttl time.Duration, issuedAtMs int64) {
 	until := time.Time{}
 	if ttl > 0 {
 		until = time.Now().UTC().Add(ttl)
 	}
 	r.HoldID = work
 	r.HoldUntil = until
-	return m.persist(r)
+	if issuedAtMs > r.HoldIssuedMs {
+		r.HoldIssuedMs = issuedAtMs
+	}
 }
 
 // Release ends a hold. Another ID, or none, is left alone, so a late release
@@ -1120,8 +1145,14 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	}
 	return errors.Join(errs...)
 }
+
+// Exec runs a command in the guest. With a WorkID it first holds the
+// sandbox for that work, with no expiry, as Hold does (Hello.ExecHolds).
 func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
-	r, done, err := m.startGuestWork(ctx, a.SandboxID)
+	if a.WorkID != "" && !holdIDPattern.MatchString(a.WorkID) {
+		return protocol.ExecResult{}, errors.New("invalid hold identity")
+	}
+	r, done, err := m.startGuestWorkHolding(ctx, a.SandboxID, a.WorkID, a.IssuedAtMs)
 	if err != nil {
 		return protocol.ExecResult{}, err
 	}
@@ -1133,6 +1164,12 @@ func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protoc
 // eviction waits for the work and the idle clock starts when it ends. It
 // returns a copy of the record for the runtime.
 func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(), error) {
+	return m.startGuestWorkHolding(ctx, id, "", 0)
+}
+
+// startGuestWorkHolding is startGuestWork that also holds the sandbox for
+// work, when set, under the same gate.
+func (m *Manager) startGuestWorkHolding(ctx context.Context, id, work string, issuedAtMs int64) (*Record, func(), error) {
 	m.Gate.Lock()
 	r, err := m.get(id)
 	// Only a resume takes capacity, and resume asks for the grant. A running VM
@@ -1143,6 +1180,10 @@ func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(
 	}
 	if err == nil && (r.State != "running" || r.Operation != "") {
 		err = errors.New("sandbox is not running")
+	}
+	if err == nil && work != "" && !staleHold(r, issuedAtMs) {
+		setHold(r, work, 0, issuedAtMs)
+		err = m.persist(r)
 	}
 	if err != nil {
 		m.Gate.Unlock()
