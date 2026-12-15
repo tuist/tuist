@@ -332,7 +332,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       sandbox_fixture(account: account, amp_orb_id: "amp-thread", platform: :darwin, node_name: "mac-a", node_uid: "uid")
 
     expect(Nodes, :call, fn "mac-a", "hold_residency", args, _opts ->
-      assert args == %{sandbox_id: sandbox.id, work_id: "amp:amp-thread", node_uid: "uid"}
+      assert %{issued_at_ms: issued_at_ms} = args
+      assert is_integer(issued_at_ms)
+      assert args == %{sandbox_id: sandbox.id, work_id: "amp:amp-thread", node_uid: "uid", issued_at_ms: issued_at_ms}
       {:ok, %{}}
     end)
 
