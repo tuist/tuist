@@ -3,7 +3,9 @@
 # mount namespaces). For each Kata VM whose vCPUs run in an exclusive kubelet
 # CPU assignment of at least two whole cores, pins vCPU k to the first thread
 # of the k-th core in that assignment, so no two vCPUs share a core. VMs on
-# shared CPUs and all non-vCPU threads are left alone.
+# shared CPUs and all non-vCPU threads are left alone. A VM is checked again
+# whenever its cpuset changes: QEMU starts on every CPU and moves into the
+# Pod's exclusive set later.
 command -v taskset >/dev/null || { echo "no taskset on the host"; exec sleep infinity; }
 state=/var/lib/kubelet/cpu_manager_state
 primaries() { # primaries <cpulist>: the first thread of each core in the list
@@ -19,13 +21,13 @@ primaries() { # primaries <cpulist>: the first thread of each core in the list
 seen=" "; pinned=" "
 while :; do
   for p in $(grep -l '^CPU 0/KVM' /proc/[0-9]*/task/[0-9]*/comm 2>/dev/null | cut -d/ -f3 | sort -u); do
-    case "$seen" in *" s$p "*) continue ;; esac
     t0=$(grep -l '^CPU 0/KVM' /proc/$p/task/*/comm 2>/dev/null | head -1 | cut -d/ -f5)
     cg=$(sed -n 's/^0:://p' /proc/$p/task/$t0/cgroup 2>/dev/null)
     cpus=$(cat /sys/fs/cgroup$cg/cpuset.cpus.effective 2>/dev/null) || continue
+    case "$seen" in *" $p:$cpus "*) continue ;; esac
     set -- $(primaries "$cpus")
     if ! grep -q "\"cpuSet\":\"$cpus\"" $state || [ $# -lt 2 ]; then
-      seen="$seen s$p "; echo "$(date -u +%T) qemu $p skip cpuset=$cpus cores=$#"; continue
+      seen="$seen $p:$cpus "; echo "$(date -u +%T) qemu $p skip cpuset=$cpus cores=$#"; continue
     fi
     for t in /proc/$p/task/[0-9]*; do
       tid=${t##*/}; n=$(cat $t/comm 2>/dev/null) || continue
