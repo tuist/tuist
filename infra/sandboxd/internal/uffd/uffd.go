@@ -40,6 +40,9 @@ const (
 
 	// prefetchWindow is how many Prefetch chunks are read ahead at once.
 	prefetchWindow = 512
+	// readaroundWindow is the aligned run of chunks whose faults
+	// Options.FaultReadahead counts together.
+	readaroundWindow = 16
 	// maxWorkingSetBytes bounds a WorkingSet: a resume faults on about
 	// 150 MiB at the median and 600 MiB at p90 (2026-12-10).
 	maxWorkingSetBytes = 1 << 30
@@ -77,6 +80,12 @@ type Server struct {
 	// it was installed (Unix ns), whoever was fetching it.
 	faultedAt                                      []atomic.Int64
 	faultWait, faultQueue, faultRead, faultWaitMax atomic.Int64
+	// With Options.FaultReadahead: by readaroundWindow, the faults in it and
+	// how many chunks its next fault reads ahead; by chunk, whether a fault
+	// read it ahead.
+	windowFaults, windowAhead                     []atomic.Int32
+	readAhead                                     []atomic.Bool
+	readahead, faultReadahead, faultReadaheadRead atomic.Int64
 }
 
 // Listen opens the socket Firecracker connects to, readable by its owner
@@ -109,6 +118,12 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 	s.state = make([]atomic.Uint32, chunks)
 	s.faultedAt = make([]atomic.Int64, chunks)
 	s.removed = make([]atomic.Uint64, (src.Size()/pageSize+63)/64)
+	if _, ok := src.(Readaheader); ok && opts.FaultReadahead > 0 {
+		windows := (chunks + readaroundWindow - 1) / readaroundWindow
+		s.windowFaults = make([]atomic.Int32, windows)
+		s.windowAhead = make([]atomic.Int32, windows)
+		s.readAhead = make([]atomic.Bool, chunks)
+	}
 	s.chunks.Store(int64(chunks))
 	s.faultQ = make(chan int, chunks)
 
@@ -131,7 +146,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 			for {
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.fetchFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -151,7 +166,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				for ctx.Err() == nil {
 					select {
 					case i := <-s.faultQ:
-						if err := s.fetch(ctx, i, &s.faulted); err != nil {
+						if err := s.fetchFault(ctx, i); err != nil {
 							cancel(err)
 							return
 						}
@@ -194,7 +209,7 @@ func (s *Server) Serve(ctx context.Context, src Source, opts Options) error {
 				// so the fill workers serve its faults too.
 				select {
 				case i := <-s.faultQ:
-					if err := s.fetch(ctx, i, &s.faulted); err != nil {
+					if err := s.fetchFault(ctx, i); err != nil {
 						cancel(err)
 						return
 					}
@@ -306,6 +321,8 @@ func (s *Server) Stats() Stats {
 		FaultQueue:   time.Duration(s.faultQueue.Load()),
 		FaultRead:    time.Duration(s.faultRead.Load()),
 		FaultWaitMax: time.Duration(s.faultWaitMax.Load()),
+		Readahead:    int(s.readahead.Load()), FaultReadahead: int(s.faultReadahead.Load()),
+		FaultReadaheadRead: time.Duration(s.faultReadaheadRead.Load()),
 	}
 }
 
@@ -448,6 +465,42 @@ func (s *Server) offsetOf(addr uint64) (uint64, bool) {
 	return 0, false
 }
 
+// fetchFault fetches chunk i, which the guest waits on, then reads ahead
+// the chunks after it the way the kernel's read ahead grows: nothing on a
+// window's first fault, two chunks from its second, and twice as many, up
+// to Options.FaultReadahead, each time a fault lands on a chunk read ahead.
+// Reading a whole 1 MiB window on every first fault read four to six times
+// the chunks large resumes faulted on, and those reads queued ahead of the
+// guest's (production, 2026-12-14). The read ahead starts after the install,
+// so the guest's own read never waits behind it.
+func (s *Server) fetchFault(ctx context.Context, i int) error {
+	if err := s.fetch(ctx, i, &s.faulted); err != nil || s.readAhead == nil {
+		return err
+	}
+	w := i / readaroundWindow
+	hit := s.readAhead[i].Load()
+	if s.windowFaults[w].Add(1) < 2 && !hit {
+		return nil
+	}
+	ahead := max(s.windowAhead[w].Load(), 2)
+	if hit {
+		ahead = min(2*ahead, int32(s.opts.FaultReadahead))
+	}
+	ahead = min(ahead, int32(s.opts.FaultReadahead))
+	s.windowAhead[w].Store(ahead)
+	ra := s.src.(Readaheader)
+	for j := i + 1; j <= min(i+int(ahead), len(s.state)-1); j++ {
+		if s.state[j].Load() != chunkMissing || !s.readAhead[j].CompareAndSwap(false, true) {
+			continue
+		}
+		// One chunk a request: the kernel reads at most the device's read
+		// ahead size (128 KiB by default) of each and drops the rest.
+		ra.Readahead([]int{j})
+		s.readahead.Add(1)
+	}
+	return nil
+}
+
 func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error {
 	var data []byte
 	var err error
@@ -485,6 +538,10 @@ func (s *Server) fetch(ctx context.Context, i int, counter *atomic.Int64) error 
 		s.faultWait.Add(int64(wait))
 		s.faultQueue.Add(int64(read.Sub(faulted)))
 		s.faultRead.Add(int64(max(readEnd.Sub(read), 0)))
+		if s.readAhead != nil && s.readAhead[i].Load() {
+			s.faultReadahead.Add(1)
+			s.faultReadaheadRead.Add(int64(max(readEnd.Sub(read), 0)))
+		}
 		for {
 			longest := s.faultWaitMax.Load()
 			if int64(wait) <= longest || s.faultWaitMax.CompareAndSwap(longest, int64(wait)) {

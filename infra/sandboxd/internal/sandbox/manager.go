@@ -855,8 +855,15 @@ const (
 	resumeChunkSize = 64 << 10
 	// A resume waits on about 9,000 faults at the median (production,
 	// 2026-12-08 to 12-10), from guests of up to 16 vCPUs faulting at once;
-	// two workers left them queued behind each other.
-	resumeFaultWorkers = 8
+	// two workers left them queued behind each other, and with eight the
+	// slowest overnight resumes still spent most of their fault wait queued
+	// (2026-12-15).
+	resumeFaultWorkers = 16
+	// A fault reads ahead at most 8 chunks (512 KiB) after its own, growing
+	// to it only while the guest faults on what it read ahead: 61% of the
+	// chunks a resume faulted on lay within 1 MiB of an earlier fault
+	// (production, 2026-12-14).
+	resumeFaultReadahead = 8
 	resumeFillWorkers  = 4
 	// The prefetch installs the working set while the guest boots, taking
 	// the guest's faults first like the fill.
@@ -979,6 +986,7 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 		defer source.Close()
 		served <- server.Serve(serveCtx, source, uffd.Options{
 			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, FillAfter: restored, Release: true,
+			FaultReadahead: resumeFaultReadahead,
 			Prefetch: prefetch, PrefetchWorkers: resumePrefetchWorkers,
 			OnLoaded: func(stats uffd.Stats) {
 				sb.mu.Lock()
@@ -1021,7 +1029,8 @@ func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logg
 	log.Info("sandbox memory faults before the resume answered", "elapsed", time.Since(started), "faulted", stats.Faulted,
 		"faults", stats.Faults, "fault_wait", stats.FaultWait, "fault_queue", stats.FaultQueue, "fault_read", stats.FaultRead,
 		"fault_wait_max", stats.FaultWaitMax, "prefetch", len(prefetch), "prefetched", stats.Prefetched, "working_set", len(workingSet),
-		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed)
+		"faulted_listed", faultedListed, "faulted_unlisted", len(workingSet)-faultedListed,
+		"readahead", stats.Readahead, "fault_readahead", stats.FaultReadahead, "fault_readahead_read", stats.FaultReadaheadRead)
 	if err := saveWorkingSet(sb.root, workingSetFile, workingSet); err != nil {
 		log.Warn("saving the memory working set failed", "error", err)
 	}
