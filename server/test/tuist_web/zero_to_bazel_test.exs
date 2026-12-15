@@ -6,8 +6,12 @@ defmodule TuistWeb.ZeroToBazelTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.BazelMigrations
+  alias Tuist.BazelMigrations.Executor
   alias Tuist.BazelMigrations.ModelKeys
+  alias Tuist.BazelMigrations.Workers.RunMigration
+  alias Tuist.GitHub.Client
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.VCSFixtures
 
   setup do
     stub(BazelMigrations, :enabled?, fn _user -> true end)
@@ -53,6 +57,97 @@ defmodule TuistWeb.ZeroToBazelTest do
 
     assert ["/users/auth/github?return_to=%2Fzero-to-bazel%2Fstart"] =
              html |> Floki.parse_document!() |> Floki.attribute("#zero-to-bazel-github", "href")
+  end
+
+  describe "starting a migration" do
+    setup %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      VCSFixtures.github_app_installation_fixture(account: user)
+
+      stub(Client, :list_installation_repositories, fn _installation, _opts ->
+        {:ok,
+         %{
+           repositories: [
+             %{name: "engine", full_name: "acme/engine", default_branch: "main"},
+             %{name: "engine", full_name: "other/engine", default_branch: "main"}
+           ],
+           meta: %{next_url: nil}
+         }}
+      end)
+
+      stub(Req, :get, fn "https://api.openai.com/v1/models", _opts -> {:ok, %Req.Response{status: 200}} end)
+      {:ok, _} = ModelKeys.put_key(user, "openai", "sk-test-key")
+      stub(FunWithFlags, :enabled?, fn :bazel_migrations, [for: _] -> true end)
+
+      %{conn: log_in_user(conn, user), user: user}
+    end
+
+    test "repository options include the owner and submitting queues a run with visible progress", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, lv, html} = live(conn, ~p"/zero-to-bazel/start")
+
+      assert html |> Floki.parse_document!() |> Floki.attribute("#zero-to-bazel-repository option", "value") ==
+               ["acme/engine", "other/engine"]
+
+      assert has_element?(lv, "#zero-to-bazel-repository option", "acme/engine")
+
+      expect(Executor.Sandbox, :authorize, fn account, requester, "other/engine", :read ->
+        assert account.id == user.account.id
+        assert requester.id == user.id
+        :ok
+      end)
+
+      lv
+      |> form("#zero-to-bazel-form", %{
+        "migration" => %{
+          "account" => user.account.name,
+          "repository" => "other/engine",
+          "base_branch" => "main",
+          "project_name" => "engine"
+        },
+        "consent" => "true"
+      })
+      |> render_submit()
+
+      assert [migration] = BazelMigrations.list([user.account])
+      assert migration.repository == "other/engine"
+      assert migration.status == "queued"
+      assert_enqueued(worker: RunMigration, args: %{migration_id: migration.id})
+      assert_redirect(lv, ~p"/zero-to-bazel/runs/#{migration.id}")
+
+      {:ok, run, _html} = live(conn, ~p"/zero-to-bazel/runs/#{migration.id}")
+      assert has_element?(run, "#zero-to-bazel-check-checkout[data-state=pending]", "Waiting")
+      BazelMigrations.put_step(migration, "checkout", "running")
+      assert has_element?(run, "#zero-to-bazel-check-checkout[data-state=running]", "Running")
+    end
+
+    test "a rejected submission clearly says nothing started and preserves the selected repository", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, lv, _html} = live(conn, ~p"/zero-to-bazel/start")
+
+      lv
+      |> form("#zero-to-bazel-form", %{
+        "migration" => %{
+          "account" => user.account.name,
+          "repository" => "other/engine",
+          "base_branch" => "main",
+          "project_name" => "NetNewsWire"
+        },
+        "consent" => "true"
+      })
+      |> render_submit()
+
+      assert has_element?(lv, "#zero-to-bazel-start-error[role=alert]", "Migration not started.")
+      assert render(lv) =~ "use lowercase letters, numbers and hyphens"
+      assert has_element?(lv, "#zero-to-bazel-repository option[value='other/engine'][selected]")
+      assert has_element?(lv, "#zero-to-bazel-project[value=NetNewsWire]")
+      assert BazelMigrations.list([user.account]) == []
+      refute_enqueued(worker: RunMigration)
+    end
   end
 
   describe "connecting OpenRouter" do

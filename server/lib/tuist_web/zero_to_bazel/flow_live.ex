@@ -53,6 +53,7 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
            form: new_form(%{}),
            consent: false,
            consent_error: false,
+           start_error: false,
            providers: providers,
            selected_provider: Enum.find(providers, &(to_string(&1.id) == params["provider"])),
            model_provider: ModelKeys.provider(user),
@@ -108,7 +109,12 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
           {:noreply, push_navigate(socket, to: ~p"/zero-to-bazel/runs/#{migration.id}")}
 
         {:error, changeset} ->
-          {:noreply, assign(socket, form: to_form(changeset, as: :migration, action: :validate), consent_error: false)}
+          {:noreply,
+           assign(socket,
+             form: to_form(changeset, as: :migration, action: :validate),
+             consent_error: false,
+             start_error: true
+           )}
       end
     else
       {:noreply, assign(socket, form: new_form(attrs), consent_error: true)}
@@ -370,6 +376,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
             phx-change="change"
             phx-submit="start"
           >
+            <p :if={@start_error or @consent_error} id="zero-to-bazel-start-error" role="alert">
+              Migration not started. Correct the errors below and try again.
+            </p>
             <label>
               Tuist account
               <select name="migration[account]" id="zero-to-bazel-account">
@@ -384,10 +393,10 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                 <select name="migration[repository]" id="zero-to-bazel-repository">
                   <option
                     :for={repo <- @repositories}
-                    value={repo.name}
-                    selected={repo.name == @form[:repository].value}
+                    value={repo.full_name}
+                    selected={repo.full_name == @form[:repository].value}
                   >
-                    {repo.name}
+                    {repo.full_name}
                   </option>
                 </select>
               <% else %>
@@ -421,10 +430,14 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
                 name="migration[project_name]"
                 id="zero-to-bazel-project"
                 value={@form[:project_name].value}
+                aria-describedby="zero-to-bazel-project-hint"
                 required
               />
               <.field_errors field={@form[:project_name]} />
             </label>
+            <p id="zero-to-bazel-project-hint">
+              Project names use lowercase letters, numbers and hyphens, for example my-project.
+            </p>
 
             <div id="zero-to-bazel-consent">
               <strong>What starting a run does</strong>
@@ -454,7 +467,9 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
             </div>
 
             <div>
-              <button type="submit" id="zero-to-bazel-submit">Start migration</button>
+              <button type="submit" id="zero-to-bazel-submit" phx-disable-with="Starting migration…">
+                Start migration
+              </button>
             </div>
           </.form>
         </li>
