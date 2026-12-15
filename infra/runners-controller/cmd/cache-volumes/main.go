@@ -474,7 +474,7 @@ func main() {
 			FreeBytes: func(root string) (uint64, error) { return space.free(context.Background(), root) }}
 		pods := &runnerPods{kube: kube, namespace: *namespace, node: *node}
 		index := &cachevolumes.ActionsServer{URL: strings.TrimSuffix(*url, "/authorize") + "/actions-cache", Node: *node, Token: agentToken(*tokenPath), Client: client, Log: metrics.logger}
-		a.actions = &cachevolumes.ActionsCache{Index: index, Store: actions, StoreURL: *actionsStore, Caller: pods.caller, Client: &http.Client{}, Record: metrics.actionsCache, Log: metrics.logger}
+		a.actions = &cachevolumes.ActionsCache{Index: index, Store: actions, StoreURL: *actionsStore, Caller: pods.caller, Client: cachevolumes.NewActionsClient(), Record: metrics.actionsCache, Log: metrics.logger}
 		go a.actions.Run(context.Background())
 		go func() {
 			for {

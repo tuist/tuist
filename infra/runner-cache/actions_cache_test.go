@@ -3,6 +3,7 @@ package cachevolumes
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -320,6 +321,35 @@ func TestActionsCacheSavesAndRestoresAnEntry(t *testing.T) {
 	}
 	if uploads, _ := os.ReadDir(filepath.Join(h.cache.Store.Root, "uploads")); len(uploads) != 0 {
 		t.Fatalf("kept %d staged uploads after the copy", len(uploads))
+	}
+}
+
+// Large reads are fetched from the store in parts and must come back whole and
+// in order, at any offset.
+func TestActionsCacheRestoresALargeEntryInParts(t *testing.T) {
+	h := newActionsHarness(t)
+	content := make([]byte, 3*actionsReadPart+12345)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	h.save("layer", content)
+
+	status, data := h.restore("layer", nil)
+	if status != http.StatusOK || !bytes.Equal(data, content) {
+		t.Fatalf("restored %d with %d of %d bytes, equal %v", status, len(data), len(content), bytes.Equal(data, content))
+	}
+	for _, tc := range []struct {
+		header      string
+		first, last int
+	}{
+		{"bytes=1000-", 1000, len(content) - 1},
+		{fmt.Sprintf("bytes=%d-%d", actionsReadPart-1, 3*actionsReadPart+1), actionsReadPart - 1, 3*actionsReadPart + 1},
+		{fmt.Sprintf("bytes=7-%d", 10*len(content)), 7, len(content) - 1},
+	} {
+		status, data := h.restore("layer", map[string]string{"x-ms-range": tc.header})
+		if status != http.StatusPartialContent || !bytes.Equal(data, content[tc.first:tc.last+1]) {
+			t.Fatalf("%s answered %d with %d bytes, want %d", tc.header, status, len(data), tc.last-tc.first+1)
+		}
 	}
 }
 

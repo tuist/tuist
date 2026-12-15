@@ -603,6 +603,27 @@ func (c *ActionsCache) serveDownload(w http.ResponseWriter, r *http.Request, id 
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	if first, last, ok := blobRange(r.Header.Get("Range"), remote.size); ok && last-first+1 >= 2*actionsReadPart {
+		status := http.StatusOK
+		if r.Header.Get("Range") != "" {
+			status = http.StatusPartialContent
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, remote.size))
+		}
+		w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+		written, answered, err := c.relayParts(r.Context(), w, remote.url, first, last, status)
+		switch {
+		case err != nil && !answered:
+			c.fail("download", start, err)
+			w.Header().Del("Content-Range")
+			w.Header().Del("Content-Length")
+			http.Error(w, "BlobNotFound", http.StatusNotFound)
+		case err != nil:
+			c.fail("download", start, err)
+		default:
+			c.record("download", "storage", written, start)
+		}
+		return
+	}
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, remote.url, nil)
 	if err != nil {
 		http.Error(w, "InternalError", http.StatusBadGateway)
@@ -631,6 +652,159 @@ func (c *ActionsCache) serveDownload(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(response.StatusCode)
 	written, _ := io.Copy(w, response.Body)
 	c.record("download", "storage", written, start)
+}
+
+// A restore relayed from the store reads it in parts of actionsReadPart bytes,
+// actionsReadAhead parts at once, and writes them back in order. buildx's gha
+// importer reads each layer as one stream, three layers at a time, and each
+// got 23 to 32 MB/s: a runnersbench cached build restored 367 MB at 54 to
+// 78 MB/s, where actions/cache, which reads in parallel ranges, restored at
+// 85 to 87 MB/s on the same 1 Gbps private ports (production, 2026-12-15).
+// Smaller reads go to the store as asked. actionsReadBuffers bounds the parts held
+// across all restores on the host, since the agent runs under a memory limit.
+const (
+	actionsReadPart  = 4 << 20
+	actionsReadAhead = 4
+)
+
+var actionsReadBuffers = make(chan struct{}, 16)
+
+// NewActionsClient is the client ActionsCache reads and writes its store with.
+// It keeps a connection per part a restore reads at once, where the default
+// transport keeps two per host and reconnects for every other part.
+func NewActionsClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = cap(actionsReadBuffers)
+	return &http.Client{Transport: transport}
+}
+
+// blobRange is the inclusive byte range a GET of a size-byte blob asks for:
+// the whole blob without a Range, else a single `bytes=first-` or
+// `bytes=first-last` range inside it. Anything else is not ok, and goes to the
+// store as asked.
+func blobRange(header string, size int64) (first, last int64, ok bool) {
+	if size <= 0 {
+		return 0, 0, false
+	}
+	if header == "" {
+		return 0, size - 1, true
+	}
+	spec, found := strings.CutPrefix(header, "bytes=")
+	from, to, dash := strings.Cut(spec, "-")
+	if !found || !dash || from == "" || strings.Contains(spec, ",") {
+		return 0, 0, false
+	}
+	first, err := strconv.ParseInt(from, 10, 64)
+	if err != nil || first < 0 || first >= size {
+		return 0, 0, false
+	}
+	last = size - 1
+	if to != "" {
+		if last, err = strconv.ParseInt(to, 10, 64); err != nil || last < first {
+			return 0, 0, false
+		}
+		last = min(last, size-1)
+	}
+	return first, last, true
+}
+
+// relayParts writes bytes first through last of source with status, reading
+// them from the store in parallel parts. answered reports whether it wrote
+// the status: it does once the first part arrived, so a store that refuses
+// the read leaves the caller to answer.
+func (c *ActionsCache) relayParts(ctx context.Context, w http.ResponseWriter, source string, first, last int64, status int) (written int64, answered bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type part struct {
+		data []byte
+		err  error
+	}
+	parts := make(chan chan part, actionsReadAhead-1)
+	go func() {
+		defer close(parts)
+		for offset := first; offset <= last; offset += actionsReadPart {
+			select {
+			case actionsReadBuffers <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			result := make(chan part, 1)
+			select {
+			case parts <- result:
+			case <-ctx.Done():
+				<-actionsReadBuffers
+				return
+			}
+			go func(from, to int64) {
+				data, err := c.readPart(ctx, source, from, to)
+				result <- part{data, err}
+			}(offset, min(offset+actionsReadPart-1, last))
+		}
+	}()
+	defer func() {
+		// Parts already started end quickly once ctx is canceled; each holds a buffer.
+		cancel()
+		for result := range parts {
+			<-result
+			<-actionsReadBuffers
+		}
+	}()
+	for result := range parts {
+		next := <-result
+		if next.err == nil && !answered {
+			w.WriteHeader(status)
+			answered = true
+		}
+		if next.err == nil {
+			var n int
+			n, next.err = w.Write(next.data)
+			written += int64(n)
+		}
+		<-actionsReadBuffers
+		if next.err != nil {
+			return written, answered, next.err
+		}
+	}
+	if want := last - first + 1; written != want && ctx.Err() == nil {
+		return written, answered, fmt.Errorf("relayed %d of %d bytes", written, want)
+	}
+	return written, answered, ctx.Err()
+}
+
+// readPart reads bytes first through last of source, trying twice.
+func (c *ActionsCache) readPart(ctx context.Context, source string, first, last int64) ([]byte, error) {
+	var err error
+	for attempt := 0; attempt < 2 && ctx.Err() == nil; attempt++ {
+		var data []byte
+		if data, err = c.readRange(ctx, source, first, last); err == nil {
+			return data, nil
+		}
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	return nil, err
+}
+
+func (c *ActionsCache) readRange(ctx context.Context, source string, first, last int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", first, last))
+	response, err := c.client().Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusPartialContent {
+		return nil, &RemoteError{Operation: "download", StatusCode: response.StatusCode}
+	}
+	data := make([]byte, last-first+1)
+	if _, err := io.ReadFull(response.Body, data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // copyOut hashes a finished upload, copies it to the entry's store and commits

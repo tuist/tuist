@@ -66,7 +66,7 @@ func (a *ActionsCache) Start(ctx context.Context) error {
 		FreeBytes: func(string) (uint64, error) { return a.Custom.Space.availableBytes() }}
 	index := &cachevolumes.ActionsServer{URL: a.Custom.URL + "/actions-cache", Node: a.Custom.Node, Token: a.Custom.token, Client: cachevolumes.NewServerClient(time.Minute), Log: logger}
 	pods := &vmPods{reader: a.Pods, node: a.Custom.Node}
-	cache := &cachevolumes.ActionsCache{Index: index, Store: store, StoreURL: a.StoreURL, Caller: pods.caller, Client: &http.Client{}, Record: recordActionsCache, Log: logger}
+	cache := &cachevolumes.ActionsCache{Index: index, Store: store, StoreURL: a.StoreURL, Caller: pods.caller, Client: cachevolumes.NewActionsClient(), Record: recordActionsCache, Log: logger}
 	go cache.Run(ctx)
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
