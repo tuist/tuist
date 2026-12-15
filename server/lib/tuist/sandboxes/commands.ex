@@ -39,6 +39,7 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Workers.CommandWatchWorker
   alias Tuist.Sandboxes.Workers.EndLeaseWorker
+  alias Tuist.Tasks
 
   @residency "commands"
   @lease_seconds 600
@@ -440,14 +441,17 @@ defmodule Tuist.Sandboxes.Commands do
   defp launch_started(sandbox, command, env, params) do
     case hold_and_launch(sandbox, command, env, params) do
       {:ok, held, read} ->
-        {:ok, _job} =
-          %{
-            sandbox_id: held.id,
-            command_id: command.id,
-            deadline_ms: DateTime.to_unix(command.deadline_at, :millisecond)
-          }
-          |> CommandWatchWorker.new(schedule_in: 15)
-          |> Oban.insert()
+        # A command the start's own read saw end needs no watcher.
+        if is_nil(read) or read.status == :running do
+          {:ok, _job} =
+            %{
+              sandbox_id: held.id,
+              command_id: command.id,
+              deadline_ms: DateTime.to_unix(command.deadline_at, :millisecond)
+            }
+            |> CommandWatchWorker.new(schedule_in: 15)
+            |> Oban.insert()
+        end
 
         {:ok, with_read(held, command, read)}
 
@@ -463,15 +467,19 @@ defmodule Tuist.Sandboxes.Commands do
   defp hold_and_launch(sandbox, command, env, params) do
     residency = Map.get(params, :residency) || @residency
 
+    # A host whose hello sets `exec_holds` takes the hold with the exec,
+    # which saves a round trip to the Mac.
     with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
-         :ok <- Sandboxes.hold_host_residency(held, residency),
+         exec_hold = if(Sandboxes.exec_holds?(held), do: residency),
+         :ok <- if(exec_hold, do: :ok, else: Sandboxes.hold_host_residency(held, residency)),
          {:ok, read} <-
            launch(
              held,
              command,
              held |> tuist_env(command, params) |> Map.merge(env) |> Map.merge(deadline_env(params)),
              await_setup?(held, command, params),
-             inline_wait(params)
+             inline_wait(params),
+             exec_hold
            ) do
       {:ok, held, read}
     end
@@ -521,7 +529,7 @@ defmodule Tuist.Sandboxes.Commands do
 
   defp await_setup?(_sandbox, _command, _params), do: false
 
-  defp launch(sandbox, command, env, await_setup?, wait) do
+  defp launch(sandbox, command, env, await_setup?, wait, exec_hold) do
     script = if await_setup?, do: RepositoryBoot.wait_script(sandbox) <> command.command, else: command.command
 
     {guest_script, timeout_ms} = guest_script(wait)
@@ -535,7 +543,8 @@ defmodule Tuist.Sandboxes.Commands do
           "TUIST_STDIN" => if(command.stdin, do: "1", else: "0")
         }),
       timeout_ms: timeout_ms,
-      raw_output: wait != nil
+      raw_output: wait != nil,
+      hold: exec_hold
     ]
 
     case Sandboxes.exec_running(sandbox, ["/bin/bash", "-c", guest_script], exec_opts) do
@@ -951,9 +960,20 @@ defmodule Tuist.Sandboxes.Commands do
   defp after_idle(_outcome), do: :ok
 
   # The host hold runs a little past the lease, so it only ends on its own
-  # when the server never ended the lease.
+  # when the server never ended the lease. A host that orders holds by their
+  # issue time (`exec_holds`) gets it off the request path: arriving after
+  # the next command's hold, it is dropped instead of putting an expiry on
+  # that command's hold.
   defp lease(%Sandbox{} = sandbox) do
-    _ = Sandboxes.hold_host_residency(sandbox, @residency, (@lease_seconds + @host_hold_slack_seconds) * 1000)
+    hold_ms = (@lease_seconds + @host_hold_slack_seconds) * 1000
+
+    if Sandboxes.exec_holds?(sandbox) do
+      issued_at_ms = System.system_time(:millisecond)
+      Tasks.run_async(fn -> Sandboxes.hold_host_residency(sandbox, @residency, hold_ms, issued_at_ms) end)
+    else
+      _ = Sandboxes.hold_host_residency(sandbox, @residency, hold_ms)
+    end
+
     schedule_lease_end(sandbox, DateTime.add(DateTime.utc_now(), @lease_seconds))
   end
 
