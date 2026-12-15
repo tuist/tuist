@@ -1454,7 +1454,9 @@ socket, the poller and the caller share a replica:
   On macOS it is kept instead as the session's lease: joining it needs no
   grant, the host hold gets `hold_ms` (lease plus two minutes) as a
   backstop, and `EndLeaseWorker` ends it once `last_active_at` is ten
-  minutes old. `Query` create and resume take it too (`keep/1`). A refused
+  minutes old. `Query` create and resume take it too (`keep/1`). A Mac's
+  release after a command ends runs after the reply, under the
+  `Tuist.Sandboxes.Tasks` supervisor, since it only renews that lease. A refused
   start (`:no_capacity`, `{:host_busy, _}`) is retried inside the request
   every second for 25 s, so a command starts within a second of its host
   freeing.

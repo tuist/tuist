@@ -406,6 +406,9 @@ defmodule Tuist.Application do
           # Tasks start before the schedulers so they stop after them: a
           # scheduler stopping mid-rollout still starts and awaits its tasks.
           {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          # Started before the endpoint, so a rollout drains requests first
+          # and then waits for the work they left (`Sandboxes.Commands`).
+          {Task.Supervisor, name: Tuist.Sandboxes.Tasks},
           {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
