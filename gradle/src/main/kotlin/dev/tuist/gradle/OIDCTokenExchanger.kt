@@ -5,9 +5,11 @@ import com.google.gson.JsonParser
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.FormBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
@@ -19,8 +21,8 @@ import java.util.concurrent.TimeUnit
 class OIDCAuthenticationException(message: String, val transient: Boolean = false) : RuntimeException(message)
 
 /**
- * Exchanges a CI workload identity (GitHub Actions, CircleCI, Bitrise, or one supplied through
- * `TUIST_OIDC_TOKEN`) for a short-lived Tuist access token, as the CLI's `CIOIDCAuthenticator` and
+ * Exchanges a CI workload identity (GitHub Actions, CircleCI, Bitrise, a Devin session Tuist runs, or one
+ * supplied through `TUIST_OIDC_TOKEN`) for a short-lived Tuist access token, as the CLI's `CIOIDCAuthenticator` and
  * `tuist_ex` do. [hasWorkloadIdentity] reads the environment only, without requests or processes.
  */
 class OIDCTokenExchanger(
@@ -35,7 +37,7 @@ class OIDCTokenExchanger(
         }
         if (truthy("CIRCLECI")) return circleCIToken() != null
         if (truthy("BITRISE_IO")) return bitriseToken() != null
-        return false
+        return devinStateDirectory() != null
     }
 
     // A missing identity or a refusal by the Tuist server does not change within a build, so later
@@ -107,9 +109,53 @@ class OIDCTokenExchanger(
                 "Bitrise OIDC token not found. Ensure you have added the 'Get OIDC Identity Token' step before this step in your workflow."
             )
         }
+        devinStateDirectory()?.let { return devinToken(it, deadlineNanos) }
         throw OIDCAuthenticationException(
             "OIDC authentication is not supported in this environment. Use GitHub Actions, CircleCI, Bitrise, or supply a workload identity token through TUIST_OIDC_TOKEN."
         )
+    }
+
+    // A Devin session Tuist runs on an outpost: Devin keeps the session's identity token in its state
+    // directory, and exchanges it for one with the audience `tuist` (what `devin-oidc token` does).
+    private fun devinStateDirectory(): String? {
+        if (envProvider(DEVIN_OUTPOST_SESSION_ID).isNullOrEmpty()) return null
+        return envProvider(DEVIN_REMOTE_STATE_DIR)?.ifEmpty { null } ?: envProvider(DEVIN_DIR)?.ifEmpty { null }
+    }
+
+    private fun devinToken(stateDirectory: String, deadlineNanos: Long?): String {
+        val sessionToken = runCatching { File(stateDirectory, "oidc_token").readText().trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw OIDCAuthenticationException("The Devin session's OIDC token is missing from $stateDirectory.")
+        val exchangeURL = envProvider(DEVIN_OIDC_EXCHANGE_URL)?.ifEmpty { null } ?: DEVIN_EXCHANGE_URL
+        val request = Request.Builder()
+            .url(exchangeURL.toHttpUrlOrNull() ?: throw OIDCAuthenticationException("$DEVIN_OIDC_EXCHANGE_URL is not a valid URL."))
+            .header("Accept", "application/json")
+            .post(
+                FormBody.Builder()
+                    .add("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange")
+                    .add("subject_token", sessionToken)
+                    .add("subject_token_type", "urn:ietf:params:oauth:token-type:jwt")
+                    .add("audience", "tuist")
+                    .add("subject_keys", "org_id")
+                    .build()
+            )
+            .build()
+        return execute(providerClient, request, "Exchanging the Devin session's OIDC token", deadlineNanos) { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code != 200) {
+                val failure = OIDCAuthenticationException(
+                    "Devin returned status code ${response.code} while exchanging the session's OIDC token.",
+                    transient = response.code == 429 || response.code >= 500
+                )
+                if (failure.transient) {
+                    throw RetryableStatusException(response.code, TuistRetry.parseRetryAfterMs(response.header("Retry-After")), failure)
+                }
+                throw failure
+            }
+            runCatching { JsonParser.parseString(body).asJsonObject["access_token"]?.asString }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw OIDCAuthenticationException("Devin returned no OIDC token.")
+        }
     }
 
     private fun gitHubActionsToken(deadlineNanos: Long?): String {
@@ -194,6 +240,11 @@ class OIDCTokenExchanger(
         const val TUIST_OIDC_ACCOUNT = "TUIST_OIDC_ACCOUNT"
         const val GITHUB_REQUEST_URL = "ACTIONS_ID_TOKEN_REQUEST_URL"
         const val GITHUB_REQUEST_TOKEN = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+        const val DEVIN_OUTPOST_SESSION_ID = "DEVIN_OUTPOST_SESSION_ID"
+        const val DEVIN_REMOTE_STATE_DIR = "DEVIN_REMOTE_STATE_DIR"
+        const val DEVIN_DIR = "DEVIN_DIR"
+        const val DEVIN_OIDC_EXCHANGE_URL = "DEVIN_OIDC_EXCHANGE_URL"
+        const val DEVIN_EXCHANGE_URL = "https://app.devin.ai/api/oidc/token"
         const val EXPIRY_MARGIN_MS = 60_000L
         val JSON = "application/json".toMediaType()
     }

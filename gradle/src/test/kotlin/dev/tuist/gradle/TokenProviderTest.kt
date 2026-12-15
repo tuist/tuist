@@ -743,6 +743,40 @@ class TokenProviderTest {
     }
 
     @Test
+    fun `a Devin session on an outpost exchanges its session token with Devin, then with Tuist`() {
+        val stateDirectory = Files.createTempDirectory("devin-state").toFile()
+        File(stateDirectory, "oidc_token").writeText("devin-session-token\n")
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(Gson().toJson(mapOf("access_token" to "devin-for-tuist"))))
+            server.enqueue(exchangeResponse("tuist-access"))
+            val env = mapOf(
+                "DEVIN_OUTPOST_SESSION_ID" to "devin-abc",
+                "DEVIN_REMOTE_STATE_DIR" to stateDirectory.path,
+                "DEVIN_OIDC_EXCHANGE_URL" to server.url("/devin/oidc/token").toString()
+            )
+
+            assertEquals("tuist-access", oidcProvider(server, env).getToken())
+
+            val devinRequest = server.takeRequest()
+            assertEquals("/devin/oidc/token", devinRequest.path)
+            val form = devinRequest.body.readUtf8().split("&").associate {
+                val (key, value) = it.split("=", limit = 2)
+                key to java.net.URLDecoder.decode(value, Charsets.UTF_8)
+            }
+            assertEquals("devin-session-token", form["subject_token"])
+            assertEquals("tuist", form["audience"])
+            assertEquals("urn:ietf:params:oauth:grant-type:token-exchange", form["grant_type"])
+            assertEquals(mapOf("token" to "devin-for-tuist"), exchangeBody(server))
+        }
+        // Devin's own machines name no outpost session: there, a Devin directory is no identity for Tuist.
+        MockWebServer().use { server ->
+            val env = mapOf("DEVIN_REMOTE_STATE_DIR" to stateDirectory.path)
+            assertNull(oidcProvider(server, env).getOptionalToken())
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
     fun `TUIST_OIDC_ACCOUNT is sent as the account handle`() {
         MockWebServer().use { server ->
             server.enqueue(exchangeResponse("tuist-access"))
