@@ -47,6 +47,17 @@ defmodule Tuist.FeatureFlagsTest do
       end
     end
 
+    test "canary and production show Devin only with :devin_integration on top of a sandbox flag" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod], on <- [[:sandboxes], [:devin_integration], [:linux_sandboxes, :devin_integration]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.devin_integration_enabled?(account) == (on == [:linux_sandboxes, :devin_integration])
+      end
+    end
+
     test "development, test and staging enable every platform without a flag" do
       reject(FunWithFlags, :enabled?, 2)
 
@@ -54,6 +65,7 @@ defmodule Tuist.FeatureFlagsTest do
         stub(Environment, :env, fn -> env end)
         assert FeatureFlags.sandbox_platform_enabled?(%Account{id: 42}, platform)
         assert FeatureFlags.sandboxes_enabled?(%Account{id: 42})
+        assert FeatureFlags.devin_integration_enabled?(%Account{id: 42})
       end
     end
   end

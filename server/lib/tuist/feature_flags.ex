@@ -186,6 +186,16 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account may connect Devin and have its sessions served
+  (`Tuist.Sandboxes.DevinIntegrations`). Needs `sandboxes_enabled?/1`, and in
+  canary and production the account's `:devin_integration` flag too.
+  """
+  def devin_integration_enabled?(account) do
+    sandboxes_enabled?(account) and
+      (not sandboxes_flag_required?() or FunWithFlags.enabled?(:devin_integration, for: account))
+  end
+
+  @doc """
   Whether the account may create sandboxes on `platform` (`:linux` or
   `:darwin`). Canary and production require `:sandboxes` or the platform's
   own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can

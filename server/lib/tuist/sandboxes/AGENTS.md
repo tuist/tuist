@@ -410,8 +410,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   attempt and the limit. Disconnect clears the token and outposts and
   enqueues `cleanup`, which deletes every sandbox the integration left.
   Outpost IDs are unique, so one Devin account serves one Tuist account; a
-  connected integration refuses a token of another Devin account. The
-  claim's connect token is the session's credential: it travels
+  connected integration refuses a token of another Devin account.
+  `FeatureFlags.devin_integration_enabled?/1` gates the card, connect and
+  polling; canary and production need the account's `:devin_integration`
+  flag on top of a sandbox flag. The claim's connect token is the session's credential: it travels
   Vault-encrypted in job args and only in the command's env, never in rows
   or logs.
 - Claude Code cloud environments (`kind: :claude_code`, `ccpool_...`) are

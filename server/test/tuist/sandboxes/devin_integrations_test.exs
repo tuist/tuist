@@ -12,7 +12,7 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
 
   setup do
     user = user_fixture()
-    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+    stub(Tuist.FeatureFlags, :devin_integration_enabled?, fn _ -> true end)
     %{user: user, account: user.account}
   end
 

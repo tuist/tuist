@@ -83,7 +83,7 @@ defmodule TuistWeb.Components.DevinIntegration do
     assign(socket,
       account: account,
       integration: integration && integration.enabled && integration,
-      available: FeatureFlags.sandboxes_enabled?(account)
+      available: FeatureFlags.devin_integration_enabled?(account)
     )
   end
 

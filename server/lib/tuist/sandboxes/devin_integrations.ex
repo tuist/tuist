@@ -29,7 +29,9 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   def get_by_id(id), do: Repo.get(DevinIntegration, id)
 
   def list_enabled do
-    Repo.all(from(i in DevinIntegration, where: i.enabled and not is_nil(i.api_token)))
+    from(i in DevinIntegration, where: i.enabled and not is_nil(i.api_token), preload: :account)
+    |> Repo.all()
+    |> Enum.filter(&FeatureFlags.devin_integration_enabled?(&1.account))
   end
 
   @doc """
@@ -165,7 +167,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
       account ->
         cond do
           Authorization.authorize(:account_update, user, account) != :ok -> {:error, :forbidden}
-          not FeatureFlags.sandboxes_enabled?(account) -> {:error, :disabled}
+          not FeatureFlags.devin_integration_enabled?(account) -> {:error, :disabled}
           true -> :ok
         end
     end
