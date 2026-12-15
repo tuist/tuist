@@ -1,5 +1,5 @@
 # Staging workload Cluster, topology mode against tuist-hcloud.
-# 3× cpx22 control plane + 3× cpx32 workers in fsn1, plus a
+# 3× cpx22 control plane + 5× cx43 workers in fsn1, plus a
 # `bare-metal-worker` MachineDeployment that claims Hetzner Robot
 # AX42-U boxes for the Linux runner fleet.
 #
@@ -41,9 +41,13 @@ spec:
       # local control-plane endpoint is available.
       - name: disableControlPlaneKubeletLocalMode
         value: true
-      # Default for pools without an override (md-0).
+      # Default for pools without an override (md-0). cx43 (8 shared vCPU,
+      # 16 GB, 160 GB disk) costs €15.99 a month against cpx32's €35.49 since
+      # Hetzner's June 2026 price change. cx33 is the same CPU and memory as
+      # cpx32 but has 80 GB of disk, and md-0 nodes hold 81-115 GB of images
+      # and logs on the root disk, so it would fill them.
       - name: hcloudWorkerMachineType
-        value: cpx32
+        value: cx43
       - name: hcloudSSHKeyName
         value:
           - name: tuist-ops
@@ -91,7 +95,7 @@ spec:
     workers:
       machineDeployments:
         # General-purpose pool: Phoenix server, system DaemonSets.
-        # Stays on Hetzner Cloud (cpx32) since these workloads don't
+        # Stays on Hetzner Cloud (cx43) since these workloads don't
         # benefit from bare metal and the elastic scaling matters
         # more than per-host cost. Five nodes, because Pulse's cluster
         # topology places one etcd, Kafka, metasrv and datanode replica per
@@ -162,8 +166,10 @@ spec:
               maxInFlight: 1
           variables:
             overrides:
+              # cx23 matches cpx22's 2 vCPU and 4 GB for €5.49 instead of
+              # €19.49; the gateways use about 10 GB of its 40 GB disk.
               - name: hcloudWorkerMachineType
-                value: cpx22
+                value: cx23
               - name: workerNodeLabels
                 value: tuist.dev/stable-egress-candidate=server
               # Isolate the gateway pool: only cilium, hcloud-csi, the egress
