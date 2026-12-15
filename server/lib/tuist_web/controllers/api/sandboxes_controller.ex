@@ -679,38 +679,42 @@ defmodule TuistWeb.API.SandboxesController do
       {:ok, integration} ->
         json(conn, serialize_devin(integration))
 
-      {:error, :unauthorized} ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{code: "devin_unauthorized", message: "Devin refused the service user's token."})
-
-      {:error, :invalid_token} ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{code: "invalid_params", message: "api_token must be a Devin service user token (cog_...)."})
-
-      {:error, %Ecto.Changeset{} = changeset} ->
-        sandbox_error(conn, changeset)
-
-      {:error, reason} when reason in [:forbidden, :disabled] ->
-        sandbox_error(conn, :forbidden)
-
-      {:error, {:unserved_xcode_version, _} = reason} ->
-        sandbox_error(conn, reason)
-
-      {:error, :different_devin_account} ->
-        conn
-        |> put_status(:conflict)
-        |> json(%{
-          code: "devin_account_changed",
-          message: "The token belongs to another Devin account. Disconnect Devin first, then connect the new account."
-        })
-
-      {:error, _reason} ->
-        conn
-        |> put_status(:bad_gateway)
-        |> json(%{code: "devin_unavailable", message: "Could not reach Devin. Try again."})
+      {:error, reason} ->
+        devin_connect_error(conn, reason)
     end
+  end
+
+  defp devin_connect_error(conn, :unauthorized) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{code: "devin_unauthorized", message: "Devin refused the service user's token."})
+  end
+
+  defp devin_connect_error(conn, :invalid_token) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{code: "invalid_params", message: "api_token must be a Devin service user token (cog_...)."})
+  end
+
+  defp devin_connect_error(conn, %Ecto.Changeset{} = changeset), do: sandbox_error(conn, changeset)
+
+  defp devin_connect_error(conn, reason) when reason in [:forbidden, :disabled], do: sandbox_error(conn, :forbidden)
+
+  defp devin_connect_error(conn, {:unserved_xcode_version, _} = reason), do: sandbox_error(conn, reason)
+
+  defp devin_connect_error(conn, :different_devin_account) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      code: "devin_account_changed",
+      message: "The token belongs to another Devin account. Disconnect Devin first, then connect the new account."
+    })
+  end
+
+  defp devin_connect_error(conn, _reason) do
+    conn
+    |> put_status(:bad_gateway)
+    |> json(%{code: "devin_unavailable", message: "Could not reach Devin. Try again."})
   end
 
   operation(:show_devin,

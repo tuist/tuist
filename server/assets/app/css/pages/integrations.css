@@ -664,7 +664,8 @@
   }
 }
 
-#integrations > :is([data-part="claude-card-section"], [data-part="devin-card-section"], [data-part="gemini-card-section"]) {
+#integrations
+  > :is([data-part="claude-card-section"], [data-part="devin-card-section"], [data-part="gemini-card-section"]) {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-6);

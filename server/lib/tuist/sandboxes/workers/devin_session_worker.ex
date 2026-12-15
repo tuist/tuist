@@ -209,22 +209,7 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   end
 
   defp run("finish", integration, %{"session_id" => session_id} = args) do
-    status =
-      case Client.devin(integration.api_token, session_id) do
-        # Out of the queue: a sleeping session leaves it too (seen 2026-12-11,
-        # where reading this as an end deleted a sleeping session's files).
-        {:ok, nil} ->
-          case Client.session_status(integration.api_token, session_id) do
-            {:ok, status} -> status
-            {:error, _} -> "unknown"
-          end
-
-        {:ok, entry} ->
-          get_in(entry, ["status", "session_status"]) || "unknown"
-
-        {:error, _} ->
-          "unknown"
-      end
+    status = session_status(integration, session_id)
 
     case after_exit(status, System.system_time(:millisecond) < args["deadline_ms"]) do
       :wait ->
@@ -237,6 +222,24 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
       :delete ->
         args |> session_sandbox(integration.id) |> stop_and_delete(nil)
         release(integration, session_id)
+    end
+  end
+
+  defp session_status(integration, session_id) do
+    case Client.devin(integration.api_token, session_id) do
+      # Out of the queue: a sleeping session leaves it too (seen 2026-12-11,
+      # where reading this as an end deleted a sleeping session's files).
+      {:ok, nil} ->
+        case Client.session_status(integration.api_token, session_id) do
+          {:ok, status} -> status
+          {:error, _} -> "unknown"
+        end
+
+      {:ok, entry} ->
+        get_in(entry, ["status", "session_status"]) || "unknown"
+
+      {:error, _} ->
+        "unknown"
     end
   end
 
