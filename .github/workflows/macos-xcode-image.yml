@@ -90,6 +90,12 @@ on:
         required: false
         type: boolean
         default: false
+      sip:
+        description: "`enabled` builds the shared simulator tier's image: needs macos_version 27, no bundle, and base_image set to a SIP-on base (macos-golden-gate-base.yml -f sip=enabled). Publishes only :<xcode dashes>-sip-on, which no runner profile uses."
+        required: false
+        type: choice
+        options: [disabled, enabled]
+        default: disabled
       warm_simulator_devices:
         description: "With warm_simulators: the devices to warm instead of the ones CI uses on the bundle (the warm-set job) and warm-simulators.sh's default set, as `<runtime>|<device>` separated by `;` (e.g. `iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17`). Each warmed device takes about 2 GB of the runner's disk budget."
         required: false
@@ -102,7 +108,7 @@ concurrency:
   # second dispatch always represents the more recent intent.
   # A bundle build has its own group: it publishes other tags than the
   # single-Xcode build of the same version.
-  group: macos-xcode-image-${{ inputs.macos_version || '26' }}-${{ inputs.bundle_tag || inputs.xcode_version }}
+  group: macos-xcode-image-${{ inputs.macos_version || '26' }}-${{ inputs.bundle_tag || inputs.xcode_version }}${{ inputs.sip == 'enabled' && '-sip-on' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -142,6 +148,7 @@ jobs:
           XCODE_VERSION: ${{ inputs.xcode_version }}
           BUNDLE_TAG: ${{ inputs.bundle_tag }}
           BASE_IMAGE: ${{ inputs.base_image }}
+          SIP: ${{ inputs.sip || 'disabled' }}
         run: .github/scripts/macos-xcode-image-route.sh
 
   # The simulators CI used on this bundle, most-used first, which the server
@@ -454,6 +461,7 @@ jobs:
             -var "warm_simulator_limit=${warm_limit}" \
             -var "cpu_count=${cpu_count}" \
             -var "memory_gb=${memory_gb}" \
+            -var "sip_enabled=${{ inputs.sip == 'enabled' }}" \
             macos-xcode.pkr.hcl
 
       # Logging in AFTER the Packer build is intentional: this image's
