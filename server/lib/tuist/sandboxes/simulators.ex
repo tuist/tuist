@@ -23,11 +23,14 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.Authorization
+  alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.ExposedPort
+  alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.Uploads
@@ -67,6 +70,8 @@ defmodule Tuist.Sandboxes.Simulators do
   # both take the last slot of a Mac. Booting a new Mac happens outside it.
   @lock_namespace 7304
   @capacity_wait_ms 25_000
+  # The Mac ports simulators' live views serve on, one each.
+  @view_ports 3300..3399
 
   def max_per_host(platform \\ :ios), do: Map.fetch!(@max_per_host, platform)
   def default_device(platform), do: Map.fetch!(@default_device, platform)
@@ -172,6 +177,113 @@ defmodule Tuist.Sandboxes.Simulators do
   @doc "One crash report `crashes/1` listed, by its `name`."
   def crash(%Simulator{} = simulator, name),
     do: on_device(simulator, &Devices.crash(&1, simulator.device_id, name, simulator.id))
+
+  @doc """
+  Opens the simulator's live view and returns how `viewer` reaches it.
+
+  simstream (`Devices.start_view/2`) serves the device on a port of its Mac
+  that only this simulator uses (`view_port`), and the port is exposed
+  through the sandbox-ports gateway like any sandbox port, for members. A
+  program connects a WebSocket to `websocket_url` with `access_token` as
+  the `X-Tuist-Port-Token` header and `stream_token` as the WebSocket
+  subprotocol `token.<stream_token>`. The gateway checks `access_token`,
+  and so the viewer's access to the Mac (`Ports.authorize/2`, the rule the
+  simulator's device actions follow), when it connects and every 30
+  seconds after; each check counts as activity, so a watched simulator is
+  not reaped. `stream_token` is simstream's own, a second lock that
+  survives the exposure's token rotation. Opening a view that already
+  serves reuses it.
+  """
+  def view(%Simulator{platform: :android}, _viewer), do: {:error, :devices_unsupported}
+
+  def view(%Simulator{} = simulator, viewer) do
+    with :ok <- ready(simulator),
+         {:ok, simulator} <- assign_view_port(simulator) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+      touch(host, simulator.id)
+
+      # Two opens at once would each start a daemon on the port; the second
+      # cannot listen and fails the wait.
+      started =
+        :global.trans({{__MODULE__, :view, simulator.id}, self()}, fn ->
+          Devices.start_view(host,
+            device: simulator.device_id,
+            session: simulator.id,
+            port: simulator.view_port,
+            token: view_token(simulator),
+            scale: view_scale(host)
+          )
+        end)
+
+      with :ok <- started,
+           {:ok, exposed} <- Ports.expose(host, simulator.view_port) do
+        url = Ports.url(exposed)
+
+        {:ok,
+         %{
+           simulator_id: simulator.id,
+           url: url,
+           websocket_url: String.replace_prefix(url, "https://", "wss://"),
+           access_token: Ports.access_token(exposed, viewer),
+           stream_token: view_token(simulator)
+         }}
+      end
+    end
+  end
+
+  # Six native-resolution streams saturate the Mac's shared hardware encoder
+  # (8.8 fps each), six half-size ones hold 59 fps (measured, 2026-12-14), so
+  # a Mac holding more than two simulators encodes at half size.
+  defp view_scale(%Sandbox{id: host_id}) do
+    if Repo.aggregate(from(s in Simulator, where: s.sandbox_id == ^host_id), :count) > 2, do: 0.5, else: 1
+  end
+
+  # A port no other simulator on the Mac uses, taken once under the
+  # account's create lock and kept for the simulator's life.
+  defp assign_view_port(%Simulator{view_port: port} = simulator) when is_integer(port), do: {:ok, simulator}
+
+  defp assign_view_port(%Simulator{} = simulator) do
+    Repo.transaction(fn ->
+      Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, simulator.account_id])
+      fresh = Repo.get!(Simulator, simulator.id)
+
+      if fresh.view_port do
+        fresh
+      else
+        taken =
+          Repo.all(
+            from(s in Simulator,
+              where: s.sandbox_id == ^fresh.sandbox_id and not is_nil(s.view_port),
+              select: s.view_port
+            )
+          )
+
+        port = Enum.find(@view_ports, &(&1 not in taken))
+        fresh |> Ecto.Changeset.change(view_port: port) |> Repo.update!()
+      end
+    end)
+  end
+
+  # Derived rather than stored: the same simulator always gets the same one,
+  # so a reopened view keeps working with the daemon already serving.
+  defp view_token(%Simulator{id: id}) do
+    :hmac
+    |> :crypto.mac(:sha256, Environment.secret_key_base(), "tuist simulator view:" <> id)
+    |> Base.url_encode64(padding: false)
+  end
+
+  @doc """
+  Records activity on the simulator whose live view `port` serves. The
+  sandbox-ports gateway rechecks an open connection every 30 seconds, so a
+  simulator someone watches stays out of `reap/0`.
+  """
+  def touch_view(%ExposedPort{sandbox_id: sandbox_id, port: port}) do
+    Repo.update_all(from(s in Simulator, where: s.sandbox_id == ^sandbox_id and s.view_port == ^port),
+      set: [last_active_at: now()]
+    )
+
+    :ok
+  end
 
   @doc "Starts recording the simulator's screen (`Devices.record_start/2`)."
   def record_start(%Simulator{} = simulator),
@@ -381,8 +493,13 @@ defmodule Tuist.Sandboxes.Simulators do
       end
     end
 
-    Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id))
-    if host, do: delete_empty_host(host)
+    # Read as deleted, since a view may have opened after the caller loaded it.
+    {_, ports} = Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id, select: s.view_port))
+    # Another simulator on the Mac can take the port later; it gets a fresh exposure.
+    if host do
+      for port <- ports, port, do: Ports.unexpose(host, port)
+      delete_empty_host(host)
+    end
   end
 
   # The host's last simulator takes the host with it. Checked and marked under

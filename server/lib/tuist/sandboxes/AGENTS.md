@@ -1729,6 +1729,15 @@ socket, the poller and the caller share a replica:
   Mac's `.ips` files whose `coalitionName` names the device, and a recording
   runs as a sandbox command, capped at 5 minutes, which stop uploads as a
   sandbox upload and answers its download URL.
+  A simulator's live view (`Simulators.view/2`) runs simstream
+  (`infra/simstream`, at `/opt/simstream/simstream` on the Mac) as a sandbox
+  command on a Mac port only that simulator uses (`view_port`, 3300–3399,
+  taken under the account's create lock), exposed through the sandbox-ports
+  gateway for members. simstream checks its own per-simulator token, derived
+  from the simulator's ID, besides the gateway's access token, and exits 5
+  minutes after its last viewer. The gateway's checks of an open view count
+  as activity (`touch_view/1`), and deleting the simulator unexposes the port.
+  A Mac without simstream answers `view_unavailable`.
 
 ## Related Context
 

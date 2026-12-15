@@ -8,6 +8,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
@@ -313,6 +314,74 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     reject(Sandboxes, :exec, 3)
 
     assert {:error, :devices_unsupported} = Query.run(:devices, account, %{"sandbox_id" => sandbox.id})
+  end
+
+  test "each simulator's live view serves on its own port of the Mac, and watching it keeps the simulator" do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    {:ok, first} = Simulators.create(account, "iPhone 18 Pro")
+    {:ok, second} = Simulators.create(account, "iPhone 18")
+    {:ok, _third} = Simulators.create(account, "iPhone 18")
+    test_pid = self()
+
+    stub(Commands, :start, fn sandbox, params ->
+      send(test_pid, {:serve, sandbox.id, params.env})
+      {:ok, %{id: Ecto.UUID.generate()}}
+    end)
+
+    assert {:ok, view} = Query.run({:simulator, :view}, account, %{"simulator_id" => first.id}, user)
+    assert_received {:serve, host_id, %{"TUIST_VIEW_PORT" => "3300", "SIMSTREAM_TOKEN" => token} = env}
+
+    assert {host_id, token, env["TUIST_DEVICE"], env["TUIST_SESSION"]} ==
+             {first.sandbox_id, view.stream_token, first.device_id, first.id}
+
+    # Three simulators share the Mac's encoder, so each encodes at half size.
+    assert env["TUIST_VIEW_SCALE"] == "0.5"
+    assert view.websocket_url =~ ~r{^wss://[0-9a-f-]+\.ports\.example\.net/$}
+
+    assert {:ok, second_view} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
+    assert_received {:serve, _, %{"TUIST_VIEW_PORT" => "3301"}}
+    refute second_view.stream_token == view.stream_token
+    refute second_view.url == view.url
+
+    # Reopening a serving view keeps its port, URL and stream token.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
+    reject(&Commands.start/2)
+    assert {:ok, ^view} = Query.run({:simulator, :view}, account, %{"simulator_id" => first.id}, user)
+
+    # The gateway's checks of a viewer count as activity on that simulator only.
+    long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+    Repo.update_all(from(s in Simulator), set: [last_active_at: long_ago])
+    exposure_id = view.url |> URI.parse() |> Map.fetch!(:host) |> String.split(".") |> hd()
+    assert {:ok, _} = Ports.validate_access(exposure_id, view.access_token)
+    assert DateTime.after?(Repo.get!(Simulator, first.id).last_active_at, long_ago)
+    assert Repo.get!(Simulator, second.id).last_active_at == long_ago
+
+    # Deleting the simulator, even through a copy loaded before its view
+    # opened, revokes the view's URL.
+    {:ok, _} = Simulators.delete(first)
+    assert {:error, :unauthorized} = Ports.validate_access(exposure_id, view.access_token)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 13, stdout: "", stderr: ""}} end)
+    assert {:error, :view_unavailable} = Query.run({:simulator, :view}, account, %{"simulator_id" => second.id}, user)
+
+    # An emulator has no live view, and takes no port asking for one.
+    emulator =
+      Repo.insert!(%Simulator{
+        account_id: account.id,
+        sandbox_id: second.sandbox_id,
+        platform: :android,
+        device_type: "pixel_7",
+        state: :ready,
+        last_active_at: DateTime.utc_now(:second)
+      })
+
+    assert {:error, :devices_unsupported} =
+             Query.run({:simulator, :view}, account, %{"simulator_id" => emulator.id}, user)
+
+    assert is_nil(Repo.get!(Simulator, emulator.id).view_port)
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

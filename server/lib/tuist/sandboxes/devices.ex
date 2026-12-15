@@ -36,6 +36,7 @@ defmodule Tuist.Sandboxes.Devices do
   @not_simulator_app 10
   @not_recording 11
   @crash_not_found 12
+  @view_unavailable 13
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -369,6 +370,58 @@ defmodule Tuist.Sandboxes.Devices do
                          kill -INT "$recorder" 2>/dev/null
                          wait "$recorder"
                          """
+
+  # A live view is simstream (infra/simstream, pinned by the runner image at
+  # /opt/simstream) serving the device on `TUIST_VIEW_PORT` of the Mac's
+  # loopback, which the sandbox-ports gateway reaches. It runs as a sandbox
+  # command (`start_view/2`), so the Mac does not pause under a viewer, and
+  # exits once no viewer has been connected for `@view_idle_seconds`. Its
+  # token arrives as SIMSTREAM_TOKEN, never as an argument `ps` shows.
+  @view_bin "/opt/simstream/simstream"
+  @view_idle_seconds 300
+  @view_wait_seconds 20
+  @view """
+  view="$HOME/.tuist/views/${TUIST_SESSION:-mac}"
+  pid="$(cat "$view/pid" 2>/dev/null)"
+  serving() { [ -n "$pid" ] && /usr/sbin/lsof -nP -a -p "$pid" -iTCP:"$TUIST_VIEW_PORT" -sTCP:LISTEN >/dev/null 2>&1; }
+  """
+
+  # Prints `running` when the device's view already serves, else `stopped`.
+  @view_status_script @prelude <>
+                        @require_booted <>
+                        @view <>
+                        """
+                        [ -x #{@view_bin} ] || exit #{@view_unavailable}
+                        if serving; then echo running; else rm -f "$view/pid"; echo stopped; fi
+                        """
+
+  # `exec` keeps the pid it records: the daemon replaces this shell.
+  @view_serve_script @prelude <>
+                       @view <>
+                       """
+                       mkdir -p "$view" || exit 1
+                       echo $$ > "$view/pid"
+                       exec #{@view_bin} serve --udid "$TUIST_DEVICE" ${set_dir:+--device-set "$set_dir"} \\
+                         --port "$TUIST_VIEW_PORT" --scale "$TUIST_VIEW_SCALE" --idle-exit #{@view_idle_seconds} \\
+                         > "$view/out" 2> "$view/log"
+                       """
+
+  # simstream loads the simulator frameworks before it listens, which took
+  # over a second on a fresh Mac (2026-12-15), so the view waits for the
+  # listening socket rather than for the command to start.
+  @view_wait_script @prelude <>
+                      @view <>
+                      """
+                      for _ in $(seq #{@view_wait_seconds * 5}); do
+                        pid="$(cat "$view/pid" 2>/dev/null)"
+                        serving && exit 0
+                        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
+                        sleep 0.2
+                      done
+                      echo "The simulator's view did not start." >&2
+                      tail -c 2000 "$view/log" >&2 2>/dev/null
+                      exit 1
+                      """
 
   # Stops the recorder, or takes the file of one that reached its limit, and
   # PUTs it to the account's storage. Prints its size in bytes.
@@ -803,7 +856,9 @@ defmodule Tuist.Sandboxes.Devices do
     crashes: @crashes_script,
     crash: @crash_script,
     record_stop: @record_stop_script,
-    screenshot: @screenshot_script
+    screenshot: @screenshot_script,
+    view_status: @view_status_script,
+    view_wait: @view_wait_script
   }
 
   @android_scripts %{
@@ -1155,6 +1210,42 @@ defmodule Tuist.Sandboxes.Devices do
     end
   end
 
+  @doc """
+  Makes `device`'s live view serve on `port` of the Mac, starting simstream
+  as a sandbox command unless it already serves there, and answers once it
+  listens. `token` is the one viewers present to simstream, `scale` the
+  share of the device's resolution it encodes.
+  """
+  def start_view(sandbox, opts)
+
+  # simstream reads an iOS simulator's framebuffer; emulators have no live view yet.
+  def start_view(%Sandbox{platform: platform}, _opts) when platform != :darwin, do: {:error, :devices_unsupported}
+
+  def start_view(%Sandbox{} = sandbox, opts) do
+    env =
+      with_session(
+        %{"TUIST_DEVICE" => opts[:device], "TUIST_VIEW_PORT" => Integer.to_string(opts[:port])},
+        opts[:session]
+      )
+
+    with {:ok, status} <- run(sandbox, :view_status, env, 30, opts[:device]),
+         :ok <- serve_view(String.trim(status), sandbox, env, opts),
+         {:ok, _} <- run(sandbox, :view_wait, env, @view_wait_seconds + 30, opts[:device]) do
+      :ok
+    end
+  end
+
+  defp serve_view("running", _sandbox, _env, _opts), do: :ok
+
+  defp serve_view(_stopped, sandbox, env, opts) do
+    env = Map.merge(env, %{"SIMSTREAM_TOKEN" => opts[:token], "TUIST_VIEW_SCALE" => to_string(opts[:scale] || 1)})
+
+    case Commands.start(sandbox, %{command: "/bin/bash", args: ["-c", @view_serve_script], env: env, await_setup: false}) do
+      {:ok, _command} -> :ok
+      {:error, _reason} = error -> error
+    end
+  end
+
   defp decode_elements(json) do
     case JSON.decode(json) do
       {:ok, elements} when is_list(elements) -> {:ok, elements}
@@ -1302,6 +1393,7 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@not_simulator_app, _device, _stderr), do: :not_simulator_app
   defp exit_error(@not_recording, _device, _stderr), do: :not_recording
   defp exit_error(@crash_not_found, _device, _stderr), do: :crash_not_found
+  defp exit_error(@view_unavailable, _device, _stderr), do: :view_unavailable
   defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do

@@ -387,6 +387,23 @@ defmodule Tuist.Sandboxes.Schemas do
         logs: %Schema{type: :string, description: "The app's log lines in `log`'s compact style."}
       })
 
+  def response(:open_simulator_view),
+    do:
+      object("SimulatorView", %{
+        simulator_id: uuid(),
+        url: %Schema{type: :string, description: "The view's HTTPS URL on the sandbox-ports domain."},
+        websocket_url: %Schema{
+          type: :string,
+          description:
+            "Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON."
+        },
+        access_token: %Schema{
+          type: :string,
+          description: "Admits the caller through the gateway while they keep access to the simulator. A secret."
+        },
+        stream_token: %Schema{type: :string, description: "The simulator's stream secret, the same for every viewer."}
+      })
+
   def response(:simulator_crashes),
     do:
       object("SimulatorCrashes", %{
@@ -853,8 +870,9 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  defp fields(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
-    do: %{simulator_id: uuid()}
+  defp fields(action)
+       when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording, :open_simulator_view],
+       do: %{simulator_id: uuid()}
 
   defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
@@ -1122,8 +1140,9 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(:simulator_logs), do: [:account_handle, :simulator_id, :app_id]
   defp required(:simulator_crash), do: [:account_handle, :simulator_id, :name]
 
-  defp required(action) when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording],
-    do: [:account_handle, :simulator_id]
+  defp required(action)
+       when action in [:simulator_crashes, :start_simulator_recording, :stop_simulator_recording, :open_simulator_view],
+       do: [:account_handle, :simulator_id]
 
   defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
   defp required(:create_prebuild), do: [:account_handle, :repository]

@@ -448,6 +448,11 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # `viewer` gets the view's access token, as `Ports.serialize/2` says.
+  def run({:simulator, :view}, account, params, viewer) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.view(found, viewer)
+  end
+
   def run({:simulator, :install}, account, params, subject) do
     source =
       case params do
@@ -1157,6 +1162,11 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "app_not_found",
        "The app is not installed on the device, `app_path` is not an .app in the sandbox, or the installed archive holds no .app. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`, or install it on a simulator first."}
 
+  defp describe(:view_unavailable),
+    do:
+      {:conflict, "view_unavailable",
+       "The simulator's Mac predates live views. Create a new simulator once its Mac is replaced; its device actions still work."}
+
   defp describe(:input_unavailable),
     do:
       {:conflict, "input_unavailable",
@@ -1210,7 +1220,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
+      ~w(invalid_state name_taken not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected server_draining node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable view_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress snapshot_not_ready snapshot_limit snapshot_not_supported snapshots_unavailable host_disk_full snapshot_restore_failed snapshot_host_busy invalid_request node_rejected internal_error)
 
   # `wait_for_capacity: false` answers a refusal at once, for callers with
   # somewhere else to go, such as a router that falls back to another

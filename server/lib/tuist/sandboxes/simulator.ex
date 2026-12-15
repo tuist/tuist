@@ -19,6 +19,9 @@ defmodule Tuist.Sandboxes.Simulator do
     # Moved by the device tools that name this simulator as their `session`;
     # an idle simulator is deleted (`Tuist.Sandboxes.Simulators.reap/0`).
     field :last_active_at, :utc_datetime
+    # The Mac port its live view (simstream) serves on, once one was opened
+    # (`Tuist.Sandboxes.Simulators.view/2`).
+    field :view_port, :integer
 
     belongs_to :account, Tuist.Accounts.Account
     belongs_to :sandbox, Tuist.Sandboxes.Sandbox, type: :binary_id

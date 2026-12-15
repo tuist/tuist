@@ -1164,6 +1164,7 @@ defmodule TuistWeb.Router do
         get "/simulators/:simulator_id/logs", SandboxesController, :simulator_logs
         get "/simulators/:simulator_id/crashes", SandboxesController, :simulator_crashes
         get "/simulators/:simulator_id/crashes/:name", SandboxesController, :simulator_crash
+        post "/simulators/:simulator_id/view", SandboxesController, :simulator_view
         post "/simulators/:simulator_id/recording", SandboxesController, :start_simulator_recording
         delete "/simulators/:simulator_id/recording", SandboxesController, :stop_simulator_recording
         get "/settings", SandboxesController, :show_settings

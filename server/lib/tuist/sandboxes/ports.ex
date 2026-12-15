@@ -42,6 +42,7 @@ defmodule Tuist.Sandboxes.Ports do
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.ExposedPort
   alias Tuist.Sandboxes.PortSession
+  alias Tuist.Sandboxes.Simulators
 
   @visibilities ~w(members public)
   @access_key_label "tuist sandbox port access 2"
@@ -213,6 +214,7 @@ defmodule Tuist.Sandboxes.Ports do
          {:ok, port} <- get(id),
          true <- FeatureFlags.sandboxes_enabled?(port.sandbox.account),
          :ok <- admit(port, token) do
+      Simulators.touch_view(port)
       {:ok, port}
     else
       _ -> {:error, :unauthorized}
@@ -493,6 +495,7 @@ defmodule Tuist.Sandboxes.Ports do
          %UserToken{} = session <- Accounts.get_user_session(grant.user_token.token),
          :ok <- authorize(session.user, port.sandbox),
          :ok <- session_policy(session, port.sandbox.account) do
+      Simulators.touch_view(port)
       {:ok, port}
     else
       _ -> {:error, :unauthorized}

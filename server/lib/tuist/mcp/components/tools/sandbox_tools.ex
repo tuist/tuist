@@ -38,6 +38,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
                      :screenshot,
                      :delete_device,
                      :install_simulator_app,
+                     :open_simulator_view,
                      :create_snapshot
                    ] ++ Map.keys(@simulator_tools)
 
@@ -109,6 +110,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # and end with the OAuth grant this call came through.
   defp run(action, account, args, conn) when action in [:expose_port, :list_ports] do
     Query.run(action, account, args, Sandboxes.Ports.viewer(guest_subject(action, conn), bearer(conn)))
+  end
+
+  defp run(:open_simulator_view, account, args, conn) do
+    Query.run(
+      {:simulator, :view},
+      account,
+      args,
+      Sandboxes.Ports.viewer(guest_subject(:open_simulator_view, conn), bearer(conn))
+    )
   end
 
   defp run(:install_simulator_app, account, args, conn) do
@@ -946,6 +956,24 @@ defmodule Tuist.MCP.Components.Tools.GetSimulatorCrash do
       "Read one crash report of a cloud simulator, by its `simulator_id` and the report's `name` from `list_simulator_crashes`: the .ips text, a JSON header line and a JSON body with the exception and each thread's frames. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulator_crash, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.OpenSimulatorView do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "open_simulator_view",
+    title: "Open Simulator Live View",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:open_simulator_view)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:open_simulator_view))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Open a live view of a cloud simulator, by its `simulator_id`: a WebSocket that streams its screen as H.264 and takes touches, keys and text, for a program that shows it to a person. Agents drive the simulator through the device tools, such as `send_sandbox_device_input` and `get_sandbox_screenshot`, instead. The view stops 5 minutes after its last viewer leaves; opening it again restarts it. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_simulator_view, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.StartSimulatorRecording do

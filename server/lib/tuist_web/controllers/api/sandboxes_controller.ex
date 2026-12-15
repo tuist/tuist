@@ -41,6 +41,7 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_logs,
     :simulator_crashes,
     :simulator_crash,
+    :simulator_view,
     :start_simulator_recording,
     :stop_simulator_recording
   ]
@@ -1169,6 +1170,33 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def simulator_crash(conn, params), do: simulator_action(conn, :crash, params)
+
+  operation(:simulator_view,
+    tags: ["Sandbox simulators"],
+    summary: "Open a simulator's live view.",
+    description:
+      "Starts streaming the simulator's screen and returns a WebSocket that sends it as H.264 and takes touches, keys and text. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. The stream stops 5 minutes after its last viewer leaves; opening it again restarts it.",
+    operation_id: "openSimulatorView",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"View", "application/json", SandboxSchemas.response(:open_simulator_view)}
+      )
+  )
+
+  # The access token names the caller and the OAuth grant it came through, as
+  # the port endpoints' does.
+  def simulator_view(%{assigns: %{selected_account: account}} = conn, params) do
+    viewer =
+      Sandboxes.Ports.viewer(
+        TuistWeb.Authentication.authenticated_subject(conn),
+        TuistWeb.Authentication.get_authorization_token_from_conn(conn)
+      )
+
+    respond(conn, Query.run({:simulator, :view}, account, string_keys(params), viewer))
+  end
 
   operation(:start_simulator_recording,
     tags: ["Sandbox simulators"],
