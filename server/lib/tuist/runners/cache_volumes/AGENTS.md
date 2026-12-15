@@ -66,11 +66,15 @@ these schemas persist volume identities and per-job uses.
   exempt: Docker merges with the head and a checkout publishes the host's
   master. `older_copy?/1` also drives the "Older copy" dashboard badge and the
   API status description.
-- A cold report's `cold_reason` records why the host had no copy of a warm use's
-  volume (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
-  `evicted_<eviction reason>`). Only a known reason on a `warm: false` report of
-  a use with a base is kept, and the first one stays. `cold_reason_description/1`
-  adds it to the API status description.
+- A cold report's `cold_reason` records why the use started empty: a use
+  without a base gets `no_saved_copy`, whatever the host says; otherwise the
+  host's reason (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
+  `evicted_<eviction reason>`), kept only when known. A `deleted` report of a
+  use that never attached (a checkout the host could not give) keeps only an
+  explicit reason (`not_on_host`, `no_saved_copy` or `refused`) and leaves
+  `warm` unknown, since hosts end uses they served the same way. The first
+  reason stays. `cold_reason_description/1` adds it to the API status
+  description.
 - Increment generation under the volume row lock on deletion.
   Publication takes the same lock, so old clones cannot resurrect cleared data.
 - The live executed-job binding and `Identity` provider adapter determine scope

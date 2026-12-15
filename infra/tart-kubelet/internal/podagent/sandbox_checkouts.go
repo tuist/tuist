@@ -74,7 +74,7 @@ func (c *CustomVolumes) SeedSandbox(ctx context.Context, grant protocol.Checkout
 	}
 	task := sandboxCheckoutTask(grant)
 	c.Checkouts.Track(task)
-	defer c.endUse(ctx, grant.ID)
+	defer c.endUse(ctx, grant.ID, "")
 	image := filepath.Join(share, sandboxCheckoutImage)
 	_ = os.Remove(image)
 	if c.Checkouts.Master(task.Scope, task.Generation) == "" {

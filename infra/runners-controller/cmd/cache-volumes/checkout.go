@@ -150,14 +150,16 @@ func (a *agent) checkout(ctx context.Context, input checkoutRequest, asked time.
 		// A lineage this host just refused to start would be refused again: denying
 		// it keeps the job from exporting at all.
 		if task.BaseGeneration == 0 && a.checkouts.Refusing(grant.Scope) {
-			a.endUse(grant.ID, false)
+			a.endUse(grant.ID, false, cachevolumes.ColdRefused)
 			return checkoutUnavailable("denied"), nil
 		}
+		reason := cachevolumes.ColdNoSavedCopy
 		if task.BaseGeneration > 0 {
+			reason = cachevolumes.ColdNotOnHost
 			a.checkouts.Enqueue(task)
 		}
 		// No branch can exist, so nothing is admitted or journaled: the use ends now.
-		a.endUse(grant.ID, false)
+		a.endUse(grant.ID, false, reason)
 		return checkoutUnavailable("cold"), nil
 	}
 	warm, err := a.store.Acquire(ctx, identity, input.PodName, input.PodUID)
@@ -173,9 +175,10 @@ func (a *agent) checkout(ctx context.Context, input checkoutRequest, asked time.
 }
 
 // endUse reports a use that never got a branch as deleted, as reconcile does for
-// a branch it removed; warm says whether it started from this host's master.
-func (a *agent) endUse(id string, warm bool) {
-	_, _ = a.report(cachevolumes.Slot{Identity: cachevolumes.Identity{ID: id}, State: "deleted", Warm: warm}, true)
+// a branch it removed; warm says whether it started from this host's master, and
+// coldReason, when set, why the job got no copy.
+func (a *agent) endUse(id string, warm bool, coldReason string) {
+	_, _ = a.report(cachevolumes.Slot{Identity: cachevolumes.Identity{ID: id}, State: "deleted", Warm: warm, ColdReason: coldReason}, true)
 }
 
 // serveCheckoutExport takes what a finished job's checkout added, streamed by

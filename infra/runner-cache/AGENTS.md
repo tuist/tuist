@@ -153,7 +153,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `cold_reason`): `downloading` (a fetch of the lineage was in flight),
   `evicted_<reason>` (the reason `evictMaster` wrote to the lineage's
   `masters/<scope>/evicted` file when it removed its latest master) or
-  `not_on_host`. An empty marker (older agents) reports no reason.
+  `not_on_host`. An empty marker (older agents) reports no reason. A checkout
+  the host cannot give a job ends its use with `not_on_host`, `no_saved_copy`
+  (the lineage has no HEAD) or `refused` (`Refusing`).
 - Linux `verify` trims a branch (`LocalImages.Trim`, `TrimFS`: `FITRIM` through
   the no-follow descriptor) right after the write-back check and before detach.
   Branches mount without discard, so otherwise every block a job ever wrote stays

@@ -977,6 +977,39 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert %Usage{cold_reason: nil} = Repo.get!(Usage, warm.id)
   end
 
+  test "a cold use without a saved head records that there was nothing to start from", %{job: job} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    assert first.base_generation == 0
+
+    # Whatever the host says, a volume without a head had no copy anywhere.
+    assert {:ok, _} =
+             CacheVolumes.report("node", first.id, Map.put(report("active", false), "cold_reason", "not_on_host"))
+
+    assert %Usage{cold_reason: "no_saved_copy"} = first = Repo.get!(Usage, first.id)
+    assert CacheVolumes.cold_reason_description(first) =~ "no saved copy yet"
+  end
+
+  test "a use the host ended without a branch keeps only the reason the host gave", %{job: job} do
+    {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
+    complete(job)
+    assert {:ok, %{action: "keep"}} = publish_report("node", first.id)
+    {:ok, missing} = CacheVolumes.allocate_for_job(job, identity(), attrs("missing"))
+    {:ok, refused} = CacheVolumes.allocate_for_job(job, identity(), attrs("refused"))
+    {:ok, served} = CacheVolumes.allocate_for_job(job, identity(), attrs("served"))
+    deleted = report("deleted")
+
+    assert {:ok, %{action: "forget"}} =
+             CacheVolumes.report("node", missing.id, Map.put(deleted, "cold_reason", "not_on_host"))
+
+    assert {:ok, _} = CacheVolumes.report("node", refused.id, Map.put(deleted, "cold_reason", "refused"))
+    assert {:ok, _} = CacheVolumes.report("node", served.id, deleted)
+
+    assert %Usage{cold_reason: "not_on_host", warm: nil, attached_at: nil} = Repo.get!(Usage, missing.id)
+    assert %Usage{cold_reason: "refused"} = refused = Repo.get!(Usage, refused.id)
+    assert CacheVolumes.cold_reason_description(refused) =~ "no cached checkout"
+    assert %Usage{cold_reason: nil} = Repo.get!(Usage, served.id)
+  end
+
   test "a job's download keeps its own base after the head advances", %{job: job, account: account} do
     {:ok, first} = CacheVolumes.allocate_for_job(job, identity(), attrs("first"))
     complete(job)

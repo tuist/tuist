@@ -1038,6 +1038,12 @@ defmodule Tuist.Runners.CacheVolumes do
   def cold_reason_description(%Usage{cold_reason: "downloading"}),
     do: "The job started empty because its runner host was still downloading the saved copy."
 
+  def cold_reason_description(%Usage{cold_reason: "no_saved_copy"}),
+    do: "The job started empty because the volume had no saved copy yet."
+
+  def cold_reason_description(%Usage{cold_reason: "refused"}),
+    do: "The job got no cached checkout because its runner host refuses to build one from this repository's checkouts."
+
   def cold_reason_description(%Usage{cold_reason: "not_on_host"}),
     do: "The job started empty because its runner host had no copy of the volume."
 
@@ -1077,9 +1083,9 @@ defmodule Tuist.Runners.CacheVolumes do
 
   def report(_, _, _), do: {:error, :not_found}
 
-  defp report_locked(volume, usage, %{"state" => "deleted"}) do
+  defp report_locked(volume, usage, %{"state" => "deleted"} = params) do
     now = DateTime.utc_now()
-    mark_deleted!(usage, now, last_reported_at: now)
+    mark_deleted!(usage, now, [last_reported_at: now] ++ unattached_cold_reason(usage, params))
     if volume.head_id == usage.id, do: update_saved_head(volume, [head_id: nil], now)
     %{action: "forget"}
   end
@@ -1121,19 +1127,41 @@ defmodule Tuist.Runners.CacheVolumes do
 
   defp mounted_generation(_usage, _params), do: nil
 
-  # Why a host had no copy of a warm use's volume, from runner-cache's Cold*
-  # reasons. Only a known reason on a cold report is kept; anything else is
-  # ignored rather than failing an otherwise valid report.
+  # Why a use started empty. A use without a saved head had nothing to start
+  # from (`no_saved_copy`); otherwise the host says why it had no copy, from
+  # runner-cache's Cold* reasons. Only a known reason on a cold report is kept;
+  # anything else is ignored rather than failing an otherwise valid report.
   @cold_reasons ~w(downloading not_on_host) ++
                   Enum.map(
                     ~w(idle in_use speculative superseded unlisted expired no_metadata head_conflict),
                     &("evicted_" <> &1)
                   )
 
-  defp cold_reason(%Usage{base_generation: base}, %{"warm" => false, "cold_reason" => reason})
-       when is_integer(base) and base > 0 and reason in @cold_reasons, do: reason
+  defp cold_reason(%Usage{base_generation: base}, %{"warm" => false} = params) do
+    cond do
+      not (is_integer(base) and base > 0) -> "no_saved_copy"
+      params["cold_reason"] in @cold_reasons -> params["cold_reason"]
+      true -> nil
+    end
+  end
 
   defp cold_reason(_usage, _params), do: nil
+
+  # A use the host ended without a branch (a checkout it could not give the
+  # job) keeps the reason the host gave, so it is not counted as unexplained.
+  # Only an explicit reason counts: hosts also end uses they served this way.
+  defp unattached_cold_reason(%Usage{attached_at: nil, cold_reason: nil}, %{"cold_reason" => "refused"}),
+    do: [cold_reason: "refused"]
+
+  defp unattached_cold_reason(%Usage{attached_at: nil, cold_reason: nil} = usage, %{"cold_reason" => reason} = params)
+       when reason in ["no_saved_copy" | @cold_reasons] do
+    case cold_reason(usage, Map.put(params, "warm", false)) do
+      nil -> []
+      reason -> [cold_reason: reason]
+    end
+  end
+
+  defp unattached_cold_reason(_usage, _params), do: []
 
   defp valid_metric?(nil), do: true
   defp valid_metric?(value), do: is_integer(value) and value >= 0 and value <= 9_000_000_000_000_000

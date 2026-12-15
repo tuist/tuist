@@ -657,7 +657,7 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 		} else if input.Block != (identity.Format == cachevolumes.FormatASIF) {
 			// A server that ignored the format would hand an ASIF disk the
 			// lineage of share images, or the reverse: neither may publish into it.
-			c.endUse(ctx, identity.ID)
+			c.endUse(ctx, identity.ID, "")
 			log.FromContext(ctx).Info("custom cache volume allocated in another format; job continues cold", "pod", pod.Name, "use", identity.ID, "format", identity.Format)
 		} else {
 			warm, err := c.Store.Acquire(acquireCtx, identity, pod.Name, string(pod.UID))
