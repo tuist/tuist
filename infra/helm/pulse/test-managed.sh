@@ -4,7 +4,7 @@ chart="$(dirname "${BASH_SOURCE[0]}")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 helm lint "$chart" --namespace observability
-helm template pulse "$chart" --namespace observability > "$tmp/rendered.yaml"
+helm template pulse "$chart" --namespace observability --set cluster.kafka.tls.mode.staging=off > "$tmp/rendered.yaml"
 yq ea -o=json -I=0 '.' "$tmp/rendered.yaml" | jq -s 'map(select(. != null))' > "$tmp/resources.json"
 # Every workload cluster runs the cluster topology; the defaults size it for
 # staging and canary.
