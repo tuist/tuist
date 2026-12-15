@@ -163,6 +163,7 @@ defmodule Tuist do
       OnceEvents.CacheAnalytics,
       OnceEvents.Run,
       OnceEvents.Action,
+      OnceEvents.DependencyInventory,
       OnceEvents.TestCaseRun,
       OnceEvents.TestSuiteRun,
       OnceEvents.Query,

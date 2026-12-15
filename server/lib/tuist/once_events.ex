@@ -1447,6 +1447,10 @@ defmodule Tuist.OnceEvents do
     PubSub.subscribe(@pubsub, run_topic(project_id, run_id))
   end
 
+  def notify_inventory_updated(project_id, run_id) do
+    PubSub.broadcast(@pubsub, run_topic(project_id, run_id), {:dependency_inventory_updated, run_id})
+  end
+
   defp broadcast_project(project_id, message) do
     PubSub.broadcast(@pubsub, project_topic(project_id), message)
   end

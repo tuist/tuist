@@ -886,6 +886,7 @@ base_queues = [
   remote_execution_maintenance: 1,
   runner_gitlab: 10,
   default: 10,
+  dependency_scans: 1,
   alert_evaluations: 1,
   alert_evaluation_batches: 1,
   automation_notifications: 5,
@@ -1018,6 +1019,12 @@ config :tuist, Oban,
     {Oban.Plugins.Lifeline, rescue_after: to_timeout(minute: 30)},
     {Oban.Plugins.Cron, crontab: crontab}
   ]
+
+config :tuist, :advertise_dependency_inventory, System.get_env("TUIST_STRUO_DEPENDENCY_INVENTORY_ENABLED") == "true"
+
+config :tuist,
+       :advertise_dependency_inventory_declared_license,
+       System.get_env("TUIST_STRUO_DEPENDENCY_INVENTORY_DECLARED_LICENSE_ENABLED") == "true"
 
 if !RuntimeConfig.peer_eligible?(mode) do
   config :tuist, Oban, peer: false
