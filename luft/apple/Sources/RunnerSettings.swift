@@ -342,7 +342,6 @@
                     }
                 } else {
                     AISubscriptionsSection(client: client, sheet: $sheet)
-                    ModelRoutingSection(client: client)
                     MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
                 }
                 Section {

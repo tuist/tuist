@@ -169,6 +169,10 @@ impl SubscriptionsPanel {
             });
         }));
         // Routes pick from the subscriptions, so they reload together.
+        self.reload_routing(cx);
+    }
+
+    fn reload_routing(&mut self, cx: &mut Context<Self>) {
         let routing = self.run("model_routing", json!({}), cx);
         cx.spawn(async move |this, cx| {
             if let Ok(data) = routing.await {
@@ -209,6 +213,9 @@ impl SubscriptionsPanel {
                         this.show(&data);
                         this.claude = false;
                         this.renaming = None;
+                        // Connecting or disconnecting a ChatGPT subscription
+                        // shows or hides routing.
+                        this.reload_routing(cx);
                     }
                     // The core's messages are fixed and carry no credentials.
                     Err(error) => this.error = Some(error.into()),
@@ -493,7 +500,12 @@ impl SubscriptionsPanel {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let theme = Theme::for_appearance(window.appearance(), cx);
-        let Some(routing) = self.routing.clone() else {
+        // Hidden until a ChatGPT subscription is connected for routes to pick from.
+        let Some(routing) = self
+            .routing
+            .clone()
+            .filter(|routing| routing["available"] == true)
+        else {
             return Vec::new();
         };
         let mut rows = vec![
@@ -504,17 +516,6 @@ impl SubscriptionsPanel {
                 .child("Model routing")
                 .into_any_element(),
         ];
-        if routing["available"] != true {
-            rows.push(
-                div()
-                    .py_2()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child("Connect a ChatGPT subscription to choose the models Luft uses.")
-                    .into_any_element(),
-            );
-            return rows;
-        }
         for route in routing["routes"].as_array().cloned().unwrap_or_default() {
             let id = route["route"].as_str().unwrap_or_default().to_owned();
             let open = self.route.as_deref() == Some(id.as_str());

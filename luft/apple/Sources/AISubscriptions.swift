@@ -71,13 +71,17 @@ private struct ChatGPTLogin {
 /// Profile's AI subscriptions, which threads run on: one row per
 /// subscription, which opens its details to rename or disconnect it, then a
 /// menu to add another. The list is live: it follows the `ai_subscriptions`
-/// socket, so a change on another device shows here too.
+/// socket, so a change on another device shows here too. Model routing
+/// follows it beside the list, since routes pick from the subscriptions, and
+/// shows only while a ChatGPT one is connected.
 struct AISubscriptionsSection: View {
     let client: AppClient
     @Environment(\.settingsProfileID) private var profileID
     @Binding var sheet: SettingsSheet?
     @State private var list: AISubscriptionList?
     @State private var unavailable = false
+    /// Nil until loaded, or when the server doesn't offer routing.
+    @State private var routing: ModelRouting?
     @State private var busy: String?
     #if os(macOS)
         @State private var selected: AISubscription?
@@ -95,6 +99,9 @@ struct AISubscriptionsSection: View {
         #if os(macOS)
             .sheet(item: $selected) { details($0) }
         #endif
+        if let routing, routing.available {
+            ModelRoutingSection(client: client, routes: routing.routes) { self.routing = $0 }
+        }
     }
 
     @ViewBuilder private var rows: some View {
@@ -173,6 +180,7 @@ struct AISubscriptionsSection: View {
     }
 
     private func reload() async {
+        async let routed: Void = reloadRouting()
         do {
             list = try await AISubscriptionList(client.call("ai_subscriptions", profileID: profileID))
             unavailable = false
@@ -180,6 +188,15 @@ struct AISubscriptionsSection: View {
             if list == nil {
                 unavailable = true
             }
+        }
+        await routed
+    }
+
+    /// Keeps the routing shown when this fails: either the server doesn't
+    /// offer it, so it stays hidden, or the failure is passing.
+    private func reloadRouting() async {
+        if let data = try? await client.call("model_routing", profileID: profileID) {
+            routing = ModelRouting(data)
         }
     }
 
@@ -230,6 +247,8 @@ struct AISubscriptionsSection: View {
                 ["id": subscription.id],
                 profileID: profileID
             ))
+            // Disconnecting the last ChatGPT subscription hides routing.
+            await reloadRouting()
             return true
         } catch {
             client.error = error.localizedDescription

@@ -1006,6 +1006,14 @@ class MainActivity : Activity() {
                 if (!busy) render()
             }
         }
+        refreshModelRouting()
+    }
+
+    /** Reloads model routing, which picks from the subscriptions and hides while none can run it. */
+    private fun refreshModelRouting() {
+        if (isDestroyed || screen != "profile") return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
         AppCore.submit("model_routing", JSONObject(), host) { result ->
             runOnUiThread {
                 if (isDestroyed || screen != "profile" ||
@@ -1059,12 +1067,14 @@ class MainActivity : Activity() {
         text(getString(R.string.ai_subscriptions_footer), 13f)
     }
 
-    /** Which subscription, model and effort each route runs on; hidden until loaded. */
+    /**
+     * Which subscription, model and effort each route runs on; hidden until loaded and while no
+     * ChatGPT subscription is connected for routes to pick from.
+     */
     private fun modelRoutingSection() {
-        val routing = modelRouting ?: return
+        val routing = modelRouting?.takeIf { it.optBoolean("available") } ?: return
         text(getString(R.string.model_routing), 20f)
-        if (!routing.optBoolean("available")) text(getString(R.string.model_routing_unavailable))
-        else routing.optJSONArray("routes").objects().forEach { route ->
+        routing.optJSONArray("routes").objects().forEach { route ->
             val warning = route.optString("warning").takeIf { !route.isNull("warning") }
             button("${route.optString("title")} · ${warning?.let { getString(R.string.subscription_disconnected) } ?: route.optString("summary")}") {
                 routeActions(route)
@@ -1407,7 +1417,11 @@ class MainActivity : Activity() {
     private fun confirmDisconnect(id: String, name: String) {
         AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_subscription, name))
             .setPositiveButton(R.string.disconnect) { _, _ ->
-                call("disconnect_ai_subscription", JSONObject().put("id", id)) { showSubscriptions(it) }
+                call("disconnect_ai_subscription", JSONObject().put("id", id)) {
+                    showSubscriptions(it)
+                    // Disconnecting the last ChatGPT subscription hides routing.
+                    refreshModelRouting()
+                }
             }.setNegativeButton(R.string.cancel, null).show()
     }
 

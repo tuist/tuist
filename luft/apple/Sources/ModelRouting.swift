@@ -46,45 +46,44 @@ struct ModelRoute: Identifiable, Equatable {
     }
 }
 
+/// What `model_routing` answers: each route, and whether a ChatGPT
+/// subscription is connected for routes to pick from.
+struct ModelRouting: Equatable {
+    let available: Bool
+    let routes: [ModelRoute]
+
+    init(_ data: [String: Any]) {
+        available = data["available"] as? Bool ?? false
+        routes = (data["routes"] as? [[String: Any]] ?? []).map(ModelRoute.init)
+    }
+}
+
 /// Profile's model routing: which ChatGPT subscription, model and reasoning
 /// effort each part of Luft runs on. One row per route, which opens its
-/// choices. Live on the `ai_subscriptions` socket, which also announces
-/// subscriptions connecting and disconnecting, since routes pick from them.
+/// choices. `AISubscriptionsSection` loads it with the subscriptions, since
+/// routes pick from them, and shows it only once a ChatGPT one is connected.
 struct ModelRoutingSection: View {
     let client: AppClient
+    let routes: [ModelRoute]
+    /// Takes the routing a change answers with.
+    let changed: (ModelRouting) -> Void
     @Environment(\.settingsProfileID) private var profileID
-    @State private var routes: [ModelRoute] = []
-    @State private var available = false
-    @State private var loaded = false
-    /// The server doesn't offer routing; the section hides.
-    @State private var unavailable = false
     @State private var saving: String?
     #if os(macOS)
         @State private var selected: ModelRoute?
     #endif
 
-    @ViewBuilder var body: some View {
-        // The section shows while loading, so its task runs and loads it.
-        if !unavailable {
-            Section {
-                if !loaded {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else if available {
-                    ForEach(routes) { row($0) }
-                } else {
-                    Text("Connect a ChatGPT subscription to choose the models Luft uses.")
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Model Routing")
-            } footer: {
-                Text("Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another.")
-            }
-            .task { await client.live("ai_subscriptions", profileID: profileID) { await reload() } }
-            #if os(macOS)
-                .sheet(item: $selected) { details($0) }
-            #endif
+    var body: some View {
+        Section {
+            ForEach(routes) { row($0) }
+        } header: {
+            Text("Model Routing")
+        } footer: {
+            Text("Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another.")
         }
+        #if os(macOS)
+        .sheet(item: $selected) { details($0) }
+        #endif
     }
 
     @ViewBuilder private func row(_ route: ModelRoute) -> some View {
@@ -123,34 +122,18 @@ struct ModelRoutingSection: View {
         }
     }
 
-    private func reload() async {
-        do {
-            try apply(await client.call("model_routing", profileID: profileID))
-        } catch {
-            // Not offered for this account: hide the section, unless it
-            // already loaded and this was a passing failure.
-            unavailable = !loaded
-        }
-    }
-
     private func set(_ route: ModelRoute, _ key: String, _ value: String) async {
         saving = route.id
         defer { saving = nil }
         do {
-            try apply(await client.call(
+            try changed(ModelRouting(await client.call(
                 "set_model_route",
                 ["route": route.id, key: value.isEmpty ? NSNull() : value],
                 profileID: profileID
-            ))
+            )))
         } catch {
             client.error = error.localizedDescription
         }
-    }
-
-    private func apply(_ data: [String: Any]) {
-        routes = (data["routes"] as? [[String: Any]] ?? []).map(ModelRoute.init)
-        available = data["available"] as? Bool ?? false
-        loaded = true
     }
 }
 

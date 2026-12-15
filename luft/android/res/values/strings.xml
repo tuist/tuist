@@ -123,7 +123,6 @@
     <string name="subscription_not_connected">"Not connected"</string>
     <string name="add_subscription">"Add subscription"</string>
     <string name="model_routing">"Model routing"</string>
-    <string name="model_routing_unavailable">"Connect a ChatGPT subscription to choose the models Luft uses."</string>
     <string name="model_routing_footer">"Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another."</string>
     <string name="subscription_disconnected">"Subscription disconnected"</string>
     <string name="route_subscription">"Subscription"</string>

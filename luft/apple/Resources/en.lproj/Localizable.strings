@@ -781,7 +781,6 @@
 "Worth Knowing" = "Worth Knowing";
 "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet." = "Threads run on a ChatGPT subscription, the first you connected unless Model Routing picks another. Claude subscriptions can be saved, but Claude doesn't allow them to run Luft threads yet.";
 "Model Routing" = "Model Routing";
-"Connect a ChatGPT subscription to choose the models Luft uses." = "Connect a ChatGPT subscription to choose the models Luft uses.";
 "Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another." = "Auto follows Luft's defaults. A route never switches to another subscription: if the one it uses is disconnected, it stops until you choose another.";
 "Change %@" = "Change %@";
 "Subscription disconnected" = "Subscription disconnected";
