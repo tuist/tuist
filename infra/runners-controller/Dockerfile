@@ -30,7 +30,9 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/kvm-device-plugin ./cmd/kvm-device-plugin && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
-    go build -trimpath -ldflags="-s -w" -o /out/kvm-nri-plugin ./cmd/kvm-nri-plugin
+    go build -trimpath -ldflags="-s -w" -o /out/kvm-nri-plugin ./cmd/kvm-nri-plugin && \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/kata-vcpu-pin ./cmd/kata-vcpu-pin
 
 
 # The git-lfs the checkout populator runs, pinned and verified before it is
@@ -77,6 +79,9 @@ COPY --from=builder /out/kvm-device-plugin /usr/local/bin/kvm-device-plugin
 # Run by the kvm-nri-plugin DaemonSet as root, which containerd's NRI socket
 # requires; see cmd/kvm-nri-plugin.
 COPY --from=builder /out/kvm-nri-plugin /usr/local/bin/kvm-nri-plugin
+# Run by the kata-vcpu-pin DaemonSet as root with CAP_SYS_NICE, to set the
+# affinity of the host's QEMU threads; see cmd/kata-vcpu-pin.
+COPY --from=builder /out/kata-vcpu-pin /usr/local/bin/kata-vcpu-pin
 
 USER nonroot:nonroot
 

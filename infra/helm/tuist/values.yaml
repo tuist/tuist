@@ -3909,6 +3909,11 @@ runnersFleetLinux:
     maxConcurrentPerNode: 6
     # Starts after the scheduler binds the Pod to a node. 0 disables.
     startTimeoutSeconds: 300
+  # Pins each exclusive-CPU Kata runner VM's vCPU threads one per physical
+  # core (infra/runners-controller/internal/vcpupin), as a DaemonSet on the
+  # runner hosts.
+  kataVCPUPinning:
+    enabled: false
   # Hardware-accelerated nested guests (x86_64 Android emulators) for pools
   # that set `nestedVirtualization: true`. Enabling this deploys the
   # kvm-device-plugin DaemonSet onto the hosts the CAPI provider has

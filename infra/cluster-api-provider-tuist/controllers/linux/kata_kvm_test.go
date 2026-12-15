@@ -71,6 +71,7 @@ func TestKataKVMRepairScript(t *testing.T) {
 			`"kernel_verity_params", "kernel"]`,
 			"/sys/module/kvm_amd/parameters/nested",
 			"/sys/module/kvm_intel/parameters/nested",
+			"options kvm_amd avic=1",
 			kataKVMUnavailableMarker,
 		} {
 			if !strings.Contains(script, want) {
@@ -79,7 +80,7 @@ func TestKataKVMRepairScript(t *testing.T) {
 		}
 		// The host's /dev/kvm keeps its distribution mode; the CDI spec sets
 		// the container's. Nor may installing a kernel disturb running VMs.
-		for _, banned := range []string{"chmod", "udev", "restart containerd", "restart kubelet", "reboot"} {
+		for _, banned := range []string{"chmod", "udev", "restart containerd", "restart kubelet", "reboot", "modprobe -r"} {
 			if strings.Contains(script, banned) {
 				t.Errorf("repair script for %s contains %q", user, banned)
 			}

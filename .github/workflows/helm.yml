@@ -436,7 +436,7 @@ jobs:
       - name: kubeconform the runner-nodes chart
         run: |
           set -euo pipefail
-          want="tuist-macos-sandboxd-rack tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          want="tuist-macos-sandboxd-rack tuist-tuist-kata-vcpu-pin tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
           for env in staging canary production; do
             values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
             helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \

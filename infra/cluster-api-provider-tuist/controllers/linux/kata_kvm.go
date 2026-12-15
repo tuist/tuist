@@ -35,7 +35,7 @@ const (
 
 	// kataKVMKernelRelease is the `kata-kvm-kernel@` release installed. It
 	// must be built from kataVersion's packaging (TestKataKVMKernelMatchesKataVersion).
-	kataKVMKernelRelease = "4.4.0-1"
+	kataKVMKernelRelease = "4.4.0-2"
 	kataKVMKernelDir     = "/opt/kata/share/kata-containers"
 	kataKVMKernelLink    = kataKVMKernelDir + "/vmlinux-tuist-kvm.container"
 	kataKVMDropIn        = "/opt/kata/share/defaults/kata-containers/config.d/50-tuist-kvm.toml"
@@ -96,6 +96,11 @@ if [ ! -f "$kernel" ]; then
   rm -rf "$tmp"
 fi
 ln -sfn "$kernel" %[6]s
+# AVIC lets the CPU deliver interrupts between a guest's vCPUs without a VM
+# exit. kvm_amd reads it when it loads, so it applies from the next boot.
+if [ -d /sys/module/kvm_amd ]; then
+  echo 'options kvm_amd avic=1' > /etc/modprobe.d/tuist-kvm-amd.conf
+fi
 install -d "$(dirname %[7]s)"
 cat > %[7]s <<'TUIST_KATA_KVM_DROPIN'
 %[8]sTUIST_KATA_KVM_DROPIN
