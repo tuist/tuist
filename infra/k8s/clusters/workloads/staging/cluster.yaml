@@ -1,5 +1,5 @@
 # Staging workload Cluster, topology mode against tuist-hcloud.
-# 3× cpx22 control plane + 5× cx43 workers in fsn1, plus a
+# 3× cx23 control plane + 5× cx43 workers in fsn1, plus a
 # `bare-metal-worker` MachineDeployment that claims Hetzner Robot
 # AX42-U boxes for the Linux runner fleet.
 #
@@ -34,8 +34,11 @@ spec:
     variables:
       - name: region
         value: fsn1
+      # cx23 matches cpx22's 2 vCPU and 4 GB for €5.49 instead of €19.49;
+      # members use about 11 GB of its 40 GB disk. Changing this rolls the
+      # control plane; see "Resizing the control plane" in the README.
       - name: hcloudControlPlaneMachineType
-        value: cpx22
+        value: cx23
       # Extend the canary-validated fallback to staging. New control-plane
       # kubelets bootstrap through the load-balanced endpoint until their
       # local control-plane endpoint is available.
