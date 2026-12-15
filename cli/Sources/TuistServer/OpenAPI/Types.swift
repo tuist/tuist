@@ -36,7 +36,7 @@ public protocol APIProtocol: Sendable {
     func listSimulators(_ input: Operations.listSimulators.Input) async throws -> Operations.listSimulators.Output
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -2198,7 +2198,7 @@ extension APIProtocol {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
@@ -49598,7 +49598,7 @@ public enum Operations {
     }
     /// Create a simulator.
     ///
-    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 3 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.

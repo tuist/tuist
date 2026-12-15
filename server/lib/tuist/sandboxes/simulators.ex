@@ -5,8 +5,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
   An iOS simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into
   the device set named by the simulator's own `id`, which the agent passes as
-  `session` to the device tools. Up to six of one account's iOS simulators
-  share a Mac (a measured 8 vCPU / 24 GiB VM ran six warm iPhones). An Android
+  `session` to the device tools. Up to three of one account's iOS simulators
+  share a Mac (`max_per_host/1`, see `@max_per_host`). An Android
   emulator is an AVD named by that `id` on a Linux sandbox of the `android`
   template, three to a host. A create past that boots another host for the
   account. Hosts never hold two accounts' simulators: simulators are
@@ -35,7 +35,14 @@ defmodule Tuist.Sandboxes.Simulators do
 
   require Logger
 
-  @max_per_host %{ios: 6, android: 3}
+  # iOS: three per 8 vCPU / 24 GiB VM, so six per rack host, which runs two
+  # such VMs (production, 2026-12-14, iPhone 18 Pro on iOS 27.2, every device
+  # driven at an agent's pace). Apps that sit still between taps held up to
+  # eight, swapping from four. Apps that keep rendering took about two cores
+  # each: two filled the VM, a third's create took up to 143 s and missed its
+  # AXe warm-up, and a fourth restarted the guest. Six was measured on idle
+  # iOS 26.5 home screens (2026-12-01).
+  @max_per_host %{ios: 3, android: 3}
   @idle_seconds 900
   # A simulator still `creating` after this lost its caller.
   @stuck_seconds 300
