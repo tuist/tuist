@@ -21,7 +21,7 @@ struct PackageManifestEnvironmentTests {
             "TUIST_RUNNER_POD_NAME", "TUIST_RUNNER_POD_UID",
             "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_BASE_REF", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA",
             "GITHUB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK",
+            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
             "RUNNER_TEMP", "GITHUB_WORKSPACE", "GITHUB_EVENT_PATH",
             "MISE_GITHUB_TOKEN", "SHLVL", "_", "OLDPWD", "TUIST_CACHE_ENDPOINT", "TUIST_CACHE_MAX_BYTES",
         ]
@@ -65,6 +65,7 @@ struct PackageManifestEnvironmentTests {
     @Test func native_resolution_keeps_authentication_but_excludes_job_metadata() async {
         let credentials = [
             "SSH_AUTH_SOCK": "/agent.sock",
+            "SSH_AGENT_PID": "1618",
             "GITHUB_TOKEN": "git-token",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-token",
             "ACTIONS_ID_TOKEN_REQUEST_URL": "https://issuer.example/token",

@@ -55,6 +55,7 @@ public enum PackageManifestEnvironment {
             "TUIST_OIDC_TOKEN",
             "TUIST_TOKEN",
             "SSH_AUTH_SOCK",
+            "SSH_AGENT_PID",
             "GITHUB_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -79,6 +80,9 @@ public enum PackageManifestEnvironment {
             // so a machine restored from a disk snapshot never matched the manifests
             // its snapshot cached. Native resolution keeps it for fetching.
             "SSH_AUTH_SOCK",
+            // Every ssh-agent start, such as one per CI job, gets a new PID, so warm
+            // installs evaluated every manifest and validated the lockfile again.
+            "SSH_AGENT_PID",
             "__MISE_*",
             // mise sets these for the hooks and tasks it runs, such as a
             // postinstall hook running `tuist install`, and the shell lacks them.
