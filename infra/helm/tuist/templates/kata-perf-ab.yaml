@@ -54,7 +54,15 @@ spec:
               { [ "$(cat /sys/module/kvm_amd/parameters/avic)" = {{ ternary "Y" "N" (eq (toString $avic) "1") | quote }} ] ||
                 { modprobe -r kvm_amd && modprobe kvm_amd avic={{ $avic }}; }; } &&
               echo "kvm_amd avic=$(cat /sys/module/kvm_amd/parameters/avic) nested=$(cat /sys/module/kvm_amd/parameters/nested)" &&
-              grep ' /dev/shm ' /proc/mounts && cat /opt/kata/bin/qemu-system-x86_64-tuist | head -5
+              w=/opt/kata/bin/qemu-system-x86_64-tuist &&
+              {{- if has $mode ($.Values.runnersFleetLinux.kataPerfAB.cpuPMModes | default list) }}
+              { [ -f $w.prod ] || cp -p $w $w.prod; } &&
+              printf '%s\n' '#!/bin/sh' 'p=; for a; do shift; if [ "$p" = -cpu ]; then a="$a,kvm-hint-dedicated=on"; fi; p=$a; set -- "$@" "$a"; done' "exec $w.prod \"\$@\" -overcommit cpu-pm=on" > $w.new &&
+              chmod 0755 $w.new && mv $w.new $w && echo "wrapper: cpu-pm"
+              {{- else }}
+              { [ ! -f $w.prod ] || mv $w.prod $w; } && echo "wrapper: production"
+              {{- end }} &&
+              grep ' /dev/shm ' /proc/mounts && cat $w
           securityContext:
             runAsUser: 0
             privileged: true
