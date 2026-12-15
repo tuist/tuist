@@ -96,6 +96,10 @@ defmodule Tuist.Runners.RemoteBuilds do
     echo "No available iPhone simulator on this image. Pass a destination." >&2
     exit 1
   fi
+  # On a VM that just started, xcodebuild can find CoreSimulator's runtimes not
+  # yet loaded and fail to reach the test runner. Booting and waiting first
+  # leaves xcodebuild a ready simulator; if it won't boot, xcodebuild reports why.
+  xcrun simctl bootstatus "$device" -b >/dev/null || true
   """
 
   # Tuist's own volumes, as the module-cache and xcode-cache actions attach
@@ -706,6 +710,13 @@ defmodule Tuist.Runners.RemoteBuilds do
   defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidation -bool YES
   """
 
+  # The Xcode cache proxy logs why the cache refused a credential (the
+  # server's status and message) only to a file the VM takes with it, so a
+  # build that lost its remote cache to a refusal shows those lines.
+  @cache_refusals """
+  trap 'grep -h "cache credential refused" "$HOME/.local/state/tuist/cas.log" >&2 2>/dev/null || true' EXIT
+  """
+
   @doc false
   def script(%{action: "gradle"} = request, setup, repository), do: gradle_script(request, setup, repository)
 
@@ -718,6 +729,7 @@ defmodule Tuist.Runners.RemoteBuilds do
       @mise_shims,
       prepare(setup),
       @skip_fingerprint_validation,
+      @cache_refusals,
       generate(request),
       """
       tuist_derived_data="$HOME/Library/Developer/Xcode/DerivedData/tuist-remote-build"
@@ -769,6 +781,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   # CI, `tuist setup cache` starts the Xcode cache proxy before generating,
   # since the project's compilation cache reaches Tuist's remote cache only
   # through it.
+  #
+  # Like CI's `tuist generate App`, it focuses on the scheme's target, so the
+  # project's other targets come from the module cache as binaries instead of
+  # compiling from source. A scheme that names no target (the CLI says "The
+  # following targets were not found") generates the whole project.
   defp generate(request) do
     directory =
       case request.container do
@@ -777,9 +794,20 @@ defmodule Tuist.Runners.RemoteBuilds do
       end
 
     """
+    tuist_generate() {
+      tuist_generate_log=$(mktemp)
+      if tuist generate #{quote_arg(request.scheme)} --no-open >"$tuist_generate_log" 2>&1; then
+        cat "$tuist_generate_log"
+      elif grep -q "targets were not found" "$tuist_generate_log"; then
+        tuist generate --no-open
+      else
+        cat "$tuist_generate_log" >&2
+        return 1
+      fi
+    }
     tuist_project_dir=#{quote_arg(directory)}
     if [ -f "$tuist_project_dir/Tuist.swift" ] || [ -f "$tuist_project_dir/Project.swift" ] || [ -f "$tuist_project_dir/Workspace.swift" ] || [ -f "$tuist_project_dir/Tuist/Config.swift" ]; then
-      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist generate --no-open)
+      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist_generate)
     fi
     unset tuist_project_dir
     """
