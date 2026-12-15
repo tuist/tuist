@@ -25,6 +25,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
+	"golang.org/x/sys/unix"
 	bs "google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -244,7 +245,7 @@ func (c *Cache) restore(found []leftBlob) {
 			os.Remove(b.path)
 			dropped++
 		default:
-			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{}), dir: markedDir(b.path)}
 			close(e.ready)
 			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
 				hotBytes[ns] += b.size
@@ -260,6 +261,23 @@ func (c *Cache) restore(found []leftBlob) {
 		c.mu.Unlock()
 	}
 	c.log.Info("restored blob cache", "blobs", restored, "bytes", bytes, "dropped", dropped, "duration", time.Since(start))
+}
+
+// dirXattr marks a cached blob a guest listed as a Directory of its input
+// tree, so a restarted daemon builds that directory's tree again without
+// waiting for actions to list it. The guest never links a Directory message
+// into an action root, so actions never see it.
+const dirXattr = "user.sbx.dir"
+
+// markDir records the directory flag on a blob's file. A filesystem without
+// user attributes keeps the flag in memory only, as before.
+func markDir(path string) {
+	_ = unix.Setxattr(path, dirXattr, []byte("1"), 0)
+}
+
+func markedDir(path string) bool {
+	n, err := unix.Getxattr(path, dirXattr, make([]byte, 1))
+	return err == nil && n == 1
 }
 
 func fileHashes(path, hash string) bool {
@@ -410,6 +428,9 @@ func (c *Cache) fill(e *entry, s Scope, hash string) {
 func (c *Cache) finish(e *entry, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err == nil && e.dir {
+		markDir(e.path)
+	}
 	c.pending -= e.size
 	if err != nil {
 		// Forget it so the next request downloads again.

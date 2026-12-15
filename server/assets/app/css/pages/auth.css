@@ -512,19 +512,23 @@
   /* Eight boxes, grouped four and four like the `WDJB-MJHT` the terminal
      shows, shrinking to fit narrow screens. */
   & [data-part="user-code"] .noora-digit-input [data-part="root"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 48px)) var(--noora-spacing-3) repeat(4, minmax(0, 48px));
     justify-content: center;
+    align-items: center;
     gap: var(--noora-spacing-2);
     direction: ltr;
 
-    & input {
-      flex: 1 1 0;
-      min-width: 0;
-      max-width: 48px;
-      text-transform: uppercase;
+    &::after {
+      grid-area: 1 / 5;
+      border-top: 2px solid var(--noora-surface-label-secondary);
+      content: "";
     }
 
-    & input:nth-child(4) {
-      margin-inline-end: var(--noora-spacing-4);
+    & input {
+      width: 100%;
+      min-width: 0;
+      text-transform: uppercase;
     }
   }
 }

@@ -1275,8 +1275,14 @@ jobs:
           }
           if [ -n "$SANDBOX_TEMPLATE_IMAGE_TAG" ]; then
             # The chart pulls the template and, under the same tag, the ci
-            # template and the Amp orb and Claude Code providers.
-            for suffix in "" -ci -provider -claude-code-provider; do
+            # template and the Amp orb and Claude Code providers, and the
+            # android template where the environment enables it (tags
+            # published before it existed have none).
+            suffixes=("" -ci -provider -claude-code-provider)
+            if grep -A2 '^  androidTemplate:' "$HELM_CHART_PATH/values-managed-$ENVIRONMENT.yaml" 2>/dev/null | grep -q '^    enabled: true'; then
+              suffixes+=(-android)
+            fi
+            for suffix in "${suffixes[@]}"; do
               verify "tuist/tuist-sandbox-template:$SANDBOX_TEMPLATE_IMAGE_TAG$suffix" sandbox-image.yml "$SANDBOX_TEMPLATE_IMAGE_TAG"
             done
           fi

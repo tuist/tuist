@@ -1683,8 +1683,9 @@ socket, the poller and the caller share a replica:
   agent asks for a simulator (`create_simulator`, `POST .../simulators`) and
   gets a device in the device set named by the row's id on one of its
   account's Macs, which it drives with the device tools as `session`. Up to
-  six of an account's simulators share an 8 vCPU / 24 GiB Mac (the measured
-  density); a create past that boots another. Never put two accounts'
+  three of an account's simulators share an 8 vCPU / 24 GiB Mac, six per
+  rack host (measured 2026-12-14: rendering apps took about two cores each
+  and a fourth restarted the guest); a create past that boots another. Never put two accounts'
   simulators on one Mac: simulators are processes of the VM's macOS, and the
   VM is the boundary. The Macs are ordinary `purpose: :agent` sandboxes so
   they keep counting against the account's macOS limit and billing. A host

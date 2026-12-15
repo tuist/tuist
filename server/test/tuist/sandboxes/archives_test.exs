@@ -2463,6 +2463,47 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end
     end
 
+    test "an upload whose caller died is reclaimed and queued again without waiting 45 minutes",
+         %{account: account} do
+      snapshot = disk_snapshot_fixture(account: account)
+      parent = self()
+      supervisor = start_supervised!(Task.Supervisor)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Nodes, :call, fn "node-a", "archive_disks", _args, _opts ->
+        send(parent, :transferring)
+        receive do: (:finish -> archive_result())
+      end)
+
+      task = Task.Supervisor.async_nolink(supervisor, fn -> Archives.archive_disk_snapshot(snapshot) end)
+      assert_receive :transferring, 5_000
+      assert %DiskSnapshot{archive_upload_id: "upload-1"} = Repo.reload!(snapshot)
+      assert [recovery] = all_enqueued(worker: RecoverArchiveUploadWorker)
+      assert recovery.args["disk_snapshot_id"] == snapshot.id
+
+      # A live uploader keeps its upload.
+      assert {:snooze, 60} = perform_job(RecoverArchiveUploadWorker, recovery.args)
+      assert Repo.reload!(snapshot).archive_upload_id == "upload-1"
+
+      # A deploy replaces the replica mid-upload; its job stays executing.
+      Process.exit(task.pid, :kill)
+      assert {:exit, :killed} = Task.yield(task, 1_000)
+      %{disk_snapshot_id: snapshot.id} |> ArchiveDiskSnapshotWorker.new() |> Oban.insert!()
+
+      Repo.update_all(from(j in Oban.Job, where: j.worker == ^inspect(ArchiveDiskSnapshotWorker)),
+        set: [state: "executing"]
+      )
+
+      expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
+      assert :ok = perform_once_owner_released(recovery.args)
+
+      assert %DiskSnapshot{archive_upload_id: nil, archive_key: nil, archive_attempted_at: nil, archived_at: nil} =
+               Repo.reload!(snapshot)
+
+      assert [%{args: %{"disk_snapshot_id" => id}}] = all_enqueued(worker: ArchiveDiskSnapshotWorker)
+      assert id == snapshot.id
+    end
+
     test "aborts abandoned snapshot uploads", %{account: account} do
       snapshot =
         disk_snapshot_fixture(

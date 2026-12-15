@@ -169,6 +169,12 @@ defmodule Tuist.Sandboxes.Devices do
                        cat "$err" >&2; exit 1; }
                    fi
                    [ -n "$set_dir" ] || echo "$udid" >> "$created"
+                   # Without PosterBoard, as `boot_in_background/2` boots: a
+                   # clone's first boot saturated all 8 vCPUs for 60 to 90 s,
+                   # slowing the other simulators on its Mac (production,
+                   # 2026-12-14), and PosterBoard only renders wallpapers.
+                   overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
+                   mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
                    sim boot "$udid" >&2 || exit 1
                    sim bootstatus "$udid" -b >/dev/null 2>&1 &
                    waiter=$!

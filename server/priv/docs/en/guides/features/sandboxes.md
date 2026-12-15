@@ -35,15 +35,17 @@ tuist auth login
 ### 2. Create a sandbox {#cli-create}
 
 ```bash
-tuist sandbox create
+tuist sandbox create --account <account-handle>
 ```
 
-This creates a Linux sandbox. Pass `--platform macos` for a Mac. Pass `--xcode` with a version, such as `--xcode 26.1.1`, for a Mac with that [Xcode](#xcode); it implies `--platform macos`. Pass `--vcpus` with `--memory-gb` for a larger [shape](#platforms), `--guaranteed-vcpus` to guarantee a Linux sandbox more [CPU](#guaranteed-cpu), and `--workspace-gb` for a larger disk. The sandbox runs for two hours from creation, and again from each resume; pass `--lifetime-minutes` for between 5 minutes and a day. When its lifetime ends, its running commands are cancelled and it's paused and archived, keeping its files, so a forgotten sandbox stops using your account's capacity. The command returns once the sandbox is running and prints its details, including its ID. When every host is busy, such as while CI jobs hold the shared Macs, the server waits 25 seconds for one before the create fails with `fleet_busy`; pass `--wait-timeout 5m` to keep trying for up to 5 minutes (at most an hour), with the reason repeated on stderr about once a minute. It uses the account of the Tuist project in the current directory; pass `--account` to choose another.
+Replace `<account-handle>` with the handle of the account that will own the sandbox. You can omit `--account` when running from a Tuist project with a configured full handle; the CLI then uses the account from that handle.
+
+This creates a Linux sandbox. Pass `--platform macos` for a Mac. Pass `--xcode` with a version, such as `--xcode 26.1.1`, for a Mac with that [Xcode](#xcode); it implies `--platform macos`. Pass `--vcpus` with `--memory-gb` for a larger [shape](#platforms), `--guaranteed-vcpus` to guarantee a Linux sandbox more [CPU](#guaranteed-cpu), and `--workspace-gb` for a larger disk. The sandbox runs for two hours from creation, and again from each resume; pass `--lifetime-minutes` for between 5 minutes and a day. When its lifetime ends, its running commands are cancelled and it's paused and archived, keeping its files, so a forgotten sandbox stops using your account's capacity. The command returns once the sandbox is running and prints its details, including its ID. When every host is busy, such as while CI jobs hold the shared Macs, the server waits 25 seconds for one before the create fails with `fleet_busy`; pass `--wait-timeout 5m` to keep trying for up to 5 minutes (at most an hour), with the reason repeated on stderr about once a minute.
 
 ### 3. Run commands {#cli-exec}
 
 ```bash
-tuist sandbox exec <sandbox-id> -- xcodebuild -version
+tuist sandbox exec --account <account-handle> <sandbox-id> -- uname -s
 ```
 
 The command runs with `bash -l` in the sandbox, which resumes first if it's paused. `tuist` streams its output however long it runs and exits with the command's status; Ctrl-C cancels it in the sandbox. Pass `--cwd`, `--env NAME=VALUE` and `--timeout` (up to six hours) as needed. Without `--timeout`, a command stops after an hour; extending the sandbox with `tuist sandbox extend` moves that deadline to the sandbox's new expiry, so a server you started keeps running as long as the sandbox does. A command stopped by its timeout or by the end of the sandbox's lifetime says so at the end of its output.
@@ -51,6 +53,8 @@ The command runs with `bash -l` in the sandbox, which resumes first if it's paus
 The command runs detached from `tuist`, so it survives a dropped connection. To fit a long build into a tool call with a time limit, such as an agent's, pass `--wait <seconds>`: when they pass first, `tuist` leaves the command running, exits with 75 and prints the `tuist sandbox exec <sandbox-id> --attach <command-id> --stdout-offset … --stderr-offset …` command that continues its output where it stopped and exits with the command's status.
 
 ### Common tasks {#cli-tasks}
+
+These examples assume you're in a configured Tuist project. Otherwise, add `--account <account-handle>` to each command.
 
 | Task | Command |
 | --- | --- |

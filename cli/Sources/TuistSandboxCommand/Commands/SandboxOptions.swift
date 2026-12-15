@@ -8,7 +8,7 @@ struct SandboxOptions: ParsableArguments {
         let json: Bool
     }
 
-    @Option(name: .long, help: "Account handle. Defaults to the account in the project's full handle.")
+    @Option(name: .long, help: "Account handle. Required unless the Tuist project has a configured full handle.")
     var account: String?
     @Option(name: .shortAndLong, help: "Project directory.", completion: .directory)
     var path: String?

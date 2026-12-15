@@ -53,11 +53,16 @@ func (c *Cache) Want(s Scope, list string) int {
 		c.mu.Lock()
 		if e, ok := c.entries[key]; ok {
 			e.hits++
+			// A download still running records the flag when it finishes.
+			newDir := dir && !e.dir && e.elem != nil
 			e.dir = e.dir || dir
 			if e.elem != nil {
 				c.lru.MoveToBack(e.elem)
 			}
 			c.mu.Unlock()
+			if newDir {
+				markDir(e.path)
+			}
 			continue
 		}
 		if bytes+size > maxWantDownloadBytes {

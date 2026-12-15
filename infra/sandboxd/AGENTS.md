@@ -567,7 +567,12 @@ restored blobs count as requested twice, newest first up to the image's
 4 GiB, and no image is built until the pass ends. The first image after a
 restart then holds what the last builds read, instead of only what was
 requested twice since, which left a build's first minutes reading its
-inputs over vsock.
+inputs over vsock. A blob a guest listed as a Directory carries the
+`user.sbx.dir` extended attribute, which the pass reads back, so that first
+image also holds its trees. Remote execution workers are replaced with every
+new template tag, several times a day, and without it every replacement
+started the trees over. A filesystem without user attributes keeps the flag
+in memory only.
 
 ## Guest to host: checkout
 
