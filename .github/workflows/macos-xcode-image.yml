@@ -209,8 +209,9 @@ jobs:
     # leave little room for the image upload that follows.
     # Three hours covers both phases and the upload's retry budget.
     # A bundle run can add several Xcodes (about 20 minutes each) and
-    # push an image up to about 160 GB, so it gets five.
-    timeout-minutes: ${{ inputs.bundle_tag && 300 || 180 }}
+    # push an image up to about 170 GB, so it gets six: about 100 minutes
+    # of building and warming, then the upload's four hours.
+    timeout-minutes: ${{ inputs.bundle_tag && 360 || 180 }}
     outputs:
       repository: ${{ steps.guest.outputs.repository }}
       tag: ${{ needs.route.outputs.tag }}
@@ -466,8 +467,11 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
       - name: Push image to GHCR
-        # The 101 GB bundle-27 took 41 minutes; a bigger bundle takes longer.
-        timeout-minutes: ${{ inputs.bundle_tag && 150 || 90 }}
+        # Bundle uploads run 85 to 145 minutes (bundle-26 94 min on 2 Dec,
+        # Golden Gate bundle-27 145 min on 14 Dec), and at the 11 Dec rate
+        # (0.47% a minute) bundle-26 needs about 210. A 150-minute limit cut
+        # that push off at 69%, so bundle-26 kept its 2 Dec simulators.
+        timeout-minutes: ${{ inputs.bundle_tag && 240 || 90 }}
         env:
           TART_REGISTRY_HOSTNAME: ghcr.io
           TART_REGISTRY_USERNAME: tuist-bot
