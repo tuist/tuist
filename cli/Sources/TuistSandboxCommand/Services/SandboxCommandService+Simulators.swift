@@ -181,6 +181,28 @@ extension SandboxCommandService {
         try output(saved, options: options) { "Saved the screenshot (\($0.width)×\($0.height), \($0.mimeType)) to \($0.path)." }
     }
 
+    /// Shows the simulator in a window until it closes, or with `--json` prints the view for another program.
+    func openSimulator(options: SandboxOptions.Values, simulatorID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let service = simulatorsService
+        let open = { @Sendable in
+            try await service.openSimulatorView(accountHandle: accountHandle, serverURL: serverURL, simulatorID: simulatorID)
+        }
+        if options.json {
+            return try output(try await open(), options: options) { $0.websocket_url }
+        }
+        #if os(macOS)
+            Noora.current.passthrough("Showing simulator \(simulatorID). Closing the window leaves it running.\n")
+            try await SimulatorWindow.show(title: "Simulator \(simulatorID.prefix(8))") {
+                let view = try await open()
+                guard let url = URL(string: view.websocket_url) else { throw URLError(.badURL) }
+                return .init(url: url, accessToken: view.access_token, streamToken: view.stream_token)
+            }
+        #else
+            throw SandboxCommandError.simulatorWindowUnsupported
+        #endif
+    }
+
     func launchSimulatorApp(options: SandboxOptions.Values, simulatorID: String, appID: String) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         try await simulatorsService.launchSimulatorApp(

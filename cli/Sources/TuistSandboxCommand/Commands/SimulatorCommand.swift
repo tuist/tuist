@@ -30,6 +30,7 @@ public struct SimulatorCommand: AsyncParsableCommand {
                 SimulatorOpenURLCommand.self,
                 SimulatorDescribeUICommand.self,
                 SimulatorScreenshotCommand.self,
+                SimulatorOpenCommand.self,
                 SimulatorTapCommand.self,
                 SimulatorSwipeCommand.self,
                 SimulatorTypeCommand.self,
@@ -304,6 +305,34 @@ public struct SimulatorScreenshotCommand: AsyncParsableCommand, NooraReadyComman
             simulatorID: simulator.id,
             localPath: out
         )
+    }
+}
+
+public struct SimulatorOpenCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "open",
+        abstract: "Show the simulator live in a window you can click, drag and type into (macOS).",
+        discussion: """
+        Clicks are touches and Option adds a second finger. Keys type on the simulator's hardware keyboard, Cmd+V \
+        pastes this Mac's clipboard, Cmd+Shift+H presses Home, Cmd+L locks and Cmd+W closes the window. Watching \
+        keeps the simulator from being deleted as unused. With --json, prints the view's `websocket_url`, \
+        `access_token` and `stream_token` for another program instead of opening a window.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @OptionGroup var options: SandboxOptions
+
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
+    public var jsonThroughNoora: Bool { true }
+
+    public func run() async throws {
+        try await SandboxCommandService().openSimulator(options: options.values, simulatorID: simulator.id)
     }
 }
 

@@ -17,6 +17,7 @@ public typealias ServerSimulatorCrashes = Components.Schemas.SimulatorCrashes
 public typealias ServerSimulatorCrash = Components.Schemas.SimulatorCrash
 public typealias ServerSimulatorRecording = Components.Schemas.SimulatorRecording
 public typealias ServerSimulatorRecorded = Components.Schemas.SimulatorRecorded
+public typealias ServerSimulatorView = Components.Schemas.SimulatorView
 
 /// The cloud simulator API (`/api/accounts/:account_handle/sandboxes/simulators`): iOS simulators on the account's
 /// own Macs and Android emulators on its Linux sandboxes, driven by their ID. Errors are `SandboxesServiceError`s, as
@@ -69,6 +70,9 @@ public protocol SimulatorsServicing: Sendable {
         -> ServerSimulatorCrash
     func startSimulatorRecording(accountHandle: String, serverURL: URL, simulatorID: String) async throws
         -> ServerSimulatorRecording
+    /// Starts the simulator's live view and answers the WebSocket to watch and drive it through.
+    func openSimulatorView(accountHandle: String, serverURL: URL, simulatorID: String) async throws
+        -> ServerSimulatorView
     /// Stops the recording and answers where to download the MP4 from.
     func stopSimulatorRecording(accountHandle: String, serverURL: URL, simulatorID: String) async throws
         -> ServerSimulatorRecorded
@@ -392,6 +396,30 @@ public struct SimulatorsService: SimulatorsServicing { // swiftlint:disable:this
     ) async throws -> ServerSimulatorRecording {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).startSimulatorRecording(.init(
+                path: .init(account_handle: accountHandle, simulator_id: simulatorID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.notFound(.init(try value.body.json))
+        case let .conflict(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .badGateway(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.unavailable(.init(try value.body.json))
+        case let .gatewayTimeout(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func openSimulatorView(
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String
+    ) async throws -> ServerSimulatorView {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).openSimulatorView(.init(
                 path: .init(account_handle: accountHandle, simulator_id: simulatorID)
             ))
         }

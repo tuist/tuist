@@ -51,6 +51,14 @@
   `validate()` with `other = try simulator.resolve(other)`: a lone value that
   is not a UUID is that argument. So keep those arguments `String?` and parse
   them in `validate()`; a typed one would never receive a lone value.
+- `simulator open` (`SimulatorWindow`, macOS only) calls `openSimulatorView` and shows simstream's
+  WebSocket (`infra/simstream/README.md`) in an AppKit window: VideoToolbox decodes the H.264 into
+  IOSurfaces set as layer contents (AVSampleBufferDisplayLayer showed nothing for these untimed frames
+  on macOS 27), and mouse and keys go back as simstream's JSON input. `NSApplication.run()` runs inside
+  a main-actor job and so holds the main dispatch queue: deliver anything to the window through the
+  main run loop (`onMain`), never `DispatchQueue.main` or a `@MainActor` task. A dropped socket reopens
+  the view for a fresh access token, five times in a row at most. `--json` prints the view instead,
+  and is the only form off macOS.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`

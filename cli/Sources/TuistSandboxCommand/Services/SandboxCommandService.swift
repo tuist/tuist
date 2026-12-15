@@ -22,6 +22,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case prebuildFailed(String, String?)
     case invalidPreviewURL(String)
     case openSSHTooOld(Int, host: String)
+    case simulatorWindowUnsupported
 
     var errorDescription: String? {
         switch self {
@@ -55,6 +56,8 @@ enum SandboxCommandError: LocalizedError, Equatable {
         case let .openSSHTooOld(major, host):
             return "The rule needs OpenSSH 10.0 or later, the first to expand tokens in User, and this machine's ssh is "
                 + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <name>@\(host)."
+        case .simulatorWindowUnsupported:
+            return "The simulator window needs macOS. Pass --json for the view's WebSocket and tokens to show it another way."
         }
     }
 }

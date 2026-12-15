@@ -1265,12 +1265,12 @@ components:
           x-validate:
       required:
         - page
-        - end_at
         - page_size
         - total_count
         - total_pages
-        - has_next_page
         - has_previous_page
+        - has_next_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -6150,14 +6150,14 @@ components:
           type: string
           x-struct:
           x-validate:
-        build_message:
-          description: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
+        build_id:
+          format: uuid
           nullable: true
           type: string
           x-struct:
           x-validate:
-        build_id:
-          format: uuid
+        build_message:
+          description: The builder's own explanation of a failed build, such as a missing file the sandbox needs, when it gave one.
           nullable: true
           type: string
           x-struct:
@@ -7804,8 +7804,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -8151,12 +8151,12 @@ components:
               x-validate:
           required:
             - page
-            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -16202,6 +16202,44 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Bundle
       x-validate:
+    SimulatorView:
+      additionalProperties: false
+      properties:
+        access_token:
+          description: Admits the caller through the gateway while they keep access to the simulator. A secret.
+          type: string
+          x-struct:
+          x-validate:
+        simulator_id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        stream_token:
+          description: The simulator's stream secret, the same for every viewer.
+          type: string
+          x-struct:
+          x-validate:
+        url:
+          description: The view's HTTPS URL on the sandbox-ports domain.
+          type: string
+          x-struct:
+          x-validate:
+        websocket_url:
+          description: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - access_token
+        - simulator_id
+        - stream_token
+        - url
+        - websocket_url
+      title: SimulatorView
+      type: object
+      x-struct:
+      x-validate:
     CASOutputOperation:
       enum:
         - download
@@ -16488,12 +16526,12 @@ components:
               x-validate:
           required:
             - page
-            - end_at
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -19204,8 +19242,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -20949,45 +20987,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - mnemonic
-        - arguments
-        - worker
-        - stdout_truncated
-        - sandbox_id
-        - invocation_id
         - platform
-        - status_code
-        - working_directory
-        - output_upload_ms
-        - stderr
-        - stdout_size_bytes
-        - status_message
+        - cached_result
+        - stdout_truncated
+        - worker
+        - arguments
         - environment
+        - status_code
+        - output_paths
+        - target
+        - input_fetch_ms
+        - arguments_truncated
+        - stdout_size_bytes
+        - do_not_cache
+        - queue_ms
+        - invocation_id
+        - stderr
+        - mnemonic
+        - tool_version
+        - exit_code
+        - stdout
+        - memory_gb
+        - errors
+        - execution_ms
+        - stderr_size_bytes
+        - id
+        - working_directory
+        - queued_at
+        - sandbox_id
+        - configuration_id
         - duration_ms
         - timestamps
-        - input_fetch_ms
-        - execution_path
-        - stderr_size_bytes
-        - tool_name
-        - stdout
-        - queued_at
-        - exit_code
-        - queue_ms
-        - output_paths
-        - id
-        - output_count
-        - errors
+        - status_message
+        - output_upload_ms
         - timeout_ms
-        - configuration_id
-        - target
+        - tool_name
         - stderr_truncated
-        - cached_result
-        - arguments_truncated
-        - memory_gb
-        - do_not_cache
+        - output_count
         - action_digest
-        - tool_version
-        - execution_ms
+        - execution_path
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -36916,8 +36954,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -46143,12 +46181,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -48849,45 +48887,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - mnemonic
-                  - arguments
-                  - worker
-                  - stdout_truncated
-                  - sandbox_id
-                  - invocation_id
                   - platform
-                  - status_code
-                  - working_directory
-                  - output_upload_ms
-                  - stderr
-                  - stdout_size_bytes
-                  - status_message
+                  - cached_result
+                  - stdout_truncated
+                  - worker
+                  - arguments
                   - environment
+                  - status_code
+                  - output_paths
+                  - target
+                  - input_fetch_ms
+                  - arguments_truncated
+                  - stdout_size_bytes
+                  - do_not_cache
+                  - queue_ms
+                  - invocation_id
+                  - stderr
+                  - mnemonic
+                  - tool_version
+                  - exit_code
+                  - stdout
+                  - memory_gb
+                  - errors
+                  - execution_ms
+                  - stderr_size_bytes
+                  - id
+                  - working_directory
+                  - queued_at
+                  - sandbox_id
+                  - configuration_id
                   - duration_ms
                   - timestamps
-                  - input_fetch_ms
-                  - execution_path
-                  - stderr_size_bytes
-                  - tool_name
-                  - stdout
-                  - queued_at
-                  - exit_code
-                  - queue_ms
-                  - output_paths
-                  - id
-                  - output_count
-                  - errors
+                  - status_message
+                  - output_upload_ms
                   - timeout_ms
-                  - configuration_id
-                  - target
+                  - tool_name
                   - stderr_truncated
-                  - cached_result
-                  - arguments_truncated
-                  - memory_gb
-                  - do_not_cache
+                  - output_count
                   - action_digest
-                  - tool_version
-                  - execution_ms
+                  - execution_path
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -57179,12 +57217,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - end_at
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -75243,6 +75281,137 @@ paths:
       summary: List a branch's commits with their code coverage.
       tags:
         - Tests
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/view:
+    post:
+      callbacks: {}
+      description: Starts streaming the simulator's screen and returns a WebSocket that sends it as H.264 and takes touches, keys and text. Connect with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as the subprotocol. The stream stops 5 minutes after its last viewer leaves; opening it again restarts it.
+      operationId: openSimulatorView
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  access_token:
+                    description: Admits the caller through the gateway while they keep access to the simulator. A secret.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  simulator_id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stream_token:
+                    description: The simulator's stream secret, the same for every viewer.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  url:
+                    description: The view's HTTPS URL on the sandbox-ports domain.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_url:
+                    description: Connect a WebSocket here with `access_token` as the `X-Tuist-Port-Token` header and `token.<stream_token>` as its subprotocol. It sends H.264 frames and takes touch, key, button, text and paste messages as JSON.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - access_token
+                  - simulator_id
+                  - stream_token
+                  - url
+                  - websocket_url
+                title: SimulatorView
+                type: object
+                x-struct:
+                x-validate:
+          description: View
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: "The account's sandbox limits (`account_limit`) or a member's (`member_limit`), each answered only after the server waited for room and with a `retry-after` longer than that wait, its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests."
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Open a simulator's live view.
+      tags:
+        - Sandbox simulators
   /api/auth/apple:
     post:
       callbacks: {}
