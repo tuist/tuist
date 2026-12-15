@@ -2293,11 +2293,21 @@ rackFleet:
       # one runner so a host keeps its ~200 GiB image: at floor 0 no host held it, and
       # tuist's first 11 jobs on 2026-12-01 waited 85 to 92 minutes for the
       # cold pull. Later jobs started in 1 to 5 s.
+      # It keeps ten idle while in use, not the six it learned, and learns up
+      # to sixteen, as bundle-27 does: on 2026-12-15 Zocdoc's unit and UI
+      # test shards arrived 5 to 10 at once, the pool sat at 0 to 4 idle from
+      # 17:21 to 17:55 UTC, and 120 of their 122 waits over 10 s came from
+      # booting VMs, not their concurrency limit (p90 54 s). The learned
+      # floor is the 14-day p90 burst of every account on the pool, so it
+      # trails a customer whose fan-outs just grew. The floor yields to every
+      # pool's queued jobs, and a quiet pool still drops to one an hour after
+      # its last job.
       "bundle-26":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 8
+          maxLearnedWarmPoolFloor: 16
+          minLearnedWarmPoolFloor: 10
           maxReplicas: 82
     shapes:
       16vcpu-48gb:
