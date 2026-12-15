@@ -16,6 +16,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -100,6 +101,18 @@ func (h *installHarness) bmcSecret(t *testing.T, name string) *corev1.Secret {
 	t.Helper()
 	secret := &corev1.Secret{}
 	if err := h.c.Get(context.Background(), types.NamespacedName{Namespace: rackTestNamespace, Name: name + "-bmc"}, secret); err != nil {
+		t.Fatal(err)
+	}
+	return secret
+}
+
+func (h *installHarness) bmcSecretOrNil(t *testing.T, name string) *corev1.Secret {
+	t.Helper()
+	secret := &corev1.Secret{}
+	err := h.c.Get(context.Background(), types.NamespacedName{Namespace: rackTestNamespace, Name: name + "-bmc"}, secret)
+	if apierrors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	return secret
@@ -290,6 +303,9 @@ func TestRackInstallReinstallsAHostThroughItsBMC(t *testing.T) {
 	}
 	if got.Status.Install.TriggeredAt == nil {
 		t.Fatalf("install %+v, want it triggered", got.Status.Install)
+	}
+	if last := got.Status.BMC.LastPowerAction; last == nil || last.Action != "pxe" || last.Via != "ber1-edge-b" || last.Error != "" || !last.At.Time.Equal(h.now) {
+		t.Fatalf("lastPowerAction %+v, want the power cycle recorded with the edge it went through", last)
 	}
 
 	h.now = h.now.Add(time.Minute)

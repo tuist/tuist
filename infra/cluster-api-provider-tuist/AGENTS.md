@@ -2135,11 +2135,23 @@ over Redfish through an edge on the management segment:
   `Administrator` too while it still has ASUS's factory one. The Secret keeps
   only the pin of the certificate the BMC first presents (`tls-sha256`).
   `cmd/rack-card-password` does not derive BMC passwords yet.
+- No password leaves the operator until the edge's neighbour table shows
+  `spec.bmc.mac` at `spec.bmc.address` on the device the edge routes that
+  address over (`bmcNeighborIs`, after a credential-free TCP handshake
+  resolves it); an edge that does not is skipped like one that routes it
+  through a gateway, and a BMC with no `mac` is not driven. The passwords are
+  derived for the MAC alone and a new BMC is pinned at its first login, so
+  without this check a `spec.bmc` patched by the elevated
+  `tuist-fleet-unwedge` tier, which reads no Secrets, could pair one BMC's MAC
+  with a listener's address (a tailnet peer, an edge's own address, another
+  device on mgmt0) and collect that BMC's admin passwords. An attacker on the
+  management segment's L2 can still spoof ARP; the segment is trusted.
 - A reinstall power-cycles the host through the BMC instead of running the
   installer-once script on it: a graceful shutdown (forced off after three
   minutes), a one-time boot of the firmware's enabled UEFI PXE IPv4 entry for
   the boot MAC (`UefiBootNext` with `BootNext`), which the BMC takes only with
-  the host off, and power on. Without such an entry, or with a BMC whose
+  the host off, and power on, recorded with its edge and any error in
+  `status.bmc.lastPowerAction` (action `pxe`). Without such an entry, or with a BMC whose
   allowed override targets lack `UefiBootNext`, it leaves the host running
   (`ReinstallNotStarted`). larch-store-a's firmware ignored a one-time boot
   set from the running system twice, and a generic one-time `Pxe` boot, which

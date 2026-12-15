@@ -1459,6 +1459,11 @@ func (in *RackLinuxHostBMCStatus) DeepCopyInto(out *RackLinuxHostBMCStatus) {
 		*out = new(RackLinuxHostAMTPowerAction)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.LastPowerAction != nil {
+		in, out := &in.LastPowerAction, &out.LastPowerAction
+		*out = new(RackLinuxHostAMTPowerAction)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.BIOS != nil {
 		in, out := &in.BIOS, &out.BIOS
 		*out = new(RackLinuxHostBIOSCheck)

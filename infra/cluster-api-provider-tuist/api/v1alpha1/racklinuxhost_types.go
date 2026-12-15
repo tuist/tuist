@@ -210,7 +210,9 @@ type RackLinuxHostBMC struct {
 	Address string `json:"address"`
 
 	// MAC is the BMC's MAC address, what its derived passwords are derived
-	// for. Without it they are derived for the host's hostname.
+	// for. The operator sends the BMC no password until the edge's neighbour
+	// table shows this MAC at Address, on the link the edge routes it over,
+	// so without it the BMC is not driven.
 	// +kubebuilder:validation:Pattern=`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`
 	// +optional
 	MAC string `json:"mac,omitempty"`
@@ -562,6 +564,12 @@ type RackLinuxHostBMCStatus struct {
 	// a minute after a read that failed.
 	// +optional
 	LastPowerRead *RackLinuxHostAMTPowerAction `json:"lastPowerRead,omitempty"`
+
+	// LastPowerAction is the operator's last power change through the BMC,
+	// as action pxe for a reinstall's power cycle into the network boot,
+	// with the edge it went through.
+	// +optional
+	LastPowerAction *RackLinuxHostAMTPowerAction `json:"lastPowerAction,omitempty"`
 
 	// BIOS is the operator's last comparison of the host's BIOS settings,
 	// as of its last POST, with the rack's baseline. It is read with the

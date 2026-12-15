@@ -147,7 +147,9 @@ spec:
                     mac:
                       description: |-
                         MAC is the BMC's MAC address, what its derived passwords are derived
-                        for. Without it they are derived for the host's hostname.
+                        for. The operator sends the BMC no password until the edge's neighbour
+                        table shows this MAC at Address, on the link the edge routes it over,
+                        so without it the BMC is not driven.
                       pattern: ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$
                       type: string
                   required:
@@ -565,6 +567,31 @@ spec:
                             object, which it hands the firmware at the next POST. Empty for none.
                           type: string
                       required:
+                        - at
+                      type: object
+                    lastPowerAction:
+                      description: |-
+                        LastPowerAction is the operator's last power change through the BMC,
+                        as action pxe for a reinstall's power cycle into the network boot,
+                        with the edge it went through.
+                      properties:
+                        action:
+                          description: |-
+                            Action is on, off, a tuist.dev/reboot value (cycle, reset or pxe), or
+                            read for a read of the power state.
+                          type: string
+                        at:
+                          description: At is when the operator asked.
+                          format: date-time
+                          type: string
+                        error:
+                          description: Error is why the change was not made.
+                          type: string
+                        via:
+                          description: Via is the host whose SSH session reached AMT or the BMC.
+                          type: string
+                      required:
+                        - action
                         - at
                       type: object
                     lastPowerRead:

@@ -522,7 +522,7 @@ func (r *RackLinuxHostReconciler) managementTunnelHosts(ctx context.Context, hos
 // through a gateway.
 func (r *RackLinuxHostReconciler) powerAMTOverSSH(ctx context.Context, via *infrav1.RackLinuxHost, address string, creds amtCredentials, change amtPowerChange) (amtResponse, error) {
 	var response amtResponse
-	err := r.onManagementLink(ctx, r.AMT.FleetName, via, address, func(dial netDialFunc) error {
+	err := r.onManagementLink(ctx, r.AMT.FleetName, via, address, nil, func(dial netDialFunc) error {
 		var err error
 		response, err = requestAMTPower(ctx, dial, address, creds, change)
 		return err
@@ -533,10 +533,11 @@ func (r *RackLinuxHostReconciler) powerAMTOverSSH(ctx context.Context, via *infr
 type netDialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // onManagementLink runs fn with a dialer through via's SSH session once via
-// shows address is on one of its links. It returns errAMTNotOnLink, before
-// running fn, when via is unreachable or routes the address through a
-// gateway.
-func (r *RackLinuxHostReconciler) onManagementLink(ctx context.Context, fleet string, via *infrav1.RackLinuxHost, address string, fn func(netDialFunc) error) error {
+// shows address is on one of its links, and verify, when set, accepts that
+// route in the same session. It returns errAMTNotOnLink, before running fn,
+// when via is unreachable or routes the address through a gateway.
+func (r *RackLinuxHostReconciler) onManagementLink(ctx context.Context, fleet string, via *infrav1.RackLinuxHost, address string,
+	verify func(c *ssh.Client, route string) error, fn func(netDialFunc) error) error {
 	if net.ParseIP(address) == nil {
 		return fmt.Errorf("address %q is not an IP address", address)
 	}
@@ -551,6 +552,11 @@ func (r *RackLinuxHostReconciler) onManagementLink(ctx context.Context, fleet st
 		session.Close()
 		if err != nil || strings.Contains(string(route), " via ") {
 			return fmt.Errorf("%w: %s does not reach %s on a link of its own (%s)", errAMTNotOnLink, via.Name, address, strings.TrimSpace(string(route)))
+		}
+		if verify != nil {
+			if err := verify(c, string(route)); err != nil {
+				return err
+			}
 		}
 		return fn(c.DialContext)
 	})

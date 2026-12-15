@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -178,7 +180,12 @@ func (r *RackLinuxHostReconciler) bootNetworkOnceOverBMC(ctx context.Context, ho
 	ctx, cancel := context.WithTimeout(ctx, bmcBootTimeout)
 	defer cancel()
 	how := "it was off"
-	_, err := r.withBMC(ctx, host, func(bmc *redfish.Client) error {
+	if host.Status.BMC == nil {
+		host.Status.BMC = &infrav1.RackLinuxHostBMCStatus{}
+	}
+	record := &infrav1.RackLinuxHostAMTPowerAction{Action: "pxe", At: metav1.NewTime(r.now())}
+	host.Status.BMC.LastPowerAction = record
+	via, err := r.withBMC(ctx, host, func(bmc *redfish.Client) error {
 		boot, err := bmc.Boot(ctx)
 		if err != nil {
 			return fmt.Errorf("read the boot options: %w", err)
@@ -224,6 +231,10 @@ func (r *RackLinuxHostReconciler) bootNetworkOnceOverBMC(ctx context.Context, ho
 		how += ", booting " + entry.Reference + " " + entry.Name
 		return nil
 	})
+	record.Via = via
+	if err != nil {
+		record.Error = err.Error()
+	}
 	return how, err
 }
 
@@ -256,8 +267,11 @@ func (r *RackLinuxHostReconciler) waitBMCPowerOff(ctx context.Context, bmc *redf
 
 // withBMC runs fn with a client logged in to the host's BMC as admin, through
 // the first connected edge of its site that has the BMC on a link of its own,
-// and returns that edge's name.
+// with spec.bmc.mac at its address, and returns that edge's name.
 func (r *RackLinuxHostReconciler) withBMC(ctx context.Context, host *infrav1.RackLinuxHost, fn func(*redfish.Client) error) (string, error) {
+	if host.Spec.BMC.MAC == "" {
+		return "", errors.New("spec.bmc.mac is not set; the operator sends a BMC no password before an edge shows that MAC at its address")
+	}
 	rootKey, err := r.bmcRootKey(ctx)
 	if err != nil {
 		return "", err
@@ -269,7 +283,7 @@ func (r *RackLinuxHostReconciler) withBMC(ctx context.Context, host *infrav1.Rac
 	link := r.BMCLink
 	if link == nil {
 		link = func(ctx context.Context, via *infrav1.RackLinuxHost, address string, fn func(netDialFunc) error) error {
-			return r.onManagementLink(ctx, r.sshFleet(), via, address, fn)
+			return r.onManagementLink(ctx, r.sshFleet(), via, address, bmcNeighborIs(ctx, via, address, host.Spec.BMC.MAC), fn)
 		}
 	}
 	address := host.Spec.BMC.Address
@@ -289,6 +303,49 @@ func (r *RackLinuxHostReconciler) withBMC(ctx context.Context, host *infrav1.Rac
 		return via.Name, err
 	}
 	return "", fmt.Errorf("no edge of site %q reaches the BMC at %s: %s", host.Spec.Location.Site, address, strings.Join(missed, "; "))
+}
+
+// bmcNeighborIs accepts via's route to a BMC only when via's neighbour table
+// holds mac at address on the device that route leaves by. It runs before any
+// password is sent: the passwords are derived for mac, and nothing else
+// holds the address to the BMC whose MAC it is, since a new BMC's certificate
+// is pinned at its first login. A tailnet peer or one of via's own addresses
+// has no neighbour entry, and another device on the segment has another MAC.
+func bmcNeighborIs(ctx context.Context, via *infrav1.RackLinuxHost, address, mac string) func(*ssh.Client, string) error {
+	return func(c *ssh.Client, route string) error {
+		dev := fieldAfter(route, "dev")
+		// A TCP handshake, sending nothing, resolves the neighbour.
+		if conn, err := c.DialContext(ctx, "tcp", net.JoinHostPort(address, "443")); err == nil {
+			conn.Close()
+		}
+		session, err := c.NewSession()
+		if err != nil {
+			return fmt.Errorf("%w: open a session on %s: %v", errAMTNotOnLink, via.Name, err)
+		}
+		neighbors, err := session.Output("ip neigh show " + address)
+		session.Close()
+		if err != nil {
+			return fmt.Errorf("%w: read %s's neighbour table: %v", errAMTNotOnLink, via.Name, err)
+		}
+		for _, line := range strings.Split(string(neighbors), "\n") {
+			if dev != "" && fieldAfter(line, "dev") == dev && strings.EqualFold(fieldAfter(line, "lladdr"), mac) {
+				return nil
+			}
+		}
+		return fmt.Errorf("%w: %s reaches %s on %q, where its neighbour table holds %q, not the BMC's MAC %s",
+			errAMTNotOnLink, via.Name, address, dev, strings.TrimSpace(string(neighbors)), mac)
+	}
+}
+
+// fieldAfter is the word after key in line, as ip prints its attributes.
+func fieldAfter(line, key string) string {
+	fields := strings.Fields(line)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == key {
+			return fields[i+1]
+		}
+	}
+	return ""
 }
 
 // bmcRootKey is the root key the BMCs' passwords are derived from, the one
