@@ -244,6 +244,12 @@ rebuild the Golden Gate bundle from its first Xcode (`bundle_first=true`, no
 `infra/runner-image/tcc-approvals.sh guest-agent` carries over; without them
 the runner image's screen capture check fails.
 
+`-f sip=enabled` builds a base that keeps SIP on, for the shared simulator tier
+(`infra/runner-image/shared-tenants/`): it skips the SIP step and the TCC
+grants (SIP protects the databases), fails unless `csrutil` reports SIP on, and
+pushes only `:<version dashes>-sip-on`, never `:latest`. No image builds on it
+yet.
+
 Push tag: 26.4.1 → `:26-4-1`, 26.3 → `:26-3`, 26.1.1 → `:26-1-1`, 26.0.1 → `:26-0-1`,
 26.5 → `:26-5`, 26.6 → `:26-6`, 27.0 → `:27-0`, 27.1 → `:27-1`. Each invocation
 publishes a fresh image — multiple Xcode versions exist in GHCR
