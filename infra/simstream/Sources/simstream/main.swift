@@ -39,6 +39,8 @@ func setPasteboard(_ text: String) throws {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
     p.arguments = ["simctl"] + (deviceSet.map { ["--set", $0] } ?? []) + ["pbcopy", udid]
+    // Without a UTF-8 locale simctl reads stdin as Mac Roman: "café" arrived as "cafÃ©".
+    p.environment = ProcessInfo.processInfo.environment.merging(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"]) { _, new in new }
     let pipe = Pipe()
     p.standardInput = pipe
     try p.run()
@@ -98,7 +100,11 @@ case "tap":
 
 case "serve":
     let port = UInt16(opts["port"] ?? "3300")!
-    let token = opts["token"] ?? UUID().uuidString
+    // SIMSTREAM_TOKEN keeps the token out of `ps`, which every process on the Mac can read.
+    let token = ProcessInfo.processInfo.environment["SIMSTREAM_TOKEN"] ?? opts["token"] ?? UUID().uuidString
+    // Exits once no viewer has been connected for this many seconds, so a view nobody
+    // watches stops holding the Mac. 0 (the default) never exits.
+    let idleExit = Double(opts["idle-exit"] ?? "0") ?? 0
     let scale = Double(opts["scale"] ?? "1") ?? 1
     let fps = Int(opts["fps"] ?? "60") ?? 60
     let bitrate = Double(opts["bitrate"] ?? "5") ?? 5
@@ -176,9 +182,15 @@ case "serve":
     // daemon exits and whoever started it starts a new one for the next boot.
     let watch = DispatchSource.makeTimerSource(queue: .main)
     watch.schedule(deadline: .now() + 1, repeating: 1)
+    var lastViewer = nowMs()
     watch.setEventHandler {
         let state = device.value(forKey: "stateString") as? String ?? "unknown"
         if state != "Booted" { log("[sim] device is \(state); exiting"); exit(3) }
+        if server.viewerCount > 0 { lastViewer = nowMs() }
+        if idleExit > 0, nowMs() - lastViewer > idleExit * 1000 {
+            log("[sim] no viewer for \(Int(idleExit)) s; exiting")
+            exit(0)
+        }
     }
     watch.resume()
 

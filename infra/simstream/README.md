@@ -15,11 +15,13 @@ https://ampcode.com/artifacts/live-cloud-simulator-streaming-2a24548a-e0ba-4b4c-
 ```sh
 swift build -c release
 .build/release/simstream serve --udid <udid> [--device-set <path>] [--port 3300] \
-  [--token <t>] [--scale 1.0] [--bitrate 5] [--fps 60]
+  [--token <t>] [--scale 1.0] [--bitrate 5] [--fps 60] [--idle-exit <seconds>]
 .build/release/simstream tap --udid <udid> <x> <y>   # x, y from 0 to 1
 ```
 
-`serve` prints `{"port","token","width","height"}` on stdout. `SIMSTREAM_TRACE=1` logs, per
+`serve` prints `{"port","token","width","height"}` on stdout once it listens. The token
+can come from `SIMSTREAM_TOKEN` instead of `--token`, which keeps it out of `ps`.
+`--idle-exit` ends the daemon once no viewer has been connected for that long. `SIMSTREAM_TRACE=1` logs, per
 touch, when the framebuffer changed and when the encoder emitted that frame.
 
 ## Protocol
