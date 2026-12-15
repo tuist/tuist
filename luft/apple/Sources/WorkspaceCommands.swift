@@ -87,9 +87,9 @@ struct WorkspaceCommands: Commands {
 
     #if os(macOS)
         /// Settings open from the app menu (⌘, and Account Settings…).
-        private static let sections: [AppNavigation.Tab] = [.home, .threads, .lounges, .dms, .ops]
+        private static let sections: [AppNavigation.Tab] = [.home, .threads, .lounges, .dms]
     #else
-        private static let sections: [AppNavigation.Tab] = [.home, .threads, .lounges, .dms, .ops, .profile]
+        private static let sections: [AppNavigation.Tab] = [.home, .threads, .lounges, .dms, .profile]
     #endif
 }
 
@@ -106,7 +106,6 @@ extension AppNavigation.Tab {
             #else
                 "Settings"
             #endif
-        case .ops: "Ops"
         }
     }
 }

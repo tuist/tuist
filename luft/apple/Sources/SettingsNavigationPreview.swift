@@ -65,7 +65,7 @@
                     ),
                 ].filter { $0.personal || !noOrganizations },
                 active_profile_id: "preview", generation: 1,
-                navigation: AppNavigation(tab: .ops, path: "/ops")
+                navigation: AppNavigation(tab: .threads, path: "/threads")
             )
         }
 
@@ -83,7 +83,7 @@
                 }
                 return ["push_unregister_failed": false]
             case "navigate", "select_tab":
-                let path = args["url"] as? String ?? "/\(args["tab"] as? String ?? "ops")"
+                let path = args["url"] as? String ?? "/\(args["tab"] as? String ?? "threads")"
                 if path == "/threads/new" {
                     view.navigation = AppNavigation(
                         tab: .threads, compose: "text", path: path, revision: view.navigation.revision + 1
@@ -144,7 +144,7 @@
             case "palette":
                 let labels = args["labels"] as? [String: String] ?? [:]
                 let query = args["query"] as? String ?? ""
-                let destinations = ["home", "threads", "lounges", "dms", "profile", "ops"].map {
+                let destinations = ["home", "threads", "lounges", "dms", "profile"].map {
                     ["kind": "destination", "id": $0, "title": labels[$0] ?? $0, "url": "/\($0)"]
                 }
                 let items = destinations + [

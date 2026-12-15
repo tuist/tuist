@@ -98,60 +98,6 @@ or a replacement server sync protocol: those semantics belong to each feature.
 Production feature objects should be stateless policies; persist customer data
 only in the profile-bound store, not in shared registry objects.
 
-## Native release review
-
-Profile → Releases → Release review uses the shell's existing native stack.
-Release operations use the authenticated selected account and require `generation`
-and a host-generated UUID `surface`. Detail operations also require the immutable
-`hash`, never a list index, title or the current active-release alias.
-
-| Operation | Behavior |
-| --- | --- |
-| `releases` | GET `/api/accounts/{account}/releases`; replaces list and clears detail authority |
-| `release_open` | GET `/api/accounts/{account}/releases/{hash}`; validates and loads exact review |
-| `release_approve` | POST that hash's `/approve` with `{}`, only for the loaded review's Rust-selected `approve` action |
-| `release_merge` | POST that hash's `/merge` with `{}`, only for the loaded review's Rust-selected `merge` action; does not activate |
-| `release_activate` | POST that hash's `/activate` with `{}`, only for the loaded review's Rust-selected `activate` action |
-| `release_close` | Clears this generation/surface; a stale close cannot clear a newer surface |
-
-The ordinary response's `data` is `{surface:{list,detail},error}`. `list` is null
-or `{active,releases:[metadata]}`; `detail` is null or the validated API detail,
-plus `actions:["approve"|"merge"|"activate"]`, `review_changes:[{path,kind,before,after}]`
-(the before/after values are exact pretty-printed JSON strings), `definition_text`
-and `baseline_text` (complete pretty-printed JSON). Swift adapts these values,
-localizes stable state/kind/action IDs, and displays server blockers verbatim.
-It does not infer permissions, author a summary, or execute candidate source.
-
-The core validates metadata, identities, JSON pointers, before/after values and
-coverage of all differing definition subtrees. It refuses a review that secret
-scrubbing would alter. Approval requires a proposed candidate and excludes the author.
-Merge requires `can_merge: true`, empty `merge_blockers`, and state `approved` or
-`merging`. Missing merge fields remain readable but never grant merge authority.
-`merging` means the uncertain merge awaits reconciliation; `merged` means merged
-but not active; `merge_conflict` means main moved and a new proposal is needed.
-Activation requires a merged, compatible, never-activated candidate without blockers. Server capability
-booleans remain required and the server rechecks current grants, runtime and
-baseline at POST time. Approval, merge and activation are separate deliberate actions.
-After each successful POST the core GETs the list and the exact hash's detail;
-any failed reload clears authority rather than showing a guessed success state.
-Writes are online-only, never automatically replayed or queued offline. After an
-uncertain outcome, reload and inspect current state before another deliberate action.
-Every failed/stale request clears review authority. Profile/account generation
-commits, `release_close`, and background `presence_disconnect` clear it as well.
-
-GPUI calls the public `ReleaseReviews` state machine directly with its existing
-authenticated `Session` transport; it does not synthesize a mobile profile or
-duplicate release validation. Its authority binds the server, account, actor,
-generation and surface. Deactivation invalidates queued transport work, clears
-the review and confirmation, and requires a fresh list on return.
-
-Each native edge presents approval separately from activation. Apple and Android
-show a system activation dialog naming the exact hash and an explicit Cancel;
-GPUI uses an inline confirmation with initial focus on Cancel, Escape to cancel,
-and focus restored to the activation button. Back reloads the list rather than
-restoring stale review authority. Android discards review data on pause and
-restores only an open-route flag after Activity recreation, never a pending write.
-
 ## Authenticated session records
 
 A thread message may contain `record_reference: {model,id}`. It is a persisted
@@ -352,7 +298,7 @@ and GPUI renders Lucide. Missing icons stay text-only; platform symbol names
 never cross the bridge. The server preserves its string-valued `suggestions`
 array for older clients and stores the optional icon metadata separately.
 
-The tab catalog is `threads` (index 0, the default), `lounges`, `dms`, `profile`, then `ops` (index 4); its C/JNI symbols are unchanged. Edges label `dms` **DMs** and `ops` **Ops**, which holds Collections and Releases.
+The tab catalog is `threads` (index 0, the default), `lounges`, `dms`, `profile`, then `home` (index 4); edges read the IDs by index up to the count. Edges label `dms` **DMs**.
 Rust callers can instantiate `MobileClient` and implement `Host` independently. The lounge operations live in `Lounges`, behind the same `Transport`, with `organizations` for frontends that have no account menu. Presence lives in `Presence`, behind a `Socket` the caller implements. The thread operations live in `Threads`, behind a `Transport` that sends authorized JSON requests; GPUI calls it directly with its desktop session. AI subscriptions live in `ai_subscriptions::call`, model routing in `model_routing::call`, and MCP servers in `mcp_servers::call`, behind the same `Transport`.
 
 ## Native host actions
@@ -435,9 +381,9 @@ callbacks and live subscription refreshes.
 | --- | --- | --- |
 | `snapshot` | none | null |
 | `home`, `refresh_home` | required `if_generation` | Network-only GET/POST to the selected account's `/home`; accepts no account override. Returns `{status,reason?,stale?,snapshot,refresh_after_seconds,expires_at_seconds?}` with validated items and their internal `path`, bounded expiry, `reason:"sign_in_required"` for 401/403, and the server's failure `reason` (`chatgpt_not_connected`, `chatgpt_reconnect`, `generation_failed`). `stale` marks a briefing past its expiry or one answered from the store because the request failed (offline, 503). `snapshot.briefing` groups the first `needs_you` row as `lead` (null when absent), remaining asks as `asks`, and informational rows as `updates`; preserves order within groups and retains `snapshot.items`. 404 returns unavailable. The store keeps the last briefing per account and forgets it on an answer without a snapshot; `cached` with `operation:"home"` returns it (or null) without the network. Edges show it until replaced and follow the supplied retry interval. |
-| `routes` | none | `{routes:["/home","/threads","/threads/new","/threads/new/dictation","/threads/{id}","/threads/{id}/snooze","/lounges","/lounges/{id}","/dms","/dms/{id}","/profile","/ops"]}`; the shared addressable screen catalog |
+| `routes` | none | `{routes:["/home","/threads","/threads/new","/threads/new/dictation","/threads/{id}","/threads/{id}/snooze","/lounges","/lounges/{id}","/dms","/dms/{id}","/profile","/profile/github"]}`; the shared addressable screen catalog |
 | `navigate` | `url`: internal path, `luft://app/…`, or HTTPS `{server}/luft/…`; optional `if_generation` and `if_revision` | null; updates navigation, or queues a signed-out link until sign-in; a mismatched version makes an async completion a no-op |
-| `select_tab` | `tab`: `home`, `threads`, `lounges`, `dms`, `profile` or `ops` | null; each conversation tab keeps its own open conversation across tab changes |
+| `select_tab` | `tab`: `home`, `threads`, `lounges`, `dms` or `profile` | null; each conversation tab keeps its own open conversation across tab changes |
 | `navigation_back` | none | null; returns to the selected tab's list (Threads from Profile) |
 | `boot` | none | `{stores:[{profile,migrated:[…]},…]}`. Call it first at launch: it migrates every profile's local store and logs each step; a store that fails to open is logged, left out of `stores`, and retried when used |
 | `begin_sign_in` | `server`, optional `provider`: `tuist` (default), `github`, `google`, `apple` | `{url,callback_scheme:"luft"}`; the URL uses the Luft client (`tuist_oauth::LUFT_CLIENT_ID`) and requests no scope; it first reads `/.well-known/luft.json` and fails unless `luft_oauth_client_id` names that fixed client. Authorization uses the Luft server's `/oauth2/authorize`, `/oauth2/github`, `/oauth2/google` or `/oauth2/apple`. With `profile_id` and `provider` `github`, it connects GitHub to that profile instead of signing in: it starts a Tuist GitHub connection through `POST /api/me/github-connection/attempts` with a fresh PKCE challenge, and returns Tuist's URL. Any GitHub account works, including one another Tuist account signs in with |

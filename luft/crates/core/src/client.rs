@@ -73,8 +73,6 @@ struct RecordContext {
     module: String,
 }
 
-mod releases;
-pub use releases::ReleaseReviews;
 mod reads;
 mod resources;
 
@@ -86,7 +84,6 @@ pub struct MobileClient {
     record_workspace: crate::workspace::Workspace,
     record_context: Option<RecordContext>,
     resources: resources::Resources,
-    releases: releases::Releases,
     vault: Vault,
     loaded: bool,
     dirty: bool,
@@ -355,8 +352,6 @@ impl MobileClient {
                 }
             }
             "projects" => self.projects(host),
-            op @ ("releases" | "release_open" | "release_approve" | "release_merge"
-            | "release_activate" | "release_close") => self.release_operation(op, args, host),
             op @ ("record_open" | "record_query" | "record_action" | "record_retry"
             | "record_refresh" | "record_close") => self.record_operation(op, args, host),
             op if op.starts_with("native_record_") => self.native_record_operation(op, args, host),
@@ -608,7 +603,6 @@ impl MobileClient {
                 )
             }
             "presence_disconnect" => {
-                self.releases = Default::default();
                 self.presence.disconnect(&mut HostSocket { host });
                 Ok(Value::Null)
             }
@@ -1075,7 +1069,6 @@ impl MobileClient {
         self.prefetch.cancel();
         self.record_context = None;
         self.record_workspace = Default::default();
-        self.releases = Default::default();
         if resources::owner(&self.vault).is_some()
             && resources::owner(&self.vault) == resources::owner(&candidate)
         {

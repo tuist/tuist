@@ -20,7 +20,7 @@ struct AppProfile: Decodable, Equatable, Identifiable {
 
 struct AppNavigation: Decodable, Equatable {
     enum Tab: String, Decodable, Hashable {
-        case home, threads, lounges, dms, profile, ops
+        case home, threads, lounges, dms, profile
     }
 
     var tab: Tab = .home

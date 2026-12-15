@@ -27,7 +27,7 @@ impl Command {
             Self::Destination(Tab::Threads) => "New Thread",
             Self::Destination(Tab::Lounges) => "New Lounge",
             Self::Destination(Tab::Dms) => "New Direct Message",
-            Self::Destination(_) => "Go to Ops",
+            Self::Destination(Tab::Profile) => "Open Personal Settings",
             Self::Settings(Pane::App) => "Open App Settings",
             Self::Settings(Pane::Account) => "Open Personal Settings",
             Self::Settings(Pane::Organizations) => "Open Organization Settings",

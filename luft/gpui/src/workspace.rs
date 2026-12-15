@@ -18,7 +18,6 @@ mod lounges;
 mod mcp_servers;
 mod preview;
 mod prompts;
-mod releases;
 pub(crate) mod settings;
 mod socket;
 mod subscriptions;
@@ -78,7 +77,6 @@ fn title(destination: Destination) -> &'static str {
         Destination::Lounges => "Lounges",
         Destination::Dms => "DMs",
         Destination::Profile => "Profile",
-        Destination::Ops => "Ops",
     }
 }
 
@@ -89,7 +87,6 @@ fn icon(destination: Destination) -> &'static str {
         Destination::Lounges => assets::LOUNGES_ICON,
         Destination::Dms => assets::DMS_ICON,
         Destination::Profile => assets::PROFILE_ICON,
-        Destination::Ops => assets::OPS_ICON,
     }
 }
 
@@ -148,7 +145,6 @@ pub struct Workspace {
     settings_section_focus: [FocusHandle; 3],
     settings_themes_open: bool,
     subscriptions: Entity<SubscriptionsPanel>,
-    releases: Entity<releases::ReleasesPanel>,
     mcp_servers: Entity<McpServersPanel>,
     prompts: Entity<prompts::PromptsPanel>,
     /// One per destination, so closing a preview can return focus to the sidebar.
@@ -156,7 +152,6 @@ pub struct Workspace {
     _appearance: Subscription,
     _navigation: Subscription,
     _scope: Subscription,
-    _releases: Subscription,
     _theme: Subscription,
     _conversations: [Subscription; 3],
 }
@@ -202,9 +197,6 @@ impl Workspace {
         let subscriptions = cx.new(|cx| SubscriptionsPanel::new(session.clone(), window, cx));
         let scroll = ScrollHandle::new();
         let settings_scroll = ScrollHandle::new();
-        let releases = cx.new(|cx| {
-            releases::ReleasesPanel::new(session.clone(), &account, scroll.clone(), window, cx)
-        });
         let mcp_servers = cx.new(|cx| McpServersPanel::new(session.clone(), None, cx));
         let prompts = cx.new(|cx| {
             prompts::PromptsPanel::new(session.clone(), None, false, settings_scroll.clone(), cx)
@@ -221,14 +213,10 @@ impl Workspace {
             panel.bind_scope(scope.clone(), cx);
             panel
         });
-        let observer = cx.observe(&navigation, |this: &mut Self, navigation, cx| {
+        let observer = cx.observe(&navigation, |this: &mut Self, _, cx| {
             this.sync_subscriptions(cx);
-            if navigation.read(cx).tab != Destination::Ops {
-                this.releases.update(cx, |panel, cx| panel.close(cx));
-            }
             cx.notify();
         });
-        let release_observer = cx.observe(&releases, |_, _, cx| cx.notify());
         let conversation_observers = [
             cx.observe(&threads, |_, _, cx| cx.notify()),
             cx.observe(&lounges, |_, _, cx| cx.notify()),
@@ -262,7 +250,6 @@ impl Workspace {
             settings_section_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             settings_themes_open: false,
             subscriptions,
-            releases,
             mcp_servers,
             prompts,
             destination_focus: Destination::ALL.map(|_| cx.focus_handle().tab_stop(true)),
@@ -271,8 +258,6 @@ impl Workspace {
             _scope: cx.observe(&scope, |this: &mut Self, scope, cx| {
                 let handle = scope.read(cx).handle();
                 this.home
-                    .update(cx, |panel, cx| panel.set_account(handle.clone(), cx));
-                this.releases
                     .update(cx, |panel, cx| panel.set_account(handle, cx));
                 if this.settings_pane == settings::Pane::Organizations
                     && this.settings_organization.is_none()
@@ -282,7 +267,6 @@ impl Workspace {
                 }
                 cx.notify();
             }),
-            _releases: release_observer,
             _theme: cx.observe_global::<crate::theme::ThemeState>(|_, cx| cx.notify()),
             _conversations: conversation_observers,
         };
@@ -981,36 +965,6 @@ impl Workspace {
             .update(cx, |scope, cx| scope.select_organization(organization, cx));
     }
 
-    /// What the person operates. Release review is the only part on the desktop yet;
-    /// opened, it takes the whole page.
-    fn ops(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.releases.read(cx).is_open() {
-            return div()
-                .w_full()
-                .min_w_0()
-                .px_8()
-                .py_6()
-                .child(self.releases.clone());
-        }
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(640.))
-            .mx_auto()
-            .px_8()
-            .py_6()
-            .child(
-                div()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_muted)
-                    .child(gpui::text!("Release review")),
-            )
-            .child(self.releases.clone())
-    }
-
     /// Personal account information, separate from app and organization settings.
     fn profile(
         &self,
@@ -1344,17 +1298,11 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when(self.releases.read(cx).is_open(), |body| {
-                        body.overflow_x_scroll()
-                    })
                     .track_scroll(&self.scroll)
                     .child(match preview {
                         Some(preview) => self
                             .preview_detail(preview, theme, window, cx)
                             .into_any_element(),
-                        None if selected == Destination::Ops => {
-                            self.ops(theme, cx).into_any_element()
-                        }
                         None => self.profile(theme, window, cx).into_any_element(),
                     })
                     .into_any_element(),

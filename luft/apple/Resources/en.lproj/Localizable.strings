@@ -5,7 +5,6 @@
 "Checking for available capacity." = "Checking for available capacity.";
 "Your message is saved. Workspace capacity is temporarily unavailable." = "Your message is saved. Workspace capacity is temporarily unavailable.";
 "Retry your saved request without sending another message" = "Retry your saved request without sending another message";
-"Ops" = "Ops";
 "A new way to work is in the air." = "A new way to work is in the air.";
 "Sign in with Tuist" = "Sign in with Tuist";
 "Sign in with Apple" = "Sign in with Apple";
@@ -391,7 +390,6 @@
 "Open again" = "Open again";
 "This record could not be opened with your current access." = "This record could not be opened with your current access.";
 "Native record modules are currently available on iOS." = "Native record modules are currently available on iOS.";
-"Collections" = "Collections";
 "No collections" = "No collections";
 "No records" = "No records";
 "Load more records" = "Load more records";
@@ -446,23 +444,12 @@
 "Filter and sort" = "Filter and sort";
 
 /* Immutable release review */
-"Releases" = "Releases";
 "Active release" = "Active release";
 "No releases" = "No releases";
 "Refresh releases" = "Refresh releases";
 "Release review" = "Release review";
-"Release" = "Release";
-"Hash" = "Hash";
-"State" = "State";
-"Author" = "Author";
-"Reviewer" = "Reviewer";
-"Baseline" = "Baseline";
-"Created" = "Created";
-"Activated" = "Activated";
 "Release blockers" = "Release blockers";
 "Exact changes" = "Exact changes";
-"Before" = "Before";
-"After" = "After";
 "Definition root" = "Definition root";
 "No definition changes" = "No definition changes";
 "Full definitions" = "Full definitions";
@@ -471,11 +458,7 @@
 "Approve release" = "Approve release";
 "Merge into main" = "Merge into main";
 "Merge blockers" = "Merge blockers";
-"Merging into main does not activate this release. Activation requires separate confirmation." = "Merging into main does not activate this release. Activation requires separate confirmation.";
 "Activate release" = "Activate release";
-"Activate Release?" = "Activate Release?";
-"Approval applies to this exact release. Activation is a separate step." = "Approval applies to this exact release. Activation is a separate step.";
-"New invocations will use this release. Existing data may receive additive schema changes." = "New invocations will use this release. Existing data may receive additive schema changes.";
 "Loading release" = "Loading release";
 "Loading releases" = "Loading releases";
 "Reload release" = "Reload release";
@@ -727,22 +710,6 @@
 "Reset This Prompt?" = "Reset This Prompt?";
 "Delete This Prompt?" = "Delete This Prompt?";
 "Command Name" = "Command Name";
-"Active Release" = "Active Release";
-"No Releases" = "No Releases";
-"Loading Releases…" = "Loading Releases…";
-"Release Blockers" = "Release Blockers";
-"Merge Blockers" = "Merge Blockers";
-"Exact Changes" = "Exact Changes";
-"Definition Root" = "Definition Root";
-"No Definition Changes" = "No Definition Changes";
-"Full Definitions" = "Full Definitions";
-"Baseline Definition" = "Baseline Definition";
-"Candidate Definition" = "Candidate Definition";
-"Approve Release" = "Approve Release";
-"Merge into Main" = "Merge into Main";
-"Activate Release" = "Activate Release";
-"Release Review" = "Release Review";
-"Loading Release…" = "Loading Release…";
 /* HIG conversation */
 "New Thread" = "New Thread";
 "Show Prompts" = "Show Prompts";

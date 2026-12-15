@@ -10,7 +10,6 @@ use crate::model_routing::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::VecDeque;
 
-mod releases;
 mod resources;
 
 #[test]
@@ -2678,7 +2677,6 @@ fn luft_route_catalog_roundtrips_and_rejects_ambiguous_urls() {
     for (path, destination) in [
         ("/profile", Destination::Profile),
         ("/profile/github", Destination::ConnectGitHub),
-        ("/ops", Destination::Ops),
         ("/threads", Destination::THREADS),
         ("/threads/new", Destination::NewThread { dictate: false }),
         (
@@ -2732,6 +2730,8 @@ fn luft_route_catalog_roundtrips_and_rejects_ambiguous_urls() {
         "/lounges/12345678-1234-5678-9abc-123456789abc/snooze",
         "/threads/12345678-1234-5678-9abc-123456789abc/snooze/",
         "/channels",
+        "/ops",
+        "luft://app/ops",
         "/profile?",
         "/profile#fragment",
         "//profile",
@@ -3459,6 +3459,7 @@ fn each_conversation_tab_keeps_its_own_stack_and_back_stays_in_it() {
         format!("/threads/{thread}")
     );
     assert!(call(&mut c, &mut h, "select_tab", json!({"tab":"channels"}))["error"].is_string());
+    assert!(call(&mut c, &mut h, "select_tab", json!({"tab":"ops"}))["error"].is_string());
 }
 
 #[test]

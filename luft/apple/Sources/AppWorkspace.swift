@@ -54,7 +54,7 @@ struct AppWorkspace: View {
             } else {
                 // Sections in the sidebar, the section's list beside it and the open thread or
                 // conversation in the detail, as in Mail, so the list keeps its selection in view.
-                // Home and Ops have no list. A compact width collapses the columns into one stack
+                // Home has no list. A compact width collapses the columns into one stack
                 // with system Back navigation.
                 NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredColumn) {
                     sidebar
@@ -364,13 +364,11 @@ struct AppWorkspace: View {
             Label("Threads", systemImage: "bubble.left.and.bubble.right").tag(AppNavigation.Tab.threads)
             Label("Lounges", systemImage: "number").tag(AppNavigation.Tab.lounges)
             Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(AppNavigation.Tab.dms)
-            Label("Ops", systemImage: "square.stack.3d.up").tag(AppNavigation.Tab.ops)
         #else
             NavigationLink(value: AppNavigation.Tab.home) { Label("Home", systemImage: "house") }
             NavigationLink(value: AppNavigation.Tab.threads) { Label("Threads", systemImage: "bubble.left.and.bubble.right") }
             NavigationLink(value: AppNavigation.Tab.lounges) { Label("Lounges", systemImage: "number") }
             NavigationLink(value: AppNavigation.Tab.dms) { Label("DMs", systemImage: "bubble.left.and.text.bubble.right") }
-            NavigationLink(value: AppNavigation.Tab.ops) { Label("Ops", systemImage: "square.stack.3d.up") }
             if updater.update != nil {
                 // A newer preview waits here instead of interrupting with an alert.
                 Section { updateButton }
@@ -394,7 +392,7 @@ struct AppWorkspace: View {
         .accessibilityIdentifier("update-available")
     }
 
-    /// The section's list: threads, lounges or DMs. Home and Ops have none, so the
+    /// The section's list: threads, lounges or DMs. Home has none, so the
     /// column stays out of the way beside them.
     @ViewBuilder private var contentColumn: some View {
         Group {
@@ -417,7 +415,7 @@ struct AppWorkspace: View {
                     client: client, tab: tab.rawValue,
                     inbox: inboxes.lounges(client.view.generation), selection: selection
                 )
-            case .home, .ops, .profile:
+            case .home, .profile:
                 #if os(iOS)
                     if horizontalSizeClass == .compact {
                         sectionPage
@@ -454,7 +452,7 @@ struct AppWorkspace: View {
         switch tab {
         case .threads, .lounges, .dms:
             openConversation
-        case .home, .ops, .profile:
+        case .home, .profile:
             #if os(iOS)
                 if horizontalSizeClass == .compact {
                     Color.clear
@@ -470,7 +468,6 @@ struct AppWorkspace: View {
     @ViewBuilder private var sectionPage: some View {
         switch tab {
         case .home: HomeView(client: client)
-        case .ops: OpsView(client: client)
         case .threads, .lounges, .dms, .profile: EmptyView()
         }
     }
@@ -515,7 +512,7 @@ struct AppWorkspace: View {
             case .threads: navigation.thread_id != nil || navigation.compose != nil
             case .lounges: navigation.lounge_id != nil
             case .dms: navigation.dm_id != nil
-            case .home, .ops, .profile: false
+            case .home, .profile: false
             }
             if navigation.tab != .profile {
                 preferredColumn = open ? .detail : .content
@@ -610,7 +607,7 @@ struct AppWorkspace: View {
         case .threads: navigation.thread_id
         case .lounges: navigation.lounge_id
         case .dms: navigation.dm_id
-        case .home, .profile, .ops: nil
+        case .home, .profile: nil
         }
     }
 
@@ -1196,35 +1193,6 @@ struct AppPreferencesSections: View {
             LabeledContent("App Version", value: "\(Self.version) (\(Self.build))")
             PreviewUpdateRow(updater: updater)
         }
-    }
-}
-
-/// Collections and Releases: what the person operates, apart from their Profile.
-private struct OpsView: View {
-    let client: AppClient
-
-    var body: some View {
-        Form {
-            Section {
-                NavigationLink {
-                    CollectionsView(client: client)
-                } label: {
-                    Label("Collections", systemImage: "rectangle.stack")
-                }
-                NavigationLink {
-                    ReleasesView(client: client)
-                } label: {
-                    Label("Releases", systemImage: "shippingbox")
-                }
-            }
-            .listRowBackground(Noora.backgroundTertiary)
-        }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
-        .scrollContentBackground(.hidden)
-        .background(Noora.backgroundPrimary)
-        .navigationTitle("Ops")
     }
 }
 
