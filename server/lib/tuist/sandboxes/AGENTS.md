@@ -1107,8 +1107,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   OAuth account token's `issued_by`), never a parameter; the router copies a
   Tuist-started Managed Agents session's `created_by_user_id`;
   `CaptureAmpCreatorWorker` links an Orb to the account member with its
-  verified email after boot, so only its resumes count. Claude Code sessions
-  and shared tokens name nobody and count only against the account. Member
+  verified email after boot (polling every 10 s). Until then (no
+  `amp_creator_user_id`), Orbs share one member's limit, so a thread's fan-out
+  can't pass the cap (2026-12-11: 45 Orbs did); Marek chose this over an Amp API
+  token per customer workspace (2026-12-15). Claude Code sessions, shared
+  tokens and Orbs whose creator is no member count only against the account. Member
   refusals are not `sandbox_limit_refusals` (they must not grow account
   limits). Spend is not limited per member: usage rides the runner meters
   per account.

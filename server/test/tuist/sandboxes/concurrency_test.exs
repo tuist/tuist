@@ -301,6 +301,47 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
       assert {:ok, %{state: :resuming}} = Capacity.admit(paused)
     end
 
+    test "Amp Orbs whose creator is not captured yet share one member's limit" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, account} = limit_members(account, 2)
+      orb = fn -> %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, amp_orb_id: "amp-#{UUIDv7.generate()}"} end
+
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      # A captured creator moves the Orb out of the shared group, whether or not
+      # the creator is a member; so do sandboxes that are no Orb.
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", created_by_user_id: alice.id)
+
+      [account: account, amp_orb_id: "amp-#{UUIDv7.generate()}"]
+      |> sandbox_fixture()
+      |> Ecto.Changeset.change(amp_creator_user_id: "amp-user-outside")
+      |> Repo.update!()
+
+      sandbox_fixture(account: account)
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", state: :paused)
+
+      assert :ok = Concurrency.check(account.id, orb.())
+
+      second = sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      assert {:error, :sandbox_member_concurrency_limit} = Concurrency.check(account.id, orb.())
+      # Other sandboxes nobody can be named for are not held back by the Orbs.
+      assert :ok = Concurrency.check(account.id, %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096})
+
+      # A resume of an unattributed Orb waits for the same room.
+      paused = sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}", state: :paused)
+      stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
+      assert {:error, :sandbox_member_concurrency_limit} = Capacity.admit(paused)
+
+      # Capturing the creator frees the place.
+      Repo.update!(Ecto.Changeset.change(second, amp_creator_user_id: "amp-user-alice", created_by_user_id: alice.id))
+      assert :ok = Concurrency.check(account.id, orb.())
+
+      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false}, user_fixture())
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{UUIDv7.generate()}")
+      assert :ok = Concurrency.check(account.id, orb.())
+    end
+
     test "member refusals are not recorded as demand that grows the account's limits" do
       account = account_fixture()
       alice = user_fixture()

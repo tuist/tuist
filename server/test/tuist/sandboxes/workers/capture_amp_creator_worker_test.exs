@@ -220,7 +220,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
     # The production setup that exposed this failure took 10 minutes 48 seconds.
     inserted_at = DateTime.add(DateTime.utc_now(), -648, :second)
 
-    assert {:snooze, 60} =
+    assert {:snooze, 10} =
              perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
 
     stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "proof"}} end)
@@ -243,7 +243,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       {:ok, "event"}
     end)
 
-    assert {:snooze, 60} =
+    assert {:snooze, 10} =
              perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
                inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute)
              )
@@ -263,7 +263,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
     # The daemon starts pausing before the control plane updates the running row.
     for reason <- ["sandbox is being paused: #{sandbox.id}", "sandbox is not running: #{sandbox.id}"] do
       stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, reason} end)
-      assert {:snooze, 60} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+      assert {:snooze, 10} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
       assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
     end
 
@@ -283,7 +283,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       {:error, "sandbox is being paused: #{sandbox.id}"}
     end)
 
-    assert {:snooze, 60} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+    assert {:snooze, 10} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
     assert is_nil(Repo.reload!(sandbox).amp_creator_user_id)
 
     # The lifecycle completes a pause and resume between attribution attempts.
@@ -325,7 +325,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
       stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, unquote(reason)} end)
 
       for _ <- 1..2 do
-        assert {:snooze, 60} =
+        assert {:snooze, 10} =
                  perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
 
         assert %{amp_creator_user_id: nil, state: :running} = Repo.reload!(sandbox)
@@ -355,7 +355,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
         {:ok, "event"}
       end)
 
-      assert {:snooze, 60} =
+      assert {:snooze, 10} =
                perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
                  inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute)
                )

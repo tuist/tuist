@@ -16,7 +16,10 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
   alias Tuist.Sandboxes.Sandbox
 
   @audience "https://tuist.dev"
-  @identity_poll_seconds 60
+  # Until its creator is captured, an Orb holds a place in the per-member limit
+  # unattributed Orbs share (`Tuist.Sandboxes.Concurrency`). Amp writes the
+  # identity about a minute after bootstrap, so a short poll frees the place soon.
+  @identity_poll_seconds 10
   @identity_wait_limit_ms to_timeout(hour: 1)
 
   @impl Oban.Worker
@@ -33,7 +36,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
 
   # Keep trying while the Orb runs, without resuming it or delaying its startup.
   @impl Oban.Worker
-  def backoff(_job), do: 60
+  def backoff(_job), do: @identity_poll_seconds
 
   # The Tuist member with the creator's verified email, both sides verified,
   # becomes whose per-member sandbox limit the Orb counts against from its
