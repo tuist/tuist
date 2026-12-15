@@ -2274,7 +2274,11 @@ func (m *Manager) Status(ctx context.Context, id string) (protocol.SandboxInfo, 
 	if err != nil {
 		return protocol.SandboxInfo{}, err
 	}
-	return sb.info(m.cgroups), nil
+	info := sb.info(m.cgroups)
+	if info.State == protocol.StatePaused {
+		info.DisksBytes = snapshotDisksBytes(sb.root)
+	}
+	return info, nil
 }
 
 func (sb *Sandbox) info(cgroups *hostinfo.VMCgroups) protocol.SandboxInfo {

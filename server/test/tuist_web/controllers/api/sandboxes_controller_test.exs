@@ -3095,6 +3095,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # Paused for the save, which needs synced disks, and resumed right after.
       expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id ->
         {:ok, %{"bytes" => 123}}
       end)
@@ -3216,6 +3218,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
         "node-a", "resume", _args, _opts -> {:ok, %{}}
         "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == other.id -> {:ok, %{}}
+        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}}
         "node-a", "save_disks", _args, _opts -> {:ok, %{"bytes" => 123}}
       end)
 
@@ -3233,6 +3236,57 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       assert Repo.reload!(source).state == :running
       assert DiskSnapshots.count_user(account.id) == 1
+    end
+
+    test "reserves the disks the node measured for a snapshot, not their ceiling", %{conn: conn, account: account} do
+      source = sandbox_fixture(account: account, state: :running, node_name: "node-a", workspace_gb: 30)
+      node = snapshot_node("node-a")
+      measured = 2 * 1024 ** 3
+      # The source's disks fit with room for what a clone of them holds, far
+      # below a snapshot's 30 GiB workspace ceiling: on 2026-12-12 such a host
+      # answered `host_disk_full`.
+      budget = Capacity.disk_ceiling_bytes(source, node) + measured + 1024 ** 3
+      assert Capacity.disk_snapshot_ceiling_bytes(%{workspace_gb: 30, template: "default"}, node) > 10 * measured
+      node = %{node | disk: %{budget_bytes: budget}}
+      stub(Nodes, :connected_nodes, fn -> [node] end)
+      test_pid = self()
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
+        "node-a", "resume", _args, _opts -> {:ok, %{}}
+        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused", "disks_bytes" => measured}}
+        "node-a", "save_disks", _args, _opts -> send(test_pid, :saved) && {:ok, %{}}
+      end)
+
+      assert %{"id" => snapshot_id, "status" => "saving", "size_bytes" => ^measured} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:created)
+
+      assert_received :saved
+      assert Repo.get!(DiskSnapshot, snapshot_id).disk_bytes == measured
+      # The node now holds the snapshot at its measured disks, so a second
+      # one does not fit.
+      assert Capacity.reserved_disk_bytes(node) <= budget
+
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
+
+      # A daemon that does not measure them leaves the ceiling reserved.
+      Repo.delete_all(DiskSnapshot)
+
+      stub(Nodes, :call, fn
+        "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}}
+        "node-a", "resume", _args, _opts -> {:ok, %{}}
+        "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}}
+      end)
+
+      assert %{"code" => "host_disk_full"} =
+               conn
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{source.id}/snapshots", %{})
+               |> json_response(:service_unavailable)
     end
 
     test "never answers a create from a snapshot with a sandbox booted from the template", %{

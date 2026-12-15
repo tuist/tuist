@@ -239,7 +239,14 @@ type SandboxInfo struct {
 	// template or other sandbox shares, measured with the disk report, so
 	// the server can reserve a paused sandbox's use instead of its ceiling.
 	// Omitted until the first measurement after the sandbox appears.
-	DiskBytes  uint64    `json:"disk_bytes,omitempty"`
+	DiskBytes uint64 `json:"disk_bytes,omitempty"`
+	// DisksBytes is the blocks a paused sandbox's rootfs and workspace
+	// allocate, shared or not: the most a disk snapshot cloned from them
+	// can come to hold on its own once whatever shares its blocks diverges
+	// or goes, so the server reserves it for a save instead of the
+	// snapshot's ceiling. Only OpStatus measures it, and only for a paused
+	// sandbox whose disks are plain files on the jail's filesystem.
+	DisksBytes uint64    `json:"disks_bytes,omitempty"`
 	Generation int       `json:"generation"`
 	CreatedAt  time.Time `json:"created_at"`
 	Error      string    `json:"error,omitempty"`

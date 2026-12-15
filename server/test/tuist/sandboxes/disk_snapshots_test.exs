@@ -195,6 +195,8 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
           template_tag: "sha-new"
         )
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == sandbox.id ->
         {:ok, %{"duration_ms" => 3}}
       end)

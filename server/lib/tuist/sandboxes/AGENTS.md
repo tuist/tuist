@@ -471,9 +471,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   a restore or `copy_disks` that signed its URL before a newer save
   superseded the snapshot still finishes (2026-11-30: deleting it at once
   404'd a restore that then booted the template). Each snapshot with a node reserves its
-  rootfs and workspace ceiling in `Capacity.reserved_disk_bytes/1`, and the
-  save itself is admitted under the node's lock
-  (`Capacity.reserve_disk_snapshot/3`). A newer save replaces older copies
+  `disk_bytes` in `Capacity.reserved_disk_bytes/1`: the blocks the node
+  measured the source's rootfs and workspace allocating, shared or not
+  (the paused sandbox's `disks_bytes` in sandboxd's `status`, asked right
+  before the save), the most a clone of them can come to hold alone. Without that measurement, and for
+  every copy on another node, it reserves its rootfs and workspace ceiling.
+  The save itself is admitted under the node's lock
+  (`Capacity.reserve_disk_snapshot/4`). A newer save replaces older copies
   of the same id, and of the id the saving Orb was spawned from
   (`sandboxes.amp_base_snapshot_id`), since Amp refreshes a project snapshot
   under a new id. Node reports reconcile them like sandboxes: copies no row
@@ -575,9 +579,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   a `DiskSnapshot` row with `expires_at` (which marks the kind), an optional
   `name`, the source's `guest_grant` and its creator. The save is the Orb
   path (`DiskSnapshots.save_user/3` into `do_save/3`: `save_disks`, the
-  node's ceiling reservation, `Archives.queue_disk_snapshot/1`), under the
-  sandbox's lock. The source keeps its reservation, so the node must take a
-  second ceiling, and placement packs nodes: on 2026-12-11 both production
+  node's reservation, `Archives.queue_disk_snapshot/1`), under the
+  sandbox's lock. The source keeps its reservation, so the node must take
+  the snapshot's too, and placement packs nodes: on 2026-12-11 both production
   saves were refused at once and answered a misleading `fleet_busy`. A
   refused save now calls `Archives.make_node_room/1` and retries for the
   create's capacity wait, then answers `host_disk_full` (503, one host's disk,

@@ -88,6 +88,35 @@ func (m *Manager) loadDiskSnapshot(id string) (diskSnapshotMeta, string, error) 
 	return meta, dir, nil
 }
 
+// snapshotDisksBytes is the blocks the rootfs and workspace under a jail
+// root allocate, shared or not: what SaveDisks clones, and so the most the
+// clone can come to hold alone (SandboxInfo.DisksBytes). Zero when either
+// is missing or on another device, such as a restore's lazy disk, whose
+// blocks are not the file's.
+func snapshotDisksBytes(root string) uint64 {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return 0
+	}
+	rootStat, ok := rootInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	var total uint64
+	for _, name := range []string{firecracker.RootfsPath, firecracker.WorkspacePath} {
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return 0
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Dev != rootStat.Dev {
+			return 0
+		}
+		total += uint64(stat.Blocks) * 512 //nolint:gosec // Blocks is never negative.
+	}
+	return total
+}
+
 // SaveDisks copies a paused sandbox's disks into the disk snapshot id,
 // replacing a previous snapshot of that id. The sandbox's last pause must
 // have synced its disks.
