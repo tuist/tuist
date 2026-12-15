@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"golang.org/x/sys/unix"
 	"io/fs"
 	"net"
 	"os"
@@ -388,4 +389,51 @@ func TestInputsImageRebuildsWhenHotBlobsAreListedAsDirectories(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the image was not rebuilt once its blobs were listed as directories")
+}
+
+func TestInputsImageAfterARestartKeepsItsDirectoryTrees(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	probe := filepath.Join(c.Dir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if unix.Setxattr(probe, dirXattr, []byte("1"), 0) != nil {
+		t.Skip("the test filesystem has no user extended attributes")
+	}
+	os.Remove(probe)
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	header, headerSize := cas.put("header")
+	b, err := proto.Marshal(&repb.Directory{Files: []*repb.FileNode{{Name: "kura.h", Digest: &repb.Digest{Hash: header, SizeBytes: headerSize}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, dirSize := cas.put(string(b))
+	for _, h := range []struct {
+		hash string
+		size int64
+	}{{dir, dirSize}, {header, headerSize}} {
+		if _, err := readAll(t, c, s, h.hash, h.size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	socket, _ := serve(t, c, s)
+	want(t, socket, "dir "+dir+" "+itoa(dirSize)+"\n")
+
+	r := restart(t, c, 1<<20)
+	var mu sync.Mutex
+	treesIn := map[string]int{}
+	r.Mkfs = func(_ context.Context, image, root string) error {
+		entries, _ := os.ReadDir(filepath.Join(root, InputDirsDir))
+		mu.Lock()
+		treesIn[image] = len(entries)
+		mu.Unlock()
+		return nil
+	}
+	// No guest listed the directory since the restart.
+	image := waitImage(t, r, s, 64<<20)
+	mu.Lock()
+	defer mu.Unlock()
+	if treesIn[image] != 1 {
+		t.Fatalf("first image after a restart holds %d trees, want 1", treesIn[image])
+	}
 }
