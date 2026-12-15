@@ -71,6 +71,20 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}
       containers:
+        {{- if has $mode ($.Values.runnersFleetLinux.kataPerfAB.pinModes | default list) }}
+        - name: pin
+          image: {{ $image | quote }}
+          command: [nsenter, --target, "1", --mount, --, /bin/sh, -c]
+          args:
+            - {{ $.Files.Get "files/kata-perf-ab-pin.sh" | quote }}
+          securityContext:
+            runAsUser: 0
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+        {{- end }}
         - name: hold
           image: {{ $image | quote }}
           command: [nsenter, --target, "1", --mount, --, sleep, infinity]

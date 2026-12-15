@@ -1310,8 +1310,9 @@ runnersFleetLinux:
   # and sets kvm_amd avic per tuist.dev/kata-perf-ab=<mode> label.
   kataPerfAB:
     enabled: true
-    modes: {base: "0", avic: "1", pm: "0", pmavic: "1"}
-    cpuPMModes: [pm, pmavic]
+    modes: {base: "0", avic: "1", pm: "0", pmavic: "1", pin: "0", pinpm: "0", pinpmavic: "1"}
+    cpuPMModes: [pm, pmavic, pinpm, pinpmavic]
+    pinModes: [pin, pinpm, pinpmavic]
     testKernel:
       url: https://github.com/tuist/tuist/releases/download/kata-kvm-kernel-thp-always-test/vmlinux-kata-kvm-thp-always-test
       sha256: 450c555d3a224adaee738d0e7611e2198738faf567af1b449c77d09e37b0729c
