@@ -147,22 +147,48 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp:rw,exec,size=64m --tmpfs /state:rw,exec,uid=10001,gid=10001 --entrypoint bash claude-code-orchestrator:test -ec 'mkdir -p "$HOME"; claude --version; claude self-hosted-runner orchestrator --help >/dev/null; bash -n /opt/tuist-claude-code/run-orchestrator.sh /opt/tuist-claude-code/hooks/spawn-runner'
           docker run --rm --read-only --tmpfs /tmp:rw,exec,size=64m --entrypoint bash -v "$PWD/infra/claude-code-runners:/tests:ro" claude-code-orchestrator:test /tests/run-orchestrator.test.sh
 
+  # Resolves the immutable template tag before the build job, so the build
+  # job's lock can name it.
+  version:
+    if: github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 10
+    outputs:
+      image_tag: ${{ steps.version.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Resolve template version
+        id: version
+        run: |
+          set -euo pipefail
+          image_tag=$(bash .github/scripts/sandbox-image-version.sh)
+          echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
+
   build:
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: write
-    # Serialize publication so concurrent deployments cannot overwrite a tag.
+    needs: version
+    # Serialize publication of one tag so concurrent deployments cannot
+    # overwrite it; the second run finds it published and reuses it. Keyed
+    # on the tag so a run whose tag is already published does not wait
+    # behind another tag's 17-31 minute build (2026-12-15: 15-38 minutes).
     # Every waiting run keeps its place: with GitHub's default single pending
     # slot a third run cancelled the second's publish, and that run then
     # skipped canary (2026-12-11, run 48842754018).
     concurrency:
-      group: sandbox-template-publish
+      group: sandbox-template-publish-${{ needs.version.outputs.image_tag }}
       cancel-in-progress: false
       queue: max
     timeout-minutes: 45
     outputs:
-      image_tag: ${{ steps.version.outputs.image_tag }}
+      image_tag: ${{ needs.version.outputs.image_tag }}
       template_digest: ${{ steps.publish.outputs.digest }}
       ci_digest: ${{ steps.publish-ci.outputs.digest }}
       android_digest: ${{ steps.publish-android.outputs.digest }}
@@ -184,16 +210,10 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve template version
-        id: version
-        run: |
-          set -euo pipefail
-          image_tag=$(bash .github/scripts/sandbox-image-version.sh)
-          echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
       - name: Reuse published template
         id: existing
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
@@ -234,7 +254,7 @@ jobs:
           push: true
           build-contexts: imagebuild-template=${{ runner.temp }}/template-default
           build-args: TEMPLATE_SOURCE=imagebuild-template
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
       # The CI-parity template: the Linux runner image pinned in
       # ci-guest-image, through the shared guest contract, which
       # sbx-imagebuild applies without running the image. The pin is part of
@@ -243,7 +263,7 @@ jobs:
       - name: Reuse published ci template
         id: existing-ci
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-ci")
@@ -267,7 +287,7 @@ jobs:
           file: infra/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-ci
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-ci
           build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
           build-args: TEMPLATE_SOURCE=imagebuild-template
       # The android template: the Dockerfile's `android` guest stage (the
@@ -277,7 +297,7 @@ jobs:
       - name: Reuse published android template
         id: existing-android
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-android")
@@ -303,7 +323,7 @@ jobs:
           file: infra/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-android
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-android
           build-contexts: imagebuild-template=${{ runner.temp }}/template-android
           build-args: |
             TEMPLATE_SOURCE=imagebuild-template
@@ -312,7 +332,7 @@ jobs:
       - name: Reuse published account image builder
         id: existing-imagebuild
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-imagebuild")
@@ -327,11 +347,11 @@ jobs:
           target: imagebuild
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-imagebuild
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-imagebuild
       - name: Reuse published execution gateway
         id: existing-gateway
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$GATEWAY_IMAGE_NAME:$IMAGE_TAG")
@@ -346,11 +366,11 @@ jobs:
           target: execution-gateway
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.GATEWAY_IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+          tags: ${{ env.REGISTRY }}/${{ env.GATEWAY_IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
       - name: Reuse published provider
         id: existing-provider
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-provider")
@@ -363,13 +383,13 @@ jobs:
           context: infra/amp-orbs
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-provider
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-provider
           cache-from: type=gha,scope=amp-orb-provider
           cache-to: type=gha,mode=max,scope=amp-orb-provider
       - name: Reuse published Claude Code orchestrator
         id: existing-claude-code
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-claude-code-provider")
@@ -382,7 +402,7 @@ jobs:
           context: infra/claude-code-runners
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-claude-code-provider
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}-claude-code-provider
           cache-from: type=gha,scope=claude-code-orchestrator
           cache-to: type=gha,mode=max,scope=claude-code-orchestrator
 

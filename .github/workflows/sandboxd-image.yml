@@ -87,21 +87,47 @@ jobs:
           cache-from: type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
 
+  # Resolves the immutable daemon tag before the build job, so the build
+  # job's lock can name it.
+  version:
+    if: github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 10
+    outputs:
+      image_tag: ${{ steps.version.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Resolve daemon version
+        id: version
+        run: |
+          set -euo pipefail
+          image_tag=$(bash .github/scripts/sandboxd-image-version.sh)
+          echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
+
   build:
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: write
-    # Serialize publication so concurrent deployments cannot overwrite a tag.
+    needs: version
+    # Serialize publication of one tag so concurrent deployments cannot
+    # overwrite it; the second run finds it published and reuses it. Keyed
+    # on the tag so a run whose tag is already published does not wait
+    # behind another tag's 17-31 minute build (2026-12-15: 15-38 minutes).
     # Every waiting run keeps its place: with GitHub's default single pending
     # slot a third run cancelled the second's publish, and that run then
     # skipped canary (2026-12-11, run 48842754018).
     concurrency:
-      group: sandboxd-publish
+      group: sandboxd-publish-${{ needs.version.outputs.image_tag }}
       cancel-in-progress: false
       queue: max
     outputs:
-      image_tag: ${{ steps.version.outputs.image_tag }}
+      image_tag: ${{ needs.version.outputs.image_tag }}
       digest: ${{ steps.publish.outputs.digest }}
     runs-on: tuist-linux
     steps:
@@ -117,16 +143,10 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve daemon version
-        id: version
-        run: |
-          set -euo pipefail
-          image_tag=$(bash .github/scripts/sandboxd-image-version.sh)
-          echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
       - name: Reuse published daemon
         id: existing
         env:
-          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+          IMAGE_TAG: ${{ needs.version.outputs.image_tag }}
         run: |
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
@@ -139,7 +159,7 @@ jobs:
           file: infra/sandboxd/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.version.outputs.image_tag }}
           cache-from: type=gha,scope=sandboxd-image
           cache-to: type=gha,mode=max,scope=sandboxd-image
 
