@@ -58,6 +58,11 @@ Pick the integration for your project:
 />
 </.home_cards>
 
+> [!TIP]
+> **Fastest on Tuist Runners**
+>
+> On <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, snapshot uploads and baselines stay on the rack's private network, so images move between the runner and Tuist without crossing the public internet.
+
 ## Review changes in the dashboard {#dashboard}
 
 Every snapshot build has a page under **Tests → Snapshots** in your project's dashboard. It shows the build's verdict, branch, commit, pull request, and baseline, and lists the images by status and group. Use **Approve changes** or **Reject changes** to review the build. You can change a review later.
