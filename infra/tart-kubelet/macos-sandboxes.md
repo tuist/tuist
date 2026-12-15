@@ -252,7 +252,13 @@ the server's `commands` residency, which on macOS outlives the last command as
 a ten-minute session lease so an agent thinking between commands keeps its VM
 (`server/lib/tuist/sandboxes/commands.ex`). A hold with `hold_ms` ends that long after
 it was last renewed even if the server never releases it; the server sets it
-two minutes past the lease, so this only backstops a lost release. CI may therefore wait for active native work to finish
+two minutes past the lease, so this only backstops a lost release. A host whose
+hello sets `exec_holds` also takes the hold inside an `exec` that carries
+`work_id`, which saves the server a separate call before each command, and
+orders holds by the server's `issued_at_ms`: a hold decided before the newest
+one the sandbox took is dropped, so the server sends the lease after a command
+off its request path without it ever putting an expiry on the next command's
+hold. CI may therefore wait for active native work to finish
 and for the checkpoint to complete. A failed checkpoint or process fence retains
 its reservation. No capacity is released merely because a save was requested.
 A VM the runtime proves lost (its process gone with no checkpoint, or its VM

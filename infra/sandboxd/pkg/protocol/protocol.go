@@ -324,6 +324,11 @@ type Hello struct {
 	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
 	// the server can place a create of an "img-<sha256>" template here.
 	AccountImages bool `json:"account_images,omitempty"`
+	// ExecHolds: a macOS host's exec takes ExecArgs.WorkID and holds the
+	// sandbox for it before the command runs, saving the server a separate
+	// hold_residency call, and a hold_residency carrying issued_at_ms is
+	// dropped when a newer one already reached the sandbox.
+	ExecHolds bool `json:"exec_holds,omitempty"`
 }
 
 type Result struct {
@@ -614,6 +619,11 @@ type ExecArgs struct {
 	// runs: a remote execution VM is prepared before its action is known, and
 	// the guarantee is the action's.
 	CPUGuaranteeMilli uint64 `json:"cpu_guarantee_milli,omitempty"`
+	// WorkID, on a host whose hello sets ExecHolds, holds the sandbox for
+	// that work, with no expiry, before the command runs, as hold_residency
+	// does. IssuedAtMs orders it against other holds (Hello.ExecHolds).
+	WorkID     string `json:"work_id,omitempty"`
+	IssuedAtMs int64  `json:"issued_at_ms,omitempty"`
 }
 
 // ClaimArgs: the exec runs only once a caller presents the nonce whose

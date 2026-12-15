@@ -620,7 +620,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		client := server.New(server.Config{URL: cfg.URL, NodeName: s.Node, Token: func(ctx context.Context) (string, error) { return minter.Mint(ctx, control) }, ReportInterval: 5 * time.Second,
 			Hello: func() protocol.Hello {
 				snapshots := m.DiskSnapshots()
-				return protocol.Hello{Platform: "darwin", Archives: true, Generation: m.NodeUID, ControlUID: string(control.UID), Admission: s.grant(), Capacity: capacity, Disk: disk(snapshots), Templates: templates(), Sandboxes: m.Snapshot(), DiskSnapshots: snapshots}
+				return protocol.Hello{Platform: "darwin", Archives: true, ExecHolds: true, Generation: m.NodeUID, ControlUID: string(control.UID), Admission: s.grant(), Capacity: capacity, Disk: disk(snapshots), Templates: templates(), Sandboxes: m.Snapshot(), DiskSnapshots: snapshots}
 			},
 			Report: func() protocol.Report {
 				snapshots := m.DiskSnapshots()
@@ -782,6 +782,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		NodeUID    string                  `json:"node_uid"`
 		WorkID     string                  `json:"work_id"`
 		HoldMs     int64                   `json:"hold_ms"`
+		IssuedAtMs int64                   `json:"issued_at_ms"`
 		Checkout   *protocol.CheckoutGrant `json:"checkout"`
 		SnapshotID string                  `json:"snapshot_id"`
 		PartSize   int64                   `json:"part_size"`
@@ -847,7 +848,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 			data, err = m.Archive(ctx, a)
 		}
 	case protocol.OpExec:
-		data, err = m.Exec(ctx, protocol.ExecArgs{SandboxID: args.SandboxID, Cmd: args.Cmd, Env: args.Env, Cwd: args.Cwd, TimeoutMs: args.TimeoutMs}, out)
+		data, err = m.Exec(ctx, protocol.ExecArgs{SandboxID: args.SandboxID, Cmd: args.Cmd, Env: args.Env, Cwd: args.Cwd, TimeoutMs: args.TimeoutMs, WorkID: args.WorkID, IssuedAtMs: args.IssuedAtMs}, out)
 	case protocol.OpStartWorker:
 		var status WorkerStatus
 		status, err = m.StartWorker(ctx, args.SandboxID, args.Env, args.Checkout)
@@ -855,7 +856,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 	case protocol.OpStopWorker:
 		_, err = m.Worker(ctx, args.SandboxID, "stop", nil)
 	case protocol.OpHoldResidency:
-		err = m.Hold(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond)
+		err = m.HoldIssued(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond, args.IssuedAtMs)
 	case protocol.OpReleaseResidency:
 		err = m.Release(args.SandboxID, args.WorkID)
 	case protocol.OpOpenPort:
