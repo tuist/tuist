@@ -85,6 +85,14 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   off and let them drain first, whether promoting or rolling back.
   Nothing sets those maps anymore; the rollouts below create candidate pools
   themselves.
+- Shape trials: `rackFleet.runners.trialPools.<line>` renders
+  `<pool>-trial-<n>vcpu`, the line's image and labels on a bigger guest.
+  Accounts on `runner_shape_trial` queue on it after any image candidate;
+  their jobs keep the profile's shape for billing and limits. It is not a
+  candidate: no `-candidate` suffix or candidate label, so probes, rollouts
+  and the promotion gate ignore it. The line claims its queued jobs and
+  counts them as its demand, and it shares the line's learned floor, so a
+  trial never takes warm seats or queue time from the line.
 - `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout per platform (`platform`
   `:macos` for `runner-image`, `:linux` for `linux-runner-image`), account waves frozen at
   creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
