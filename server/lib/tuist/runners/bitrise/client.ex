@@ -106,6 +106,49 @@ defmodule Tuist.Runners.Bitrise.Client do
     end
   end
 
+  @doc """
+  A build's steps, in execution order, from Bitrise's step summary
+  (`GET /apps/:app/builds/:build/log/summary`). Each is a map with `:name`
+  (the step's title, else its library ID), Bitrise's `:status` and its
+  `:started_at`/`:finished_at`. Workflows run one after another
+  (`before_run`, the triggered workflow, `after_run`), so their steps are
+  concatenated in the order the summary lists them.
+  """
+  def get_build_steps(%Connection{} = connection, app_slug, build_slug) do
+    path = "/apps/#{URI.encode(app_slug)}/builds/#{URI.encode(build_slug)}/log/summary"
+
+    case request(connection, path) do
+      {:ok, %{"execution" => %{"workflows" => workflows}}} when is_list(workflows) ->
+        {:ok, Enum.flat_map(workflows, &workflow_steps/1)}
+
+      {:ok, body} when is_map(body) ->
+        {:ok, []}
+
+      {:ok, body} ->
+        {:error, {:unexpected_body, truncate(body)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp workflow_steps(%{"steps" => steps}) when is_list(steps) do
+    for step when is_map(step) <- steps do
+      %{
+        name: step_name(step),
+        status: Map.get(step, "status") || "",
+        started_at: parse_datetime(Map.get(step, "started_at")),
+        finished_at: parse_datetime(Map.get(step, "finished_at"))
+      }
+    end
+  end
+
+  defp workflow_steps(_workflow), do: []
+
+  defp step_name(step) do
+    Enum.find([Map.get(step, "title"), Map.get(step, "step_id")], "", &(is_binary(&1) and &1 != ""))
+  end
+
   defp normalize_build(build) do
     %{
       build_slug: Map.get(build, "slug"),

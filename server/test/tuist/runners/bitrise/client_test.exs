@@ -89,4 +89,47 @@ defmodule Tuist.Runners.Bitrise.ClientTest do
     assert build.started_on_worker_at == nil
     assert build.triggered_at == ~U[2026-10-29 14:26:28.000000Z]
   end
+
+  test "reads a build's steps across its workflows, in order, from the step summary" do
+    expect(Req, :request, fn opts ->
+      assert opts[:url] == "https://api.bitrise.io/v0.1/apps/app-ios/builds/build-1/log/summary"
+
+      {:ok,
+       %{
+         status: 200,
+         body: %{
+           "execution" => %{
+             "workflows" => [
+               %{
+                 "workflow_id" => "_setup",
+                 "steps" => [
+                   %{
+                     "title" => "Git Clone Repository",
+                     "step_id" => "git-clone",
+                     "status" => "success",
+                     "started_at" => "2026-12-15T10:00:05.123Z",
+                     "finished_at" => "2026-12-15T10:00:17Z"
+                   }
+                 ]
+               },
+               %{
+                 "workflow_id" => "test",
+                 "steps" => [
+                   %{"title" => "", "step_id" => "xcode-test", "status" => "skipped_with_run_if"}
+                 ]
+               }
+             ]
+           }
+         }
+       }}
+    end)
+
+    connection = %Connection{workspace_slug: "6f7fab30975d4c3a", api_token: "bitwat_token"}
+
+    assert {:ok, [clone, test]} = Client.get_build_steps(connection, "app-ios", "build-1")
+    assert clone.name == "Git Clone Repository"
+    assert clone.started_at == ~U[2026-12-15 10:00:05.123000Z]
+    assert clone.finished_at == ~U[2026-12-15 10:00:17.000000Z]
+    assert %{name: "xcode-test", status: "skipped_with_run_if", started_at: nil} = test
+  end
 end
