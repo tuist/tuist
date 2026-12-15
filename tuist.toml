@@ -9,6 +9,12 @@ project = "tuist/tuist"
 [remote.macos]
     prepare = "sandbox/remote-build-prepare"
 
+# The App workflow's resolved packages: the volume tuist/install keeps for its
+# app-build job, so `tuist install` restores them instead of fetching.
+[[remote.macos.caches]]
+    key = "app-macos-workspace-app-build"
+    paths = [".build"]
+
 # Remote Gradle builds (tuist gradle --remote), such as android/: the JDK the
 # Android CI workflow builds with.
 [remote.linux]

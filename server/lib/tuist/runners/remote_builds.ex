@@ -786,6 +786,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   # project's other targets come from the module cache as binaries instead of
   # compiling from source. A scheme that names no target (the CLI says "The
   # following targets were not found") generates the whole project.
+  #
+  # A package `.build` restored from the cache volume CI's `tuist/install`
+  # action keeps links its packages into the volume's `dependency-cache`, and
+  # a plain `tuist install` can't read them, so it installs with the action's
+  # flags then (`.github/actions/install`).
   defp generate(request) do
     directory =
       case request.container do
@@ -794,6 +799,15 @@ defmodule Tuist.Runners.RemoteBuilds do
       end
 
     """
+    tuist_install() {
+      tuist_scratch="$(pwd -P)/.build"
+      [ -f Tuist/Package.swift ] && tuist_scratch="$(pwd -P)/Tuist/.build"
+      if [ -d "$tuist_scratch/dependency-cache" ]; then
+        tuist install --force-resolved-versions --scratch-path "$tuist_scratch" --cache-path "$tuist_scratch/dependency-cache" --cached-directory-materialization=symlink
+      else
+        tuist install
+      fi
+    }
     tuist_generate() {
       tuist_generate_log=$(mktemp)
       if tuist generate #{quote_arg(request.scheme)} --no-open >"$tuist_generate_log" 2>&1; then
@@ -807,7 +821,7 @@ defmodule Tuist.Runners.RemoteBuilds do
     }
     tuist_project_dir=#{quote_arg(directory)}
     if [ -f "$tuist_project_dir/Tuist.swift" ] || [ -f "$tuist_project_dir/Project.swift" ] || [ -f "$tuist_project_dir/Workspace.swift" ] || [ -f "$tuist_project_dir/Tuist/Config.swift" ]; then
-      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist_generate)
+      (cd "$tuist_project_dir" && { tuist setup cache || echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist_install && tuist_generate)
     fi
     unset tuist_project_dir
     """

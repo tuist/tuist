@@ -85,7 +85,11 @@ defmodule Tuist.Runners.RemoteBuildsTest do
     assert payload["script"] =~ "tuist_project_dir='.'\n"
     # The Xcode cache proxy runs before generation wires the compilation cache to it.
     assert payload["script"] =~
-             ~s|(cd "$tuist_project_dir" && { tuist setup cache \|\| echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist install && tuist_generate)|
+             ~s|(cd "$tuist_project_dir" && { tuist setup cache \|\| echo "Warning: the Xcode cache proxy could not start; building without the remote compilation cache." >&2; } && tuist_install && tuist_generate)|
+
+    # A .build from tuist/install's cache volume installs with the action's flags, which its links need.
+    assert payload["script"] =~
+             ~s|tuist install --force-resolved-versions --scratch-path "$tuist_scratch" --cache-path "$tuist_scratch/dependency-cache" --cached-directory-materialization=symlink|
 
     # Focused on the scheme's target, as CI generates, so other targets come from the module cache.
     assert payload["script"] =~ "tuist generate 'App' --no-open"

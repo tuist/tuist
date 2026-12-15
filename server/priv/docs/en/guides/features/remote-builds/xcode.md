@@ -155,6 +155,14 @@ Give its path relative to the repository's root, and make it executable (`chmod 
 
 The Xcode compilation cache and the Tuist module cache are always attached. To reuse other caches your CI keeps on Tuist Runners, list the same keys your CI's <.localized_link href="/guides/features/runners/cache-volumes">cache volume</.localized_link> steps use, with the paths each one holds: up to 16 caches of up to 8 paths each. Paths are relative to the repository's root or start with `~/`. Keys can't start with `tuist-`, which Tuist's own caches use. `size` takes a value such as `"20gb"` or `"500mb"`.
 
+When your CI installs dependencies with <.localized_link href="/guides/features/projects/best-practices">`tuist/install`</.localized_link>, list the key it uses with the package's `.build` directory as the path, and remote builds install packages from it the way CI does. The key is `install-v1-<job>`, followed by the package's directory when it isn't the repository's root, unless the step sets `cache-key`:
+
+```toml
+[[remote.macos.caches]]
+key = "install-v1-build"
+paths = [".build"]
+```
+
 A remote build reads a cache volume and never saves it, so only CI's builds of the repository's branches and pull requests warm it. A cache problem never fails a build: the job logs a warning and builds without the cache.
 
 > [!NOTE]
