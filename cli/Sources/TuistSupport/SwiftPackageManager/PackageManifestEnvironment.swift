@@ -53,6 +53,7 @@ public enum PackageManifestEnvironment {
         guard forDependencyResolution else { return false }
         return [
             "TUIST_OIDC_TOKEN",
+            "TUIST_TOKEN",
             "SSH_AUTH_SOCK",
             "GITHUB_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -95,6 +96,9 @@ public enum PackageManifestEnvironment {
             // A Tuist sandbox sets these afresh for every command.
             "TUIST_COMMAND_ID",
             "TUIST_OIDC_TOKEN",
+            // A remote build gets a new account token and presigned source URLs for every job.
+            "TUIST_TOKEN",
+            "TUIST_REMOTE_BUILD_*",
             "STRUO_PROGRESS",
             "ONCE_PROGRESS",
             // Set only on the Mac that builds a repository's disk snapshot, so with it

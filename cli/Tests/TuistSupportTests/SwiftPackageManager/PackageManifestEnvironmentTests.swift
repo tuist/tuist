@@ -96,6 +96,9 @@ struct PackageManifestEnvironmentTests {
             "TUIST_RUNNER_POD_UID": "uid",
             "TUIST_COMMAND_ID": "command",
             "TUIST_OIDC_TOKEN": "sandbox-token",
+            "TUIST_TOKEN": "remote-build-token",
+            "TUIST_REMOTE_BUILD_SOURCE_URL": "https://storage.example/patch?signature=1",
+            "TUIST_REMOTE_BUILD_PROJECT": "tuist/tuist",
             "STRUO_PROGRESS": "/progress.jsonl",
             "ONCE_PROGRESS": "/progress.jsonl",
             "TUIST_SANDBOX_SNAPSHOT": "1",
@@ -109,6 +112,7 @@ struct PackageManifestEnvironmentTests {
             #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1"])
             #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true) == [
                 "TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock", "TUIST_OIDC_TOKEN": "sandbox-token",
+                "TUIST_TOKEN": "remote-build-token",
             ])
         }
     }

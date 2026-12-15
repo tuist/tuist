@@ -217,6 +217,8 @@ public struct Environment: Environmenting {
     public static let perInvocationVariableKeys: Set<String> = [
         "TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT",
         "TUIST_CACHE_ENDPOINT", "TUIST_CONFIG_VERBOSE",
+        // A remote build gets a new account token and presigned source URL for every job.
+        "TUIST_TOKEN", "TUIST_REMOTE_BUILD_SOURCE_URL",
     ]
 
     public var processId: String
