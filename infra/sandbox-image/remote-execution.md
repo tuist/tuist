@@ -275,13 +275,19 @@ compiler pages before any credentials or inputs arrive. Used VMs, disks and
 action caches are never incorporated into the template. Pin a new template tag
 when changing the image.
 
-An image build option, `--build-arg EMBEDDED_EXECUTOR=1`, runs the executor inside
-the guest agent's already-started Go runtime. It defaults off. Only the exact host
+The workers run the executor inside the guest agent's already-started Go
+runtime (`workers.embeddedExecutor`, on by default): sandboxd boots their template
+snapshots with `sbx.embedded_executor=1`, which only remote-execution daemons add,
+so the `default` template's other sandboxes keep an ordinary agent. The action
+then uses the CAS connection the VM prepared, which a separately started
+`sbx-executor` could not. An image build option, `--build-arg EMBEDDED_EXECUTOR=1`,
+bakes the same mode into an image instead. Only the exact host
 request for `/usr/local/bin/sbx-executor` uses this path. An exclusive
 `/run/tuist-executor.claim` file permits one invocation and survives an agent
 restart. Credentials arrive after assignment and stay in root process memory. The
 executor uses a dedicated locked OS thread for `no_new_privs` and terminates that
-thread afterward. Roll it out only through an enabled account's image pin.
+thread afterward. The credential therefore lives in the agent, a root process
+the action cannot signal or trace, for the action's duration.
 
 A pristine guest also accepts `/usr/local/bin/sbx-executor --prepare-cas ENDPOINT`,
 which establishes only a transport connection, bounded to three seconds, for the
