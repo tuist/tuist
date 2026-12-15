@@ -611,6 +611,17 @@ server:
               matchLabels:
                 tailscale.com/parent-resource-type: proxygroup
                 tailscale.com/parent-resource: macmini-egress
+      # The in-rack store (Garage `shard-storage`) behind the Actions cache:
+      # the sweep deletes expired and over-quota entries through its S3 API.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kura
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shard-storage
+        ports:
+          - {protocol: TCP, port: 3900}
 
 objectStorage:
   external:
