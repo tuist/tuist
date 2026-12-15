@@ -1997,7 +1997,7 @@ max by (cluster, region, tenant_id, instance_name) (
         increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
       )
       * on (cluster, pod) group_left(region, tenant_id)
-        max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+        max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production", tenant_id!~"tuist|tuistdev"})
     )
     and on (cluster, pod) (
       min by (cluster, pod) (
@@ -2040,6 +2040,14 @@ records, for every segment the ring rotates out, the age of the youngest
 content in it, which is exactly "how soon after being written can an artifact
 disappear". Under a day, overnight and weekend builds miss.
 
+**Customers only.** `tenant_id!~"tuist|tuistdev"` on the geo join drops Tuist's own
+account: its pods match nothing, so no `kura-tuist-*` instance pages. Its claim
+sits at the 256Gi Enterprise ceiling on purpose, since growing it needs more
+disk in every region it runs in and buys nothing a customer sees. On
+2026-12-13/14 all four of its public instances paged at about 18 hours while
+sizing was clamped, with no customer affected. Read its retention from the
+query without the filter.
+
 **Per instance, not per region.** The write rate that empties a ring is one
 account's, and so is the lever: the storage claim, which
 `Tuist.Kura.ClaimSizing` sizes per account. The region only enters when the
@@ -2080,17 +2088,21 @@ after a resize that landed below its own projection confirms on a single
 qualifying day of the resized ring instead, as long as that day shed at least
 a whole ring and falls within the matching rung's own window of the resize.
 
-**There is no one-day tier.** A warning on the same query with `[1d]`
-windows (`afx2mswafmvi8a`) ran from 2026-09-02 and was deleted on
-2026-09-25. It read the evidence sizing reads, so it paged at the moment
-sizing started confirming, and no growth rule could get ahead of it without
-growing on less than a day of evidence. Over its last three weeks it fired
-for 13 accounts, and none needed a person that this rule did not also catch:
-the ones that cleared after a day or two were single busy days (0.2 to 1.4
-rings evicted) that sizing correctly left alone, and on 2026-09-24 an account
-that had started building two days earlier paged all eight of its pods on its
-new rings' second day, before any rung could confirm. A two-day tier was
-removed on 2026-09-04 for the same reason.
+**The one-day tier is a warning to watch, not to act on.** Live rule
+`afx2mswafmvi8a`, titled `Kura - instance retention horizon under a day`, runs
+the same query with `[1d]` windows in both places, the same `< 86400`
+threshold and 60-minute pending period, severity `warning`, in the same folder
+and group, with the same `tenant_id!~"tuist|tuistdev"` filter. It
+reads the evidence sizing reads, so it fires at the moment sizing starts
+confirming, and no growth rule can get ahead of it without growing on less
+than a day of evidence. Expect it to clear on its own: in the three weeks to
+2026-09-24 it fired for 13 accounts, and none needed a person that this rule
+did not also catch. The ones that cleared after a day or two were single busy
+days (0.2 to 1.4 rings evicted) that sizing correctly left alone, and on
+2026-09-24 an account that had started building two days earlier fired on all
+eight of its pods on its new rings' second day, before any rung could confirm.
+Only this three-day rule means sizing did not act. There is no two-day tier; it
+was removed on 2026-09-04 for the same reason.
 
 Each region is measured against the claim its own instances are pinned at,
 and an account keeps one claim: an instance pinned below the rest of its
