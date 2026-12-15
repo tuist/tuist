@@ -20,6 +20,7 @@ import (
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"golang.org/x/sys/unix"
 	rpc "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -632,6 +633,10 @@ func (w *Worker) takeTree(root *os.Root, p string, d *re.Digest) (bool, error) {
 		w.taken = map[string]bool{}
 	}
 	w.taken[name] = true
+	if n, ok := w.treeEntries(filepath.Join(w.Root, p)); ok {
+		w.entries += n - 1
+		return true, w.count()
+	}
 	return true, fs.WalkDir(root.FS(), p, func(q string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -645,6 +650,29 @@ func (w *Worker) takeTree(root *os.Root, p string, d *re.Digest) (bool, error) {
 		return nil
 	})
 }
+
+// treeEntries returns the entry count sandboxd recorded on a taken tree
+// (treeEntriesXattr) and removes it, when the tree's directories are already
+// the action user's. Without both, takeTree walks the tree to count and own it.
+func (w *Worker) treeEntries(p string) (int, bool) {
+	buf := make([]byte, 16)
+	n, err := unix.Getxattr(p, treeEntriesXattr, buf)
+	if err != nil {
+		return 0, false
+	}
+	entries, err := strconv.Atoi(string(buf[:n]))
+	if err != nil || entries < 1 || unix.Removexattr(p, treeEntriesXattr) != nil {
+		return 0, false
+	}
+	var st unix.Stat_t
+	if unix.Lstat(p, &st) != nil || (w.Credential != nil && (st.Uid != w.Credential.Uid || st.Gid != w.Credential.Gid)) {
+		return 0, false
+	}
+	return entries, true
+}
+
+// treeEntriesXattr is sandboxd's blobcache.TreeEntriesXattr.
+const treeEntriesXattr = "user.sbx.entries"
 
 // readDirectories reads directory messages in bounded batches, several at once.
 func (w *Worker) readDirectories(ctx context.Context, digests []*re.Digest) ([]*re.Directory, error) {
