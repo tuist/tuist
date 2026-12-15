@@ -307,8 +307,12 @@
                     "subscription_id": subscription.map { $0 as Any } ?? NSNull(),
                     "model": model.map { $0 as Any } ?? NSNull(),
                     "effort": effort.map { $0 as Any } ?? NSNull(),
-                    "subscriptions": [["id": NSNull(), "label": "Auto (\(chatgpt.first.map(label) ?? "ChatGPT"))"]]
-                        + chatgpt.map { ["id": $0["id"] ?? NSNull(), "label": label($0)] },
+                    "subscriptions": [[
+                        "id": NSNull(), "label": "Auto (\((chatgpt.first?["name"] as? String) ?? "ChatGPT"))",
+                        "detail": chatgpt.first?["account"] ?? NSNull(),
+                    ]] + chatgpt.map {
+                        ["id": $0["id"] ?? NSNull(), "label": ($0["name"] as? String) ?? "ChatGPT", "detail": $0["account"] ?? NSNull()]
+                    },
                     "models": [["id": NSNull(), "label": "Auto (GPT-6 Sol)"]] + models.map { ["id": $0.0, "label": $0.1] },
                     "efforts": [["id": NSNull(), "label": "Auto (Low)"]]
                         + allowed.filter { runs.contains($0) }.map { ["id": $0, "label": effortLabel($0)] },

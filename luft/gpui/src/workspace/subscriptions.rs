@@ -596,11 +596,15 @@ impl SubscriptionsPanel {
                     .enumerate()
                     .map(|(index, choice)| {
                         let selected = choice["id"] == route[key];
+                        // A subscription's account follows its name.
+                        let name = choice["label"].as_str().unwrap_or_default();
+                        let label = match choice["detail"].as_str() {
+                            Some(detail) => format!("{name} · {detail}"),
+                            None => name.to_owned(),
+                        };
                         Button::new(
                             SharedString::from(format!("route-{id}-{key}-{index}")),
-                            SharedString::from(
-                                choice["label"].as_str().unwrap_or_default().to_owned(),
-                            ),
+                            SharedString::from(label),
                             if selected {
                                 Variant::Primary
                             } else {

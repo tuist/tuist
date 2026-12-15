@@ -5,10 +5,13 @@ import SwiftUI
 struct ModelRouteChoice: Hashable {
     let id: String
     let label: String
+    /// A subscription's account, shown under its name.
+    let detail: String?
 
     init(_ json: [String: Any]) {
         id = json["id"] as? String ?? ""
         label = json["label"] as? String ?? ""
+        detail = json["detail"] as? String
     }
 }
 
@@ -214,21 +217,50 @@ private struct ModelRouteDetails: View {
         picker("Reasoning Effort", "effort", route.effort, route.efforts)
     }
 
-    private func picker(
+    @ViewBuilder private func picker(
         _ title: LocalizedStringKey,
         _ key: String,
         _ selected: String,
         _ choices: [ModelRouteChoice]
     ) -> some View {
-        Picker(title, selection: Binding(
+        let selection = Binding(
             get: { selected },
             set: { value in Task { await set(key, value) } }
-        )) {
-            ForEach(choices, id: \.id) { choice in
-                Text(verbatim: choice.label).tag(choice.id)
+        )
+        if choices.contains(where: { $0.detail != nil }) {
+            // A Picker's menu shows only each item's first line, so subscriptions,
+            // whose account emails are too long for a menu title, use a menu of
+            // toggles: a checked item, its name, and the account as its subtitle.
+            LabeledContent(title) {
+                Menu {
+                    ForEach(choices, id: \.id) { choice in
+                        Toggle(isOn: Binding(
+                            get: { selection.wrappedValue == choice.id },
+                            set: { if $0 { selection.wrappedValue = choice.id } }
+                        )) {
+                            Text(verbatim: choice.label)
+                            if let detail = choice.detail {
+                                Text(verbatim: detail)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: choices.first { $0.id == selected }?.label ?? "")
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                    }
+                }
+                .accessibilityValue(Text(verbatim: choices.first { $0.id == selected }?.label ?? ""))
             }
+            .disabled(saving)
+        } else {
+            Picker(title, selection: selection) {
+                ForEach(choices, id: \.id) { choice in
+                    Text(verbatim: choice.label).tag(choice.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(saving)
         }
-        .pickerStyle(.menu)
-        .disabled(saving)
     }
 }

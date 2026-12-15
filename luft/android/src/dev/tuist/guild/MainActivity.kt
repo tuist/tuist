@@ -1313,7 +1313,7 @@ class MainActivity : Activity() {
         builder.setItems(fields.map { (label, key, list) ->
             val selected = route.optJSONArray(list).objects().firstOrNull {
                 if (route.isNull(key)) it.isNull("id") else it.optString("id") == route.optString(key)
-            }?.optString("label").orEmpty()
+            }?.let(::choiceLabel).orEmpty()
             "${getString(label)}: $selected"
         }.toTypedArray()) { _, index ->
             val (label, key, list) = fields[index]
@@ -1322,7 +1322,7 @@ class MainActivity : Activity() {
                 if (route.isNull(key)) it.isNull("id") else it.optString("id") == route.optString(key)
             }
             AlertDialog.Builder(this).setTitle(label)
-                .setSingleChoiceItems(choices.map { it.optString("label") }.toTypedArray(), checked) { dialog, picked ->
+                .setSingleChoiceItems(choices.map(::choiceLabel).toTypedArray(), checked) { dialog, picked ->
                     dialog.dismiss()
                     val id = choices[picked].let { if (it.isNull("id")) JSONObject.NULL else it.optString("id") }
                     call("set_model_route", JSONObject().put("route", route.optString("route")).put(key, id)) { data ->
@@ -1333,6 +1333,10 @@ class MainActivity : Activity() {
                 .setNegativeButton(R.string.cancel, null).show()
         }.setNegativeButton(R.string.cancel, null).show()
     }
+
+    /** A routing choice, with a subscription's account after its name. */
+    private fun choiceLabel(choice: JSONObject): String =
+        choice.optString("label") + (choice.optString("detail").takeIf { !choice.isNull("detail") && it.isNotEmpty() }?.let { " · $it" } ?: "")
 
     /** The selected organization's handle in the active profile, or null for the personal account. */
     private fun selectedOrganization(): String? = view.optJSONArray("accounts").objects().firstOrNull {

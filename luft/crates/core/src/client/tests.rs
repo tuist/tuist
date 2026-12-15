@@ -4899,13 +4899,14 @@ fn model_routing_shapes_routes_and_changes_only_what_was_picked() {
     // An unnamed subscription shows its account.
     assert_eq!(threads["summary"], "ada@home.example · GPT-6 Sol · High");
     assert_eq!(threads["warning"], Value::Null);
-    // Auto says what it runs on now: the first subscription, Luft's model and effort.
+    // Auto says what it runs on now: the first subscription, Luft's model and
+    // effort. Accounts are a second line, so long emails never wrap a menu.
     assert_eq!(
         threads["subscriptions"],
         json!([
-            {"id":null,"label":"Auto (Work)"},
-            {"id":WORK,"label":"Work"},
-            {"id":HOME,"label":"ada@home.example"}])
+            {"id":null,"label":"Auto (Work)","detail":"ada@example.com"},
+            {"id":WORK,"label":"Work","detail":"ada@example.com"},
+            {"id":HOME,"label":"ChatGPT","detail":"ada@home.example"}])
     );
     assert_eq!(
         threads["models"][0],

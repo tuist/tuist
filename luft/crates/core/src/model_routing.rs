@@ -154,14 +154,18 @@ fn shaped(data: &Value) -> Value {
                     .to_owned()
             };
 
-            let mut subscription_choices = vec![choice(
+            // Menus are narrow, so a subscription's account goes on a
+            // second line under its name rather than standing in for it.
+            let first = subscriptions.first();
+            let mut subscription_choices = vec![detailed(
                 Value::Null,
-                &auto(subscriptions.first().map(|item| subscription_label(item))),
+                &auto(first.map(|item| named(item))),
+                first.map_or(&Value::Null, |item| &item["account"]),
             )];
             subscription_choices.extend(
                 subscriptions
                     .iter()
-                    .map(|item| choice(item["id"].clone(), &subscription_label(item))),
+                    .map(|item| detailed(item["id"].clone(), &named(item), &item["account"])),
             );
             if let (Some(id), false) = (pinned, available) {
                 subscription_choices.push(choice(json!(id), "Disconnected subscription"));
@@ -239,6 +243,21 @@ fn shaped(data: &Value) -> Value {
 
 fn choice(id: Value, label: &str) -> Value {
     json!({"id": id, "label": label})
+}
+
+/// A subscription choice: `label` is the name the person gave it, or
+/// ChatGPT, and `detail` the account it signed in as (null when unknown).
+fn detailed(id: Value, label: &str, account: &Value) -> Value {
+    let detail = account.as_str().filter(|text| !text.is_empty());
+    json!({"id": id, "label": label, "detail": detail})
+}
+
+fn named(item: &Value) -> String {
+    item["name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("ChatGPT")
+        .to_owned()
 }
 
 fn auto(now: Option<String>) -> String {
