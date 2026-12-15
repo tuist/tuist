@@ -465,6 +465,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       assert :counters.get(calls, 1) == 1
       assert %SandboxCommand{status: :exited, exit_code: 3} = Repo.get!(SandboxCommand, command.id)
+      # The start saw it end, so nothing needs to watch it.
+      assert [] = all_enqueued(worker: CommandWatchWorker)
     end
 
     @tag :tmp_dir
@@ -647,6 +649,37 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       assert {:ok, %{status: "running"}} = Commands.start(sandbox, %{command: "true"})
       assert %Sandbox{state: :running, residency_work_id: "commands"} = Repo.reload!(sandbox)
+    end
+
+    @tag :tmp_dir
+    test "on a host with exec holds, the exec carries the hold and the lease is ordered after it",
+         %{node: node, tmp_dir: home} do
+      sandbox = mac(state: :running, residency_work_id: "commands", last_active_at: DateTime.utc_now())
+      stub(Nodes, :lookup, fn "mac-a" -> {:ok, self(), Map.put(node, :exec_holds, true)} end)
+      before_ms = System.system_time(:millisecond)
+
+      # Runs the real start and read scripts, as the guest would.
+      expect(Nodes, :call, fn "mac-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env} = args, opts ->
+        send(self(), {:node_call, "exec", args})
+
+        {output, code} =
+          System.cmd("/bin/bash", ["-c", script], env: Map.merge(env, %{"HOME" => home, "TUIST_CWD" => home}))
+
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      expect(Nodes, :call, on_mac("hold_residency", {:ok, %{}}))
+
+      assert {:ok, %{status: "exited", exit_code: 0}} =
+               Commands.start(sandbox, %{command: "true", wait_seconds: 5, await_setup: false})
+
+      # No separate open hold: the exec took it, before the lease.
+      assert_received {:node_call, "exec", %{work_id: "commands", issued_at_ms: exec_at}}
+      assert_received {:node_call, "hold_residency", %{work_id: "commands", hold_ms: 720_000, issued_at_ms: lease_at}}
+      refute_received {:node_call, "hold_residency", _args}
+      assert before_ms <= exec_at and exec_at <= lease_at
+      assert [_lease_end] = all_enqueued(worker: EndLeaseWorker)
     end
 
     test "ends the lease once the sandbox has been idle for its length, and keeps it otherwise" do

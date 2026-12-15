@@ -3256,13 +3256,22 @@ defmodule Tuist.Sandboxes do
   defp run_exec(%Sandbox{} = sandbox, cmd, opts) do
     timeout_ms = Keyword.fetch!(opts, :timeout_ms)
 
-    args = %{
-      sandbox_id: sandbox.id,
-      cmd: cmd,
-      env: Keyword.get(opts, :env, %{}),
-      cwd: Keyword.get(opts, :cwd, workspace(sandbox)),
-      timeout_ms: timeout_ms
-    }
+    args =
+      then(
+        %{
+          sandbox_id: sandbox.id,
+          cmd: cmd,
+          env: Keyword.get(opts, :env, %{}),
+          cwd: Keyword.get(opts, :cwd, workspace(sandbox)),
+          timeout_ms: timeout_ms
+        },
+        fn args ->
+          case Keyword.get(opts, :hold) do
+            nil -> args
+            work_id -> Map.merge(args, %{work_id: work_id, issued_at_ms: System.system_time(:millisecond)})
+          end
+        end
+      )
 
     ref = make_ref()
     caller = self()
@@ -3480,13 +3489,32 @@ defmodule Tuist.Sandboxes do
   def hold_host_residency(sandbox, work_id, hold_ms \\ nil)
 
   def hold_host_residency(%Sandbox{platform: :darwin} = sandbox, work_id, hold_ms) when is_binary(work_id) do
-    args = maybe_put(%{sandbox_id: sandbox.id, work_id: work_id}, :hold_ms, hold_ms)
+    hold_host_residency(sandbox, work_id, hold_ms, System.system_time(:millisecond))
+  end
+
+  def hold_host_residency(%Sandbox{}, _work_id, _hold_ms), do: :ok
+
+  @doc """
+  `hold_host_residency/3` decided at `issued_at_ms`: a host whose hello sets
+  `exec_holds` drops it when a hold decided later already reached the
+  sandbox, so it can be sent off the request path.
+  """
+  def hold_host_residency(%Sandbox{platform: :darwin} = sandbox, work_id, hold_ms, issued_at_ms)
+      when is_binary(work_id) and is_integer(issued_at_ms) do
+    args = maybe_put(%{sandbox_id: sandbox.id, work_id: work_id, issued_at_ms: issued_at_ms}, :hold_ms, hold_ms)
 
     with {:ok, _data} <- node_call(sandbox, "hold_residency", args, []),
          do: :ok
   end
 
-  def hold_host_residency(%Sandbox{}, _work_id, _hold_ms), do: :ok
+  @doc """
+  Whether the sandbox's macOS host takes a hold with its exec (`exec_running/3`'s
+  `:hold`) and orders holds by their issue time (its hello's `exec_holds`).
+  """
+  def exec_holds?(%Sandbox{platform: :darwin, node_name: node_name}) when is_binary(node_name),
+    do: match?({:ok, _pid, %{exec_holds: true}}, Nodes.lookup(node_name))
+
+  def exec_holds?(%Sandbox{}), do: false
 
   def release_host_residency(%Sandbox{platform: :darwin, node_name: node_name} = sandbox, work_id)
       when is_binary(node_name) and is_binary(work_id) do
