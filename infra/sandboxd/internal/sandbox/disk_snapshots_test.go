@@ -40,6 +40,11 @@ func TestDiskSnapshotLifecycle(t *testing.T) {
 		t.Fatalf("metadata must record the synced disks: %+v", meta)
 	}
 
+	// A paused sandbox's status measures the disks a save clones.
+	if info, err := h.m.Status(ctx, "source"); err != nil || info.DisksBytes == 0 {
+		t.Fatalf("paused status %+v %v, want disks_bytes", info, err)
+	}
+
 	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
 		t.Fatalf("save disks: %v", err)
 	}
@@ -296,5 +301,33 @@ func TestDiskSnapshotBootsCurrentToolsOfTheSameRootfsSource(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(h.tmplDir, "vmlinux")); string(data) != "kernel" {
 		t.Fatal("adopting boot files must not touch the snapshot's template")
+	}
+}
+
+func TestSnapshotDisksBytesCountsAllocatedBlocks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "rootfs.ext4"), make([]byte, 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotDisksBytes(root); got != 0 {
+		t.Fatalf("without a workspace = %d, want 0", got)
+	}
+	// A sparse 1 GiB workspace with 2 MiB written: its size is not what a
+	// clone of it can come to hold.
+	workspace, err := os.Create(filepath.Join(root, "workspace.ext4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Truncate(1 << 30); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteAt(make([]byte, 2<<20), 1<<29); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotDisksBytes(root); got < 3<<20 || got >= 8<<20 {
+		t.Fatalf("disks = %d, want the 3 MiB the rootfs and workspace allocate", got)
 	}
 }

@@ -949,6 +949,11 @@ placement archived the oldest. Each sandbox in a report now carries
 `disk_bytes`, its jail's share of `sandboxes_bytes` (the list is taken
 before the walk, so a paused one was measured after its pause), and the
 server reserves a paused Orb at that use plus one resume's growth per node.
+`status` on a paused sandbox also answers `disks_bytes`, the blocks its
+rootfs and workspace allocate, shared or not, which the server reserves for
+a disk snapshot of it instead of the snapshot's ceiling (a whole workspace
+image): a clone holds at most that alone, while `disk_bytes` leaves out
+what it shares with the snapshot it was created from.
 
 The VM is not the bottleneck: half of all resumes spend longer in
 `Capacity.admit/1` (grant check, node lock, carve-out growth) than the

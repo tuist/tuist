@@ -922,23 +922,36 @@ defmodule Tuist.Sandboxes.Capacity do
     (workspace_gb || 0) * @gib + rootfs_bytes(node, template) + @sandbox_disk_overhead_bytes
   end
 
+  # What a disk snapshot reserves on its node: the source's disks as the
+  # save measured them (a Linux snapshot's `disk_bytes`), or its ceiling
+  # without them.
+  defp disk_snapshot_bytes(snapshot, node) do
+    ceiling = disk_snapshot_ceiling_bytes(snapshot, node)
+
+    case snapshot do
+      %{disk_bytes: bytes} when is_integer(bytes) -> min(bytes, ceiling)
+      _snapshot -> ceiling
+    end
+  end
+
   # An archived snapshot whose node copy is gone has no `node_name` and
-  # reserves nothing. Copies on other nodes reserve the same ceiling there.
+  # reserves nothing. Copies on other nodes, written from the archive
+  # rather than cloned, reserve its ceiling there.
   defp reserved_disk_snapshot_bytes(%{name: node_name} = node) do
     copies =
       from(c in DiskSnapshotCopy,
         join: s in assoc(c, :disk_snapshot),
         where: c.node_name == ^node_name,
-        select: %{workspace_gb: s.workspace_gb, template: s.template}
+        select: %{workspace_gb: s.workspace_gb, template: s.template, disk_bytes: type(^nil, :integer)}
       )
 
     from(s in DiskSnapshot,
       where: s.node_name == ^node_name,
-      select: %{workspace_gb: s.workspace_gb, template: s.template}
+      select: %{workspace_gb: s.workspace_gb, template: s.template, disk_bytes: s.disk_bytes}
     )
     |> union_all(^copies)
     |> Repo.all()
-    |> Enum.map(&disk_snapshot_ceiling_bytes(&1, node))
+    |> Enum.map(&disk_snapshot_bytes(&1, node))
     |> Enum.sum()
   end
 
@@ -969,15 +982,17 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Runs `apply` under the node's lock when its disk budget and free space
-  can take a new disk snapshot's ceiling, so a concurrent placement never
-  counts on the same bytes. Answers `{:error, :no_capacity}` otherwise.
+  can take a new disk snapshot, so a concurrent placement never counts on
+  the same bytes. Answers `{:error, :no_capacity}` otherwise. A snapshot
+  with `disk_bytes` reserves those (`DiskSnapshots` measures its source's
+  disks before the save); one without reserves its ceiling.
   `budget_percent:` admits only within that share of the budget.
   `releases:` names a sandbox placed on the node and deleted right after
   the save, whose reservation the snapshot takes over: a snapshot clones
   its source's disks, and its ceiling is within the source's.
   """
   def reserve_disk_snapshot(%{name: node_name} = node, snapshot, apply, opts \\ []) when is_function(apply, 0) do
-    ceiling = disk_snapshot_ceiling_bytes(snapshot, node)
+    bytes = disk_snapshot_bytes(snapshot, node)
     percent = Keyword.get(opts, :budget_percent, 100)
     released = released_disk_bytes(opts[:releases], node)
 
@@ -987,13 +1002,13 @@ defmodule Tuist.Sandboxes.Capacity do
       fits_budget =
         case disk_budget_bytes(node) do
           :unbounded -> true
-          budget -> (reserved_disk_bytes(node) - released + ceiling) * 100 <= budget * percent
+          budget -> (reserved_disk_bytes(node) - released + bytes) * 100 <= budget * percent
         end
 
       fits_filesystem =
         case node do
           %{disk: %{available_bytes: available}} when is_integer(available) ->
-            available >= ceiling + @disk_headroom_bytes + kubelet_free_bytes(node)
+            available >= bytes + @disk_headroom_bytes + kubelet_free_bytes(node)
 
           _node ->
             true
@@ -1007,7 +1022,8 @@ defmodule Tuist.Sandboxes.Capacity do
       else
         Logger.info("sandboxes: a node has no disk for a disk snapshot",
           node: node_name,
-          ceiling_bytes: ceiling,
+          bytes: bytes,
+          ceiling_bytes: disk_snapshot_ceiling_bytes(snapshot, node),
           fits_budget: fits_budget,
           fits_filesystem: fits_filesystem
         )

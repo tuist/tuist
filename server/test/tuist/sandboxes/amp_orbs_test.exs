@@ -817,6 +817,8 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
         {:ok, %{"disks_synced" => true}}
       end)
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id, snapshot_id: snapshot_id}, _opts ->
         assert id == sandbox.id
         assert Repo.get!(DiskSnapshot, snapshot_id).state == :saving
@@ -872,6 +874,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read("https://github.com/acme/app.git")
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       assert {:ok, _} = AmpOrbs.dispatch(account, "amp-first", %{operation: "pause", snapshot_id: "proj-1"})
@@ -929,6 +932,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       expect(Nodes, :call, fn "node-b", "delete_disks", %{snapshot_id: id}, _opts ->
@@ -956,6 +960,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts ->
@@ -984,6 +989,8 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => false}} end)
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts ->
         {:error, "disks were not synced by the last pause"}
       end)
@@ -996,6 +1003,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert %Sandbox{state: :paused, residency_work_id: nil} = Repo.reload!(sandbox)
       assert Repo.all(DiskSnapshot) == []
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
       assert {:ok, %{state: :paused}} = AmpOrbs.dispatch(account, "amp-thread", params)
       assert [%DiskSnapshot{state: :ready, amp_snapshot_id: "proj-1"}] = Repo.all(DiskSnapshot)
@@ -1011,6 +1019,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       expect_setup_read()
       expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
 
       assert {:error, :snapshot_not_saved} =
                AmpOrbs.dispatch(account, "amp-thread", %{operation: "pause", snapshot_id: "proj-1"})

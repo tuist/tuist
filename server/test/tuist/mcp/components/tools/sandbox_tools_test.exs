@@ -232,6 +232,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
       source = sandbox_fixture(account: account, state: :paused, paused_at: DateTime.utc_now(), node_name: "node-a")
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == source.id -> {:ok, %{}} end)
       handle = %{"account_handle" => account.name}
 

@@ -144,7 +144,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     finish_command(build, 0)
     assert :ok = advance(build)
-    assert [{:pause, _pause}, {:save_disks, save}, {:delete, delete}] = node_calls()
+    assert [{:pause, _pause}, {:status, _status}, {:save_disks, save}, {:delete, delete}] = node_calls()
     assert save.sandbox_id == build.id
     refute Map.has_key?(save, :shutdown)
     assert delete.sandbox_id == build.id
@@ -885,7 +885,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     # No room on the filesystem: the finished builder stays, paused.
     connect.(%{available_bytes: 0})
     assert {:snooze, 60} = advance(build)
-    assert [{:pause, _pause}] = node_calls()
+    assert [{:pause, _pause}, {:status, _status}] = node_calls()
     assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
     assert %Sandbox{state: :paused} = Repo.get!(Sandbox, build.id)
 
@@ -893,7 +893,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     # replaces it.
     connect.(%{budget_bytes: Capacity.disk_ceiling_bytes(builder, node)})
     assert :ok = advance(build)
-    assert [{:save_disks, save}, {:delete, _delete}] = node_calls()
+    assert [{:status, _status}, {:save_disks, save}, {:delete, _delete}] = node_calls()
     assert %DiskSnapshot{state: :ready, repository: "acme/app"} = Repo.get!(DiskSnapshot, save.snapshot_id)
     refute Repo.get(Sandbox, build.id)
   end

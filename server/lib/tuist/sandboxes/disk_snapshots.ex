@@ -451,15 +451,20 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     }
 
     attrs = Map.merge(attrs, key)
-    insert = fn -> %DiskSnapshot{} |> DiskSnapshot.create_changeset(attrs) |> Repo.insert() end
 
     with {:ok, node} <- connected_node(node_name),
+         attrs = Map.put(attrs, :disk_bytes, measured_disk_bytes(sandbox)),
+         insert = fn -> %DiskSnapshot{} |> DiskSnapshot.create_changeset(attrs) |> Repo.insert() end,
          {:ok, snapshot} <- reserve_disk(sandbox, node, attrs, insert, opts) do
       case Nodes.call(node_name, "save_disks", save_args(sandbox, snapshot, opts), timeout: @save_timeout) do
         {:ok, data} ->
           {:ok, ready} =
             snapshot
-            |> DiskSnapshot.update_changeset(%{state: :ready, last_used_at: now(), disk_bytes: data["bytes"]})
+            |> DiskSnapshot.update_changeset(%{
+              state: :ready,
+              last_used_at: now(),
+              disk_bytes: if(sandbox.platform == :darwin, do: data["bytes"], else: snapshot.disk_bytes)
+            })
             |> Repo.update()
 
           release_macos_slot(sandbox)
@@ -480,6 +485,25 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
           delete(snapshot)
           {:error, reason}
       end
+    end
+  end
+
+  # A Linux snapshot clones the sandbox's rootfs and workspace, so it
+  # reserves the blocks the node measures them allocating, shared or not
+  # (a paused sandbox's `disks_bytes` in `status`), instead of its ceiling,
+  # which counts a whole workspace image: on 2026-12-12 a host with room for
+  # a sandbox's real disks refused to snapshot it for its 30 GiB ceiling.
+  # That is the most the clone can come to hold alone once the sandbox, its
+  # template and the snapshot it was created from diverge or go. The jail's
+  # reported use is not: it leaves out the blocks shared with that snapshot.
+  # A node that does not measure them (an older daemon) leaves `disk_bytes`
+  # unset and the ceiling reserved.
+  defp measured_disk_bytes(%Sandbox{platform: :darwin}), do: nil
+
+  defp measured_disk_bytes(%Sandbox{id: id, node_name: node_name}) do
+    case Nodes.call(node_name, "status", %{sandbox_id: id}, []) do
+      {:ok, %{"state" => "paused", "disks_bytes" => bytes}} when is_integer(bytes) and bytes > 0 -> bytes
+      _status -> nil
     end
   end
 
@@ -1075,7 +1099,10 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     do: MacosCapacity.reserve_snapshot_copy(node, snapshot, insert)
 
   defp reserve_copy(snapshot, node, insert),
-    do: Capacity.reserve_disk_snapshot(node, snapshot, insert, budget_percent: copy_budget_percent(snapshot))
+    do:
+      Capacity.reserve_disk_snapshot(node, Map.take(snapshot, [:workspace_gb, :template]), insert,
+        budget_percent: copy_budget_percent(snapshot)
+      )
 
   # Enough nodes hold the lineage, or the snapshot has its most copies.
   defp enough?({holders, room}, wanted), do: holders >= wanted or room <= 0

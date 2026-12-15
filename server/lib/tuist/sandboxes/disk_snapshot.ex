@@ -21,7 +21,10 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   `platform` is the OS of the sandbox it was saved from. A macOS host keeps
   its snapshots as stopped Tart VMs whose overlay holds only what the guest
   wrote, measured as `disk_bytes`; they are archived and copied like Linux
-  ones, but only onto hosts running the image they were saved from.
+  ones, but only onto hosts running the image they were saved from. A
+  Linux snapshot's `disk_bytes` is the blocks its source's rootfs and
+  workspace allocated when the save measured them, which it reserves on
+  its node instead of its ceiling (`DiskSnapshots.save/2`).
 
   A user snapshot is one an account took of its own sandbox through the API
   (`Tuist.Sandboxes.snapshot/3`): it has an `expires_at`, which neither Amp's
@@ -107,6 +110,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :repository,
       :setup_sha256,
       :platform,
+      :disk_bytes,
       :commit_sha,
       :expires_at,
       :name,
