@@ -90,12 +90,21 @@ defmodule Tuist.Sandboxes.Devin.Client do
   def session_status(token, session_id) do
     id = String.replace_prefix(session_id, "devin-", "")
 
-    with {:ok, %{"org_id" => org_id}} <- request(token, :get, "/v3/self", nil, ""),
+    with {:ok, org_id} <- org_id(token),
          {:ok, %{"status" => status}} <-
            request(token, :get, "/v3/organizations/#{encode(org_id)}/sessions/#{encode(id)}", nil, "") do
       {:ok, if(status == "exit", do: "terminated", else: status)}
     else
       {:error, :not_found} -> {:ok, "terminated"}
+      {:ok, _body} -> {:error, :unexpected_response}
+      error -> error
+    end
+  end
+
+  @doc "The ID of the Devin organization the token's service user belongs to."
+  def org_id(token) do
+    case request(token, :get, "/v3/self", nil, "") do
+      {:ok, %{"org_id" => "org-" <> _ = org_id}} -> {:ok, org_id}
       {:ok, _body} -> {:error, :unexpected_response}
       error -> error
     end

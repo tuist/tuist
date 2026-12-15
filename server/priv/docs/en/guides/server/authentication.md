@@ -35,7 +35,7 @@ Tuist recognizes these CI providers and maps their tokens to projects through yo
 - GitHub Actions
 - CircleCI
 
-[Amp](#amp-orbs) orbs authenticate through Amp workspaces you connect to your Tuist account, and [Claude Code sessions](#claude-code-sessions) through the Claude Code environments you connect to run on Tuist Sandboxes.
+[Amp](#amp-orbs) orbs authenticate through Amp workspaces you connect to your Tuist account, [Claude Code sessions](#claude-code-sessions) through the Claude Code environments you connect to run on Tuist Sandboxes, and [Devin sessions](#devin-sessions) through the Devin integration that runs them on Tuist Sandboxes.
 
 Any other identity provider that issues OpenID Connect tokens can authenticate through a [workload identity trust policy](#workload-identity-trust-policies) that you configure once for all current and future projects in your account, for example [Bitrise](#bitrise) or [Fly.io Machines](#flyio-machines).
 
@@ -68,6 +68,12 @@ Trust policies for the Amp issuer that you created before connecting a workspace
 Each Claude Code cloud session in a self-hosted environment carries an identity token that Anthropic signs (`CLAUDE_CODE_SESSION_ACCESS_TOKEN`). In environments you <.localized_link href="/guides/features/sandboxes/claude#claude-code">connect to run on Tuist Sandboxes</.localized_link>, Tuist passes it to the session as `TUIST_OIDC_TOKEN`, so the Tuist CLI and the `tuist_ex` Mix tasks sign in on their own.
 
 Tuist verifies Anthropic's signature and accepts the token only when it is a session token (`ccr:role` is `session_worker`) whose environment, named in its audience, is connected to a Tuist account and enabled. Every session of a connected environment gets CI access to all current and future projects owned by the account, including cache uploads, and can create and use the account's sandboxes and start its remote builds, like a member of the account. So anyone your Claude organization lets use the environment can publish to your cache, start sandboxes, such as a Mac to build on, and start remote builds. A session's Tuist sessions expire after one hour or with its identity token, whichever comes first; the token is the one the session started with and lasts four hours by default, so a longer session loses Tuist access until its next message resumes it on a new runner. Disconnect or disable the environment to stop new sign-ins.
+
+### Devin sessions {#devin-sessions}
+
+Each Devin session has an identity token that Devin signs. In sessions that Tuist runs on the `tuist-linux` and `tuist-macos` outposts of your <.localized_link href="/guides/features/sandboxes/devin">Devin integration</.localized_link>, the Tuist CLI and the Gradle plugin find the session's token, exchange it with Devin for one addressed to Tuist, and sign in on their own, without a stored token or a login step.
+
+Tuist verifies Devin's signature and accepts the token only when its audience is `tuist`, its Devin organization is the one connected to a Tuist account, and Tuist runs a sandbox for its session. The session gets CI access to all current and future projects owned by the account, including cache uploads, but no access to sandboxes or remote builds, because anyone your Devin organization lets start sessions reaches it. Disconnect Devin to stop new sign-ins; sessions that were already issued stay valid until they expire after one hour.
 
 ### Workload identity trust policies {#workload-identity-trust-policies}
 
@@ -188,7 +194,7 @@ Do not print or commit the token itself. Every Machine in the authorized Fly app
 
 ### OIDC token scopes {#oidc-token-scopes}
 
-OIDC tokens are granted the `ci` scope group. For GitHub Actions and CircleCI, this provides access to all projects connected to the repository. For connected Amp workspaces, connected Claude Code environments and workload identity trust policies, Bitrise's included, this provides access to all current and future projects owned by the selected account, without granting project creation, project administration, runner administration, or account-member administration. See [Scope groups](#scope-groups) for details about what the `ci` scope includes.
+OIDC tokens are granted the `ci` scope group. For GitHub Actions and CircleCI, this provides access to all projects connected to the repository. For connected Amp workspaces, connected Claude Code environments, Devin sessions and workload identity trust policies, Bitrise's included, this provides access to all current and future projects owned by the selected account, without granting project creation, project administration, runner administration, or account-member administration. See [Scope groups](#scope-groups) for details about what the `ci` scope includes.
 
 > [!TIP]
 > **Security benefits**
@@ -216,7 +222,7 @@ For CI, use either:
 - <.localized_link href="/guides/server/authentication#setting-up-oidc-authentication">OIDC authentication</.localized_link> (recommended when available)
 - <.localized_link href="/guides/server/authentication#continuous-integration">Account token authentication</.localized_link> via `TUIST_TOKEN`
 
-With OIDC, the plugin needs no login step and no Tuist CLI on the runner. On GitHub Actions (with `permissions: id-token: write`) and CircleCI, with a [Bitrise trust policy](#bitrise), or with a `TUIST_OIDC_TOKEN` and `TUIST_OIDC_ACCOUNT` from a <.localized_link href="/guides/server/authentication#workload-identity-trust-policies">workload identity trust policy</.localized_link>, the plugin exchanges the identity token itself when neither `TUIST_TOKEN` nor stored credentials are present. It keeps the session in memory for the build and never writes it to the credentials file. `TUIST_TOKEN` takes precedence over stored credentials, and both take precedence over OIDC.
+With OIDC, the plugin needs no login step and no Tuist CLI on the runner. On GitHub Actions (with `permissions: id-token: write`) and CircleCI, with a [Bitrise trust policy](#bitrise), in a [Devin session](#devin-sessions), or with a `TUIST_OIDC_TOKEN` and `TUIST_OIDC_ACCOUNT` from a <.localized_link href="/guides/server/authentication#workload-identity-trust-policies">workload identity trust policy</.localized_link>, the plugin exchanges the identity token itself when neither `TUIST_TOKEN` nor stored credentials are present. It keeps the session in memory for the build and never writes it to the credentials file. `TUIST_TOKEN` takes precedence over stored credentials, and both take precedence over OIDC.
 
 For self-hosted Tuist servers, define the server URL in `tuist.toml` (for example `url = "https://tuist.your-company.com"`) and run the standard login flow. The URL is resolved from the same configuration file used by the plugin.
 

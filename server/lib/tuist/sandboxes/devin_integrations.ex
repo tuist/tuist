@@ -46,14 +46,16 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
          :ok <- Xcode.served(blank_to_nil(params["xcode_version"])),
          :ok <- authorize(account_id, user),
          {:ok, outposts} <- ensure_outposts(token),
-         :ok <- same_devin_account(get(account_id), outposts) do
+         :ok <- same_devin_account(get(account_id), outposts),
+         {:ok, org_id} <- Client.org_id(token) do
       attrs =
         params
         |> Map.take(["xcode_version", "max_sessions"])
         |> Map.merge(%{
           "api_token" => token,
           "linux_outpost_id" => outposts["linux"],
-          "macos_outpost_id" => outposts["macos"]
+          "macos_outpost_id" => outposts["macos"],
+          "devin_org_id" => org_id
         })
 
       mutate(account_id, user, fn account ->
@@ -82,7 +84,8 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
                    api_token: nil,
                    token_fingerprint: nil,
                    linux_outpost_id: nil,
-                   macos_outpost_id: nil
+                   macos_outpost_id: nil,
+                   devin_org_id: nil
                  )
                  |> Repo.update(),
                {:ok, _job} <- Oban.insert(DevinSessionWorker.new_cleanup(integration)) do
@@ -117,6 +120,47 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
       set: [last_polled_at: DateTime.utc_now(:second), last_error: error]
     )
   end
+
+  @doc """
+  Stores the Devin organization of an integration connected before Tuist
+  kept it, so its sessions can sign in (`session_account/2`).
+  """
+  def ensure_org_id(%DevinIntegration{devin_org_id: nil, api_token: token} = integration) when is_binary(token) do
+    with {:ok, org_id} <- Client.org_id(token) do
+      integration |> DevinIntegration.changeset(%{"devin_org_id" => org_id}) |> Repo.update()
+    end
+  end
+
+  def ensure_org_id(%DevinIntegration{} = integration), do: {:ok, integration}
+
+  @doc """
+  The account a Devin session signs in to with its identity token: the one
+  whose enabled integration serves `org_id`, while Tuist runs the session
+  (`devin_id`) on one of the integration's sandboxes. Sessions running on
+  Devin's own machines, or on another account's, get nothing.
+  """
+  def session_account(org_id, devin_id) when is_binary(org_id) and is_binary(devin_id) do
+    query =
+      from i in DevinIntegration,
+        join: s in Sandbox,
+        on: s.devin_integration_id == i.id and s.devin_session_id == ^devin_id,
+        where: i.devin_org_id == ^org_id and i.enabled and not is_nil(i.api_token),
+        limit: 1,
+        preload: [:account],
+        select: i
+
+    case Repo.one(query) do
+      %DevinIntegration{account: account} = integration ->
+        if FeatureFlags.devin_integration_enabled?(account),
+          do: {:ok, account, integration},
+          else: {:error, :devin_session_not_served}
+
+      nil ->
+        {:error, :devin_session_not_served}
+    end
+  end
+
+  def session_account(_org_id, _devin_id), do: {:error, :devin_session_not_served}
 
   def acceptor_id(%DevinIntegration{id: id}), do: "tuist-" <> id
 

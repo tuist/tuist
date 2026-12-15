@@ -32,6 +32,8 @@ defmodule Tuist.Sandboxes.Workers.DevinPollWorker do
   def perform(%Oban.Job{args: %{"integration_id" => id}} = job) do
     case DevinIntegrations.get_by_id(id) do
       %DevinIntegration{enabled: true, api_token: token} = integration when is_binary(token) ->
+        # Its sessions sign in to Tuist by organization; a failure retries next poll.
+        _ = DevinIntegrations.ensure_org_id(integration)
         result = poll(integration)
         DevinIntegrations.record_poll(integration, error_message(result))
 

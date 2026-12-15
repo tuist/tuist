@@ -8,6 +8,9 @@ defmodule Tuist.OIDC do
   - Amp orbs, through account-connected Amp workspaces
   - Claude Code cloud sessions, through account-connected Claude Code
     environments (session tokens, `sk-ant-cc-<JWT>`)
+  - Devin sessions Tuist runs through an account's Devin integration
+    (`Tuist.Sandboxes.DevinIntegrations.session_account/2`), with the token
+    Devin's `devin-oidc token --audience tuist` exchanges for them
   - Commands in member sandboxes, through the identity token Tuist minted
     for each (`Tuist.Sandboxes.CommandCredentials`)
   - Configured workload identity providers, including Bitrise: its
@@ -45,6 +48,9 @@ defmodule Tuist.OIDC do
   @claude_code_token_prefix "sk-ant-cc-"
   @claude_code_issuer "ccr"
   @claude_code_jwks_uri "https://api.anthropic.com/v1/code/.well-known/jwks.json"
+  # https://docs.devin.ai/product-guides/oidc
+  @devin_issuer "https://app.devin.ai"
+  @devin_jwks_uri "https://app.devin.ai/.well-known/jwks.json"
 
   def claims(token, account_handle \\ nil)
 
@@ -65,6 +71,9 @@ defmodule Tuist.OIDC do
   defp issuer_claims(token, account_handle) do
     with {:ok, issuer} <- peek_issuer(token) do
       case provider(issuer) do
+        {:ok, :devin} ->
+          devin_claims(token)
+
         {:ok, provider} ->
           builtin_claims(token, issuer, provider)
 
@@ -93,6 +102,27 @@ defmodule Tuist.OIDC do
       error -> error
     end
   end
+
+  # Devin signs a session's exchanged tokens for the audience it was asked
+  # for, naming the session and its organization; the general token a
+  # session holds has no audience, so it is refused here.
+  defp devin_claims(token) do
+    with {:ok, claims} <- verify(token, @devin_jwks_uri),
+         :ok <- audience_includes(claims, @audience),
+         %{"org_id" => "org-" <> _ = org_id, "devin_id" => "devin-" <> _ = devin_id} <- claims do
+      {:ok, %{devin_org_id: org_id, devin_session_id: devin_id}}
+    else
+      %{} -> {:error, :invalid_token}
+      error -> error
+    end
+  end
+
+  @doc """
+  A Devin token's identity under `account_handle`'s trust policies, for
+  Devin sessions Tuist doesn't run, which an account can still trust like any
+  workload identity.
+  """
+  def devin_policy_claims(token, account_handle), do: Workload.claims(token, @devin_issuer, account_handle)
 
   @doc """
   The verified claims of a GitHub Actions token minted for `audience`.
@@ -251,6 +281,7 @@ defmodule Tuist.OIDC do
   end
 
   defp provider(@amp_issuer), do: {:ok, :amp}
+  defp provider(@devin_issuer), do: {:ok, :devin}
 
   defp provider(@circleci_issuer_prefix <> org_id = issuer) do
     if org_id == "" do

@@ -17,6 +17,7 @@ defmodule TuistWeb.API.OIDCController do
   alias Tuist.Projects
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.DevinIntegrations
   alias Tuist.VCS
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.RemoteIp
@@ -185,6 +186,14 @@ defmodule TuistWeb.API.OIDCController do
             "This Claude Code environment is not connected to a Tuist account. Connect it to a Tuist account with sandboxes to run its sessions on Tuist."
         })
 
+      {:error, :devin_session_not_served} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          message:
+            "Tuist runs no sandbox for this Devin session. Devin sessions sign in to the Tuist account whose Devin integration runs them, on its tuist-linux or tuist-macos outpost."
+        })
+
       {:error, :sandbox_command_not_running} ->
         conn
         |> put_status(:unauthorized)
@@ -252,6 +261,30 @@ defmodule TuistWeb.API.OIDCController do
   defp authorized_account(%{claude_code_environment_id: environment_id}, _token, _account_handle) do
     with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id) do
       {:ok, account, %{"all_projects" => true, "scopes" => @agent_scopes, "agent_environment_id" => id}}
+    end
+  end
+
+  # A Devin session Tuist runs for a connected integration builds with the
+  # account's cache and reports its builds and tests, as CI does. Unlike
+  # Claude Code sessions, it gets no sandbox access: anyone who can start
+  # sessions in the Devin organization reaches it, and Devin runs its
+  # session machines itself. A session Tuist doesn't run can still match the
+  # account's own Devin trust policies.
+  defp authorized_account(%{devin_org_id: org_id, devin_session_id: devin_id}, token, account_handle) do
+    case DevinIntegrations.session_account(org_id, devin_id) do
+      {:ok, account, _integration} ->
+        {:ok, account, %{"all_projects" => true, "scopes" => ["ci"]}}
+
+      {:error, :devin_session_not_served} = error when is_binary(account_handle) ->
+        with {:ok, identity} <- OIDC.devin_policy_claims(token, account_handle),
+             {:ok, _account, _grant} = authorized <- authorized_account(identity) do
+          authorized
+        else
+          _ -> error
+        end
+
+      error ->
+        error
     end
   end
 

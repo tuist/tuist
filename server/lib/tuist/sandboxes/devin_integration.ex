@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.DevinIntegration do
     field :enabled, :boolean, default: true
     field :linux_outpost_id, :string
     field :macos_outpost_id, :string
+    field :devin_org_id, :string
     field :xcode_version, :string
     field :max_sessions, :integer, default: 10
     field :last_error, :string
@@ -30,10 +31,12 @@ defmodule Tuist.Sandboxes.DevinIntegration do
   def changeset(integration, attrs) do
     integration
     |> cast(attrs, [:api_token, :linux_outpost_id, :macos_outpost_id, :xcode_version, :max_sessions])
+    |> cast(attrs, [:devin_org_id])
     |> update_change(:api_token, &String.trim/1)
     |> validate_required([:api_token, :linux_outpost_id, :macos_outpost_id])
     |> validate_length(:api_token, max: 4096)
     |> validate_format(:api_token, ~r/^cog_[A-Za-z0-9_-]+$/)
+    |> unique_constraint(:devin_org_id)
     |> validate_number(:max_sessions, greater_than: 0, less_than_or_equal_to: 100)
     |> put_fingerprint()
     |> put_change(:enabled, true)

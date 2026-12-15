@@ -444,6 +444,63 @@ defmodule TuistWeb.API.OIDCControllerTest do
     end
   end
 
+  describe "POST /api/auth/oidc/token with a Devin session token" do
+    setup do
+      stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
+      stub(Tuist.FeatureFlags, :devin_integration_enabled?, fn _account -> true end)
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      integration =
+        Tuist.Repo.insert!(%Tuist.Sandboxes.DevinIntegration{
+          account_id: account.id,
+          api_token: "cog_test",
+          linux_outpost_id: "op_linux",
+          macos_outpost_id: "op_mac",
+          devin_org_id: "org-connected"
+        })
+
+      SandboxesFixtures.sandbox_fixture(
+        account: account,
+        devin_integration_id: integration.id,
+        devin_session_id: "devin-running"
+      )
+
+      %{account: account, integration: integration}
+    end
+
+    test "grants a session Tuist runs CI access to the integration's account, without sandbox access", %{
+      conn: conn,
+      account: account
+    } do
+      response = conn |> exchange_devin_token() |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
+      assert claims["all_projects"] == true
+    end
+
+    test "refuses a session Tuist doesn't run, or one of another Devin organization", %{conn: conn} do
+      assert conn |> exchange_devin_token(%{"devin_id" => "devin-elsewhere"}) |> json_response(:forbidden)
+
+      assert build_conn()
+             |> exchange_devin_token(%{"org_id" => "org-other"})
+             |> json_response(:forbidden)
+    end
+
+    test "refuses sessions once Devin is disconnected", %{conn: conn, integration: integration} do
+      integration |> Ecto.Changeset.change(enabled: false, api_token: nil) |> Tuist.Repo.update!()
+
+      assert conn |> exchange_devin_token() |> json_response(:forbidden)
+    end
+
+    test "refuses a session's general token, which names no audience", %{conn: conn} do
+      conn = exchange_devin_token(conn, %{"aud" => nil, "token_use" => "general"})
+
+      assert json_response(conn, :unauthorized)
+    end
+  end
+
   defp ghes_installation_fixture(account) do
     {:ok, _installation} =
       Tuist.VCS.create_github_app_installation(%{
@@ -483,6 +540,36 @@ defmodule TuistWeb.API.OIDCControllerTest do
     conn
     |> put_req_header("content-type", "application/json")
     |> post(~p"/api/auth/oidc/token", %{token: prefix <> token})
+  end
+
+  defp exchange_devin_token(conn, claims \\ %{}) do
+    jwk = JOSE.JWK.generate_key({:rsa, 2048})
+    {_, public_jwk} = jwk |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+    jwks = %{"keys" => [Map.merge(public_jwk, %{"use" => "sig", "alg" => "RS256", "kid" => "devin-key"})]}
+    now = DateTime.to_unix(DateTime.utc_now())
+
+    claims =
+      %{
+        "iss" => "https://app.devin.ai",
+        "sub" => "org_id:org-connected",
+        "aud" => "tuist",
+        "iat" => now,
+        "nbf" => now,
+        "exp" => now + 60,
+        "org_id" => "org-connected",
+        "devin_id" => "devin-running"
+      }
+      |> Map.merge(claims)
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    {_, token} =
+      jwk |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => "devin-key"}, JOSE.JWT.from_map(claims)) |> JOSE.JWS.compact()
+
+    stub(Req, :get, fn "https://app.devin.ai/.well-known/jwks.json", _opts -> {:ok, %{status: 200, body: jwks}} end)
+
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> post(~p"/api/auth/oidc/token", %{token: token})
   end
 
   defp exchange_bitrise(conn, claims, account_handle \\ nil) do

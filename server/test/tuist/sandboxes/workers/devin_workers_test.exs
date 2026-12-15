@@ -110,8 +110,12 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
 
       assert {:error, :unauthorized} = DevinPollWorker.poll(integration)
 
+      expect(Client, :org_id, fn _token -> {:ok, "org-backfilled"} end)
       assert :ok = perform_job(DevinPollWorker, %{integration_id: integration.id})
-      assert Repo.reload(integration).last_error =~ "Outposts write"
+      integration = Repo.reload(integration)
+      assert integration.last_error =~ "Outposts write"
+      # An integration connected before Tuist kept its organization gets it on its next poll.
+      assert integration.devin_org_id == "org-backfilled"
     end
 
     test "a session another worker claimed first starts nothing", %{integration: integration} do

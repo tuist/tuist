@@ -13,6 +13,7 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
   setup do
     user = user_fixture()
     stub(Tuist.FeatureFlags, :devin_integration_enabled?, fn _ -> true end)
+    stub(Client, :org_id, fn _token -> {:ok, "org-" <> Ecto.UUID.generate()} end)
     %{user: user, account: user.account}
   end
 
@@ -25,11 +26,13 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
     token = "cog_#{Ecto.UUID.generate()}"
     expect(Client, :outposts, fn ^token -> {:ok, [outpost("op_mac", "tuist-macos"), outpost("op_x", "other")]} end)
     expect(Client, :create_outpost, fn ^token, "tuist-linux", "linux", _ -> {:ok, outpost("op_linux", "tuist-linux")} end)
+    expect(Client, :org_id, fn ^token -> {:ok, "org-first"} end)
 
     assert {:ok, integration} = DevinIntegrations.connect(account.id, user, %{"api_token" => " #{token}\n"})
     assert integration.api_token == token
     assert integration.linux_outpost_id == "op_linux"
     assert integration.macos_outpost_id == "op_mac"
+    assert integration.devin_org_id == "org-first"
 
     assert [[encrypted]] =
              Repo.query!("SELECT api_token FROM devin_integrations WHERE account_id=$1", [account.id]).rows

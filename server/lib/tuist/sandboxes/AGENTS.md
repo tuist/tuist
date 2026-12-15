@@ -420,7 +420,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   polling; canary and production need the account's `:devin_integration`
   flag on top of a sandbox flag. The claim's connect token is the session's credential: it travels
   Vault-encrypted in job args and only in the command's env, never in rows
-  or logs.
+  or logs. `devin_org_id` (from `GET /v3/self`, stored at connect and
+  backfilled by the poll worker) lets `session_account/2` admit a Devin
+  session identity token for a session the integration runs; see
+  `../oidc/AGENTS.md`.
 - Claude Code cloud environments (`kind: :claude_code`, `ccpool_...`) are
   agent environments the Managed Agents `Manager` skips. Users pick the OS
   by picking the environment in Claude Code, so each runs its own platform.
