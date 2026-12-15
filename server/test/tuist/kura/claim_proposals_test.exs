@@ -363,9 +363,22 @@ defmodule Tuist.Kura.ClaimProposalsTest do
 
       assert {:ok, %{open: 0}} = ClaimProposals.sweep(@today)
 
-      assert_receive {_event, ^ref, %{count: 1}, %{plan: "pro", region: "us-east"}}
+      assert_receive {_event, ^ref, %{count: 1}, %{plan: "pro", region: "us-east", customer: "true"}}
       assert ClaimProposals.open_proposal_for(account) == nil
       assert [%ClaimProposal{status: :superseded, resolved_by: "sweep"}] = Repo.all(ClaimProposal)
+    end
+
+    test "a clamp on Tuist's own tenant is reported as not a customer's" do
+      user = AccountsFixtures.user_fixture(handle: "tuistdev")
+      account = Accounts.get_account_from_user(user)
+      BillingFixtures.subscription_fixture(account_id: account.id, plan: :pro)
+      account |> insert_server!("us-east") |> pin!("256Gi")
+      seed_churn_rollups(account, 14, @today)
+      ref = TelemetryCapture.attach_event_handlers([Telemetry.event_name_claim_clamped_at_ceiling()])
+
+      assert {:ok, _summary} = ClaimProposals.sweep(@today)
+
+      assert_receive {_event, ^ref, %{count: 1}, %{plan: "pro", region: "us-east", customer: "false"}}
     end
 
     test "an account's own ceiling lets sizing grow it past its plan's", %{account: account, server: server} do

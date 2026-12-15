@@ -2267,7 +2267,7 @@ versions in ClickHouse `command_events` against the proxy fix it lacks.
 
 ```promql
 sum by (cluster, plan, region) (
-  increase(tuist_kura_lifecycle_claim_clamped_at_ceiling_count{cluster="tuist-production"}[30m])
+  increase(tuist_kura_lifecycle_claim_clamped_at_ceiling_count{cluster="tuist-production", customer!="false"}[30m])
 )
 ```
 
@@ -2311,6 +2311,12 @@ the region whose ring asked for the most; `plan` is the sizing plan
 (`AccountPolicies.sizing_plan/1`). Account is never a label: read it from the
 log line. `sum by` because the sweep runs on one web pod per pass, not always
 the same one.
+
+**Customers only.** `customer` is `"false"` for Tuist's own tenants (`tuist`
+and `tuistdev`, listed in `Tuist.Kura.Telemetry`), whose claims sit at the
+256Gi Enterprise ceiling on purpose, as in the retention rules above.
+`customer!="false"` also matches series from server pods that predate the
+label, which carry none.
 
 On 2026-11-27 this would have covered the eight pods that paged the
 retention rule: two accounts across four instances, all at 256Gi with

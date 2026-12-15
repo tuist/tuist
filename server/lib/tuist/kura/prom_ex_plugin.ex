@@ -119,8 +119,9 @@ defmodule Tuist.Kura.PromExPlugin do
             event_name: Telemetry.event_name_claim_clamped_at_ceiling(),
             description:
               "Claim sizing passes that found an account's ring short while its claim sat at the plan ceiling. " <>
-                "Counted every pass, so a clamped account reads as a steady rate.",
-            tags: [:plan, :region]
+                "Counted every pass, so a clamped account reads as a steady rate. " <>
+                "customer is false for Tuist's own tenants.",
+            tags: [:plan, :region, :customer]
           ),
           counter(
             @metric_prefix ++ [:provision_refused, :count],
