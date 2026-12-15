@@ -3,13 +3,13 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
   # reaches it, so these cover the transport and not only the service functions.
   # Not async: the listener's processes use the shared database sandbox.
   use TuistTestSupport.Cases.DataCase, async: false
-  use Mimic
 
   alias Once.Events.V1.BatchAck
   alias Once.Events.V1.DependencyInventoryChunk
   alias Once.Events.V1.DependencyInventoryCompleted
   alias Once.Events.V1.DependencyInventoryCoverage
   alias Once.Events.V1.GetRunAckRequest
+  alias Once.Events.V1.GetServerCapabilitiesRequest
   alias Once.Events.V1.ResolvedDependency
   alias Once.Events.V1.RunCompleted
   alias Once.Events.V1.RunEvent
@@ -17,11 +17,10 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
   alias Once.Events.V1.RunEventBatch
   alias Once.Events.V1.RunEventService.Stub
   alias Once.Events.V1.RunStarted
-  alias Tuist.Environment
+  alias Once.Events.V1.ServerCapabilities
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.GRPCEndpoint
-  alias Tuist.OnceEvents.RunEventService
   alias Tuist.Projects
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -34,19 +33,18 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
     %{port: port, max_body_size: options[:max_body_size]}
   end
 
-  test "license support is only advertised when both rollout flags are enabled" do
-    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: true, declared_license: false} end)
-    assert RunEventService.get_server_capabilities(nil, nil).supported_features == ["dependency_inventory.v1"]
+  test "advertises dependency inventory and declared licenses without configuration", %{port: port} do
+    assert {:ok, channel} = GRPC.Stub.connect("localhost:#{port}", adapter: GRPC.Client.Adapters.Mint)
 
-    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: true, declared_license: true} end)
+    try do
+      assert {:ok, %ServerCapabilities{supported_features: features}} =
+               Stub.get_server_capabilities(channel, %GetServerCapabilitiesRequest{})
 
-    assert RunEventService.get_server_capabilities(nil, nil).supported_features == [
-             "dependency_inventory.v1",
-             "dependency_inventory.declared_license.v1"
-           ]
-
-    stub(Environment, :struo_dependency_reporting, fn -> %{inventory: false, declared_license: true} end)
-    assert RunEventService.get_server_capabilities(nil, nil).supported_features == []
+      assert "dependency_inventory.v1" in features
+      assert "dependency_inventory.declared_license.v1" in features
+    after
+      GRPC.Stub.disconnect(channel)
+    end
   end
 
   test "a stream whose body ends inside a message ends the call", %{port: port} do

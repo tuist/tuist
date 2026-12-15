@@ -1023,12 +1023,6 @@ config :tuist, Oban,
     {Oban.Plugins.Cron, crontab: crontab}
   ]
 
-config :tuist, :advertise_dependency_inventory, System.get_env("TUIST_STRUO_DEPENDENCY_INVENTORY_ENABLED") == "true"
-
-config :tuist,
-       :advertise_dependency_inventory_declared_license,
-       System.get_env("TUIST_STRUO_DEPENDENCY_INVENTORY_DECLARED_LICENSE_ENABLED") == "true"
-
 if !RuntimeConfig.peer_eligible?(mode) do
   config :tuist, Oban, peer: false
 end

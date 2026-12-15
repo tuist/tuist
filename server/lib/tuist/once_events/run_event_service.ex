@@ -63,26 +63,13 @@ defmodule Tuist.OnceEvents.RunEventService do
       max_unacked_events: @max_unacked_events,
       max_log_chunk_bytes: @max_log_chunk_bytes,
       required_features: [],
-      supported_features: dependency_features(),
+      supported_features: ["dependency_inventory.v1", "dependency_inventory.declared_license.v1"],
       log_ingestion_available: false,
       raw_event_retention_available: false,
       finalization_grace_ms: @finalization_grace_ms,
       dedup_retention_seconds: @dedup_retention_seconds,
       safe_literal_allowlist_version: @safe_literal_allowlist_version
     }
-  end
-
-  defp dependency_features do
-    case Environment.struo_dependency_reporting() do
-      %{inventory: true, declared_license: true} ->
-        ["dependency_inventory.v1", "dependency_inventory.declared_license.v1"]
-
-      %{inventory: true} ->
-        ["dependency_inventory.v1"]
-
-      _ ->
-        []
-    end
   end
 
   # ---- GetArgvHashKey ------------------------------------------------

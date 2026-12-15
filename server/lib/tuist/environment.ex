@@ -2711,13 +2711,6 @@ defmodule Tuist.Environment do
   def runner_cache_volumes_enabled?(:linux), do: Application.get_env(:tuist, :runner_linux_cache_volumes, false)
   def runner_cache_volumes_enabled?(:macos), do: Application.get_env(:tuist, :runner_macos_cache_volumes, false)
 
-  def struo_dependency_reporting do
-    %{
-      inventory: Application.get_env(:tuist, :advertise_dependency_inventory, false),
-      declared_license: Application.get_env(:tuist, :advertise_dependency_inventory_declared_license, false)
-    }
-  end
-
   @doc """
   Kubernetes namespace customer runner Pods live in. The
   webhook handler writes RunnerAssignment CRs into this
