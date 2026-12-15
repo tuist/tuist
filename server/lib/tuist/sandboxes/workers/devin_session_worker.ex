@@ -211,9 +211,19 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   defp run("finish", integration, %{"session_id" => session_id} = args) do
     status =
       case Client.devin(integration.api_token, session_id) do
-        {:ok, nil} -> "gone"
-        {:ok, entry} -> get_in(entry, ["status", "session_status"]) || "unknown"
-        {:error, _} -> "unknown"
+        # Out of the queue: a sleeping session leaves it too (seen 2026-12-11,
+        # where reading this as an end deleted a sleeping session's files).
+        {:ok, nil} ->
+          case Client.session_status(integration.api_token, session_id) do
+            {:ok, status} -> status
+            {:error, _} -> "unknown"
+          end
+
+        {:ok, entry} ->
+          get_in(entry, ["status", "session_status"]) || "unknown"
+
+        {:error, _} ->
+          "unknown"
       end
 
     case after_exit(status, System.system_time(:millisecond) < args["deadline_ms"]) do
@@ -233,7 +243,7 @@ defmodule Tuist.Sandboxes.Workers.DevinSessionWorker do
   # What a session's sandbox becomes once its worker exited, from how Devin
   # says the session ended.
   defp after_exit("suspended", _waiting?), do: :pause
-  defp after_exit(status, _waiting?) when status in ["terminated", "gone"], do: :delete
+  defp after_exit("terminated", _waiting?), do: :delete
   # The status can lag the worker's exit by a few seconds.
   defp after_exit(_status, true), do: :wait
   # Devin did not answer: keep the files, which a paused sandbox does until

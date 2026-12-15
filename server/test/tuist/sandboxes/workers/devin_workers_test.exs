@@ -286,8 +286,23 @@ defmodule Tuist.Sandboxes.Workers.DevinWorkersTest do
     test "deletes an ended session's sandbox", %{args: args, sandbox: sandbox} do
       sandbox_id = sandbox.id
       expect(Client, :devin, fn _, "s1" -> {:ok, nil} end)
+      expect(Client, :session_status, fn _, "s1" -> {:ok, "terminated"} end)
       expect(Sandboxes, :delete, fn %{id: ^sandbox_id} -> {:ok, sandbox} end)
       reject(&Sandboxes.pause/1)
+      expect(Client, :release, fn _, "s1", _ -> :ok end)
+
+      assert :ok = perform_job(DevinSessionWorker, finishing(args, 30_000))
+    end
+
+    test "pauses a sleeping session's sandbox that Devin dropped from the queue", %{
+      args: args,
+      sandbox: sandbox
+    } do
+      sandbox_id = sandbox.id
+      expect(Client, :devin, fn _, "s1" -> {:ok, nil} end)
+      expect(Client, :session_status, fn _, "s1" -> {:ok, "suspended"} end)
+      expect(Sandboxes, :pause, fn %{id: ^sandbox_id} -> {:ok, sandbox} end)
+      reject(&Sandboxes.delete/1)
       expect(Client, :release, fn _, "s1", _ -> :ok end)
 
       assert :ok = perform_job(DevinSessionWorker, finishing(args, 30_000))

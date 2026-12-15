@@ -79,10 +79,32 @@ defmodule Tuist.Sandboxes.Devin.Client do
 
   def session_id(%{"metadata" => %{"session_id" => id}}), do: id
 
-  defp request(token, method, path, body \\ nil) do
+  @doc """
+  How the session stands according to the session itself, for a session no
+  longer in the queue: Devin drops a sleeping session from the queue too, so
+  a missing entry does not mean it ended. Answers `"terminated"` for a session
+  that exited or no longer exists, else Devin's status (`"suspended"`,
+  `"running"`, ...). The queue's session ID is the session's with `devin-` in
+  front.
+  """
+  def session_status(token, session_id) do
+    id = String.replace_prefix(session_id, "devin-", "")
+
+    with {:ok, %{"org_id" => org_id}} <- request(token, :get, "/v3/self", nil, ""),
+         {:ok, %{"status" => status}} <-
+           request(token, :get, "/v3/organizations/#{encode(org_id)}/sessions/#{encode(id)}", nil, "") do
+      {:ok, if(status == "exit", do: "terminated", else: status)}
+    else
+      {:error, :not_found} -> {:ok, "terminated"}
+      {:ok, _body} -> {:error, :unexpected_response}
+      error -> error
+    end
+  end
+
+  defp request(token, method, path, body \\ nil, prefix \\ "/opbeta/outposts") do
     options = [
       method: method,
-      url: Environment.devin_api_url() <> "/opbeta/outposts" <> path,
+      url: Environment.devin_api_url() <> prefix <> path,
       auth: {:bearer, token},
       receive_timeout: 30_000,
       retry: false
