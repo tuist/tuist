@@ -45,6 +45,7 @@ defmodule Tuist.Repo.Migrations.CreateDevinIntegrations do
 
     # ADD COLUMN IF NOT EXISTS still adds an inline REFERENCES constraint when
     # the column exists, so the foreign key is added on its own.
+    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute("""
     DO $$
     BEGIN
