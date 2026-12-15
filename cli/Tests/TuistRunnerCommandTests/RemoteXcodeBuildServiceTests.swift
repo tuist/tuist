@@ -1,3 +1,4 @@
+import ArgumentParser
 import FileSystem
 import FileSystemTesting
 import Foundation
@@ -79,6 +80,12 @@ struct RemoteXcodeBuildServiceTests {
         #expect(options == .init(detach: true, preview: false))
         #expect(RemoteXcodeBuildCommand.delegatedArguments(in: ["xcodebuild", "build", "--remote"]) == ["build", "--remote"])
         #expect(RemoteXcodeBuildCommand.delegatedArguments(in: ["xcodebuild", "build", "-scheme", "App"]) == nil)
+    }
+
+    @Test func command_shows_its_help_instead_of_sending_help_to_the_runner() async throws {
+        let command = try RemoteXcodeBuildCommand.parse(["--remote", "--help"])
+
+        await #expect(throws: CleanExit.self) { try await command.run() }
     }
 }
 

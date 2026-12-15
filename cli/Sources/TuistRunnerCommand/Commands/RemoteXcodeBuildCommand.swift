@@ -41,6 +41,10 @@ public struct RemoteXcodeBuildCommand: AsyncParsableCommand {
     }
 
     public func run() async throws {
+        // Passthrough capture takes `--help` too, so it never reaches ArgumentParser's own help.
+        if xcodebuildArguments.contains(where: { ["--help", "-h", "-help"].contains($0) }) {
+            throw CleanExit.helpRequest(self)
+        }
         let (arguments, options) = Self.split(
             xcodebuildArguments,
             options: .init(detach: detach, preview: !noPreview, path: path)
