@@ -133,16 +133,16 @@ defmodule Tuist.Runners.ConcurrencySizingTest do
   end
 
   test "honors the absolute ceiling without reducing existing grants", %{account: account, now: now} do
-    # Forty guests a day ask for 400/1200 with headroom; 50% of 240/720 would
-    # allow 360/1080, so the ceiling is what stops it.
-    configure_macos(account, 240, 720, now)
+    # Forty guests a day ask for 400/1200 with headroom; 50% of 320/960 would
+    # allow 480/1440, so the ceiling is what stops it.
+    configure_macos(account, 320, 960, now)
     for days_ago <- [1, 2], _ <- 1..40, do: session(account, now, days_ago, :macos, 8, 24)
-    assert {:ok, %{vcpus: 256, memory_gb: 768}} = ConcurrencySizing.grow(account, :macos, :daily, now)
+    assert {:ok, %{vcpus: 384, memory_gb: 1152}} = ConcurrencySizing.grow(account, :macos, :daily, now)
 
     # A larger contract remains above the automatic ceiling, untouched.
-    configure_macos(account, 384, 1152, now)
+    configure_macos(account, 448, 1344, now)
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :macos, :daily, now)
-    assert Concurrency.limits_for(account, :macos) == %{vcpus: 384, memory_gb: 1152}
+    assert Concurrency.limits_for(account, :macos) == %{vcpus: 448, memory_gb: 1344}
   end
 
   test "grows a low limit hourly and past doubling, a high one at most 50% a day", %{account: account, now: now} do
