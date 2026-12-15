@@ -1314,8 +1314,8 @@ runnersFleetLinux:
     cpuPMModes: [pm, pmavic, pinpm, pinpmavic]
     pinModes: [pin, pinpm, pinpmavic]
     testKernel:
-      url: https://github.com/tuist/tuist/releases/download/kata-kvm-kernel-thp-always-test/vmlinux-kata-kvm-thp-always-test
-      sha256: 450c555d3a224adaee738d0e7611e2198738faf567af1b449c77d09e37b0729c
+      url: https://github.com/tuist/tuist/releases/download/kata-kvm-kernel-sched-test/vmlinux-kata-kvm-sched-test
+      sha256: 371b742671c17076ade3b6bf13b6e1975d1e1e0cbb233a4821ff25a5f6446ced
       path: /opt/kata/share/kata-containers/vmlinux-tuist-test.container
   # Whole cores per runner Pod on the v1.36 runner host, which carries
   # tuist.dev/pod-level-resource-managers=true. Odd shapes keep shared cores.

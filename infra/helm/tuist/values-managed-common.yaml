@@ -766,6 +766,8 @@ runnersFleetLinux:
     - osVersion: ubuntu-24.04
       default: true
     - osVersion: ubuntu-22.04
+  kataVCPUPinning:
+    enabled: true
   nestedVirtualization:
     enabled: true
     defaultEnabled: true
