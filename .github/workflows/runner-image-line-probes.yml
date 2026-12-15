@@ -181,6 +181,33 @@ jobs:
             echo "::endgroup::"
           done
           exit "${failed}"
+      - name: Simulator runtime registrations
+        env:
+          LINE: ${{ matrix.line.line }}
+        run: |
+          set -euo pipefail
+          # A runtime registered twice (a cryptex copy next to the disk image)
+          # gets its disk image unmounted by simdiskimaged ("preferring cryptex
+          # variant") 30 s to minutes into a job, under running tests, while
+          # every check above still passes (0.88.3 and 0.88.4). simdiskimaged
+          # adds the second registration a few minutes after boot (images.plist
+          # rewritten 4 minutes in on a 0.88.4 runner), so look until the VM
+          # has been up 5 minutes.
+          boot="$(sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+),.*/\1/')"
+          while :; do
+            dups="$( { sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist |
+                grep -o 'com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9.-]*'
+              xcrun simctl runtime list -j | jq -r '.[] | .runtimeIdentifier' | sed 's/^/simctl:/'
+            } | sort | uniq -d | sed 's/^simctl://' | sort -u)"
+            [ -n "${dups}" ] && break
+            [ $(( $(date +%s) - boot )) -ge 300 ] && break
+            sleep 15
+          done
+          if [ -n "${dups}" ]; then
+            echo "::error title=Line ${LINE}::simulator runtimes registered more than once: $(tr '\n' ' ' <<< "${dups}")"
+            exit 1
+          fi
+          echo "Every simulator runtime is registered once."
 
   linux:
     # The watchdog bounds jobs whose name starts with `Linux `.

@@ -167,7 +167,15 @@ minute). On macOS 27 guests (27.2-macos-27: 4 of 5) and with Xcode 27.3 beta
 (0 of 4) simdiskimaged does not register every runtime that way, so the step
 keeps the runtimes that did become disk images, warns with the ones left as
 cryptexes and does not hold the release; it restores the original
-`images.plist` only when a runtime goes missing or none converted. The step
+`images.plist` only when none converted. When some converted but a runtime is
+still not available after the wait, the build fails and names the runtime.
+The wait is 45 s per runtime: 10 runtimes took about 4 minutes, and with
+Xcode 27.3's four more, bundle-27 had 13 of 14 available when the old fixed
+5 minutes ended, restored the cryptexes and shipped them in 0.88.3 (Tahoe) and
+0.88.4 (Golden Gate). Those runners registered every runtime twice, once
+`Unusable - Cryptex Mount Preferred`, and simdiskimaged unmounted the
+disk-image copies ("preferring cryptex variant") under running tests. The
+line probes fail a line whose runner registers a runtime twice. The step
 also moves aside the saved personalization manifests in
 `/Library/Developer/CoreSimulator/Cryptex/Personalization`: simdiskimaged
 registers a runtime that still has one as a cryptex again. bundle-27's image

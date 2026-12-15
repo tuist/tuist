@@ -1119,9 +1119,12 @@ build {
   # Runs right after a reboot, before anything starts CoreSimulator. Where
   # simdiskimaged does not re-register every runtime as a disk image (macOS 27
   # guests, Xcode 27.3 beta), it keeps the disk images it got and warns with
-  # the runtimes left as cryptexes, so that profile does not hold the release. Only when a
-  # runtime goes missing, or none became a disk image, does it restore the
-  # original images.plist. Empty mountpoints a previous build left under
+  # the runtimes left as cryptexes, so that profile does not hold the release.
+  # Only when none became a disk image does it restore the original
+  # images.plist. When some did but a runtime is still not available after the
+  # wait (45 s per runtime), the build fails and names it: restoring the
+  # cryptexes there shipped 0.88.3 and 0.88.4, whose jobs lost runtimes
+  # mid-test. Empty mountpoints a previous build left under
   # Volumes are removed first. Saved cryptex personalization manifests are
   # moved aside with images.plist: simdiskimaged registers a runtime that
   # still has one as a cryptex again (bundle-27's watchOS 27.0). See AGENTS.md.
@@ -1136,8 +1139,10 @@ build {
       "sudo find /Library/Developer/CoreSimulator/Volumes -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true",
       "sudo mv $PLIST /var/tmp/images.plist.cryptex",
       "PERS=/Library/Developer/CoreSimulator/Cryptex/Personalization; sudo mkdir -p /var/tmp/sim-personalization; sudo find $PERS -maxdepth 1 -name '*.manifest' -exec mv {} /var/tmp/sim-personalization/ \\; 2>/dev/null || true",
-      "DMG=0; READY=0; for i in $(seq 1 150); do READY=$(xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq '[.runtimes[] | select(.isAvailable)] | length' 2>/dev/null || echo 0); DMG=$(sudo plutil -p $PLIST 2>/dev/null | grep -c mountAsDMG || true); [ \"$DMG\" -ge \"$EXPECTED\" ] && [ \"$READY\" -ge \"$EXPECTED\" ] && break; sleep 2; done",
-      "if [ \"$READY\" -lt \"$EXPECTED\" ] || [ \"$DMG\" -eq 0 ]; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images, $READY available; keeping the cryptex registration\" >&2; sudo plutil -p $PLIST 2>/dev/null | grep -iE 'SimRuntime|mount' >&2 || true; sudo killall simdiskimaged 2>/dev/null || true; sudo mv /var/tmp/images.plist.cryptex $PLIST; sudo mkdir -p $PERS; sudo find /var/tmp/sim-personalization -name '*.manifest' -exec mv {} $PERS/ \\; 2>/dev/null || true; touch /var/tmp/tuist-sim-runtimes-cryptex; exit 0; fi",
+      "TRIES=$((EXPECTED * 45 / 2)); [ \"$TRIES\" -ge 150 ] || TRIES=150",
+      "DMG=0; READY=0; for i in $(seq 1 $TRIES); do READY=$(xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq '[.runtimes[] | select(.isAvailable)] | length' 2>/dev/null || echo 0); DMG=$(sudo plutil -p $PLIST 2>/dev/null | grep -c mountAsDMG || true); [ \"$DMG\" -ge \"$EXPECTED\" ] && [ \"$READY\" -ge \"$EXPECTED\" ] && break; sleep 2; done",
+      "if [ \"$READY\" -lt \"$EXPECTED\" ] && [ \"$DMG\" -gt 0 ]; then echo \"$DMG of $EXPECTED simulator runtimes re-registered as disk images, but only $READY available after $((TRIES * 2)) s. Not available:\" >&2; sudo plutil -p /var/tmp/images.plist.cryptex | grep -o 'com\\.apple\\.CoreSimulator\\.SimRuntime\\.[A-Za-z0-9.-]*' | sort -u > /var/tmp/sim-runtimes-expected; (xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq -r '.runtimes[] | select(.isAvailable) | .identifier' || true) | sort -u > /var/tmp/sim-runtimes-ready; comm -23 /var/tmp/sim-runtimes-expected /var/tmp/sim-runtimes-ready >&2 || true; echo 'Restoring the cryptex registration would ship runtimes that simdiskimaged remounts during jobs, so the build fails instead. See AGENTS.md.' >&2; exit 1; fi",
+      "if [ \"$DMG\" -eq 0 ]; then echo \"WARNING: no simulator runtime re-registered as a disk image, $READY of $EXPECTED available; keeping the cryptex registration\" >&2; sudo plutil -p $PLIST 2>/dev/null | grep -iE 'SimRuntime|mount' >&2 || true; sudo killall simdiskimaged 2>/dev/null || true; sudo mv /var/tmp/images.plist.cryptex $PLIST; sudo mkdir -p $PERS; sudo find /var/tmp/sim-personalization -name '*.manifest' -exec mv {} $PERS/ \\; 2>/dev/null || true; touch /var/tmp/tuist-sim-runtimes-cryptex; exit 0; fi",
       "if [ \"$DMG\" -lt \"$EXPECTED\" ] || sudo plutil -p $PLIST | grep personalizeAndMountAsCryptex >/dev/null; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images; keeping them and the rest as cryptexes\" >&2; sudo plutil -p $PLIST | grep -iE 'SimRuntime\\.|cryptex|mountAsDMG' >&2 || true; echo \"$DMG\" > /var/tmp/tuist-sim-runtimes-dmg; fi",
       "sudo rm -rf /var/tmp/images.plist.cryptex /var/tmp/sim-personalization",
       "xcrun simctl runtime list"
