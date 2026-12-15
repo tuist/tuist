@@ -1808,6 +1808,43 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
     end
 
+    # A deploy replaced the daemon's Pod mid-restore; the new Pod came back
+    # at its 1 GiB floor and the restore sent to it again OOM-killed its vmm
+    # container (production, 2026-12-14).
+    test "a lost restore is not sent again to a replaced daemon that cannot hold it", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms ->
+        {:ok, self(),
+         %{
+           name: "node-b",
+           capacity: %{memory_bytes: 1024 * 1024 * 1024, cpus: 16},
+           elastic: %{
+             pod_name: "sandboxd-new",
+             memory_floor_bytes: 1024 * 1024 * 1024,
+             memory_ceiling_bytes: 64 * 1024 * 1024 * 1024
+           }
+         }}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "status", _args, _opts -> {:error, "sandbox not found: #{sandbox.id}"} end)
+      reject(&Storage.delete_object/2)
+
+      assert {:error, :node_disconnected} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
     test "a restore whose node does not come back keeps the Orb archived", %{account: account} do
       sandbox = archived_orb(account)
       stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)

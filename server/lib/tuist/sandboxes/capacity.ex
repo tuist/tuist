@@ -1951,6 +1951,28 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   @doc """
+  Makes the node's memory limit hold what is already charged to it, such as
+  a restore placed there whose daemon restarted before it ran, growing an
+  elastic carve-out and waiting up to `wait_ms` for the daemon to report it.
+  A replaced Pod comes back at its floor, so a restore sent to it again
+  without this ran in a 1 GiB vmm container and was OOM-killed while its
+  memory loaded (production, 2026-12-14). Returns `:ok`, or `{:error, reason}`
+  when the node cannot hold it yet (`:deferred` and `:pending` growths stay
+  asked for).
+  """
+  def hold_charged(%{name: node_name} = node, wait_ms) when is_integer(wait_ms) do
+    if memory_fits?(node, reserved_bytes(node_name), 0) do
+      :ok
+    else
+      case grow(node, 0, min(wait_ms, wait_ms(:grow_wait_ms)), :reported) do
+        {:ok, _node} -> :ok
+        {:error, reason} -> {:error, reason}
+        {status, _limit} -> {:error, status}
+      end
+    end
+  end
+
+  @doc """
   Grows a node's carve-out by a step when the bursts its sandboxes'
   latest reports show (`charge_bytes/1`) leave it less than a step of
   headroom, within the node's grant and ceiling, without waiting for it to

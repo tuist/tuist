@@ -1661,7 +1661,7 @@ defmodule Tuist.Sandboxes do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     with true <- remaining > 0,
-         {:ok, _pid, _info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
+         {:ok, _pid, node_info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
       case Nodes.call(node_name, "status", %{sandbox_id: sandbox.id}, []) do
         {:ok, %{"state" => "running"} = info} ->
           # The answer that would say whether the memory is still loading was
@@ -1680,7 +1680,7 @@ defmodule Tuist.Sandboxes do
           follow_restore(sandbox, node_name, args, deadline, resent?, error)
 
         {:error, "sandbox not found" <> _} when not resent? ->
-          restore_call(sandbox, node_name, args, deadline, true)
+          resend_restore(sandbox, Map.put(node_info, :name, node_name), args, deadline, last)
 
         {:error, _reason} ->
           last
@@ -1690,6 +1690,24 @@ defmodule Tuist.Sandboxes do
       end
     else
       _ -> last
+    end
+  end
+
+  # A node that lost the restore may be a new daemon Pod, back at its floor,
+  # which nothing grew for this restore.
+  defp resend_restore(sandbox, %{name: node_name} = node, args, deadline, last) do
+    case Capacity.hold_charged(node, max(deadline - System.monotonic_time(:millisecond), 0)) do
+      :ok ->
+        restore_call(sandbox, node_name, args, deadline, true)
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: not sending a lost restore again, its node cannot hold it",
+          sandbox_id: sandbox.id,
+          node: node_name,
+          reason: inspect(reason)
+        )
+
+        last
     end
   end
 

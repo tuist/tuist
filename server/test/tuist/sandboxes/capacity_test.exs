@@ -1047,6 +1047,34 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 8 * @gib
     end
 
+    test "hold_charged/2 grows a replaced Pod's carve-out to hold a restore placed before the restart",
+         %{template: template} do
+      node = connect_elastic(template)
+      # The previous Pod was grown to 16 GiB for the restore; the new one
+      # reports its 8 GiB floor.
+      insert_row(node, "sandboxd-old", 16 * @gib, nil)
+      sandbox_fixture(template: template, state: :creating, node_name: node, memory_mb: 12_288)
+      test_pid = self()
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> ^node, bytes ->
+        send(test_pid, {:resized, bytes})
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        {:ok, %{}}
+      end)
+
+      # The grant still names the previous Pod, so nothing is grown yet.
+      assert {:error, :no_capacity} = Capacity.hold_charged(node_info(node), 1_000)
+      refute_received {:resized, _bytes}
+
+      insert_row(node, "sandboxd-" <> node, 8 * @gib, nil)
+
+      # 12288 + 64 MiB plus the 512 MiB reserve need 12.6 GiB.
+      assert :ok = Capacity.hold_charged(node_info(node), 1_000)
+      assert_received {:resized, 13_958_643_712}
+      assert :ok = Capacity.hold_charged(node_info(node), 1_000)
+      refute_received {:resized, _bytes}
+    end
+
     test "does not grow a node whose daemon reports no ceiling above its floor", %{template: template} do
       node = connect(node_name(), template, %{capacity: %{memory_bytes: 8 * @gib, cpus: 16}})
       resident(template, node)
