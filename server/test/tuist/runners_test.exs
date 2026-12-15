@@ -2517,6 +2517,7 @@ defmodule Tuist.RunnersTest do
       pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb"
       bundle_pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{bundle}-#{gb}gb"
       now = DateTime.utc_now()
+      burst_ago = 5_400 + now.minute * 60 + now.second
 
       stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
 
@@ -2551,12 +2552,13 @@ defmodule Tuist.RunnersTest do
       end
 
       Buffer.insert_all([
-        # The default image: a burst of three 2 h ago (`macos`, the default
-        # Xcode's bundle, and an event from before templates were recorded),
-        # then a warm claim 10 minutes ago.
-        started.("macos", "template", gb, 7_200),
-        started.("macos-bundle-26-xcode-26-6", "template", gb, 7_190),
-        started.("", "template", gb, 7_180),
+        # The default image: a burst of three about 2 h ago, 50 s apart
+        # (`macos`, the default Xcode's bundle, and an event from before
+        # templates were recorded), ending half past an hour so it stays in
+        # one, then a warm claim 10 minutes ago.
+        started.("macos", "template", gb, burst_ago + 100),
+        started.("macos-bundle-26-xcode-26-6", "template", gb, burst_ago + 50),
+        started.("", "template", gb, burst_ago),
         started.("macos", "warm", gb, 600),
         # Another image's boot counts only toward its own pool.
         started.("macos-#{bundle}-xcode-27-2", "template", gb, 3 * 3_600),

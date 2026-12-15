@@ -11,9 +11,12 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   module reports that usage in the same fields as a CI pool's jobs:
 
     * `learned_warm_floor` is the burst those boots arrive in, the 90th
-      percentile of how many arrived in the 30 seconds up to and including
-      each one, the rule `Tuist.Runners.LearnedWarmFloors` applies to CI
-      jobs. The controller keeps that many warm VMs while the pool is in use
+      percentile of how many arrived in the 2 minutes up to and including
+      each one. CI jobs (`Tuist.Runners.LearnedWarmFloors`) use 30 seconds,
+      but a warm VM takes about 20 s or more to replace, so creates a few
+      seconds apart drain a pool sized by 30 s: in December 2026 MobileNext's
+      chains of 3 to 4 creates 5 to 20 s apart learned a floor of 2 and
+      booted cold. The controller keeps that many warm VMs while the pool is in use
       and one while it is quiet, capped by the pool's
       `maxLearnedWarmPoolFloor`.
     * `hours_with_jobs` counts the hours of the last 14 days with a boot,
@@ -49,7 +52,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   require Logger
 
   @history_days 14
-  @burst_window_seconds 30
+  @burst_window_seconds 120
   @burst_quantile 0.9
   @active_within_hours 24
   @in_use_within_minutes 60
