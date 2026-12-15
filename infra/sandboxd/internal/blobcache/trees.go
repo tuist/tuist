@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -30,6 +31,16 @@ const (
 	// Every tree is complete, so a file appears once per directory above it.
 	maxTreeEntries = 400_000
 	maxTreeDepth   = 64
+	// treeOwner owns a tree's directories: the template's builder account,
+	// which runs REAPI commands (sandbox-image's executor.actionUID), as the
+	// guest's mkdir makes them.
+	treeOwner = 2000
+	// TreeEntriesXattr, on a tree's top directory, holds how many entries
+	// the guest counts for it: the directory and everything below it. With
+	// the directories already the builder's, the guest takes a tree with a
+	// rename and this read instead of walking it, which cost about 140 µs a
+	// directory on a VM's cold image clone (2026-12-15).
+	TreeEntriesXattr = "user.sbx.entries"
 )
 
 var errTree = errors.New("tree cannot be materialized")
@@ -43,6 +54,9 @@ type treeBuilder struct {
 	used    map[string]bool
 	bytes   int64
 	entries int
+	// unowned records that the current tree has a directory treeOwner does
+	// not own, so the guest must walk it.
+	unowned bool
 }
 
 // writeTrees materializes the hot Directory entries under staging and returns
@@ -93,6 +107,7 @@ func (c *Cache) writeTrees(ns, staging string, hot []*entry, linked []string, li
 	for _, name := range dirs {
 		dst := filepath.Join(trees, name)
 		entries := b.entries
+		b.unowned = false
 		if err := b.build(dst, name, 0); err != nil {
 			// What was removed no longer counts against the budget.
 			b.entries = entries
@@ -101,6 +116,10 @@ func (c *Cache) writeTrees(ns, staging string, hot []*entry, linked []string, li
 				return built, err
 			}
 			continue
+		}
+		if !b.unowned {
+			// Without the attribute the guest walks the tree, as before.
+			_ = unix.Setxattr(dst, TreeEntriesXattr, []byte(strconv.Itoa(1+b.entries-entries)), 0)
 		}
 		built++
 	}
@@ -176,6 +195,9 @@ func (b *treeBuilder) build(dst, name string, depth int) error {
 func (b *treeBuilder) mkdir(p string) error {
 	if err := os.Mkdir(p, 0o755); err != nil {
 		return err
+	}
+	if os.Lchown(p, treeOwner, treeOwner) != nil {
+		b.unowned = true
 	}
 	return os.Chmod(p, 0o755)
 }
