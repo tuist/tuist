@@ -151,6 +151,15 @@ extension Environmenting {
         isVariableTruthy("AMP_ORB")
     }
 
+    /// The state directory of a Devin session Tuist runs on an outpost, which holds the session's OIDC token.
+    /// Devin's own machines name no outpost session.
+    public var devinOutpostStateDirectory: String? {
+        guard let session = variables["DEVIN_OUTPOST_SESSION_ID"], !session.isEmpty else { return nil }
+        return [variables["DEVIN_REMOTE_STATE_DIR"], variables["DEVIN_DIR"]]
+            .compactMap { $0 }
+            .first { !$0.isEmpty }
+    }
+
     public func isVariableFalsy(_ name: String) -> Bool {
         guard let value = variables[name] else { return false }
         return falsyValues.contains(value)

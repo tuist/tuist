@@ -100,6 +100,7 @@ public struct LoginCommandService: LoginCommandServicing {
                 serverURL: resolvedServerURL
             )
         } else if Environment.current.isCI || Environment.current.isAmpOrb
+            || Environment.current.devinOutpostStateDirectory != nil
             || Environment.current.variables["TUIST_OIDC_TOKEN"] != nil
         {
             try await authenticateWithCIOIDC(serverURL: resolvedServerURL, onEvent: onEvent)
