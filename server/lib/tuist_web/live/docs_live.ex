@@ -961,11 +961,9 @@ defmodule TuistWeb.DocsLive do
     :exit, _ -> []
   end
 
-  defp render_doc_body(%{body_template: template, code_blocks: code_blocks}, assigns) when not is_nil(template) do
-    merged_assigns = Map.put(assigns, :_doc_code_blocks, code_blocks || [])
-
+  defp render_doc_body(%{body_template: template}, assigns) when not is_nil(template) do
     {rendered, _} =
-      Code.eval_quoted(template, [assigns: merged_assigns], Macro.Env.prune_compile_info(__ENV__))
+      Code.eval_quoted(template, [assigns: assigns], Macro.Env.prune_compile_info(__ENV__))
 
     rendered
   end

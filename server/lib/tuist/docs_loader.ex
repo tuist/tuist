@@ -167,7 +167,7 @@ defmodule Tuist.Docs.Loader do
     markdown = expand_snippets(markdown, source_path)
     markdown = expand_compile_time_macros(markdown)
     heading_lines = heading_lines(markdown)
-    {html, template, code_blocks} = render_markdown(markdown, source_path, locale, heading_lines)
+    {html, template} = render_markdown(markdown, source_path, locale, heading_lines)
 
     %Page{
       slug: slug,
@@ -176,7 +176,6 @@ defmodule Tuist.Docs.Loader do
       description: attrs["description"],
       body: html,
       body_template: template,
-      code_blocks: code_blocks,
       markdown: agent_markdown(markdown, locale),
       source_path: relative_path,
       headings: extract_headings(heading_lines),
@@ -193,7 +192,7 @@ defmodule Tuist.Docs.Loader do
     github_url = "https://github.com/tuist/tuist/tree/main/examples/xcode/#{dir_name}"
 
     markdown_with_link = markdown <> "\n\n[Check out example](#{github_url})\n"
-    {html, template, code_blocks} = render_markdown(markdown_with_link, readme_path, "en", heading_lines)
+    {html, template} = render_markdown(markdown_with_link, readme_path, "en", heading_lines)
 
     %Page{
       slug: slug,
@@ -202,7 +201,6 @@ defmodule Tuist.Docs.Loader do
       description: "Example: #{title}",
       body: html,
       body_template: template,
-      code_blocks: code_blocks,
       markdown: markdown_with_link,
       source_path: readme_path,
       headings: extract_headings(heading_lines),
@@ -498,8 +496,8 @@ defmodule Tuist.Docs.Loader do
     safe_html = escape_heex_expressions(safe_html)
 
     case compile_heex_template(safe_html, source_path) do
-      {:ok, template} -> {html, template, code_blocks}
-      :error -> {html, nil, []}
+      {:ok, template} -> {html, restore_code_contents(template, code_blocks)}
+      :error -> {html, nil}
     end
   end
 
@@ -517,6 +515,11 @@ defmodule Tuist.Docs.Loader do
     _ -> :error
   end
 
+  # Highlighted code can nest tags in ways HEEx rejects, so it is swapped for a
+  # text marker while compiling and put back into the template's static strings
+  # afterwards. An expression per code element instead made pages with many of
+  # them take seconds to render on every request. The marker carries a hash of
+  # the code so templates that differ only in code get different fingerprints.
   defp extract_code_contents(html) do
     blocks = @code_content_regex |> Regex.scan(html) |> Enum.map(fn [_, _, content, _] -> content end)
 
@@ -527,12 +530,28 @@ defmodule Tuist.Docs.Loader do
       |> Enum.reverse()
       |> Enum.reduce({html, nil}, fn {[_full_idx, _open_idx, content_idx, _close_idx], idx}, {acc, _} ->
         {content_start, content_len} = content_idx
-        placeholder = "<%= raw(Enum.at(@_doc_code_blocks, #{idx})) %>"
+        placeholder = code_marker(idx, Enum.at(blocks, idx))
         acc = binary_replace_range(acc, content_start, content_len, placeholder)
         {acc, nil}
       end)
 
     {safe_html, blocks}
+  end
+
+  defp code_marker(idx, content), do: "TUISTDOCCODE#{idx}X#{:erlang.phash2(content)}X"
+
+  defp restore_code_contents(template, code_blocks) do
+    code_blocks = List.to_tuple(code_blocks)
+
+    Macro.prewalk(template, fn
+      static when is_binary(static) ->
+        Regex.replace(~r/TUISTDOCCODE(\d+)X\d+X/, static, fn _, idx ->
+          elem(code_blocks, String.to_integer(idx))
+        end)
+
+      node ->
+        node
+    end)
   end
 
   defp binary_replace_range(binary, start, len, replacement) do
