@@ -210,21 +210,6 @@ url = "https://builds.hex.pm/builds/elixir/v1.20.5.zip"
 version = "29.2"
 backend = "core:erlang"
 
-[tools.erlang.options]
-precompiled_os = "ubuntu-24.04"
-
-[tools.erlang."platforms.linux-arm64"]
-checksum = "sha256:37cac958c6e82708d08018d0a5915a18b41367c8b8791976ff69a1d91a16371d"
-url = "https://builds.hex.pm/builds/otp/arm64/ubuntu-24.04/OTP-29.2.tar.gz"
-
-[tools.erlang."platforms.linux-x64"]
-checksum = "sha256:ae41f072f9a07336cdd921c8f53eb81c12ae8fc6d9140dd6c17703f2b51ca30b"
-url = "https://builds.hex.pm/builds/otp/amd64/ubuntu-24.04/OTP-29.2.tar.gz"
-
-[[tools.erlang]]
-version = "29.2"
-backend = "core:erlang"
-
 [tools.erlang."platforms.linux-arm64-musl"]
 checksum = "sha256:b5d2a40c3503c0f2e930e69eb349b50cdf6a52dbcbc56c7efc8c0942dd27d0b1"
 url = "https://github.com/erlang/otp/releases/download/OTP-29.2/otp_src_29.2.tar.gz"
@@ -251,6 +236,21 @@ url_api = "https://api.github.com/repos/erlef/otp_builds/releases/assets/8551521
 checksum = "sha256:828c45b311888da7dc51bec2ec0054e5e391eaaa119a5a9dc53a769bc977a8b9"
 url = "https://github.com/erlang/otp/releases/download/OTP-29.2/otp_win64_29.2.zip"
 url_api = "https://api.github.com/repos/erlang/otp/releases/assets/855913212"
+
+[[tools.erlang]]
+version = "29.2"
+backend = "core:erlang"
+
+[tools.erlang.options]
+precompiled_os = "ubuntu-24.04"
+
+[tools.erlang."platforms.linux-arm64"]
+checksum = "sha256:37cac958c6e82708d08018d0a5915a18b41367c8b8791976ff69a1d91a16371d"
+url = "https://builds.hex.pm/builds/otp/arm64/ubuntu-24.04/OTP-29.2.tar.gz"
+
+[tools.erlang."platforms.linux-x64"]
+checksum = "sha256:ae41f072f9a07336cdd921c8f53eb81c12ae8fc6d9140dd6c17703f2b51ca30b"
+url = "https://builds.hex.pm/builds/otp/amd64/ubuntu-24.04/OTP-29.2.tar.gz"
 
 [[tools.git-cliff]]
 version = "2.6.0"
@@ -460,6 +460,9 @@ url = "https://get.helm.sh/helm-v4.2.0-windows-amd64.tar.gz"
 [[tools.java]]
 version = "21.0.2"
 backend = "core:java"
+
+[tools.java.options]
+shorthand_vendor = "openjdk"
 
 [tools.java."platforms.linux-arm64"]
 checksum = "sha256:08db1392a48d4eb5ea5315cf8f18b89dbaf36cda663ba882cf03c704c9257ec2"
@@ -790,7 +793,6 @@ url_api = "https://api.github.com/repos/realm/SwiftLint/releases/assets/24662928
 [[tools.tuist]]
 version = "4.221.0-canary.70"
 backend = "aqua:tuist/tuist"
-unsupported_platforms = ["windows-x64"]
 
 [tools.tuist."platforms.linux-arm64"]
 checksum = "sha256:423f20b46387fdf75f90f68420e0b7bd79ba3aaac8f5139c7907430879f1777f"

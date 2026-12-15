@@ -1,0 +1,80 @@
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1920" height="1080" fill="#F7F7F7"/>
+  <!-- Architectural baseline and ticks -->
+  <path d="M96 780H1824" stroke="#C9CCCF" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M320 780V798" stroke="#A2A5A8" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M746 780V798" stroke="#A2A5A8" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M1174 780V798" stroke="#A2A5A8" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M1600 780V798" stroke="#A2A5A8" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- Subtle horizontal guide rails -->
+  <path d="M320 510H1600" stroke="#D9DBDD" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M530 340H1390" stroke="#E6E8EA" stroke-width="2" stroke-linecap="round"/>
+  <path d="M530 680H1390" stroke="#E6E8EA" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Fan-out curves from e2e node to parallel iOS simulator frames to Tuist node -->
+  <path d="M480 510C580 510 620 380 720 380H1200C1300 380 1340 510 1440 510" stroke="#B6B9BC" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M480 510C580 510 620 640 720 640H1200C1300 640 1340 510 1440 510" stroke="#B6B9BC" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M480 510H1440" stroke="#6F2CFF" stroke-width="3.2" stroke-linecap="round"/>
+
+  <!-- Center iPhone Duo open frame -->
+  <rect x="748" y="346" width="424" height="328" rx="30" fill="#F7F7F7" stroke="#707478" stroke-width="3"/>
+  <rect x="768" y="366" width="384" height="288" rx="18" fill="#EFF0F1" stroke="#B6B9BC" stroke-width="2"/>
+  <!-- Hinge caps & center fold crease -->
+  <rect x="946" y="341" width="28" height="8" rx="3" fill="#707478"/>
+  <rect x="946" y="671" width="28" height="8" rx="3" fill="#707478"/>
+  <path d="M960 366V654" stroke="#B6B9BC" stroke-width="2" stroke-dasharray="6 6"/>
+  <!-- Split-view grabber pill -->
+  <rect x="957" y="486" width="6" height="48" rx="3" fill="#6F2CFF"/>
+  <!-- Left pane: e2e test step lines -->
+  <rect x="796" y="418" width="128" height="10" rx="5" fill="#707478"/>
+  <rect x="796" y="446" width="96" height="8" rx="4" fill="#B6B9BC"/>
+  <rect x="796" y="484" width="136" height="36" rx="10" fill="#F7F7F7" stroke="#C9CCCF" stroke-width="2"/>
+  <circle cx="818" cy="502" r="7" fill="#6F2CFF"/>
+  <rect x="836" y="498" width="76" height="8" rx="4" fill="#8B8E91"/>
+  <rect x="796" y="534" width="136" height="36" rx="10" fill="#F7F7F7" stroke="#C9CCCF" stroke-width="2"/>
+  <circle cx="818" cy="552" r="7" fill="#6F2CFF"/>
+  <rect x="836" y="548" width="64" height="8" rx="4" fill="#8B8E91"/>
+  <!-- Right pane: iOS app wireframe -->
+  <rect x="988" y="418" width="136" height="14" rx="7" fill="#6F2CFF"/>
+  <rect x="988" y="450" width="136" height="72" rx="12" fill="#F7F7F7" stroke="#C9CCCF" stroke-width="2"/>
+  <rect x="1006" y="470" width="84" height="8" rx="4" fill="#8B8E91"/>
+  <rect x="1006" y="490" width="100" height="8" rx="4" fill="#C9CCCF"/>
+  <rect x="988" y="538" width="62" height="32" rx="10" fill="#6F2CFF"/>
+  <rect x="1062" y="538" width="62" height="32" rx="10" fill="#F7F7F7" stroke="#B6B9BC" stroke-width="2"/>
+  <!-- Home indicator -->
+  <rect x="900" y="636" width="120" height="5" rx="2.5" fill="#A2A5A8"/>
+
+  <!-- Left circle: e2e pixel logo -->
+  <circle cx="320" cy="510" r="168" fill="#F7F7F7" stroke="#707478" stroke-width="2.85"/>
+  <g transform="translate(216 474) scale(0.293)" fill="#535659">
+    <rect x="272.275" y="0" width="157.615" height="33.3111"/>
+    <rect x="47.0224" y="42.8102" width="143.965" height="33.311"/>
+    <rect x="253.797" y="42.8102" width="62.572" height="33.311"/>
+    <rect x="385.796" y="42.8102" width="62.572" height="33.311"/>
+    <rect x="520.093" y="42.8102" width="143.964" height="33.311"/>
+    <rect x="18.4779" y="85.6203" width="57.0888" height="33.3107"/>
+    <rect x="162.017" y="85.6203" width="57.939" height="33.3107"/>
+    <rect x="367.318" y="85.6203" width="62.572" height="33.3107"/>
+    <rect x="491.548" y="85.6203" width="57.089" height="33.3107"/>
+    <rect x="635.088" y="85.6203" width="57.939" height="33.3107"/>
+    <rect x="0" y="128.43" width="237.473" height="33.312"/>
+    <rect x="323.224" y="128.43" width="62.572" height="33.312"/>
+    <rect x="473.071" y="128.43" width="237.473" height="33.312"/>
+    <rect x="276.045" y="171.229" width="62.572" height="33.311"/>
+    <rect x="7.1852" y="171.241" width="57.0889" height="33.311"/>
+    <rect x="480.256" y="171.241" width="57.089" height="33.311"/>
+    <rect x="47.0248" y="214.039" width="143.961" height="33.311"/>
+    <rect x="253.797" y="214.039" width="197.925" height="33.311"/>
+    <rect x="520.096" y="214.039" width="143.961" height="33.311"/>
+  </g>
+
+  <!-- Right circle: Tuist shell mark -->
+  <circle cx="1600" cy="510" r="168" fill="#F7F7F7" stroke="#707478" stroke-width="2.85"/>
+  <path transform="translate(-15.38 -30)" d="M1615.38 623.45C1615.31 623.41 1615.23 623.37 1615.16 623.3C1613.28 621.69 1611.69 603.14 1611.26 599.72C1608.18 574.21 1604.24 548.82 1599.46 523.59C1597.76 514.63 1596 505.69 1594.2 496.76C1592.65 489.07 1591.35 482.09 1590.52 474.28C1588.94 459.4 1599.81 457.37 1612.12 456.65C1613.06 456.59 1614.17 456.56 1615.38 456.55C1616.6 456.56 1617.71 456.59 1618.65 456.65C1630.96 457.37 1641.83 459.4 1640.25 474.28C1639.42 482.09 1638.12 489.07 1636.57 496.76C1634.77 505.69 1633.01 514.63 1631.31 523.59C1626.53 548.82 1622.59 574.21 1619.51 599.72C1619.08 603.14 1617.49 621.69 1615.61 623.3C1615.54 623.37 1615.46 623.41 1615.38 623.45ZM1568.18 474.18C1573.86 473.49 1576.52 477.75 1578.46 482.38C1580.43 487.11 1582.03 492.13 1583.52 497.03C1585.37 503.01 1587.12 509.03 1588.79 515.07C1596.45 542.33 1602.79 569.96 1607.77 597.85C1608.54 602.09 1609.28 606.33 1610 610.57C1610.65 614.48 1611.39 618.73 1611.43 622.67C1608.62 620.83 1607 616.02 1605.64 612.93C1604.31 609.91 1602.97 606.89 1601.61 603.89C1599.95 599.9 1597.54 595.05 1595.65 591.15C1586.31 571.86 1575.23 553.47 1562.57 536.21C1559.02 531.35 1555.35 526.59 1551.54 521.94C1548.19 517.75 1543.39 512.34 1541.62 507.35C1538.16 497.59 1547.67 487.54 1554.37 481.66C1558.13 478.36 1563.16 474.99 1568.18 474.18ZM1539.13 526.92C1540.8 526.79 1542.47 527.46 1543.81 528.42C1547.18 530.83 1550.32 534.07 1553.14 537.08C1573.9 559.3 1589.68 585.78 1602.97 613.09C1604.56 616.36 1606.14 619.7 1607.45 623.09C1605.75 622.25 1604.36 621.34 1602.79 620.3C1598.72 617.49 1594.34 613.98 1590.43 610.92C1584.14 605.92 1577.8 601 1571.39 596.16C1565.94 592.07 1560.45 588.03 1554.93 584.04C1544.63 576.58 1537.31 572.42 1533.85 559.11C1531.86 551.42 1529.12 529.56 1539.13 526.92ZM1691.64 526.92C1689.96 526.79 1688.3 527.46 1686.96 528.42C1683.59 530.83 1680.45 534.07 1677.63 537.08C1656.87 559.3 1641.09 585.78 1627.8 613.09C1626.21 616.36 1624.63 619.7 1623.32 623.09C1625.02 622.25 1626.41 621.34 1627.98 620.3C1632.05 617.49 1636.43 613.98 1640.34 610.92C1646.63 605.92 1652.97 601 1659.38 596.16C1664.83 592.07 1670.32 588.03 1675.84 584.04C1686.14 576.58 1693.46 572.42 1696.92 559.11C1698.91 551.42 1701.64 529.56 1691.64 526.92ZM1662.58 474.18C1656.91 473.49 1654.25 477.75 1652.31 482.38C1650.34 487.11 1648.74 492.13 1647.25 497.03C1645.4 503.01 1643.65 509.03 1641.98 515.07C1634.32 542.33 1627.98 569.96 1622.99 597.85C1622.23 602.09 1621.49 606.33 1620.77 610.57C1620.12 614.48 1619.38 618.73 1619.34 622.67C1622.15 620.83 1623.77 616.02 1625.13 612.93C1626.46 609.91 1627.8 606.89 1629.16 603.89C1630.82 599.9 1633.22 595.05 1635.11 591.15C1644.46 571.86 1655.54 553.47 1668.2 536.21C1671.75 531.35 1675.42 526.59 1679.23 521.94C1682.58 517.75 1687.38 512.34 1689.15 507.35C1692.61 497.59 1683.09 487.54 1676.4 481.66C1672.63 478.36 1667.61 474.99 1662.58 474.18Z" fill="#7339FF"/>
+
+  <!-- Endpoint markers on baseline -->
+  <circle cx="320" cy="780" r="6" fill="#707478"/>
+  <circle cx="1600" cy="780" r="19" fill="#F7F7F7" stroke="#6F2CFF" stroke-width="3"/>
+  <circle cx="1600" cy="780" r="6" fill="#6F2CFF"/>
+</svg>
