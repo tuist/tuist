@@ -157,6 +157,9 @@ defmodule Tuist.Sandboxes.Archives do
   # Above the node's 30-minute archive timeout: an upload this old belongs
   # to a caller that died.
   @abandoned_after_minutes 45
+  # A macOS snapshot uploads in about 3 minutes. Recovery snoozes a minute
+  # at a time while the uploader still holds its lock.
+  @disk_snapshot_recovery_seconds 60
   # Cache uploads (`queue_cache_uploads/0`) wait behind every other job on
   # the `sandbox_archives` queue, such as disk snapshot archives.
   @cache_priority 3
@@ -1453,6 +1456,13 @@ defmodule Tuist.Sandboxes.Archives do
   meanwhile has its upload aborted, or its object deleted.
   """
   def archive_disk_snapshot(%DiskSnapshot{id: id}) do
+    case with_upload_lock(id, fn -> archive_disk_snapshot_locked(id) end) do
+      :aborted -> {:ok, :skipped}
+      result -> result
+    end
+  end
+
+  defp archive_disk_snapshot_locked(id) do
     with %DiskSnapshot{node_name: node_name, archive_upload_id: nil} = snapshot when is_binary(node_name) <-
            Repo.get(DiskSnapshot, id),
          true <- disk_snapshot_archivable?(snapshot),
@@ -1477,14 +1487,30 @@ defmodule Tuist.Sandboxes.Archives do
     end
   end
 
+  # The claim and its recovery job commit together, so an uploader that dies
+  # with its replica (a deploy) is reclaimed within minutes, not by the
+  # 45-minute abandoned-upload sweep.
   defp claim(%{snapshot: snapshot, key: key, store: store, upload_id: upload_id}) do
-    {count, _} =
-      Repo.update_all(
-        from(s in DiskSnapshot, where: s.id == ^snapshot.id and is_nil(s.archive_upload_id) and is_nil(s.archived_at)),
-        set: [archive_key: key, archive_store: store, archive_upload_id: upload_id, archive_attempted_at: now()]
-      )
+    {:ok, claimed} =
+      Repo.transaction(fn ->
+        {count, _} =
+          Repo.update_all(
+            from(s in DiskSnapshot,
+              where: s.id == ^snapshot.id and is_nil(s.archive_upload_id) and is_nil(s.archived_at)
+            ),
+            set: [archive_key: key, archive_store: store, archive_upload_id: upload_id, archive_attempted_at: now()]
+          )
 
-    count == 1
+        if count == 1 do
+          %{disk_snapshot_id: snapshot.id, upload_id: upload_id}
+          |> RecoverArchiveUploadWorker.new(schedule_in: @disk_snapshot_recovery_seconds)
+          |> Oban.insert!()
+        end
+
+        count == 1
+      end)
+
+    claimed
   end
 
   defp skip(upload) do
@@ -1833,6 +1859,37 @@ defmodule Tuist.Sandboxes.Archives do
       end)
 
     if result in [:aborted, {:error, :locked}], do: {:snooze, 60}, else: result
+  end
+
+  @doc """
+  Reclaims a disk snapshot upload whose uploader died, such as with a
+  replica replaced by a deploy: the node may have finished, but only the
+  dead caller had the part tags and seal to complete it. Aborts the upload
+  and queues the snapshot's archive again. A live uploader holds the
+  upload lock, and recovery snoozes until it finishes.
+  """
+  def recover_disk_snapshot_upload(id, upload_id) do
+    case with_upload_lock(id, fn -> recover_orphaned_disk_snapshot_upload(id, upload_id) end) do
+      :aborted -> {:snooze, 60}
+      result -> result
+    end
+  end
+
+  defp recover_orphaned_disk_snapshot_upload(id, upload_id) do
+    uploading =
+      from s in DiskSnapshot,
+        where: s.id == ^id and s.archive_upload_id == ^upload_id and is_nil(s.archived_at)
+
+    with %DiskSnapshot{} = snapshot <- Repo.one(uploading),
+         {:ok, actor} <- actor(snapshot) do
+      Logger.warning("sandboxes: reclaiming an orphaned disk snapshot upload", disk_snapshot_id: id)
+      discard(DiskSnapshot, %{actor: actor, key: snapshot.archive_key, upload_id: upload_id}, cancelled: true)
+      if fresh = Repo.get(DiskSnapshot, id), do: queue_disk_snapshot(fresh)
+      :ok
+    else
+      nil -> :ok
+      error -> error
+    end
   end
 
   # A cache upload is not requeued as an archive, which would delete the
