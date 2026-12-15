@@ -563,8 +563,11 @@ the budget. Until a blob is restored, a read for it downloads it as on a
 miss. The pass logs `restored blob cache` with its counts and duration. A
 restored blob keeps its scope key, so it is served only within its scope.
 The request counts that choose a scope's inputs image are not kept, so
-restored blobs count as requested twice, newest first up to the image's
-4 GiB, and no image is built until the pass ends. The first image after a
+restored blobs count as requested twice, most recently read first up to
+the image's 4 GiB, and no image is built until the pass ends. A host read
+moves a blob's file time to now, at most every five minutes, so the ranking
+follows reads instead of downloads: by download time, Kura's toolchain ranked
+oldest of 7 GB and missed the first image (2026-12-15). The first image after a
 restart then holds what the last builds read, instead of only what was
 requested twice since, which left a build's first minutes reading its
 inputs over vsock. A blob a guest listed as a Directory carries the
@@ -573,6 +576,13 @@ image also holds its trees. Remote execution workers are replaced with every
 new template tag, several times a day, and without it every replacement
 started the trees over. A filesystem without user attributes keeps the flag
 in memory only.
+
+A scope's image rebuilds at most every ten times its last build's duration
+(Kura's takes about 50 s), but once the host has served 256 MiB of blobs as
+requested as the image's coldest that it lacks, one rebuild may start after a
+minute; the next waits the whole interval again. The first image is chosen
+from the first actions' reads, so actions that read a large toolchain later
+otherwise read it over vsock for the whole interval.
 
 ## Guest to host: checkout
 

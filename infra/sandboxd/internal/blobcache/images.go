@@ -39,8 +39,17 @@ const (
 	// last build's duration apart. mkfs rewrites every byte of the image,
 	// about 28 s for a 2.6 GB image on a staging node (2026-12-14), on the
 	// node that runs the actions; this keeps that under a tenth of its time.
-	rebuildDuty  = 10
-	buildTimeout = 5 * time.Minute
+	rebuildDuty = 10
+	// earlyRebuildBytes of hot blobs the host serves that the scope's image
+	// lacks start one rebuild after rebuildInterval instead of rebuildDuty.
+	// The first image is chosen from the first actions' reads, and a later
+	// action reading a toolchain over vsock waited out the whole duty
+	// interval: Kura's 47 toolchain blobs, 582 MB, took 0.6-1.1 s per
+	// action for 8 minutes after every worker replacement (2026-12-15).
+	earlyRebuildBytes = 256 << 20
+	// touchInterval spaces the moves of a blob's file time to its reads.
+	touchInterval = 5 * time.Minute
+	buildTimeout  = 5 * time.Minute
 )
 
 type image struct {
@@ -50,6 +59,7 @@ type image struct {
 	blobs     []string
 	dirs      []string // hot entries listed as directories when it was built
 	trees     int      // materialized input trees; see writeTrees
+	minHits   int      // the fewest requests among its blobs when it was chosen
 	usedAt    time.Time
 }
 
@@ -58,13 +68,22 @@ type imageState struct {
 	building bool
 	builtAt  time.Time
 	took     time.Duration // the last build's duration
+	// missed counts the bytes of hot blobs the host served that the
+	// current image lacks; see noteRead.
+	missed int64
+	// early marks a build started before rebuildDuty allowed it, so the
+	// next one waits the whole interval: early builds at most double the
+	// share of the node's time mkfs takes.
+	early bool
 }
 
 // Image returns the scope's inputs image for a workspace of the given size,
 // if one is built, and starts a rebuild in the background when the scope's
 // hot blobs changed since the last one. It builds none while the cache still
 // restores what a previous daemon left (see restore), which would leave the
-// first image without most of those blobs for rebuildInterval.
+// first image without most of those blobs for rebuildInterval. Once the host
+// served earlyRebuild bytes of hot blobs the image lacks, one rebuild may
+// start after rebuildInterval.
 func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
 	select {
 	case <-c.restored:
@@ -82,15 +101,22 @@ func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
 		st = &imageState{}
 		c.images[ns] = st
 	}
-	if !st.building && time.Since(st.builtAt) >= max(rebuildInterval, rebuildDuty*st.took) {
+	regular := max(rebuildInterval, rebuildDuty*st.took)
+	wait := regular
+	if !st.early && st.missed >= c.earlyRebuild {
+		wait = rebuildInterval
+	}
+	if !st.building && time.Since(st.builtAt) >= wait {
+		st.missed = 0
 		hot := c.hot(ns)
 		// A directory flag changes nothing in the blob list: a restart
 		// forgets the flags, and guests list the same blobs as directories
 		// again (2026-12-14).
 		if len(hot) > 0 && (st.current == nil || st.current.bytes != workspaceBytes || !slices.Equal(names(hot), st.current.blobs) || !slices.Equal(dirNames(hot), st.current.dirs)) {
 			st.building = true
+			st.early = time.Since(st.builtAt) < regular
 			st.builtAt = time.Now()
-			go c.buildImage(ns, workspaceBytes, hot)
+			go c.buildImage(ns, workspaceBytes, hot, minHits(hot))
 		}
 	}
 	if st.current == nil || st.current.bytes != workspaceBytes {
@@ -123,6 +149,23 @@ func (c *Cache) hot(ns string) []*entry {
 	return kept
 }
 
+// noteRead records a host read of a ready blob: toward the scope's early
+// rebuild when the blob is as hot as the current image's coldest but missing
+// from it, and in its file's time, which restore ranks by. It reports whether
+// the caller should move the file's time to now. c.mu is held.
+func (c *Cache) noteRead(ns string, e *entry) bool {
+	if st := c.images[ns]; st != nil && st.current != nil && e.hits >= max(hotRequests, st.current.minHits) {
+		if _, in := slices.BinarySearch(st.current.blobs, e.key); !in {
+			st.missed += e.size
+		}
+	}
+	if time.Since(e.touched) < touchInterval {
+		return false
+	}
+	e.touched = time.Now()
+	return true
+}
+
 // dirNames lists the keys of the entries listed as directories, in order.
 func dirNames(entries []*entry) []string {
 	var out []string
@@ -142,7 +185,18 @@ func names(entries []*entry) []string {
 	return out
 }
 
-func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
+// minHits returns the fewest requests among the entries. c.mu is held.
+func minHits(entries []*entry) int {
+	n := 0
+	for i, e := range entries {
+		if i == 0 || e.hits < n {
+			n = e.hits
+		}
+	}
+	return n
+}
+
+func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry, coldest int) {
 	start := time.Now()
 	img, err := c.writeImage(ns, workspaceBytes, hot)
 	c.mu.Lock()
@@ -151,7 +205,12 @@ func (c *Cache) buildImage(ns string, workspaceBytes int64, hot []*entry) {
 	st.building = false
 	st.took = time.Since(start)
 	if err == nil {
+		img.minHits = coldest
 		err = c.installImage(st, img)
+	}
+	if err == nil {
+		// Reads during the build counted against the image it replaces.
+		st.missed = 0
 	}
 	if err != nil {
 		if img != nil {

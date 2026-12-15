@@ -98,6 +98,8 @@ type entry struct {
 	hits int
 	// dir marks a blob a guest listed as a Directory of its input tree.
 	dir bool
+	// touched is when its file's time last moved to a read; see noteRead.
+	touched time.Time
 }
 
 type Metrics struct {
@@ -135,6 +137,9 @@ type Cache struct {
 	// replace it.
 	Filesystem func(path string) (total, available uint64, err error)
 	stall      time.Duration // stallTimeout; tests shorten it
+	// earlyRebuild is how many bytes of hot blobs the host serves past a
+	// scope's image before it rebuilds early; see Image. Tests shorten it.
+	earlyRebuild int64
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -168,7 +173,7 @@ func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, 
 	if err != nil {
 		return nil, err
 	}
-	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{}), wantSlots: make(chan struct{}, wantConcurrency)}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, earlyRebuild: earlyRebuildBytes, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{}), wantSlots: make(chan struct{}, wantConcurrency)}
 	go c.restore(found)
 	return c, nil
 }
@@ -179,7 +184,8 @@ type leftBlob struct {
 	modified        time.Time
 }
 
-// leftBlobs lists the blobs a previous daemon kept, newest first, and removes
+// leftBlobs lists the blobs a previous daemon kept, most recently read first
+// (a file's time follows its reads; see noteRead), and removes
 // everything else: downloads it did not finish (a blob takes its name only
 // once its digest matched), inputs images and their staging trees, and files
 // whose size differs from their name.
@@ -245,7 +251,7 @@ func (c *Cache) restore(found []leftBlob) {
 			os.Remove(b.path)
 			dropped++
 		default:
-			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{}), dir: markedDir(b.path)}
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{}), dir: markedDir(b.path), touched: b.modified}
 			close(e.ready)
 			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
 				hotBytes[ns] += b.size
@@ -352,8 +358,13 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 		}
 		c.lru.MoveToBack(e.elem)
 		e.hits++
+		touch := c.noteRead(ns, e)
 		f, err := os.Open(e.path)
 		c.mu.Unlock()
+		if touch {
+			now := time.Now()
+			os.Chtimes(e.path, now, now)
+		}
 		if err != nil {
 			c.count("error")
 			return nil, err

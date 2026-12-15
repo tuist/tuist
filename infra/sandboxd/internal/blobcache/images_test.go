@@ -437,3 +437,100 @@ func TestInputsImageAfterARestartKeepsItsDirectoryTrees(t *testing.T) {
 		t.Fatalf("first image after a restart holds %d trees, want 1", treesIn[image])
 	}
 }
+
+func TestARestartRanksBlobsByTheirLastRead(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	toolchain, toolchainSize := cas.put("toolchain downloaded long ago")
+	crate, crateSize := cas.put("crate downloaded later")
+	for _, h := range []struct {
+		hash string
+		size int64
+	}{{toolchain, toolchainSize}, {crate, crateSize}} {
+		if _, err := readAll(t, c, s, h.hash, h.size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := func(hash string, size int64) string {
+		return filepath.Join(c.Dir(), s.Key(), hash+"-"+itoa(size))
+	}
+	// As days after both downloads, the toolchain first.
+	c.mu.Lock()
+	for _, e := range c.entries {
+		e.touched = time.Time{}
+	}
+	c.mu.Unlock()
+	os.Chtimes(path(toolchain, toolchainSize), time.Now().Add(-2*time.Hour), time.Now().Add(-2*time.Hour))
+	os.Chtimes(path(crate, crateSize), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+
+	if _, err := readAll(t, c, s, toolchain, toolchainSize); err != nil {
+		t.Fatal(err)
+	}
+	found, err := leftBlobs(c.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 || found[0].path != path(toolchain, toolchainSize) {
+		t.Fatalf("a restart ranks %v first, want the toolchain read last", found)
+	}
+}
+
+func TestInputsImageRebuildsEarlyOnceForHotBlobsItLacks(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	c.earlyRebuild = 10
+	rec := &treeRecorder{trees: map[string]map[string]string{}, modes: map[string]fs.FileMode{}}
+	c.Mkfs = rec.mkfs
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	readTwice := func(content string) string {
+		hash, size := cas.put(content)
+		for range 2 {
+			if _, err := readAll(t, c, s, hash, size); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return filepath.Join(InputsDir, hash+"-"+itoa(size))
+	}
+	readTwice("crate the first actions read")
+	first := waitImage(t, c, s, 64<<20)
+	ns := s.Key()
+	// The last build took long, so the regular spacing is an hour away,
+	// and rebuildInterval has passed.
+	pastInterval := func() {
+		c.mu.Lock()
+		c.images[ns].took = 6 * time.Minute
+		c.images[ns].builtAt = time.Now().Add(-rebuildInterval - time.Second)
+		c.mu.Unlock()
+	}
+	pastInterval()
+	if image, _ := c.Image(s, 64<<20); image != first {
+		t.Fatal("rebuilt within the regular spacing without a missed hot blob")
+	}
+
+	toolchain := readTwice("toolchain a later action read over vsock")
+	// The second read is the hot one the image lacks.
+	readTwice("another crate")
+	pastInterval()
+	var second string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if image, ok := c.Image(s, 64<<20); ok && image != first {
+			second = image
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rec.mu.Lock()
+	_, holds := rec.trees[second][toolchain]
+	rec.mu.Unlock()
+	if second == "" || !holds {
+		t.Fatal("no early rebuild picked up the hot toolchain the image lacked")
+	}
+
+	// One early rebuild per regular interval.
+	readTwice("a third crate")
+	pastInterval()
+	time.Sleep(50 * time.Millisecond)
+	if image, _ := c.Image(s, 64<<20); image != second {
+		t.Fatal("rebuilt early twice within one regular interval")
+	}
+}
