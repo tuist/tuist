@@ -819,13 +819,15 @@ postgresql:
       size: "250Gi"
     # Requests sized to fit three instances under hard pod anti-affinity
     # alongside the rest of the pool tenants; limits left generous so
-    # Postgres runtime peaks aren't capped by the scheduling budget.
+    # Postgres runtime peaks aren't capped by the scheduling budget. At
+    # 4 CPUs the primary, averaging 2, was throttled 15-17% of the time and
+    # single writes stalled for up to a second (December 2026).
     resources:
       requests:
         cpu: "1500m"
         memory: "6Gi"
       limits:
-        cpu: "4000m"
+        cpu: "8000m"
         memory: "16Gi"
     backup:
       destinationPath: s3://tuist-prod-pg-backups/
