@@ -269,6 +269,10 @@ added to catch that failed on `admin`'s unwritable cache instead.
 - `/Users/runner/actions-runner/` — GitHub Actions runner binary
   (no registration; we register at runtime via JIT config minted
   by `Tuist.Runners.Reconciler` / `Tuist.Runners.Dispatch`).
+- `/opt/simstream/simstream` — a cloud simulator's live view daemon,
+  built from `infra/simstream` by `build-runner-image-binaries`. The
+  server's view scripts start it per simulator as a sandbox command; it
+  sends input through dtuhidd, as AXe does, so the two coexist.
 - `/opt/tuist/buildkite-agent` — Buildkite agent binary, for jobs
   dispatched from a customer's Buildkite cluster. Both agents live in
   the one image because which one runs is decided per job at dispatch,

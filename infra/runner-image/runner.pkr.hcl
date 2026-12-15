@@ -740,6 +740,30 @@ build {
     ]
   }
 
+  # simstream serves a simulator's live view: H.264 of its framebuffer and
+  # touch, key and text input through dtuhidd, the HID path AXe uses, so the
+  # two work side by side. Built from infra/simstream by
+  # build-runner-image-binaries; the server's view scripts
+  # (server/lib/tuist/sandboxes/devices.ex) run /opt/simstream/simstream and
+  # answer `view_unavailable` on an image without it.
+  provisioner "file" {
+    source      = "${path.root}/build/simstream"
+    destination = "/tmp/simstream"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo 'admin' | sudo -S mkdir -p /opt/simstream",
+      "echo 'admin' | sudo -S install -m 0755 /tmp/simstream /opt/simstream/simstream",
+      "rm /tmp/simstream",
+      # A device that doesn't exist: simstream loads CoreSimulator from the
+      # selected Xcode, finds nothing and exits 1.
+      "set +e; out=\"$(/opt/simstream/simstream serve --udid 00000000-0000-0000-0000-000000000000 2>&1)\"; code=$?; set -e",
+      "[ \"$code\" -eq 1 ] && echo \"$out\" | grep -q 'not found'"
+    ]
+  }
+
   # JDK 21, the current LTS and GitHub-hosted images' default Java, for
   # Gradle, Android and other JVM tooling. Installed where macOS looks for
   # JDKs, so /usr/bin/java and /usr/libexec/java_home find it, with
