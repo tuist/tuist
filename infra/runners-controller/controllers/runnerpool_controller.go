@@ -347,6 +347,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// before its first poll makes that job wait for a replacement to pull
 	// the new image from scratch. It runs one job on the old image and
 	// exits like any other single-shot runner.
+	//
+	// A warm sandbox Pod never polls dispatch, so the server never drains
+	// it and a drain-eligible label would hold the roll cap until something
+	// else retired the Pod. After the 2026-12-15 05:10 roll the default
+	// image's warm pools each kept a stale VM for about six hours without
+	// a current replacement, and creates booted cold. Their idle Pods are
+	// reaped directly instead, including ones an earlier controller labelled.
+	warmSandboxPool := podtemplate.IsMacosSandboxWarm(pool)
 	var drainCandidates []*corev1.Pod
 	var reapCandidates []*corev1.Pod
 	// Read from the server on the first unschedulable reap only.
@@ -467,10 +475,10 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
-				if staleImage && p.Labels[drainEligibleLabel] == "true" {
+				if staleImage && p.Labels[drainEligibleLabel] == "true" && !warmSandboxPool {
 					markedStale++
 				} else if isIdle(p) && !macOSSeatInFlight(p, r.now()) {
-					if p.Status.Phase == corev1.PodPending {
+					if p.Status.Phase == corev1.PodPending || warmSandboxPool {
 						reapCandidates = append(reapCandidates, p)
 					} else if staleImage {
 						drainCandidates = append(drainCandidates, p)

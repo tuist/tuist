@@ -301,7 +301,9 @@ and those of the bundles in `sandboxes.macos.warm.bundles`
 (`runner-pool-macos-sandbox-warm-<bundle>[-<GiB>gb]`), which boot the bundle's
 stacked image as its templates do. Their Pods are pre-booted sandbox VMs. The
 pools share the CI warm-pool budget: the runners-controller preempts them and
-rolls their image like a CI pool's, and their idle Pods give up their slot to CI
+rolls their image like a CI pool's, except that it deletes a stale warm Pod
+instead of waiting for a dispatch poll to drain it, since a warm VM never
+polls. Their idle Pods give up their slot to CI
 and to sandbox growth. Unlike an idle CI runner, a warm VM counts as reclaimable
 room in sandbox grants immediately, without the CI preemption grace.
 
