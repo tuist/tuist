@@ -1,0 +1,103 @@
+import CoreVideo
+import Foundation
+import IOSurface
+
+@objc protocol FramebufferDescriptor {
+    @objc(registerScreenCallbacksWithUUID:callbackQueue:frameCallback:surfacesChangedCallback:propertiesChangedCallback:)
+    func registerScreenCallbacks(
+        uuid: UUID,
+        callbackQueue: DispatchQueue,
+        frameCallback: @convention(block) @escaping () -> Void,
+        surfacesChangedCallback: @convention(block) @escaping () -> Void,
+        propertiesChangedCallback: @convention(block) @escaping () -> Void
+    )
+}
+
+/// Reads the simulator's framebuffer IOSurface whenever SimulatorKit reports a new frame,
+/// with no copy: the surface is wrapped as a CVPixelBuffer and handed to the encoder.
+final class Capture {
+    let queue = DispatchQueue(label: "capture", qos: .userInteractive)
+    private let device: NSObject
+    private var descriptors: [NSObject] = []
+    private var surface: IOSurface?
+    private var lastSeed: UInt32 = 0
+    private var lastEmit = 0.0
+    private var timer: DispatchSourceTimer?
+    var onFrame: ((CVPixelBuffer, _ changed: Bool) -> Void)?
+
+    init(device: NSObject) { self.device = device }
+
+    func start() throws {
+        guard let io = device.perform(NSSelectorFromString("io"))?.takeUnretainedValue() as? NSObject else {
+            throw err("device has no IO client")
+        }
+        io.perform(NSSelectorFromString("updateIOPorts"))
+        let ports = io.value(forKey: "deviceIOPorts") as? [NSObject] ?? []
+        let surfSel = NSSelectorFromString("framebufferSurface")
+        for port in ports {
+            guard let pid = port.perform(NSSelectorFromString("portIdentifier"))?.takeUnretainedValue(),
+                  "\(pid)" == "com.apple.framebuffer.display",
+                  let desc = port.perform(NSSelectorFromString("descriptor"))?.takeUnretainedValue() as? NSObject,
+                  desc.responds(to: surfSel)
+            else { continue }
+            descriptors.append(desc)
+        }
+        guard !descriptors.isEmpty else { throw err("no framebuffer display") }
+        for desc in descriptors {
+            let frame: @convention(block) () -> Void = { [weak self] in self?.grab(force: false) }
+            let changed: @convention(block) () -> Void = { [weak self] in self?.surface = nil; self?.grab(force: true) }
+            let props: @convention(block) () -> Void = {}
+            (desc as AnyObject).registerScreenCallbacks(uuid: UUID(), callbackQueue: queue, frameCallback: frame,
+                                                        surfacesChangedCallback: changed, propertiesChangedCallback: props)
+        }
+        // VideoToolbox holds a frame until the next one arrives, so an idle screen still gets
+        // a frame every 100 ms; that pushes the last change out at most 100 ms late.
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(100))
+        t.setEventHandler { [weak self] in
+            guard let self, nowMs() - self.lastEmit >= 95 else { return }
+            self.grab(force: true)
+        }
+        t.resume()
+        timer = t
+        queue.async { self.grab(force: true) }
+    }
+
+    /// The display's surface at the device's native size; Xcode 27 can also expose a large
+    /// presentation surface while Device Hub resizes, which must not be encoded.
+    private func currentSurface() -> IOSurface? {
+        if let surface { return surface }
+        let expected = Sim.screenPixels(device)
+        var best: IOSurface?
+        for desc in descriptors {
+            guard let obj = desc.perform(NSSelectorFromString("framebufferSurface"))?.takeUnretainedValue() else { continue }
+            let s = unsafeBitCast(obj, to: IOSurface.self)
+            let w = IOSurfaceGetWidth(s), h = IOSurfaceGetHeight(s)
+            if let expected, (w == Int(expected.width) && h == Int(expected.height)) || (w == Int(expected.height) && h == Int(expected.width)) {
+                best = s
+                break
+            }
+            if best == nil || w * h > IOSurfaceGetWidth(best!) * IOSurfaceGetHeight(best!), w < 5000 { best = s }
+        }
+        surface = best
+        return best
+    }
+
+    private func grab(force: Bool) {
+        guard let s = currentSurface() else { return }
+        let seed = IOSurfaceGetSeed(s)
+        let changed = seed != lastSeed
+        guard changed || force else { return }
+        lastSeed = seed
+        var unmanaged: Unmanaged<CVPixelBuffer>?
+        guard CVPixelBufferCreateWithIOSurface(nil, s, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &unmanaged) == kCVReturnSuccess,
+              let pb = unmanaged?.takeRetainedValue()
+        else { return }
+        lastEmit = nowMs()
+        onFrame?(pb, changed)
+    }
+
+    var size: (Int, Int)? {
+        queue.sync { currentSurface().map { (IOSurfaceGetWidth($0), IOSurfaceGetHeight($0)) } }
+    }
+}
