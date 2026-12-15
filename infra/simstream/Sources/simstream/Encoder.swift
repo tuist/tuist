@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import SimstreamCore
 import VideoToolbox
 
 /// Hardware H.264 with low-latency rate control and no B-frames. Output is AVCC: NAL units with
@@ -89,7 +90,6 @@ final class Encoder {
 
     var currentConfig: Data { lastConfig }
 
-    /// An AVCDecoderConfigurationRecord with one SPS and one PPS.
     static func avcC(_ fmt: CMFormatDescription) -> Data? {
         var sets: [Data] = []
         for i in 0..<2 {
@@ -100,13 +100,11 @@ final class Encoder {
                 parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr, let p else { return nil }
             sets.append(Data(bytes: p, count: n))
         }
-        let sps = sets[0], pps = sets[1]
-        var d = Data([1, sps[1], sps[2], sps[3], 0xFF, 0xE1])
-        d.append(contentsOf: [UInt8(sps.count >> 8), UInt8(sps.count & 0xFF)])
-        d.append(sps)
-        d.append(1)
-        d.append(contentsOf: [UInt8(pps.count >> 8), UInt8(pps.count & 0xFF)])
-        d.append(pps)
-        return d
+        return AVCC.decoderConfiguration(sps: sets[0], pps: sets[1])
+    }
+
+    func invalidate() {
+        if let session { VTCompressionSessionInvalidate(session) }
+        session = nil
     }
 }

@@ -37,8 +37,21 @@ Client to server, JSON text:
 - `{"t":"touch","x":0.5,"y":0.6,"p":0}`: `p` is 0 start, 1 move, 2 end; `x2`/`y2` add a second finger.
 - `{"t":"key","u":4,"d":true}`: HID keyboard usage (page 0x07), down or up.
 - `{"t":"button","b":"home"|"lock","d":true}`
+- `{"t":"text","s":"Hi!"}`: typed as US keyboard strokes. A character no key types (such
+  as "é" or an emoji) fails the whole message, and nothing is typed; send it as paste.
+- `{"t":"paste","s":"café"}`: set with `simctl pbcopy`, then Cmd+V. iOS asks the user to
+  allow a paste from outside the app.
 
-A message with `"id":n` gets `{"ack":n,"ok":true}` once `dtuhidd` has taken it.
+Coordinates outside 0 to 1 are clamped to the screen's edge. Inputs run one at a time in
+arrival order. A message with `"id":n` gets `{"ack":n,"ok":true}` once `dtuhidd` has taken
+it, or `{"ack":n,"ok":false,"error":"..."}`. A malformed message is logged and dropped.
+
+The daemon rebuilds its encoder when the framebuffer changes size, reconnects to `dtuhidd`
+when the connection drops, and exits with status 3 when the simulator stops being booted,
+so whoever started it starts a new one for the next boot.
+
+`swift test` covers the protocol parsing, the key map and the avcC record
+(`Sources/SimstreamCore`, no simulator needed).
 
 `tools/lat.mjs` measures tap to first changed frame against a page that flips black and
 white on `touchstart`.

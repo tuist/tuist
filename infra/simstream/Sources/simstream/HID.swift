@@ -6,6 +6,9 @@ import XPC
 /// two share one input path instead of shadowing each other as legacy Indigo HID does.
 final class DTUHID {
     private let conn: xpc_connection_t
+    /// Set when XPC reports the connection gone, for example after the simulator rebooted
+    /// dtuhidd; the next input opens a new connection.
+    private(set) var dead = false
 
     /// Opens a connection and waits until dtuhidd answers. The first connection to a headless
     /// simulator starts dtuhidd, which can take longer than one barrier, so it retries.
@@ -37,14 +40,14 @@ final class DTUHID {
               let conn = unsafeBitCast(c, to: ConnFn.self)(endpoint)
         else { throw err("XPC connection failed") }
         unsafeBitCast(s, to: EnableFn.self)(conn)
-        xpc_connection_set_event_handler(conn) { ev in
-            if xpc_get_type(ev) == XPC_TYPE_ERROR { log("[hid] connection error") }
+        self.conn = conn
+        xpc_connection_set_event_handler(conn) { [weak self] ev in
+            if xpc_get_type(ev) == XPC_TYPE_ERROR { log("[hid] connection error"); self?.dead = true }
         }
         xpc_connection_resume(conn)
-        self.conn = conn
     }
 
-    func cancel() { xpc_connection_cancel(conn) }
+    func cancel() { dead = true; xpc_connection_cancel(conn) }
 
     /// Calls back once dtuhidd has processed everything sent before.
     func barrier(_ done: @escaping (Bool) -> Void) {
