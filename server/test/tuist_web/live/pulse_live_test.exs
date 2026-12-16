@@ -613,7 +613,7 @@ defmodule TuistWeb.PulseLiveTest do
     stub(Pulse, :query, fn _, _, _, _ -> {:ok, result("logs")} end)
     {:ok, view, _} = live(ctx.conn, "/#{ctx.account.name}/pulse/logs")
     render_async(view)
-    Accounts.remove_user_from_organization(ctx.user, ctx.organization)
+    Accounts.remove_user_from_organization(ctx.user, ctx.organization, enforce_last_admin: false)
 
     send(view.pid, :refresh)
     assert {{%NotFoundError{}, _}, _} = catch_exit(render(view))

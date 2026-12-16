@@ -17,6 +17,8 @@ defmodule TuistWeb.API.OrganizationsController do
   alias TuistWeb.API.Schemas.OrganizationUsage
   alias TuistWeb.Authentication
 
+  @last_admin_message "The organization needs at least one admin. Make another member an admin first."
+
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
     render_message: TuistWeb.RenderAPIErrorPlug
@@ -673,11 +675,17 @@ defmodule TuistWeb.API.OrganizationsController do
         member = Accounts.get_user_by_id(member_account.user_id)
 
         if Accounts.belongs_to_organization?(member, organization) do
-          Accounts.remove_user_from_organization(member, organization)
+          case Accounts.remove_user_from_organization(member, organization, actor: actor(subject), source: :api) do
+            :ok ->
+              conn
+              |> put_status(:no_content)
+              |> json(%{})
 
-          conn
-          |> put_status(:no_content)
-          |> json(%{})
+            {:error, :last_admin} ->
+              conn
+              |> put_status(:bad_request)
+              |> json(%{message: @last_admin_message})
+          end
         else
           conn
           |> put_status(:bad_request)
@@ -761,14 +769,15 @@ defmodule TuistWeb.API.OrganizationsController do
 
         if is_nil(current_user_role) and
              Accounts.belongs_to_sso_organization?(member, organization) do
-          Accounts.add_user_to_organization(member, organization, role: String.to_atom(role))
+          Accounts.add_user_to_organization(member, organization,
+            role: String.to_atom(role),
+            actor: actor(subject),
+            source: :api
+          )
         end
 
         if Accounts.belongs_to_organization?(member, organization) do
-          {:ok, _} =
-            Accounts.update_user_role_in_organization(member, organization, String.to_atom(role))
-
-          json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
+          update_member_role(conn, subject, member, member_account, organization, role)
         else
           conn
           |> put_status(:bad_request)
@@ -778,4 +787,25 @@ defmodule TuistWeb.API.OrganizationsController do
         end
     end
   end
+
+  defp update_member_role(conn, subject, member, member_account, organization, role) do
+    case Accounts.update_user_role_in_organization(member, organization, String.to_atom(role),
+           actor: actor(subject),
+           source: :api
+         ) do
+      {:ok, _} ->
+        json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
+
+      {:error, :last_admin} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: @last_admin_message})
+    end
+  end
+
+  # The user a membership change is attributed to in the audit log: the
+  # signed-in user, or the user a token was issued for.
+  defp actor(%User{} = user), do: user
+  defp actor(%AuthenticatedAccount{issued_by: %User{} = user}), do: user
+  defp actor(_subject), do: nil
 end

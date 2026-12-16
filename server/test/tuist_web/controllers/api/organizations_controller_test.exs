@@ -1091,6 +1091,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   end
 
   describe "DELETE /api/organizations/:organization_name/members/:user_name" do
+    test "refuses to remove the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn = delete(conn, ~p"/api/organizations/tuist-org/members/#{user.account.name}")
+
+      # Then
+      assert json_response(conn, :bad_request)["message"] =~ "at least one admin"
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "removes a member from an organization", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
@@ -1242,6 +1255,25 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   end
 
   describe "PUT /api/organizations/{organization_name}/members/{user_name}" do
+    test "refuses to demote the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> put(~p"/api/organizations/tuist-org/members/#{user.account.name}", role: "user")
+
+      # Then
+      assert json_response(conn, :bad_request) == %{
+               "message" => "The organization needs at least one admin. Make another member an admin first."
+             }
+
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "updates a member to an admin role", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)

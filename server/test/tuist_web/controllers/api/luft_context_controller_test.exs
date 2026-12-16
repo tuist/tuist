@@ -101,10 +101,10 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     stale_user = Accounts.put_organization_roles(user)
     stub(Authentication, :app_user, fn _ -> stale_user end)
 
-    Accounts.update_user_role_in_organization(user, organization, :user)
+    Accounts.update_user_role_in_organization(user, organization, :user, enforce_last_admin: false)
     assert %{"can_create_threads" => false} = user |> token() |> request(account.name) |> json_response(200)
 
-    Accounts.remove_user_from_organization(user, organization)
+    Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false)
     assert_not_found(request(token(user), account.name))
   end
 

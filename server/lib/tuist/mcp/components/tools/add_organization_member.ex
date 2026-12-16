@@ -66,7 +66,7 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
         {:error, "role must be one of user, admin, or viewer."}
 
       true ->
-        add_member(organization_account.organization, organization_account.account, email, role)
+        add_member(user, organization_account.organization, organization_account.account, email, role)
     end
   end
 
@@ -78,9 +78,9 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
     |> Enum.find(&(&1.account.name == organization_handle))
   end
 
-  defp add_member(organization, account, email, role) do
+  defp add_member(actor, organization, account, email, role) do
     with {:ok, member} <- Accounts.get_user_by_email(email),
-         :ok <- upsert_member_role(member, organization, role) do
+         :ok <- upsert_member_role(actor, member, organization, role) do
       {:ok,
        %{
          id: member.id,
@@ -95,30 +95,34 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
       {:error, :not_found} ->
         {:error,
          "#{email} is not a member of #{account.name} or of its single sign-on organization. Use invite_organization_member to invite them; they join once they accept."}
+
+      {:error, :last_admin} ->
+        {:error, "#{account.name} needs at least one admin. Make another member an admin first."}
     end
   end
 
-  defp upsert_member_role(member, organization, role) do
+  defp upsert_member_role(actor, member, organization, role) do
     role = String.to_existing_atom(role)
+    opts = [actor: actor, source: :mcp]
 
     case Accounts.get_user_role_in_organization(member, organization) do
-      nil -> add_sso_member(member, organization, role)
-      _current_role -> update_member_role(member, organization, role)
+      nil -> add_sso_member(member, organization, role, opts)
+      _current_role -> update_member_role(member, organization, role, opts)
     end
   end
 
   # Like the REST member endpoint, only someone who signed in through the
   # organization's own single sign-on joins without accepting an invitation.
-  defp add_sso_member(member, organization, role) do
+  defp add_sso_member(member, organization, role, opts) do
     if Accounts.belongs_to_sso_organization?(member, organization) do
-      Accounts.add_user_to_organization(member, organization, role: role)
+      Accounts.add_user_to_organization(member, organization, [role: role] ++ opts)
     else
       {:error, :not_found}
     end
   end
 
-  defp update_member_role(member, organization, role) do
-    case Accounts.update_user_role_in_organization(member, organization, role) do
+  defp update_member_role(member, organization, role, opts) do
+    case Accounts.update_user_role_in_organization(member, organization, role, opts) do
       {:ok, _role} -> :ok
       result -> result
     end

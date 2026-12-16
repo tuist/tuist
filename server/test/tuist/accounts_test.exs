@@ -16,6 +16,8 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationRole
+  alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.User
@@ -26,6 +28,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Authentication
+  alias Tuist.Authorization.Permissions
   alias Tuist.Base64
   alias Tuist.Billing
   alias Tuist.CacheEndpoints
@@ -1979,6 +1982,15 @@ defmodule Tuist.AccountsTest do
       # Then
       assert {:ok, organization} == Accounts.get_organization_by_id(organization.id)
       assert Accounts.organization_admin?(user, organization) == true
+
+      roles =
+        Repo.all(from(r in OrganizationRole, where: r.organization_id == ^organization.id, order_by: r.name))
+
+      assert Enum.map(roles, &{&1.preset, &1.name}) == [admin: "Admin", user: "User", viewer: "Viewer"]
+
+      for role <- roles do
+        assert MapSet.new(role.permissions) == Permissions.for_preset(role.preset)
+      end
     end
 
     test "creates an organization" do
@@ -3925,10 +3937,34 @@ defmodule Tuist.AccountsTest do
       Accounts.add_user_to_organization(user, organization, role: :user)
 
       # When
-      :ok = Accounts.remove_user_from_organization(user, organization)
+      :ok = Accounts.remove_user_from_organization(user, organization, source: :api)
 
       # Then
       assert Accounts.get_organization_members(organization, :user) == []
+
+      assert [%OrganizationRoleEvent{source: :api, previous_role: "user", role: nil, actor_user_id: nil}] =
+               Repo.all(
+                 from(e in OrganizationRoleEvent,
+                   where: e.member_user_id == ^user.id and e.event_type == :member_removed
+                 )
+               )
+    end
+
+    test "refuses to remove the organization's last admin, but removes one of two" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      other_admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+      Accounts.add_user_to_organization(other_admin, organization, role: :admin)
+
+      # When
+      :ok = Accounts.remove_user_from_organization(other_admin, organization)
+      result = Accounts.remove_user_from_organization(admin, organization)
+
+      # Then
+      assert result == {:error, :last_admin}
+      assert Accounts.organization_admin?(admin, organization) == true
+      assert Accounts.organization_admin?(other_admin, organization) == false
     end
 
     test "removes a member of the SSO organization without deleting their account" do
@@ -4080,10 +4116,52 @@ defmodule Tuist.AccountsTest do
       Accounts.add_user_to_organization(user, organization, role: :admin)
 
       # When
-      {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :user)
+      {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :user, actor: admin, source: :dashboard)
 
       # Then
       assert Accounts.organization_admin?(user, organization) == false
+
+      assert [
+               %OrganizationRoleEvent{
+                 event_type: :member_role_changed,
+                 source: :dashboard,
+                 previous_role: "admin",
+                 role: "user"
+               } = event
+             ] =
+               Repo.all(
+                 from(e in OrganizationRoleEvent,
+                   where: e.organization_id == ^organization.id and e.member_user_id == ^user.id,
+                   where: e.event_type == :member_role_changed
+                 )
+               )
+
+      assert event.actor_user_id == admin.id
+    end
+
+    test "refuses to demote the organization's last admin" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+
+      # When
+      result = Accounts.update_user_role_in_organization(admin, organization, :user)
+
+      # Then
+      assert result == {:error, :last_admin}
+      assert Accounts.organization_admin?(admin, organization) == true
+    end
+
+    test "demotes the last admin when the caller doesn't enforce the guard, as SCIM does" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+
+      # When
+      {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :user, enforce_last_admin: false)
+
+      # Then
+      assert Accounts.organization_admin?(admin, organization) == false
     end
   end
 

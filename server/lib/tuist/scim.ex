@@ -37,7 +37,6 @@ defmodule Tuist.SCIM do
   alias Tuist.Accounts.Role
   alias Tuist.Accounts.SSOLoginDomainTrust
   alias Tuist.Accounts.User
-  alias Tuist.Accounts.UserRole
   alias Tuist.Base64
   alias Tuist.Environment
   alias Tuist.Repo
@@ -53,6 +52,10 @@ defmodule Tuist.SCIM do
   @groups %{@group_admins => :admin, @group_users => :user, @group_viewers => :viewer}
 
   @role_precedence [:admin, :user, :viewer]
+
+  # The identity provider stays authoritative over membership, so SCIM may
+  # demote or remove an organization's last admin.
+  @scim_role_change [enforce_last_admin: false, source: :scim]
 
   ## Tokens
 
@@ -306,7 +309,8 @@ defmodule Tuist.SCIM do
       enqueue_attachment_notification(user, organization)
     end
 
-    :ok = Accounts.add_user_to_organization(user, organization, role: role || enrollment_role(organization))
+    :ok =
+      Accounts.add_user_to_organization(user, organization, role: role || enrollment_role(organization), source: :scim)
 
     case update_user_role_if_needed(user, organization, role) do
       {:ok, _} -> user
@@ -412,7 +416,7 @@ defmodule Tuist.SCIM do
         if to_string(role) == name do
           {:ok, :unchanged}
         else
-          Accounts.update_user_role_in_organization(user, organization, role)
+          Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change)
         end
 
       _ ->
@@ -540,9 +544,9 @@ defmodule Tuist.SCIM do
 
   defp maybe_update_role(multi, user, organization, %{role: role}) when role in [:admin, :user, :viewer] do
     Multi.run(multi, :role, fn _repo, _ ->
-      :ok = Accounts.add_user_to_organization(user, organization, role: role)
+      :ok = Accounts.add_user_to_organization(user, organization, role: role, source: :scim)
 
-      case Accounts.update_user_role_in_organization(user, organization, role) do
+      case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
         {:ok, _} -> {:ok, :ok}
         {:error, :not_found} -> {:ok, :ok}
         {:error, reason} -> {:error, reason}
@@ -686,7 +690,7 @@ defmodule Tuist.SCIM do
         :ok = Accounts.record_scim_deprovision(user, organization)
 
         if Accounts.sso_automatic_enrollment_allowed?(organization, user.email) do
-          Accounts.remove_user_from_organization(user, organization)
+          Accounts.remove_user_from_organization(user, organization, @scim_role_change)
         else
           remove_role(user, organization)
         end
@@ -695,26 +699,8 @@ defmodule Tuist.SCIM do
     :ok
   end
 
-  defp remove_role(%User{id: user_id}, %Organization{id: organization_id}) do
-    case Repo.one(
-           from ur in UserRole,
-             join: r in Role,
-             on: ur.role_id == r.id,
-             where: ur.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id,
-             select: %{user_role: ur, role: r}
-         ) do
-      nil ->
-        :ok
-
-      %{user_role: user_role, role: role} ->
-        {:ok, _} =
-          Multi.new()
-          |> Multi.delete(:user_role, user_role)
-          |> Multi.delete(:role, role)
-          |> Repo.transaction()
-
-        :ok
-    end
+  defp remove_role(%User{} = user, %Organization{} = organization) do
+    Accounts.remove_user_from_organization(user, organization, [unlink_sso_identity: false] ++ @scim_role_change)
   end
 
   ## Groups
@@ -839,9 +825,9 @@ defmodule Tuist.SCIM do
   end
 
   defp add_member_user(organization, user, role) do
-    :ok = Accounts.add_user_to_organization(user, organization, role: role)
+    :ok = Accounts.add_user_to_organization(user, organization, role: role, source: :scim)
 
-    case Accounts.update_user_role_in_organization(user, organization, role) do
+    case Accounts.update_user_role_in_organization(user, organization, role, @scim_role_change) do
       {:ok, _} -> :ok
       {:error, :not_found} -> :ok
       {:error, reason} -> {:error, reason}

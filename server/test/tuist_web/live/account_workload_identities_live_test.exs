@@ -570,7 +570,10 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
 
   test "an administrator demoted with the page open cannot create an identity", context do
     lv = open(context)
-    {:ok, _} = Accounts.update_user_role_in_organization(context.user, context.organization, :viewer)
+
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(context.user, context.organization, :viewer, enforce_last_admin: false)
+
     Process.flag(:trap_exit, true)
     assert catch_exit(submit(lv, context.params))
     assert [] = Accounts.list_oidc_trust_policies(context.account)

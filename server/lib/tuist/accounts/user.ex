@@ -38,6 +38,10 @@ defmodule Tuist.Accounts.User do
     # accessible project). Maps organization id to the role names the user holds
     # there. Never persisted or cast; nil = not resolved = read it per check.
     field :organization_roles, :map, virtual: true
+    # Set with `organization_roles`: maps `{organization_id, role_name}` to the
+    # permission keys the organization's row for that role grants (nil without
+    # a row).
+    field :organization_role_permissions, :map, virtual: true
     belongs_to :last_visited_project, Project, foreign_key: :last_visited_project_id
     # The organization whose SCIM provisioning created the account, if any.
     belongs_to :provisioned_by_organization, Organization, foreign_key: :provisioned_by_organization_id

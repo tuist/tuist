@@ -17,6 +17,8 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.OIDCTrustPolicies
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationRole
+  alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
   alias Tuist.Accounts.SSOLoginDomainRecheck
   alias Tuist.Accounts.SSOLoginDomainTrust
@@ -30,6 +32,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Accounts.WorkloadAuthorizationGrants
   alias Tuist.Authentication.TokenVerificationCache
+  alias Tuist.Authorization.Permissions
   alias Tuist.Base64
   alias Tuist.Billing
   alias Tuist.Billing.UsagePricing
@@ -975,6 +978,19 @@ defmodule Tuist.Accounts do
         })
       )
     end)
+    |> Multi.run(:organization_roles, fn repo, %{organization: %{id: organization_id}} ->
+      {count, _} = repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id))
+      {:ok, count}
+    end)
+    |> Multi.run(:role_event, fn _repo, %{organization: organization} ->
+      {:ok,
+       insert_role_event!(organization, :member_added,
+         member_user_id: user_id,
+         role: "admin",
+         actor: %User{id: user_id},
+         source: :organization_created
+       )}
+    end)
   end
 
   def delete_user(%User{} = user) do
@@ -1816,6 +1832,7 @@ defmodule Tuist.Accounts do
     # deprovisioned. Checked under the lock, so a deprovisioning that commits
     # first wins over a sign-in already past its own check.
     automatic? = Keyword.get(opts, :automatic, false)
+    source = Keyword.get(opts, :source, if(automatic?, do: :sso, else: :system))
 
     query =
       from(u in UserRole,
@@ -1850,6 +1867,14 @@ defmodule Tuist.Accounts do
             Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
             # An explicit grant supersedes an earlier SCIM deprovisioning.
             Repo.delete_all(scim_deprovision_query(organization_id, user_id))
+
+            insert_role_event!(%Organization{id: organization_id}, :member_added,
+              member_user_id: user_id,
+              role: role.name,
+              actor: Keyword.get(opts, :actor),
+              source: source
+            )
+
             true
         end
       end)
@@ -1873,27 +1898,52 @@ defmodule Tuist.Accounts do
     )
   end
 
-  def remove_user_from_organization(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: %{user_role: u, role: r}
-      )
+  @doc """
+  Ends the user's membership in the organization.
 
-    result = Repo.one(query)
+  Refuses with `{:error, :last_admin}` when the user is its only admin, so the
+  organization keeps someone who can manage it. SCIM passes
+  `enforce_last_admin: false`, since the identity provider stays authoritative
+  over who belongs to the organization, and `unlink_sso_identity: false` to
+  keep the organization's SSO identity linked. `:actor` and `:source`
+  attribute the audit entry.
+  """
+  def remove_user_from_organization(
+        %User{id: user_id} = user,
+        %Organization{id: organization_id} = organization,
+        opts \\ []
+      ) do
+    result =
+      Repo.transaction(fn ->
+        case Repo.one(from([u, r] in membership_query(user_id, organization_id), select: %{user_role: u, role: r})) do
+          nil ->
+            :ok
 
-    if result do
-      {:ok, _} =
-        Multi.new()
-        |> Multi.delete(:user_role, result.user_role)
-        |> Multi.delete(:role, result.role)
-        |> Repo.transaction()
+          %{user_role: user_role, role: role} ->
+            if Keyword.get(opts, :enforce_last_admin, true) and role.name == "admin" and
+                 last_admin?(organization_id) do
+              Repo.rollback(:last_admin)
+            end
+
+            Repo.delete!(user_role)
+            Repo.delete!(role)
+
+            insert_role_event!(organization, :member_removed,
+              member_user_id: user_id,
+              previous_role: role.name,
+              actor: Keyword.get(opts, :actor),
+              source: Keyword.get(opts, :source, :system)
+            )
+        end
+      end)
+
+    with {:ok, _} <- result do
+      if Keyword.get(opts, :unlink_sso_identity, true), do: unlink_sso_identity(user, organization)
+      :ok
     end
+  end
 
+  defp unlink_sso_identity(%User{id: user_id} = user, %Organization{} = organization) do
     # An SSO identity keeps an account a member through automatic enrollment,
     # so removing the member unlinks the organization's identity, until the
     # member signs in through it again. The account itself stays: a Google
@@ -1909,8 +1959,48 @@ defmodule Tuist.Accounts do
         )
       )
     end
+  end
 
-    :ok
+  defp membership_query(user_id, organization_id) do
+    from(u in UserRole,
+      join: r in Role,
+      on: u.role_id == r.id,
+      where: u.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id
+    )
+  end
+
+  # Whether the organization has at most one admin. Locks the organization row
+  # first, so of two admins demoting or removing each other at once the second
+  # waits, then counts what the first committed.
+  defp last_admin?(organization_id) do
+    Repo.one!(from(o in Organization, where: o.id == ^organization_id, select: o.id, lock: "FOR NO KEY UPDATE"))
+
+    Repo.aggregate(
+      from(r in Role,
+        join: u in UserRole,
+        on: u.role_id == r.id,
+        where: r.resource_type == "Organization" and r.resource_id == ^organization_id and r.name == "admin"
+      ),
+      :count
+    ) <= 1
+  end
+
+  defp insert_role_event!(%Organization{id: organization_id}, event_type, attrs) do
+    actor_user_id =
+      case Keyword.get(attrs, :actor) do
+        %User{id: id} -> id
+        _ -> nil
+      end
+
+    Repo.insert!(%OrganizationRoleEvent{
+      organization_id: organization_id,
+      event_type: event_type,
+      source: Keyword.get(attrs, :source, :system),
+      actor_user_id: actor_user_id,
+      member_user_id: Keyword.get(attrs, :member_user_id),
+      previous_role: Keyword.get(attrs, :previous_role),
+      role: Keyword.get(attrs, :role)
+    })
   end
 
   def get_user_role_in_organization(%User{id: user_id}, %Organization{id: organization_id}) do
@@ -1927,29 +2017,54 @@ defmodule Tuist.Accounts do
     Repo.one(query)
   end
 
-  def update_user_role_in_organization(%User{id: user_id}, %Organization{id: organization_id}, role) do
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: r
-      )
+  @doc """
+  Changes the user's role in the organization.
 
-    case Repo.one(query) do
-      nil ->
-        {:error, :not_found}
+  Refuses with `{:error, :last_admin}` when that would leave the organization
+  without an admin; SCIM passes `enforce_last_admin: false`, as for
+  `remove_user_from_organization/3`. `:actor` and `:source` attribute the audit
+  entry.
+  """
+  def update_user_role_in_organization(
+        %User{id: user_id},
+        %Organization{id: organization_id} = organization,
+        role,
+        opts \\ []
+      ) do
+    new_name = Atom.to_string(role)
 
-      user_role ->
-        with {:ok, _} = result <-
-               user_role
-               |> Changeset.change(name: Atom.to_string(role))
-               |> Repo.update() do
-          broadcast_organization_memberships_changed(user_id)
-          result
+    result =
+      Repo.transaction(fn ->
+        case Repo.one(from([_u, r] in membership_query(user_id, organization_id), select: r)) do
+          nil ->
+            Repo.rollback(:not_found)
+
+          %Role{name: ^new_name} = current ->
+            current
+
+          %Role{name: previous_name} = current ->
+            if Keyword.get(opts, :enforce_last_admin, true) and previous_name == "admin" and
+                 last_admin?(organization_id) do
+              Repo.rollback(:last_admin)
+            end
+
+            updated = current |> Changeset.change(name: new_name) |> Repo.update!()
+
+            insert_role_event!(organization, :member_role_changed,
+              member_user_id: user_id,
+              previous_role: previous_name,
+              role: new_name,
+              actor: Keyword.get(opts, :actor),
+              source: Keyword.get(opts, :source, :system)
+            )
+
+            updated
         end
+      end)
+
+    with {:ok, _} <- result do
+      broadcast_organization_memberships_changed(user_id)
+      result
     end
   end
 
@@ -2161,7 +2276,12 @@ defmodule Tuist.Accounts do
         if Invitation.expired?(invitation) do
           {:error, :expired}
         else
-          add_user_to_organization(invitee, organization, role: String.to_existing_atom(invitation.role))
+          add_user_to_organization(invitee, organization,
+            role: String.to_existing_atom(invitation.role),
+            actor: invitee,
+            source: :invitation
+          )
+
           Repo.delete(invitation)
         end
     end
@@ -2554,6 +2674,27 @@ defmodule Tuist.Accounts do
   """
   defdelegate organization_role_names(), to: Role, as: :names
 
+  # A role row's permissions, or NULL when they equal its preset's defaults,
+  # so a user in thousands of organizations decodes only the roles an admin
+  # edited. Rows store their keys sorted (`OrganizationRole` keeps them so), so
+  # an ordered comparison suffices; a row stored in another order is decoded,
+  # which is slower but still correct. Callers treat NULL as the defaults, as
+  # they treat a missing row.
+  defmacrop edited_permissions(name, permissions) do
+    quote do
+      fragment(
+        "CASE ? WHEN 'admin' THEN NULLIF(?, ?::text[]) WHEN 'user' THEN NULLIF(?, ?::text[]) WHEN 'viewer' THEN NULLIF(?, ?::text[]) END",
+        unquote(name),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:admin)), {:array, :string}),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:user)), {:array, :string}),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:viewer)), {:array, :string})
+      )
+    end
+  end
+
   @doc """
   Resolves every organization role the user holds in one query and attaches it
   to the user, so that subsequent membership checks answer from memory.
@@ -2563,48 +2704,81 @@ defmodule Tuist.Accounts do
   cache grants scale with the number of projects an account owns.
   """
   def put_organization_roles(%User{id: user_id} = user) do
-    roles =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where: u.user_id == ^user_id and r.resource_type == "Organization",
-        select: {r.resource_id, r.name}
+    rows =
+      Repo.all(
+        from(u in UserRole,
+          join: r in Role,
+          on: u.role_id == r.id,
+          left_join: o in OrganizationRole,
+          on: o.organization_id == r.resource_id and type(o.preset, :string) == r.name,
+          where: u.user_id == ^user_id and r.resource_type == "Organization",
+          select: {r.resource_id, r.name, edited_permissions(r.name, o.permissions)}
+        )
       )
-      |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    %{user | organization_roles: roles}
+    %{
+      user
+      | organization_roles: Enum.group_by(rows, &elem(&1, 0), &elem(&1, 1)),
+        organization_role_permissions:
+          Map.new(rows, fn {organization_id, name, permissions} -> {{organization_id, name}, permissions} end)
+    }
   end
 
   @doc """
-  The role the user holds in the organization, as its name (`"admin"`,
-  `"user"` or `"viewer"`), or `nil` when they hold none.
+  The role the user holds in the organization, as `{name, permissions}`, or
+  `nil` when they hold none. `name` is `"admin"`, `"user"` or `"viewer"`, and
+  `permissions` the keys the organization's row for that role grants, or `nil`
+  when the organization has no row for it.
 
   A stored role wins; without one, SSO automatic enrollment may resolve the
   organization's default role, as `organization_user?/2` and
   `organization_viewer?/2` do. Answers from `put_organization_roles/1` when the
-  user carries it, and otherwise with a single query. `Tuist.Authorization.Access`
-  is the only caller that turns this into permissions.
+  user carries it, and otherwise with a single query (two for an SSO-enrolled
+  member). `Tuist.Authorization.Access` is the only caller that turns this into
+  decisions.
   """
-  def organization_role_name(%User{} = user, %Organization{} = organization) do
-    case stored_organization_role_names(user, organization) do
-      [] -> sso_enrollment_role_name(user, organization)
-      names -> Enum.find(Role.names_by_precedence(), &(&1 in names))
+  def organization_role(%User{} = user, %Organization{} = organization) do
+    case stored_organization_roles(user, organization) do
+      [] ->
+        case sso_enrollment_role_name(user, organization) do
+          nil -> nil
+          name -> {name, organization_role_permissions(organization, name)}
+        end
+
+      roles ->
+        name = Enum.find(Role.names_by_precedence(), &List.keymember?(roles, &1, 0))
+        List.keyfind(roles, name, 0)
     end
   end
 
-  defp stored_organization_role_names(%User{organization_roles: roles}, %Organization{id: organization_id})
-       when is_map(roles) do
-    Map.get(roles, organization_id, [])
+  defp stored_organization_roles(
+         %User{organization_roles: roles, organization_role_permissions: permissions},
+         %Organization{id: organization_id}
+       )
+       when is_map(roles) and is_map(permissions) do
+    roles
+    |> Map.get(organization_id, [])
+    |> Enum.map(&{&1, Map.get(permissions, {organization_id, &1})})
   end
 
-  defp stored_organization_role_names(%User{id: user_id}, %Organization{id: organization_id}) do
+  defp stored_organization_roles(%User{id: user_id}, %Organization{id: organization_id}) do
     Repo.all(
       from(u in UserRole,
         join: r in Role,
         on: u.role_id == r.id,
+        left_join: o in OrganizationRole,
+        on: o.organization_id == r.resource_id and type(o.preset, :string) == r.name,
         where: u.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id,
-        select: r.name
+        select: {r.name, edited_permissions(r.name, o.permissions)}
+      )
+    )
+  end
+
+  defp organization_role_permissions(%Organization{id: organization_id}, name) do
+    Repo.one(
+      from(o in OrganizationRole,
+        where: o.organization_id == ^organization_id and type(o.preset, :string) == ^name,
+        select: o.permissions
       )
     )
   end

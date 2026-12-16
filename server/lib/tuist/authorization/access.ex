@@ -6,11 +6,14 @@ defmodule Tuist.Authorization.Access do
   callers ask the result questions: `permits?/2` for a permission key,
   `member?/1` for membership, and `preset?/2` for the few rules tied to a preset
   role (features that have no permission key yet, the last-admin guard). How
-  the access is built (today one preset role, its default permissions from
-  `Tuist.Authorization.Permissions`) stays inside this module, so stored or
-  combined roles later change only `for/2`.
+  the access is built (today one preset role, its permissions read from the
+  organization's `Tuist.Accounts.OrganizationRole` row) stays inside this
+  module, so combined roles later change only `for/2`.
 
-  The owner of a personal account holds the `admin` preset there.
+  The owner of a personal account holds the `admin` preset there, with every
+  permission. An organization without a row for the member's role (one created
+  by a server that predates the rows) grants that role's defaults from
+  `Tuist.Authorization.Permissions`.
   """
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
@@ -19,7 +22,7 @@ defmodule Tuist.Authorization.Access do
   alias Tuist.Authorization.Permissions
   alias Tuist.Projects.Project
 
-  defstruct [:account_id, :preset]
+  defstruct [:account_id, :preset, permissions: MapSet.new()]
 
   @doc """
   Resolves the user's access to the account that owns `object`, an `Account`,
@@ -35,8 +38,7 @@ defmodule Tuist.Authorization.Access do
   def for(_subject, _object), do: %__MODULE__{}
 
   @doc "Whether the access holds the permission `key`."
-  def permits?(%__MODULE__{preset: nil}, _key), do: false
-  def permits?(%__MODULE__{preset: preset}, key), do: MapSet.member?(Permissions.for_preset(preset), key)
+  def permits?(%__MODULE__{permissions: permissions}, key), do: MapSet.member?(permissions, key)
 
   @doc "Whether the access may manage the account's billing (`account:billing:write`)."
   def manage_billing?(access), do: permits?(access, "account:billing:write")
@@ -56,19 +58,24 @@ defmodule Tuist.Authorization.Access do
   defp resolve(_user, nil), do: %__MODULE__{}
 
   defp resolve(%User{id: user_id}, %Account{user_id: user_id} = account) when not is_nil(user_id) do
-    %__MODULE__{account_id: account.id, preset: :admin}
+    %__MODULE__{account_id: account.id, preset: :admin, permissions: Permissions.for_preset(:admin)}
   end
 
   defp resolve(%User{} = user, %Account{organization: %Organization{} = organization} = account) do
-    %__MODULE__{account_id: account.id, preset: preset(Accounts.organization_role_name(user, organization))}
+    case Accounts.organization_role(user, organization) do
+      {name, permissions} when name in ["admin", "user", "viewer"] ->
+        preset = String.to_existing_atom(name)
+        %__MODULE__{account_id: account.id, preset: preset, permissions: permissions(preset, permissions)}
+
+      _ ->
+        %__MODULE__{account_id: account.id}
+    end
   end
 
   defp resolve(_user, %Account{} = account), do: %__MODULE__{account_id: account.id}
 
-  defp preset("admin"), do: :admin
-  defp preset("user"), do: :user
-  defp preset("viewer"), do: :viewer
-  defp preset(_), do: nil
+  defp permissions(preset, nil), do: Permissions.for_preset(preset)
+  defp permissions(_preset, permissions), do: MapSet.new(permissions)
 
   # Uses the account the caller preloaded with its organization, so the check
   # does not read it back, and falls back to reading it by id.

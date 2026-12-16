@@ -75,6 +75,23 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMemberTest do
                String.replace(unknown_text, unknown_email, "EMAIL")
     end
 
+    test "refuses to demote the organization's last admin" do
+      creator = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: creator)
+      conn = %Plug.Conn{assigns: %{current_user: creator}}
+
+      result =
+        AddOrganizationMember.call(conn, %{
+          "organization_handle" => organization.account.name,
+          "email" => creator.email,
+          "role" => "viewer"
+        })
+
+      assert %{"isError" => true, "content" => [%{"text" => text}]} = result
+      assert text =~ "needs at least one admin"
+      assert Accounts.get_user_role_in_organization(creator, organization).name == "admin"
+    end
+
     test "updates the role of an existing organization member" do
       creator = AccountsFixtures.user_fixture()
       member = AccountsFixtures.user_fixture()
